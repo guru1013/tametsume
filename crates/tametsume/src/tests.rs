@@ -58,7 +58,7 @@ fn no_blade_direction_can_break_a_wrist_or_forearm() {
             let mut pose = crate::pose::Pose::default();
             let (yaw, pitch) = ((yaw as f32).to_radians(), pitch.to_radians());
             pose.blade = glam::Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
-            let solved = crate::solve::solve(&skeleton, &pose, &weapon, None);
+            let solved = crate::solve::solve(&skeleton, &[pose], &weapon, None).remove(0);
             gave_way += (solved.gave[1] > 1.0) as usize;
             let frames = [solved.rotation; 3];
             let broken: Vec<_> = crate::limits::scan(frames.iter().map(|f| &f[..]))
@@ -66,7 +66,7 @@ fn no_blade_direction_can_break_a_wrist_or_forearm() {
                 .filter(|v| v.joint.starts_with("right wrist") || v.joint == "right forearm roll")
                 .map(|v| (v.joint, v.angle))
                 .collect();
-            assert!(broken.is_empty(), "blade {:?}: {broken:?}", pose.blade);
+            assert!(broken.is_empty(), "blade {yaw} {pitch}: {broken:?}");
         }
     }
     assert!(gave_way > 0, "some of these cannot be held as authored");
@@ -171,6 +171,23 @@ fn a_skeleton_without_fingers_gets_them_sized_to_its_arm() {
     let small = Skeleton::load(&serde_json::to_string(&body).unwrap()).unwrap();
     let tip = finger(1, 2, 2);
     assert!((small.rest[tip] - full.rest[tip] * 0.8).length() < 0.002);
+}
+
+#[test]
+fn a_hand_that_snaps_round_between_frames_is_caught() {
+    use crate::skeleton::{BODY, Bone};
+    use glam::Quat;
+    let rest = [Quat::IDENTITY; BODY];
+    let turned = |degrees: f32| {
+        let mut r = rest;
+        r[Bone::RHand as usize] = Quat::from_rotation_x(degrees.to_radians());
+        r
+    };
+    let gentle = [turned(0.0), turned(20.0), turned(40.0)];
+    assert!(crate::limits::snaps(gentle.iter().map(|f| &f[..])).is_empty());
+    let sudden = [turned(0.0), turned(60.0), turned(60.0)];
+    let found = crate::limits::snaps(sudden.iter().map(|f| &f[..]));
+    assert_eq!((found[0].joint.as_str(), found[0].frame), ("right wrist speed", 1));
 }
 
 #[test]

@@ -13,8 +13,9 @@ Judging (the weakest part today):
 - Joint limits: checked against a library of professional clips (81 of 112 pass; the rest are rolls and
   dashes slightly past range). Forearm and wrist are now held in range by the solver; shoulder,
   hip and neck can still be authored out of it, and the report only says so
-- Hands still turn too fast against the forearm on some frames (over 90 degrees in one frame):
-  smooth the correction over time, and measure it in the report
+- Wrist speed: the arms are now solved over the whole clip at once, and `wrist_snap` reports
+  what is left (reference clips stay under 20 degrees a frame). Still unchecked: the same for
+  the shoulder and elbow
 - Weapon handling: edge leads the cut, grip angle as the game mounts it, two hands on one haft
 - Timing: acceleration curves, dead holds, compared with reference clips
 

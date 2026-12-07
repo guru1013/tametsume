@@ -59,20 +59,9 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         spec.feel.weight,
     );
     crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
-    // Each frame starts from the last one's elbows, and a combo from the cancel frame's.
-    let mut arms = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].arms));
-    let frames: Vec<Solved> = poses
-        .iter()
-        .map(|p| {
-            let solved = solve(skeleton, p, &spec.weapon, arms);
-            arms = Some(solved.arms);
-            if std::env::var("GV").is_ok() {
-                let b = p.blade;
-                eprintln!("{} g {:.0} {:.0} want {:.2} {:.2} {:.2} used {:.2} {:.2} {:.2} tip {:.2} {:.2} {:.2}", spec.name, solved.gave[1], solved.gave[0], b.x, b.y, -b.z, solved.blade_used.x, solved.blade_used.y, solved.blade_used.z, solved.tip.x, solved.tip.y, solved.tip.z);
-            }
-            solved
-        })
-        .collect();
+    // A combo's arms carry on from the frame it cancelled out of.
+    let arms = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].arms));
+    let frames: Vec<Solved> = solve(skeleton, &poses, &spec.weapon, arms);
     let tail = ponytail(&frames);
     let hits: Vec<f32> = keys.iter().filter(|k| k.hit).map(|k| k.t - start).collect();
     if let Some(c) = spec.cancel {

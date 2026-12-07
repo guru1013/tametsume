@@ -53,6 +53,7 @@ it keeps creeping (`drift`).
 | `out_of_reach` | add the printed vector to that hand or foot, or move the hips |
 | `blade_adjusted` | no arm can hold that `blade` there, so it was turned. Look at the direction printed: author it, or move the hand and elbow. A blade pointing below a level forearm is the usual cause |
 | `left_hand_adjusted` | the second hand cannot wrap the haft; bring the hands to the body's midline or let go |
+| `wrist_snap` | the hand whips round in one frame: spread the change over more time, or turn `blade` less between the two keys |
 | `wrist_bent` | turn `blade` more across the forearm, or move the elbow |
 | `foot_slide` | keep planted feet at the same position, or lift them while they move |
 | `weak_impact` | ease into the hit with `in`; a fast wind-up should not outrun the strike |

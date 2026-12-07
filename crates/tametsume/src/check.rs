@@ -282,6 +282,15 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             "{} reaches {:.0} degrees, past {:.0}, for {} frames", v.joint, v.angle, v.limit, v.frames));
     }
 
+    // Drawings held on twos jump by design.
+    if !clip.stepped {
+        for v in crate::limits::snaps(frames.iter().map(|f| &f.rotation[..])) {
+            issue("warning", "wrist_snap", v.frame as f32 * dt, format!(
+                "{} turns {:.0} degrees in one frame ({} such frames); give that change more time or make `blade` and the hand turn less between these keys",
+                v.joint.trim_end_matches(" speed"), v.angle, v.frames));
+        }
+    }
+
     // An attack that stands like the idle pose reads as weightless however fast it is.
     if let Some(&hit) = clip.hits.first() {
         let at = &frames[((hit * FPS as f32).round() as usize).min(frames.len() - 1)];

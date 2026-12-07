@@ -178,3 +178,38 @@ pub fn scan<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
     found.sort_by(|a, b| (b.angle - b.limit).abs().total_cmp(&(a.angle - a.limit).abs()));
     found
 }
+
+/// Hands that snap round on the forearm between two frames of a 60 fps clip. No joint is
+/// out of range at either end, but no wrist moves like that: a library of professional
+/// clips, sword attacks included, never passes 20 degrees a frame.
+pub fn snaps<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
+    use Bone::*;
+    const LIMIT: f32 = 30.0;
+    let sides = [("left wrist speed", LLowerArm, LHand), ("right wrist speed", RLowerArm, RHand)];
+    let mut found: Vec<Violation> = Vec::new();
+    let mut last: Option<[Quat; 2]> = None;
+    for (frame, r) in frames.enumerate() {
+        if r.len() < BODY {
+            continue;
+        }
+        let now = sides.map(|(_, lower, hand)| r[lower as usize].inverse() * r[hand as usize]);
+        for (side, &(joint, ..)) in sides.iter().enumerate() {
+            let Some(before) = last else { continue };
+            let angle = 2.0 * before[side].dot(now[side]).abs().min(1.0).acos().to_degrees();
+            if angle <= LIMIT {
+                continue;
+            }
+            match found.iter_mut().find(|v| v.joint == joint) {
+                Some(v) => {
+                    v.frames += 1;
+                    if angle > v.angle {
+                        (v.angle, v.frame) = (angle, frame);
+                    }
+                }
+                None => found.push(Violation { joint: joint.into(), angle, limit: LIMIT, frame, frames: 1 }),
+            }
+        }
+        last = Some(now);
+    }
+    found
+}

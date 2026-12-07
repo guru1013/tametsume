@@ -71,7 +71,9 @@ pub fn judge(text: &str) -> Result<Vec<limits::Violation>, String> {
         .iter()
         .map(|f| slot.iter().map(|s| glam::Quat::from_array(f[s.unwrap()]).normalize()).collect())
         .collect();
-    Ok(limits::scan(frames.iter().map(Vec::as_slice)))
+    let mut found = limits::scan(frames.iter().map(Vec::as_slice));
+    found.extend(limits::snaps(frames.iter().map(Vec::as_slice)));
+    Ok(found)
 }
 
 #[cfg(test)]
