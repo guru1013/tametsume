@@ -4,6 +4,7 @@ pub mod anime;
 pub mod check;
 pub mod compile;
 pub mod hand;
+pub mod limits;
 pub mod pose;
 pub mod preview;
 pub mod skeleton;
@@ -48,6 +49,29 @@ fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], de
     };
     let clip = compile::compile(&spec, skeleton, previous.as_ref()).map_err(fail)?;
     Ok(Loaded { clip, previous })
+}
+
+/// Joint-limit report for a `*.clip.json`, whether this tool made it or an exporter did.
+pub fn judge(text: &str) -> Result<Vec<limits::Violation>, String> {
+    #[derive(serde::Deserialize)]
+    struct External {
+        bones: Vec<String>,
+        rotations: Vec<Vec<[f32; 4]>>,
+    }
+    let clip: External = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let slot: Vec<Option<usize>> = skeleton::NAMES[..skeleton::BODY]
+        .iter()
+        .map(|name| clip.bones.iter().position(|b| b == name))
+        .collect();
+    if slot.iter().any(Option::is_none) {
+        return Err("the clip does not drive all the body bones".into());
+    }
+    let frames: Vec<Vec<glam::Quat>> = clip
+        .rotations
+        .iter()
+        .map(|f| slot.iter().map(|s| glam::Quat::from_array(f[s.unwrap()]).normalize()).collect())
+        .collect();
+    Ok(limits::scan(frames.iter().map(Vec::as_slice)))
 }
 
 #[cfg(test)]

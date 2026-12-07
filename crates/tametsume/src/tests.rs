@@ -148,3 +148,15 @@ fn a_skeleton_without_fingers_gets_them_sized_to_its_arm() {
     let tip = finger(1, 2, 2);
     assert!((small.rest[tip] - full.rest[tip] * 0.8).length() < 0.002);
 }
+
+#[test]
+fn joint_limits_pass_the_rest_pose_and_catch_a_wrung_wrist() {
+    use crate::skeleton::{BODY, Bone};
+    use glam::Quat;
+    let rest = [Quat::IDENTITY; BODY];
+    assert!(crate::limits::scan([&rest[..]; 5].into_iter()).is_empty());
+    let mut wrung = rest;
+    wrung[Bone::RHand as usize] = Quat::from_rotation_x(170f32.to_radians());
+    let found = crate::limits::scan([&wrung[..]; 5].into_iter());
+    assert!(found.iter().any(|v| v.joint == "right forearm roll"));
+}

@@ -4,7 +4,7 @@ use crate::compile::{Clip, FPS};
 use crate::skeleton::Bone;
 use crate::solve::Solved;
 use crate::spec::Kind;
-use glam::Vec3;
+use glam::{Quat, Vec2, Vec3};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -27,6 +27,10 @@ pub struct Report {
     pub foot_slide_cm: f32,
     pub max_overreach_cm: f32,
     pub max_wrist_bend_deg: f32,
+    /// How big the biggest pose looks from a high game camera (m^2 on screen, averaged over
+    /// three facings), with the weapon and without it. Bigger reads better at a distance.
+    pub silhouette_m2: f32,
+    pub body_silhouette_m2: f32,
     /// Largest joint jump from the previous attack's cancel frame to this one's start (cm).
     pub seam_cm: Option<f32>,
     pub issues: Vec<Issue>,
@@ -52,6 +56,59 @@ fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
 fn jump(a: &Solved, b: &Solved) -> f32 {
     let joints = a.position.iter().zip(&b.position).map(|(a, b)| a.distance(*b));
     joints.fold(a.tip.distance(b.tip), f32::max)
+}
+
+/// Area of the convex outline around the points.
+fn hull_area(mut points: Vec<Vec2>) -> f32 {
+    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    let half = |points: &mut dyn Iterator<Item = &Vec2>| {
+        let mut out: Vec<Vec2> = Vec::new();
+        for &p in points {
+            while out.len() > 1 && (out[out.len() - 1] - out[out.len() - 2]).perp_dot(p - out[out.len() - 2]) <= 0.0 {
+                out.pop();
+            }
+            out.push(p);
+        }
+        out.pop();
+        out
+    };
+    let mut outline = half(&mut points.iter());
+    outline.extend(half(&mut points.iter().rev()));
+    let n = outline.len();
+    (0..n).map(|i| outline[i].perp_dot(outline[(i + 1) % n])).sum::<f32>().abs() * 0.5
+}
+
+/// On-screen size of one frame: a camera 36 degrees above, the character facing across the
+/// screen, toward it and away from it.
+fn silhouette(f: &Solved, weapon: bool) -> f32 {
+    use Bone::*;
+    let mut points: Vec<Vec3> = [Hips, Head, LHand, RHand, LLowerArm, RLowerArm, LFoot, RFoot, LLowerLeg, RLowerLeg]
+        .map(|b| f.position[b as usize])
+        .into();
+    if weapon {
+        points.push(f.tip);
+        points.extend(f.off.map(|o| o[1]));
+    }
+    let (sin, cos) = 36f32.to_radians().sin_cos();
+    [90f32, 25.0, 155.0]
+        .iter()
+        .map(|heading| {
+            let turn = Quat::from_rotation_y((heading + 180.0).to_radians());
+            let flat = points.iter().map(|&p| {
+                let q = turn * p;
+                Vec2::new(q.x, q.y * cos - q.z * sin)
+            });
+            hull_area(flat.collect())
+        })
+        .sum::<f32>()
+        / 3.0
+}
+
+/// How much of the weapon's length that camera sees, when attacking toward `heading`.
+fn shown(f: &Solved, heading: f32) -> f32 {
+    let (sin, cos) = 36f32.to_radians().sin_cos();
+    let q = Quat::from_rotation_y((heading + 180.0).to_radians()) * (f.tip - f.grip).normalize_or(Vec3::Y);
+    Vec2::new(q.x, q.y * cos - q.z * sin).length()
 }
 
 pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
@@ -172,6 +229,38 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             format!("jumps {cm:.0} cm when taking over from the previous attack"));
     }
 
+    let sizes: Vec<f32> = frames.iter().map(|f| silhouette(f, true)).collect();
+    let largest = sizes.iter().copied().fold(0.0, f32::max);
+    for &hit in &clip.hits {
+        let from = (hit * FPS as f32) as usize;
+        let opened = sizes[from..(from + 12).min(sizes.len())].iter().copied().fold(0.0, f32::max);
+        if frames[0].kind != Kind::Pistol && opened < sizes[0] * 1.15 {
+            issue("hint", "small_silhouette", hit, format!(
+                "the blow looks no bigger than the first pose ({opened:.2} vs {:.2} m^2 from the game camera); extend the arm and blade sideways, fling the free hand the other way",
+                sizes[0]));
+        }
+    }
+
+    // A blade aimed at the camera collapses to a dot just when the audience looks at it.
+    for &hit in clip.hits.iter().filter(|_| matches!(frames[0].kind, Kind::Sword | Kind::Dual | Kind::Hammer | Kind::Staff)) {
+        let after = (hit * FPS as f32) as usize;
+        for (heading, side) in [(90.0, "right"), (270.0, "left")] {
+            let hidden: Vec<usize> = (after..(after + 18).min(frames.len()))
+                .filter(|&i| shown(&frames[i], heading) < 0.4)
+                .collect();
+            if hidden.len() >= 6 {
+                issue("hint", "blade_hidden", hidden[0] as f32 * dt, format!(
+                    "attacking screen-{side}, the blade points at the camera and all but vanishes; aim `blade` more forward, back or down"));
+            }
+        }
+    }
+
+    let broken = crate::limits::scan(frames.iter().map(|f| &f.rotation[..]));
+    for v in broken.iter().take(4) {
+        issue("warning", "joint_limit", v.frame as f32 * dt, format!(
+            "{} reaches {:.0} degrees, past {:.0}, for {} frames", v.joint, v.angle, v.limit, v.frames));
+    }
+
     // An attack that stands like the idle pose reads as weightless however fast it is.
     if let Some(&hit) = clip.hits.first() {
         let at = &frames[((hit * FPS as f32).round() as usize).min(frames.len() - 1)];
@@ -193,6 +282,8 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         foot_slide_cm: slide * 100.0,
         max_overreach_cm: over.0 * 100.0,
         max_wrist_bend_deg: wrist.0,
+        silhouette_m2: largest,
+        body_silhouette_m2: frames.iter().map(|f| silhouette(f, false)).fold(0.0, f32::max),
         seam_cm: seam,
         issues,
     }

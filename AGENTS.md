@@ -35,6 +35,11 @@ it keeps creeping (`drift`).
 - A guard reaches its pose in under 0.08 s (`snap`) and then barely moves.
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
 - Spins use `spin`, counting past 360. Lift the feet while turning.
+- Judge from the game's camera, not eye level (top row of the sheet). From above and far
+  away only the outline reads: at the hit and follow-through make a star, with the weapon arm
+  straight, the blade continuing it across the screen, the free arm thrown the opposite way
+  and the legs far apart. Two hands bunched at the chest look small however well timed.
+  `silhouette_m2` measures this; compare it with the motion you are replacing.
 - Give the free hand a shape that says something (`left_fingers`: `claw` gathering power,
   `spread` releasing it, `seal` along a blade, `fist` tucked back). A relaxed hand in a big
   pose looks unfinished. Check the close-up row at the bottom of the sheet.
@@ -49,10 +54,20 @@ it keeps creeping (`drift`).
 | `wrist_bent` | turn `blade` more across the forearm, or move the elbow |
 | `foot_slide` | keep planted feet at the same position, or lift them while they move |
 | `weak_impact` | ease into the hit with `in`; a fast wind-up should not outrun the strike |
+| `joint_limit` | a body cannot do this; change `blade`, the hand position or the foot turn named, and do not ship it |
+| `blade_hidden` | change `blade`: from above, "out to the side and up" points straight at the viewer |
+| `small_silhouette` | extend arm and blade sideways at the follow-through, open the free arm |
 | `stiff_hit` | drop the hips, widen the stance or step |
 | `seam_gap` | the first pose does not match the previous attack's cancel pose |
 
 ## Finishing
+
+Passing the checks means nothing is broken, not that it looks good. `silhouette_m2` in
+particular is easy to raise by splaying limbs; never tune a pose to a number. Have someone who
+does not know which clip is yours compare it with the motion it replaces.
+
+`tametsume other.clip.json` runs the joint-limit check on any clip in this format, which is how
+to test a new check against motion made by professionals before believing it.
 
 Measurements and a mannequin are not the final check. Play the clip on the real character,
 next to the motion it replaces, at the same moments, and say honestly which ones are better.

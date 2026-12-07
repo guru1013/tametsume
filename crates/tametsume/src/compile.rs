@@ -59,7 +59,16 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         spec.feel.weight,
     );
     crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
-    let frames: Vec<Solved> = poses.iter().map(|p| solve(skeleton, p, &spec.weapon)).collect();
+    // Each frame starts from the last one's elbows, and a combo from the cancel frame's.
+    let mut elbows = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].swivel));
+    let frames: Vec<Solved> = poses
+        .iter()
+        .map(|p| {
+            let solved = solve(skeleton, p, &spec.weapon, elbows);
+            elbows = Some(solved.swivel);
+            solved
+        })
+        .collect();
     let tail = ponytail(&frames);
     let hits: Vec<f32> = keys.iter().filter(|k| k.hit).map(|k| k.t - start).collect();
     if let Some(c) = spec.cancel {

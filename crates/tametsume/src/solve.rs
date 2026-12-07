@@ -1,6 +1,7 @@
 //! Turn a pose into bone rotations: two-bone IK for arms and legs, a natural wrist for the grip.
 
 use crate::hand::Hand;
+use crate::limits::twist as twist_deg;
 use crate::pose::{Pose, turn};
 use crate::skeleton::{Bone, COUNT, PARENTS, Skeleton, finger};
 use crate::spec::{Kind, Weapon};
@@ -23,6 +24,8 @@ pub struct Solved {
     /// What to add to each requested position to bring it within reach, `[right, up, forward]`.
     pub miss: [Vec3; 4],
     pub wrist_bend: f32,
+    /// Degrees each elbow was swung away from the authored hint, left then right.
+    pub swivel: [f32; 2],
 }
 
 fn frame(axis: Vec3, pole: Vec3) -> Mat3 {
@@ -36,6 +39,7 @@ fn aim(rest_axis: Vec3, rest_pole: Vec3, axis: Vec3, pole: Vec3) -> Quat {
     Quat::from_mat3(&(frame(axis, pole) * frame(rest_axis, rest_pole).transpose())).normalize()
 }
 
+#[derive(Clone, Copy)]
 struct Limb {
     root: Vec3,
     lengths: [f32; 2],
@@ -65,7 +69,63 @@ fn twist(q: Quat, axis: Vec3) -> Quat {
     Quat::from_xyzw(projected.x, projected.y, projected.z, q.w).normalize()
 }
 
-pub fn solve(skeleton: &Skeleton, pose: &Pose, weapon: &Weapon) -> Solved {
+struct Arm {
+    upper: Quat,
+    lower: Quat,
+    elbow: Vec3,
+    wrist: Vec3,
+    over: f32,
+    hand: Quat,
+    swivel: f32,
+}
+
+/// Solve an arm and its hand together. The elbow hint is only a wish: the elbow swings
+/// about the shoulder-wrist line to where the forearm and wrist can really take the hand,
+/// the way a person adjusts their elbow to hold something.
+fn reach_with_hand(
+    limb: Limb,
+    target: Vec3,
+    pole: Vec3,
+    chest: Quat,
+    side: f32,
+    previous: Option<f32>,
+    hand_for: impl Fn(Vec3, Quat) -> Quat,
+) -> Arm {
+    let along = Vec3::X * side;
+    let axis = (target - limb.root).normalize_or(Vec3::NEG_Y);
+    let over_range = |angle: f32, limit: f32| ((angle.abs() - limit).max(0.0) / 20.0).powi(2);
+    let mut best: Option<(f32, Arm)> = None;
+    for step in -30..=30 {
+        let swivel = step as f32 * 5.0;
+        let turned = Quat::from_axis_angle(axis, swivel.to_radians()) * pole;
+        let (upper, lower, elbow, wrist, over) = two_bone(limb, target, turned);
+        let forearm = (wrist - elbow).normalize();
+        let hand = hand_for(forearm, lower);
+        let wrist_local = lower.inverse() * hand;
+        let d = wrist_local * along;
+        let roll = twist_deg(upper.inverse() * lower, along) + twist_deg(wrist_local, along);
+        let bend = d.y.atan2(d.dot(along)).to_degrees();
+        let sideways = d.z.clamp(-1.0, 1.0).asin().to_degrees();
+        // A bent elbow shows where it is, so moving it from the hint costs; a straight
+        // arm can roll in the shoulder for free.
+        let bent = (elbow - limb.root).normalize().cross(forearm).length();
+        let mut cost = over_range(roll, 70.0)
+            + over_range(bend, 55.0) * 2.0
+            + over_range(sideways, 25.0) * 2.0
+            + over_range(twist_deg(chest.inverse() * upper, along), 100.0)
+            + bent * (swivel / 60.0).powi(2) * 0.6;
+        if let Some(p) = previous {
+            // Smooth from frame to frame, though a violent swing may carry the elbow far.
+            cost += ((swivel - p) / 30.0).powi(2) * 0.5;
+        }
+        if best.as_ref().is_none_or(|(c, _)| cost < *c) {
+            best = Some((cost, Arm { upper, lower, elbow, wrist, over, hand, swivel }));
+        }
+    }
+    best.expect("at least one candidate").1
+}
+
+pub fn solve(skeleton: &Skeleton, pose: &Pose, weapon: &Weapon, previous: Option<[f32; 2]>) -> Solved {
     use Bone::*;
     let mut rotation = [Quat::IDENTITY; COUNT];
     let mut position = skeleton.rest;
@@ -134,24 +194,32 @@ pub fn solve(skeleton: &Skeleton, pose: &Pose, weapon: &Weapon) -> Solved {
     // Right arm. The elbow's rest "point" direction is backward (+Z).
     shrug(&mut position, &mut rotation, 1, pose.right_hand + carry);
     let arm = limb(&position, RUpperArm, RLowerArm, RHand, Vec3::Z);
-    let (upper, mut lower, elbow, wrist, over) =
-        two_bone(arm, pose.right_hand + carry, pose.right_elbow);
-    overreach[0] = over;
-    miss[0] = toward(wrist, pose.right_hand + carry);
 
     // Grip: a weapon leaves the fist at a right angle to the fingers, and the fingers
     // continue the forearm as far as the weapon's direction allows. A pistol instead
     // points where the fingers do, slide up.
     let blade = pose.blade;
-    let forearm = (wrist - elbow).normalize();
-    let (fingers, hand) = if weapon.kind == Kind::Pistol {
-        (blade, aim(Vec3::X, Vec3::NEG_Z, blade, Vec3::Y))
-    } else {
-        let fingers = (forearm - blade * forearm.dot(blade)).normalize_or(blade.any_orthonormal_vector());
-        let (sin, cos) = weapon.tilt.to_radians().sin_cos();
-        (fingers, aim(Vec3::X, Vec3::new(0.0, -sin, -cos), fingers, blade))
+    let fingers_for = |forearm: Vec3| {
+        if weapon.kind == Kind::Pistol {
+            blade
+        } else {
+            (forearm - blade * forearm.dot(blade)).normalize_or(blade.any_orthonormal_vector())
+        }
     };
-    let wrist_bend = forearm.angle_between(fingers).to_degrees();
+    let right = reach_with_hand(arm, pose.right_hand + carry, pose.right_elbow, chest, 1.0, previous.map(|p| p[1]),
+        |forearm, _| {
+            if weapon.kind == Kind::Pistol {
+                aim(Vec3::X, Vec3::NEG_Z, blade, Vec3::Y)
+            } else {
+                let (sin, cos) = weapon.tilt.to_radians().sin_cos();
+                aim(Vec3::X, Vec3::new(0.0, -sin, -cos), fingers_for(forearm), blade)
+            }
+        });
+    let Arm { upper, mut lower, elbow, wrist, over, hand, swivel: right_swivel } = right;
+    overreach[0] = over;
+    miss[0] = toward(wrist, pose.right_hand + carry);
+    let forearm = (wrist - elbow).normalize();
+    let wrist_bend = forearm.angle_between(fingers_for(forearm)).to_degrees();
     // Share the wrist's roll with the forearm so the skin does not pinch.
     let roll = twist(hand * lower.inverse(), forearm);
     lower = Quat::IDENTITY.slerp(roll, 0.5) * lower;
@@ -172,19 +240,30 @@ pub fn solve(skeleton: &Skeleton, pose: &Pose, weapon: &Weapon) -> Solved {
     let target = (pose.left_hand + carry).lerp(on_grip - along_hand * 0.07, pose.two_handed);
     shrug(&mut position, &mut rotation, 0, target);
     let arm = limb(&position, LUpperArm, LLowerArm, LHand, Vec3::Z);
-    let (upper, mut lower, elbow, wrist, over) = two_bone(arm, target, pose.left_elbow);
+    let around = |forearm: Vec3| (forearm - blade * forearm.dot(blade)).normalize_or(along_hand);
+    // First pass finds the forearm; the wrist then moves so the palm stays on the haft.
+    let target = if pose.two_handed > 0.0 {
+        let (_, _, elbow, wrist, _) = two_bone(arm, target, pose.left_elbow);
+        let seated = on_grip - around((wrist - elbow).normalize()) * 0.07;
+        (pose.left_hand + carry).lerp(seated, pose.two_handed)
+    } else {
+        target
+    };
+    let left = reach_with_hand(arm, target, pose.left_elbow, chest, -1.0, previous.map(|p| p[0]),
+        |forearm, lower| {
+            let free = if weapon.kind == Kind::Dual {
+                let blade = pose.left_blade;
+                let fingers = (forearm - blade * forearm.dot(blade)).normalize_or(blade.any_orthonormal_vector());
+                aim(Vec3::NEG_X, Vec3::NEG_Z, fingers, blade)
+            } else {
+                lower
+            };
+            free.slerp(aim(Vec3::NEG_X, Vec3::NEG_Z, around(forearm), blade), pose.two_handed)
+        });
+    let Arm { upper, mut lower, elbow, wrist, over, hand, swivel: left_swivel } = left;
     overreach[1] = over;
     miss[1] = toward(wrist, target);
     let forearm = (wrist - elbow).normalize();
-    let free = if weapon.kind == Kind::Dual {
-        let blade = pose.left_blade;
-        let fingers = (forearm - blade * forearm.dot(blade)).normalize_or(blade.any_orthonormal_vector());
-        aim(Vec3::NEG_X, Vec3::NEG_Z, fingers, blade)
-    } else {
-        lower
-    };
-    let held = aim(Vec3::NEG_X, Vec3::NEG_Z, along_hand, blade);
-    let hand = free.slerp(held, pose.two_handed);
     let roll = twist(hand * lower.inverse(), forearm);
     lower = Quat::IDENTITY.slerp(roll, 0.5) * lower;
     rotation[LUpperArm as usize] = upper;
@@ -243,5 +322,6 @@ pub fn solve(skeleton: &Skeleton, pose: &Pose, weapon: &Weapon) -> Solved {
     let position = position.map(|p| spin * p);
     let off = off.map(|o| o.map(|p| spin * p));
     let (grip, tip, pommel) = (spin * grip, spin * tip, spin * pommel);
-    Solved { rotation, position, grip, tip, pommel, kind: weapon.kind, off, overreach, miss, wrist_bend }
+    let swivel = [left_swivel, right_swivel];
+    Solved { rotation, position, grip, tip, pommel, kind: weapon.kind, off, overreach, miss, wrist_bend, swivel }
 }

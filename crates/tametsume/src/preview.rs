@@ -138,6 +138,8 @@ pub struct View {
 
 pub const THREE_QUARTER: View = View { yaw: 35.0, pitch: 12.0 };
 pub const SIDE: View = View { yaw: 90.0, pitch: 0.0 };
+/// How an action game sees the character: from above, as she attacks across the screen.
+pub const GAME: View = View { yaw: 90.0, pitch: 36.0 };
 pub const TOP: View = View { yaw: 0.0, pitch: 89.0 };
 
 struct Camera {
@@ -352,7 +354,7 @@ pub fn sheet(clip: &Clip) -> Image {
     }
     times.sort_by(f32::total_cmp);
     let (w, h) = (230, 300);
-    let views = [THREE_QUARTER, SIDE, TOP];
+    let views = [GAME, THREE_QUARTER, SIDE, TOP];
     let (close_w, close_h) = (w / 2, 160);
     let mut out = Image::new(w * times.len(), h * views.len() + close_h);
     for (col, &t) in times.iter().enumerate() {

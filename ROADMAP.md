@@ -8,6 +8,12 @@ Toward one command from request to game asset:
 - Render the clip on the real character beside the motion it replaces
 - Scaffold a new motion from a template (strike, guard, aerial, shot)
 
+Judging (the weakest part today):
+
+- Calibrate joint limits on professionally made motion; it still flags some of it
+- Weapon handling: edge leads the cut, grip angle as the game mounts it, two hands on one haft
+- Timing: acceleration curves, dead holds, compared with reference clips
+
 Motion quality:
 
 1. Smear frames: stretch weapon and arm on the fastest frames (clip data, not shaders)
