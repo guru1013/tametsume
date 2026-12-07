@@ -73,6 +73,7 @@ pub fn judge(text: &str) -> Result<Vec<limits::Violation>, String> {
         .collect();
     let mut found = limits::scan(frames.iter().map(Vec::as_slice));
     found.extend(limits::snaps(frames.iter().map(Vec::as_slice)));
+    found.extend(limits::wings(frames.iter().map(Vec::as_slice)));
     Ok(found)
 }
 

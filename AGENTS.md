@@ -54,6 +54,7 @@ it keeps creeping (`drift`).
 | `blade_adjusted` | no arm can hold that `blade` there, so it was turned. Look at the direction printed: author it, or move the hand and elbow. A blade pointing below a level forearm is the usual cause |
 | `left_hand_adjusted` | the second hand cannot wrap the haft; bring the hands to the body's midline or let go |
 | `flat_cut` | the blade slaps with its side or back. The edge faces where the knuckles do: let the elbow trail the swing, or change the path the hand and `blade` take through the hit. Backhand cuts with both hands are the hardest |
+| `raised_elbow` | an elbow above the shoulder over a low hand. Aim the elbow hint more downward, or raise the hand |
 | `wrist_snap` | the hand whips round in one frame: spread the change over more time, or turn `blade` less between the two keys |
 | `wrist_bent` | turn `blade` more across the forearm, or move the elbow |
 | `foot_slide` | keep planted feet at the same position, or lift them while they move |

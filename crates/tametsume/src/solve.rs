@@ -1,7 +1,7 @@
 //! Turn a pose into bone rotations: two-bone IK for arms and legs, a natural wrist for the grip.
 
 use crate::hand::Hand;
-use crate::limits::{pronation, twist as twist_deg, wrist as wrist_angles};
+use crate::limits::{pronation, twist as twist_deg, winged, wrist as wrist_angles};
 use crate::pose::{Pose, turn};
 use crate::skeleton::{Bone, COUNT, PARENTS, Skeleton, finger};
 use crate::spec::{Kind, Weapon};
@@ -278,6 +278,8 @@ fn reaches(
                 + over_range(sideways, 25.0) * 2.0
                 + over_range(twist_deg(chest.inverse() * upper, along), 100.0)
                 + bent * (swivel / 60.0).powi(2) * 0.6
+                // No chicken wings: an elbow does not ride above the shoulder over a low hand.
+                + (winged(chest.inverse() * (elbow - limb.root).normalize(), chest.inverse() * forearm) / 8.0).powi(2)
                 // Moving the elbow is cheaper than not doing what was authored.
                 + (gave / 20.0).powi(2) * 1.5
                 + flat;

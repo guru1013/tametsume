@@ -322,6 +322,12 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
+    for v in crate::limits::wings(frames.iter().map(|f| &f.rotation[..])) {
+        issue("warning", "raised_elbow", v.frame as f32 * dt, format!(
+            "{} stands {:.0} degrees above the shoulder with the hand below it, for {} frames; lower that elbow hint or raise the hand",
+            v.joint.replace(" raised", ""), v.angle, v.frames));
+    }
+
     // Drawings held on twos jump by design.
     if !clip.stepped {
         for v in crate::limits::snaps(frames.iter().map(|f| &f.rotation[..])) {

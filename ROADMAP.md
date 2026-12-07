@@ -19,8 +19,8 @@ Judging (the weakest part today):
 - Weapon handling: the edge now leads most cuts and `flat_cut` reports the rest (professional
   sword clips are 6 to 13 degrees off; two-handed backhands here are still 80 or more, the
   shipped `slash_b` among them). Open: grip angle as the game mounts it, two hands on one haft
-- Elbows: the solver may swing one far from its hint to make a grip possible, and the right
-  elbow of the katana examples sticks out backwards through the cut. Nothing reports it
+- Elbows: `raised_elbow` reports chicken wings (no professional clip tried has one). Elbows
+  here still ride higher than professional ones on average; that comes mostly from the hints
 - Timing: acceleration curves, dead holds, compared with reference clips
 
 Motion quality:

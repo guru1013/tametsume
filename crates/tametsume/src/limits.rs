@@ -213,3 +213,52 @@ pub fn snaps<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
     }
     found
 }
+
+/// Degrees an elbow is raised past what the hand calls for, from the directions of the upper
+/// arm and forearm as the chest sees them. An elbow above the shoulder over a hand below it
+/// is a "chicken wing": possible, but professional clips almost never do it.
+pub(crate) fn winged(upper: Vec3, forearm: Vec3) -> f32 {
+    let elevation = upper.y.clamp(-1.0, 1.0).asin().to_degrees();
+    let allowed = if forearm.y < -0.25 {
+        15.0
+    } else if upper.y + forearm.y < 0.3 {
+        30.0
+    } else {
+        90.0
+    };
+    (elevation - allowed).max(0.0)
+}
+
+/// Arms held like that for three frames or more.
+pub fn wings<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
+    use Bone::*;
+    let sides = [("left raised elbow", -1.0, LUpperArm, LLowerArm), ("right raised elbow", 1.0, RUpperArm, RLowerArm)];
+    let mut found: Vec<Violation> = Vec::new();
+    for (frame, r) in frames.enumerate() {
+        if r.len() < BODY {
+            continue;
+        }
+        let chest = r[UpperChest as usize].inverse();
+        for (joint, side, upper, lower) in sides {
+            let along = Vec3::X * side;
+            let u = chest * (r[upper as usize] * along);
+            let over = winged(u, chest * (r[lower as usize] * along));
+            if over <= 0.0 {
+                continue;
+            }
+            let angle = u.y.clamp(-1.0, 1.0).asin().to_degrees();
+            let limit = angle - over;
+            match found.iter_mut().find(|v| v.joint == joint) {
+                Some(v) => {
+                    v.frames += 1;
+                    if over > v.angle - v.limit {
+                        (v.angle, v.limit, v.frame) = (angle, limit, frame);
+                    }
+                }
+                None => found.push(Violation { joint: joint.into(), angle, limit, frame, frames: 1 }),
+            }
+        }
+    }
+    found.retain(|v| v.frames >= 3);
+    found
+}

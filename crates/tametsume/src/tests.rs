@@ -200,6 +200,16 @@ fn a_hand_that_snaps_round_between_frames_is_caught() {
 }
 
 #[test]
+fn a_chicken_wing_is_caught_but_a_raised_hand_is_not() {
+    use crate::limits::winged;
+    use glam::Vec3;
+    let high = Vec3::new(0.7, 0.7, 0.0).normalize();
+    assert!(winged(high, Vec3::new(0.0, -1.0, 0.0)) > 20.0, "elbow up, hand hanging");
+    assert_eq!(winged(high, Vec3::new(0.0, 1.0, 0.0)), 0.0, "sword held overhead");
+    assert_eq!(winged(Vec3::new(0.5, -0.8, 0.0).normalize(), Vec3::new(0.0, -1.0, 0.0)), 0.0);
+}
+
+#[test]
 fn joint_limits_pass_the_rest_pose_and_catch_a_wrung_wrist() {
     use crate::skeleton::{BODY, Bone};
     use glam::Quat;
