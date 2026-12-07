@@ -1,0 +1,100 @@
+# Tametsume
+
+**Anime action motion, compiled from key poses written as text.** Built so that a coding agent
+(or you) can author an attack, see what is wrong with it, and fix it in under a second — no
+editor, no engine, no GPU.
+
+*Tame* (溜め) and *tsume* (詰め) are the animator's words for holding the anticipation and
+snapping through the spacing. [한국어 설명](README.ko.md)
+
+![three-hit katana combo](docs/combo.gif)
+
+## Try it
+
+```
+cargo run --release -- motions/katana/slash_a.toml
+cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml motions/katana/finisher.toml --video --combo
+```
+
+Each motion writes `<name>.clip.json` (for the game) and `<name>.sheet.png` (for review) to
+`out/`, and prints one JSON line of measurements and problems:
+
+```
+{"name":"katana_slash_a","hit_at":[0.31],"peak_tip_speed_mps":57.5,"blade_clearance_cm":18.0,"issues":[]}
+```
+
+Exit code 0: fine. 1: the weapon passes through the body. 2: bad input. `--video` needs ffmpeg.
+
+![contact sheet](docs/sheet.png)
+
+## The motion file
+
+Positions are `[right, up, forward]` in metres from the character's point of view. A pose lists
+only what differs from the pose named in `from`.
+
+```toml
+name = "katana_slash_a"
+cancel = 0.48                     # the next combo attack may take over here
+
+[poses.impact]
+from = "stance"
+hips = [-0.02, -0.17, 0.14]       # drop and drive forward
+hips_turn = [-4, 10, 0]           # yaw, pitch, roll in degrees
+right_hand = [0.02, 1.08, 0.48]
+blade = [-0.15, 0.0, 1.0]
+
+[[keys]]
+t = 0.31
+pose = "impact"
+ease = "in"                       # arrive at full speed
+hit = true
+stop = 0.06                       # suggested hit-stop for the game
+```
+
+Keys: `ease` (`smooth`, `out`, `in`, `snap`, `linear`), `follow` (overshoot after arriving).
+A strike is usually wind-up `out` → hold → impact `in` → follow-through `snap` → zanshin → recover.
+The file is the reference: see [spec.rs](crates/tametsume/src/spec.rs) for every field.
+
+### What the compiler adds
+
+- Overlapping action: pelvis, chest, hands, weapon and head move in that order.
+- Damped follow-through, and held poses that keep creeping (`drift`).
+- Arms and legs solved from hand and foot targets; wrists follow the weapon.
+
+### `[feel]`
+
+| field | meaning | default |
+|---|---|---|
+| `weight` | 0 = anime, poses hit exactly · 1 = mass and inertia | 0 |
+| `punch` | exaggerate wind-up and follow-through | 0 |
+| `drift` | how far a held pose keeps creeping | 0.06 |
+| `step_fps` | limited animation outside the strike (12 = on twos) | 0 (off) |
+
+Override from the command line: `--set punch=0.2 --set step_fps=12`, or `--weight 0.5`.
+
+### Weapons, bodies, combos
+
+- `[weapon] kind` = `sword`, `dual`, `hammer`, `staff`, `pistol`, with `length`, `handle`,
+  `tilt` and `gap`. Match them to your game's attachment.
+- One file fits characters of any size: positions are scaled to the target skeleton.
+  `python tools/extract_skeleton.py model.vrm skel.json`, then `--skeleton skel.json`.
+- `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.
+- `spin` turns the whole character, feet and weapons included.
+
+## Playing a clip in Godot 4
+
+The rig is the VRoid / VRM humanoid naming (`J_Bip_*`).
+
+```gdscript
+var clip := TametsumeClip.load_file("res://katana_slash_a.clip.json")
+clip.apply($Model/Skeleton3D, time)                           # drive the skeleton directly
+var anim := TametsumeBake.bake($Model/Skeleton3D, clip)       # or bake a Godot Animation
+```
+
+The weapon is attached by your game; secondary motion such as hair and cloth is best left to
+`SpringBoneSimulator3D`.
+
+## Status
+
+Early. Attacks, guards and aerials work; locomotion, smear frames and facial animation do not
+exist yet. See the [roadmap](ROADMAP.md). MIT licensed.

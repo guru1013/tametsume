@@ -1,0 +1,174 @@
+//! The motion file. All positions and directions are `[right, up, forward]` from the
+//! character's point of view, in metres.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+pub type V3 = [f32; 3];
+
+/// A pose lists only what differs from `from` (or from the standing default).
+#[derive(Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct PoseSpec {
+    pub from: Option<String>,
+    /// Pelvis offset from standing. `up` is negative to crouch.
+    pub hips: Option<V3>,
+    /// `[yaw, pitch, roll]` degrees. Positive: turn right, lean forward, lean right.
+    pub hips_turn: Option<V3>,
+    /// Degrees the whole character is rotated, feet and weapons included: spins. Positive
+    /// turns right; keep counting past 360 so the turn does not unwind.
+    pub spin: Option<f32>,
+    /// Chest twist and bend relative to the pelvis.
+    pub chest_turn: Option<V3>,
+    /// Head direction relative to the character, not the chest: the eyes stay on target.
+    pub head_turn: Option<V3>,
+    /// Right wrist, measured from the ground point under the pelvis.
+    pub right_hand: Option<V3>,
+    /// Where the elbow points.
+    pub right_elbow: Option<V3>,
+    /// Direction the blade points.
+    pub blade: Option<V3>,
+    /// Direction of the second sword (`dual`).
+    pub left_blade: Option<V3>,
+    /// Left wrist. Ignored when `two_handed` is true.
+    pub left_hand: Option<V3>,
+    pub left_elbow: Option<V3>,
+    /// The left hand holds the grip below the right hand.
+    pub two_handed: Option<bool>,
+    /// Ankle positions, measured from the character's origin (they do not follow the pelvis).
+    pub left_foot: Option<V3>,
+    pub right_foot: Option<V3>,
+    /// `[yaw, pitch]` degrees of each foot. Positive pitch raises the heel.
+    pub left_foot_turn: Option<[f32; 2]>,
+    pub right_foot_turn: Option<[f32; 2]>,
+}
+
+#[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Ease {
+    Linear,
+    #[default]
+    Smooth,
+    /// Fast start, long settle into the pose: winding up, absorbing.
+    Out,
+    /// Explodes then brakes hard.
+    Snap,
+    /// Slow start, arrives at full speed: swinging into a hit.
+    In,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeySpec {
+    /// Seconds.
+    pub t: f32,
+    pub pose: String,
+    /// How the motion travels from the previous key to this one.
+    #[serde(default)]
+    pub ease: Ease,
+    /// Overshoot after arriving, as a fraction of the distance just travelled.
+    #[serde(default)]
+    pub follow: f32,
+    /// This key is the moment the blow lands.
+    #[serde(default)]
+    pub hit: bool,
+    /// Hit-stop to hold on this key when the blow connects, in seconds. Not baked into the
+    /// clip: the game freezes at run time, and only the preview video holds it.
+    #[serde(default)]
+    pub stop: f32,
+}
+
+#[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    #[default]
+    Sword,
+    /// A second sword in the left hand, aimed with `left_blade`.
+    Dual,
+    Hammer,
+    Staff,
+    /// `blade` aims the barrel: it continues the fingers.
+    Pistol,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(default, deny_unknown_fields)]
+pub struct Weapon {
+    pub kind: Kind,
+    /// Distance from the grip to the far end, and from the grip to the butt.
+    pub length: f32,
+    pub handle: f32,
+    /// Degrees the weapon is mounted off square to the hand; match the game's attachment.
+    pub tilt: f32,
+    /// Two-handed: how far below the right hand the left one holds.
+    pub gap: f32,
+}
+
+impl Default for Weapon {
+    fn default() -> Self {
+        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, gap: 0.10 }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Feel {
+    /// 0 = anime: poses are hit exactly, snaps are instant. 1 = physical: mass and inertia.
+    pub weight: f32,
+    /// Exaggeration: wind up and follow through this much further than authored (0.2 = 20%).
+    pub punch: f32,
+    /// Moving hold: while a pose is held it keeps creeping this much further from the next
+    /// pose, so a wind-up never freezes.
+    pub drift: f32,
+    /// Drawings per second outside the strike (12 = "on twos", 8 = "on threes"). 0 = every frame.
+    pub step_fps: f32,
+    /// Seconds by which the pelvis and chest start ahead of the hands.
+    pub hips_lead: f32,
+    pub chest_lead: f32,
+    /// Seconds by which the blade and head trail the hands.
+    pub blade_drag: f32,
+    pub head_drag: f32,
+    /// Frequency (Hz) and decay time (s) of the overshoot wobble.
+    pub follow_hz: f32,
+    pub follow_decay: f32,
+    /// Breathing amplitude in metres, so held poses are not frozen.
+    pub breath: f32,
+}
+
+impl Default for Feel {
+    fn default() -> Self {
+        Self {
+            weight: 0.0,
+            punch: 0.0,
+            drift: 0.06,
+            step_fps: 0.0,
+            hips_lead: 0.045,
+            chest_lead: 0.022,
+            blade_drag: 0.018,
+            head_drag: 0.04,
+            follow_hz: 4.5,
+            follow_decay: 0.11,
+            breath: 0.006,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionSpec {
+    pub name: String,
+    /// Hips height (m) of the body the positions were written for. They are scaled to the
+    /// target skeleton, so one file fits characters of any size. Default: the built-in body.
+    pub authored_hips: Option<f32>,
+    /// Combo: the motion file this one follows, relative to this file. The first key's
+    /// pose is replaced by that motion's pose at its `cancel` time.
+    pub after: Option<String>,
+    /// Seconds from the start at which the next combo attack may take over.
+    pub cancel: Option<f32>,
+    #[serde(default)]
+    pub feel: Feel,
+    #[serde(default)]
+    pub weapon: Weapon,
+    pub poses: BTreeMap<String, PoseSpec>,
+    pub keys: Vec<KeySpec>,
+}

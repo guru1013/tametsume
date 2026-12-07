@@ -1,0 +1,212 @@
+//! Motion file to baked frames.
+
+use crate::pose::Pose;
+use crate::skeleton::{Bone, NAMES, Skeleton};
+use crate::solve::{Solved, solve};
+use crate::spec::MotionSpec;
+use crate::timeline::{Key, keys, sample};
+use glam::Vec3;
+
+pub const FPS: u32 = 60;
+
+pub struct Clip {
+    pub name: String,
+    /// Name of the combo attack this one starts from.
+    pub after: Option<String>,
+    pub cancel: Option<f32>,
+    /// Hit-stop per entry of `hits`, in seconds.
+    pub stops: Vec<f32>,
+    pub stepped: bool,
+    /// Ankle height of a foot standing on the floor.
+    pub ankle: f32,
+    pub poses: Vec<Pose>,
+    pub frames: Vec<Solved>,
+    pub hits: Vec<f32>,
+    pub key_times: Vec<f32>,
+    /// Ponytail points per frame, for the preview's secondary motion.
+    pub tail: Vec<[Vec3; TAIL]>,
+}
+
+pub const TAIL: usize = 7;
+
+impl Clip {
+    /// The frame at which the next attack takes over.
+    pub fn cancel_frame(&self) -> Option<usize> {
+        self.cancel.map(|t| ((t * FPS as f32).round() as usize).min(self.frames.len() - 1))
+    }
+}
+
+pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) -> Result<Clip, String> {
+    let mut keys = keys(spec)?;
+    fit(&mut keys, skeleton, spec.authored_hips);
+    if let Some(p) = previous {
+        let frame = p.cancel_frame().ok_or(format!("`{}` has no `cancel` time to follow", p.name))?;
+        keys[0].pose = p.poses[frame];
+    }
+    if !(0.0..=1.0).contains(&spec.feel.weight) {
+        return Err(format!("`weight` = {} is outside 0..1", spec.feel.weight));
+    }
+    crate::anime::drift(&mut keys, &spec.keys, spec.feel.drift);
+    crate::anime::punch(&mut keys, &spec.keys, spec.feel.punch);
+    let start = keys[0].t;
+    let end = keys[keys.len() - 1].t;
+    let count = ((end - start) * FPS as f32).round() as usize + 1;
+    let mut poses = crate::weight::apply(
+        |t| sample(&keys, spec, t),
+        start,
+        count,
+        FPS,
+        spec.feel.weight,
+    );
+    crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
+    let frames: Vec<Solved> = poses.iter().map(|p| solve(skeleton, p, &spec.weapon)).collect();
+    let tail = ponytail(&frames);
+    let hits: Vec<f32> = keys.iter().filter(|k| k.hit).map(|k| k.t - start).collect();
+    if let Some(c) = spec.cancel {
+        if c <= hits.last().copied().unwrap_or(0.0) || c > end - start {
+            return Err(format!("`cancel` = {c} must be after the last hit and within the motion"));
+        }
+    }
+    Ok(Clip {
+        name: spec.name.clone(),
+        after: previous.map(|p| p.name.clone()),
+        cancel: spec.cancel,
+        stops: spec.keys.iter().filter(|k| k.hit).map(|k| k.stop).collect(),
+        stepped: spec.feel.step_fps > 0.0,
+        ankle: skeleton.rest[Bone::LFoot as usize].y,
+        poses,
+        tail,
+        frames,
+        hits,
+        key_times: keys.iter().map(|k| k.t - start).collect(),
+    })
+}
+
+/// Scale authored positions to the target body. Weapons keep their real size.
+fn fit(keys: &mut [Key], skeleton: &Skeleton, authored_hips: Option<f32>) {
+    let reference = Skeleton::default();
+    let hips = Bone::Hips as usize;
+    let scale = skeleton.rest[hips].y / authored_hips.unwrap_or(reference.rest[hips].y);
+    let ankle = Bone::LFoot as usize;
+    let (from, to) = (reference.rest[ankle].y, skeleton.rest[ankle].y);
+    for key in keys {
+        let p = &mut key.pose;
+        p.hips *= scale;
+        p.right_hand *= scale;
+        p.left_hand *= scale;
+        for foot in &mut p.feet {
+            // Height above the floor is measured from the target's own ankle.
+            let lift = foot.y - from;
+            *foot *= scale;
+            foot.y = to + lift * scale;
+        }
+    }
+}
+
+/// The combo as it plays when every attack cancels into the next. For previews.
+pub fn join(clips: &[Clip]) -> Clip {
+    let mut out = Clip {
+        name: "combo".into(),
+        after: None,
+        cancel: None,
+        stops: Vec::new(),
+        stepped: false,
+        ankle: clips.first().map_or(0.0, |c| c.ankle),
+        poses: Vec::new(),
+        frames: Vec::new(),
+        hits: Vec::new(),
+        key_times: Vec::new(),
+        tail: Vec::new(),
+    };
+    for (i, clip) in clips.iter().enumerate() {
+        // The cancel frame itself is dropped: it is the next clip's first frame.
+        let cut = match clip.cancel_frame() {
+            Some(f) if i + 1 < clips.len() => f,
+            _ => clip.frames.len(),
+        };
+        let offset = out.frames.len() as f32 / FPS as f32;
+        let kept = |t: &&f32| **t < cut as f32 / FPS as f32;
+        for (t, stop) in clip.hits.iter().zip(&clip.stops).filter(|(t, _)| kept(t)) {
+            out.hits.push(t + offset);
+            out.stops.push(*stop);
+        }
+        out.key_times.extend(clip.key_times.iter().filter(kept).map(|t| t + offset));
+        out.poses.extend_from_slice(&clip.poses[..cut]);
+        out.frames.extend_from_slice(&clip.frames[..cut]);
+    }
+    out.tail = ponytail(&out.frames);
+    out
+}
+
+/// A hanging chain driven by the head: shows drag and whip the way hair will behave.
+fn ponytail(frames: &[Solved]) -> Vec<[Vec3; TAIL]> {
+    const SEGMENT: f32 = 0.07;
+    let root = |f: &Solved| {
+        f.position[Bone::Head as usize]
+            + f.rotation[Bone::Head as usize] * Vec3::new(0.0, 0.13, 0.09)
+    };
+    let mut now = [Vec3::ZERO; TAIL];
+    for (i, p) in now.iter_mut().enumerate() {
+        *p = root(&frames[0]) + Vec3::new(0.0, -SEGMENT * i as f32, 0.02);
+    }
+    let mut last = now;
+    let mut out = Vec::with_capacity(frames.len());
+    let dt = 1.0 / (FPS as f32 * 4.0);
+    // One second of settling on the first pose, then follow the motion.
+    for step in 0..(FPS as usize * 4 + frames.len() * 4) {
+        let index = step.saturating_sub(FPS as usize * 4) / 4;
+        let f = &frames[index];
+        let head = f.position[Bone::Head as usize]
+            + f.rotation[Bone::Head as usize] * Vec3::new(0.0, 0.08, 0.0);
+        for i in 1..TAIL {
+            let velocity = (now[i] - last[i]) * 0.985;
+            last[i] = now[i];
+            now[i] += velocity + Vec3::new(0.0, -9.81, 0.0) * dt * dt;
+        }
+        now[0] = root(f);
+        for i in 1..TAIL {
+            let away = now[i] - head;
+            if away.length() < 0.11 {
+                now[i] = head + away.normalize_or(Vec3::Z) * 0.11;
+            }
+            now[i] = now[i - 1] + (now[i] - now[i - 1]).normalize_or(Vec3::NEG_Y) * SEGMENT;
+        }
+        if step >= FPS as usize * 4 && step % 4 == 0 {
+            out.push(now);
+        }
+    }
+    out.truncate(frames.len());
+    out
+}
+
+/// The file the game imports: every bone's rotation away from the T-pose, per frame.
+pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
+    let hips = Bone::Hips as usize;
+    let height = skeleton.rest[hips].y;
+    let round = |v: f32| (v as f64 * 100_000.0).round() / 100_000.0;
+    serde_json::json!({
+        "format": "tametsume-clip-1",
+        "name": clip.name,
+        "fps": FPS,
+        "hits": clip.hits,
+        "after": clip.after,
+        "cancel": clip.cancel,
+        "stops": clip.stops,
+        "stepped": clip.stepped,
+        "bones": NAMES,
+        // Right wrist and blade direction, so an importer can verify it reproduces the pose.
+        "check": clip.frames.iter().map(|f| {
+            let w = f.position[Bone::RHand as usize];
+            let d = (f.tip - f.grip).normalize();
+            [round(w.x), round(w.y), round(w.z), round(d.x), round(d.y), round(d.z)]
+        }).collect::<Vec<_>>(),
+        "rotations": clip.frames.iter().map(|f| f.rotation.iter()
+            .map(|q| [round(q.x), round(q.y), round(q.z), round(q.w)])
+            .collect::<Vec<_>>()).collect::<Vec<_>>(),
+        // In units of the rest hips height, so it fits characters of other sizes.
+        "hips": clip.frames.iter().map(|f| {
+            let d = (f.position[hips] - skeleton.rest[hips]) / height;
+            [round(d.x), round(d.y), round(d.z)]
+        }).collect::<Vec<_>>(),
+    })
+}

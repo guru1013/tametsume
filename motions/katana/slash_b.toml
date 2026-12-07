@@ -1,0 +1,94 @@
+# Return cut: from low on the left, level across to the right.
+name = "katana_slash_b"
+after = "slash_a.toml"
+cancel = 0.46
+
+[poses.stance]
+hips = [0.0, -0.07, 0.0]
+hips_turn = [20, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.14, 0.101, 0.22]
+right_foot = [0.16, 0.101, -0.18]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.coil]
+from = "stance"
+hips = [-0.07, -0.19, 0.04]
+hips_turn = [-30, 8, 0]
+chest_turn = [-30, 6, 0]
+head_turn = [0, 6, 0]
+right_hand = [-0.12, 1.02, 0.28]
+right_elbow = [0.7, -0.7, 0.0]
+blade = [-0.65, 0.4, -0.65]
+left_elbow = [-1.0, -0.4, 0.2]
+
+[poses.impact]
+from = "stance"
+hips = [0.0, -0.18, 0.14]
+hips_turn = [8, 8, 0]
+chest_turn = [4, 6, 0]
+head_turn = [0, 6, 0]
+right_foot = [0.18, 0.101, 0.06]
+right_foot_turn = [20, 0]
+right_hand = [0.03, 1.10, 0.35]
+right_elbow = [0.6, -0.8, 0.1]
+blade = [0.0, 0.05, 1.0]
+
+[poses.follow]
+from = "impact"
+hips = [0.06, -0.17, 0.16]
+hips_turn = [40, 4, 0]
+chest_turn = [26, 2, 5]
+head_turn = [8, 4, 0]
+right_hand = [0.28, 1.14, 0.27]
+right_elbow = [0.5, -0.8, -0.3]
+blade = [0.9, 0.2, -0.3]
+two_handed = false
+left_hand = [-0.34, 0.92, -0.04]
+
+[poses.zanshin]
+from = "follow"
+right_hand = [0.28, 1.12, 0.25]
+blade = [0.88, 0.15, -0.4]
+
+[[keys]]
+t = 0.0
+pose = "stance"
+
+[[keys]]
+t = 0.16
+pose = "coil"
+ease = "out"
+follow = 0.05
+
+[[keys]]
+t = 0.21
+pose = "coil"
+
+[[keys]]
+t = 0.28
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.06
+
+[[keys]]
+t = 0.36
+pose = "follow"
+ease = "snap"
+follow = 0.16
+
+[[keys]]
+t = 0.58
+pose = "zanshin"
+
+[[keys]]
+t = 0.90
+pose = "stance"

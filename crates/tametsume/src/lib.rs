@@ -1,0 +1,53 @@
+//! Tametsume: anime action motion, compiled from key poses written as text.
+
+pub mod anime;
+pub mod check;
+pub mod compile;
+pub mod pose;
+pub mod preview;
+pub mod skeleton;
+pub mod solve;
+pub mod spec;
+pub mod timeline;
+pub mod weight;
+
+use compile::Clip;
+use std::path::Path;
+
+/// A compiled motion and, for a combo attack, the one it follows.
+pub struct Loaded {
+    pub clip: Clip,
+    pub previous: Option<Clip>,
+}
+
+/// Read a motion file and everything its `after` chain needs.
+/// `set` overrides `[feel]` values in all of them, such as `("weight", 0.5)`.
+pub fn load(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Loaded, String> {
+    load_at(path, skeleton, set, 0)
+}
+
+fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32) -> Result<Loaded, String> {
+    let fail = |e: String| format!("{}: {e}", path.display());
+    if depth > 8 {
+        return Err(fail("`after` chain is too long or forms a loop".into()));
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+    let mut table: toml::Table = text.parse().map_err(|e: toml::de::Error| fail(e.to_string()))?;
+    if !set.is_empty() {
+        let feel = table.entry("feel").or_insert(toml::Table::new().into());
+        let feel = feel.as_table_mut().ok_or_else(|| fail("`feel` must be a table".into()))?;
+        for (name, value) in set {
+            feel.insert(name.clone(), (*value as f64).into());
+        }
+    }
+    let spec: spec::MotionSpec = table.try_into().map_err(|e: toml::de::Error| fail(e.to_string()))?;
+    let previous = match &spec.after {
+        Some(file) => Some(load_at(&path.with_file_name(file), skeleton, set, depth + 1)?.clip),
+        None => None,
+    };
+    let clip = compile::compile(&spec, skeleton, previous.as_ref()).map_err(fail)?;
+    Ok(Loaded { clip, previous })
+}
+
+#[cfg(test)]
+mod tests;

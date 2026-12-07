@@ -1,0 +1,164 @@
+//! Sample the keyed poses over time, with overlapping action and follow-through.
+
+use crate::pose::{Pose, resolve};
+use crate::spec::{Ease, MotionSpec};
+use glam::{Quat, Vec3};
+use std::f32::consts::{PI, TAU};
+
+pub struct Key {
+    pub t: f32,
+    pub pose: Pose,
+    pub ease: Ease,
+    pub follow: f32,
+    pub hit: bool,
+}
+
+pub fn keys(spec: &MotionSpec) -> Result<Vec<Key>, String> {
+    if spec.keys.len() < 2 {
+        return Err("a motion needs at least two keys".into());
+    }
+    let mut out: Vec<Key> = Vec::new();
+    for k in &spec.keys {
+        if out.last().is_some_and(|p| k.t <= p.t) {
+            return Err(format!("key at t = {} must come after the previous key", k.t));
+        }
+        out.push(Key {
+            t: k.t,
+            pose: resolve(spec, &k.pose)?,
+            ease: k.ease,
+            follow: k.follow,
+            hit: k.hit,
+        });
+    }
+    Ok(out)
+}
+
+fn ease(e: Ease, x: f32) -> f32 {
+    match e {
+        Ease::Linear => x,
+        Ease::Smooth => x * x * (3.0 - 2.0 * x),
+        Ease::Out => 1.0 - (1.0 - x).powf(2.5),
+        Ease::Snap => 1.0 - (1.0 - x).powi(4),
+        Ease::In => x.powf(2.2),
+    }
+}
+
+/// Travel along an arc around `pivot`, so a hand swings instead of cutting through the body.
+fn arc(a: Vec3, b: Vec3, pivot: Vec3, x: f32) -> Vec3 {
+    let (u, v) = (a - pivot, b - pivot);
+    let (lu, lv) = (u.length(), v.length());
+    if lu < 1e-4 || lv < 1e-4 {
+        return a.lerp(b, x);
+    }
+    let q = Quat::from_rotation_arc(u / lu, v / lv);
+    pivot + Quat::IDENTITY.slerp(q, x) * (u / lu) * (lu + (lv - lu) * x)
+}
+
+/// Segment index and eased progress at time `t`.
+fn locate(keys: &[Key], t: f32) -> (usize, f32) {
+    if t <= keys[0].t {
+        return (0, 0.0);
+    }
+    for i in 0..keys.len() - 1 {
+        if t < keys[i + 1].t {
+            let x = (t - keys[i].t) / (keys[i + 1].t - keys[i].t);
+            return (i, ease(keys[i + 1].ease, x));
+        }
+    }
+    (keys.len() - 2, 1.0)
+}
+
+/// Damped wobble after each key that asks for follow-through: returns (segment, weight).
+fn overshoot<'a>(
+    keys: &'a [Key],
+    t: f32,
+    hz: f32,
+    decay: f32,
+) -> impl Iterator<Item = (&'a Pose, &'a Pose, f32)> {
+    keys.windows(2).filter_map(move |w| {
+        let since = t - w[1].t;
+        if w[1].follow == 0.0 || since <= 0.0 || since > decay * 6.0 {
+            return None;
+        }
+        // Starts at zero so the pose itself is hit exactly.
+        let k = w[1].follow * (since * hz * TAU).sin() * (-since / decay).exp() * 1.6;
+        Some((&w[0].pose, &w[1].pose, k))
+    })
+}
+
+/// Shoulder height used as the pivot for hand arcs.
+const PIVOT: Vec3 = Vec3::new(0.0, 1.22, 0.0);
+
+pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32) -> Pose {
+    let f = &spec.feel;
+    let at = |t: f32| {
+        let (i, x) = locate(keys, t);
+        (&keys[i].pose, &keys[i + 1].pose, x)
+    };
+    let v = |a: Vec3, b: Vec3, x: f32| a.lerp(b, x);
+    let dir = |a: Vec3, b: Vec3, x: f32| {
+        (Quat::IDENTITY.slerp(Quat::from_rotation_arc(a, b), x) * a).normalize()
+    };
+
+    // The pelvis leads, the chest follows, then the hands, then blade and head.
+    // The lead ramps in, so the first frame is exactly the first pose (combo seams).
+    let ramp = ((t - keys[0].t) / 0.1).clamp(0.0, 1.0);
+    let (a, b, x) = at(t + f.hips_lead * ramp);
+    let mut out = Pose {
+        hips: v(a.hips, b.hips, x),
+        hips_turn: v(a.hips_turn, b.hips_turn, x),
+        ..Pose::default()
+    };
+    let (a, b, x) = at(t + f.chest_lead * ramp);
+    out.chest_turn = v(a.chest_turn, b.chest_turn, x);
+    let (a, b, x) = at(t);
+    out.spin = a.spin + (b.spin - a.spin) * x;
+    out.right_hand = arc(a.right_hand, b.right_hand, PIVOT, x);
+    out.left_hand = arc(a.left_hand, b.left_hand, PIVOT, x);
+    out.right_elbow = dir(a.right_elbow, b.right_elbow, x);
+    out.left_elbow = dir(a.left_elbow, b.left_elbow, x);
+    out.two_handed = a.two_handed + (b.two_handed - a.two_handed) * x;
+    for s in 0..2 {
+        // A moving foot lifts off the floor; a foot that stays put stays exactly put.
+        let travel = Vec3::new(b.feet[s].x - a.feet[s].x, 0.0, b.feet[s].z - a.feet[s].z);
+        let lift = (travel.length() * 0.18).min(0.12) * (x * PI).sin();
+        out.feet[s] = v(a.feet[s], b.feet[s], x) + Vec3::Y * lift;
+        out.foot_turn[s] = a.foot_turn[s].lerp(b.foot_turn[s], x);
+    }
+    let (a, b, x) = at(t - f.blade_drag);
+    out.blade = dir(a.blade, b.blade, x);
+    out.left_blade = dir(a.left_blade, b.left_blade, x);
+    let (a, b, x) = at(t - f.head_drag);
+    out.head_turn = v(a.head_turn, b.head_turn, x);
+
+    // Follow-through travels down the chain with the same ordering.
+    let (hz, decay) = (f.follow_hz, f.follow_decay);
+    for (a, b, k) in overshoot(keys, t, hz, decay) {
+        out.hips += (b.hips - a.hips) * k * 0.4;
+        out.hips_turn += (b.hips_turn - a.hips_turn) * k * 0.5;
+    }
+    for (a, b, k) in overshoot(keys, t - 0.02, hz, decay) {
+        out.chest_turn += (b.chest_turn - a.chest_turn) * k;
+    }
+    for (a, b, k) in overshoot(keys, t - 0.035, hz, decay) {
+        out.right_hand += (b.right_hand - a.right_hand) * k * 0.6;
+        out.left_hand += (b.left_hand - a.left_hand) * k * 0.6;
+    }
+    for (a, b, k) in overshoot(keys, t - 0.055, hz, decay) {
+        out.blade = (out.blade + (b.blade - a.blade) * k).normalize();
+        out.left_blade = (out.left_blade + (b.left_blade - a.left_blade) * k).normalize();
+    }
+    for (a, b, k) in overshoot(keys, t - 0.07, hz, decay) {
+        out.head_turn += (b.head_turn - a.head_turn) * k * 0.7;
+    }
+
+    // Breathing, faded in only while the keys are holding still.
+    let (a, b, _) = at(t);
+    if (a.right_hand - b.right_hand).length() < 0.05 && (a.hips - b.hips).length() < 0.03 {
+        let breath = (t * TAU * 0.55).sin() * f.breath;
+        out.hips.y += breath * 0.5;
+        out.right_hand.y += breath;
+        out.left_hand.y += breath;
+    }
+    out
+}

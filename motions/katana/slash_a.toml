@@ -1,0 +1,95 @@
+# Kesa-giri: from over the right shoulder, diagonally down to the left hip.
+# [right, up, forward] in metres. Poses list only what changes.
+name = "katana_slash_a"
+cancel = 0.48
+
+[poses.stance]
+hips = [0.0, -0.07, 0.0]
+hips_turn = [20, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.14, 0.101, 0.22]
+right_foot = [0.16, 0.101, -0.18]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.windup]
+from = "stance"
+hips = [0.04, -0.10, -0.07]
+hips_turn = [40, -2, 0]
+chest_turn = [18, -8, 0]
+head_turn = [0, 6, 0]
+right_hand = [0.16, 1.45, 0.10]
+right_elbow = [1.0, -0.1, 0.1]
+blade = [0.25, 0.55, -0.8]
+left_elbow = [-0.4, -0.7, 0.4]
+
+[poses.impact]
+from = "stance"
+hips = [-0.02, -0.17, 0.14]
+hips_turn = [-4, 10, 0]
+chest_turn = [-14, 14, 0]
+head_turn = [0, 8, 0]
+left_foot = [-0.16, 0.101, 0.40]
+right_foot_turn = [30, 28]
+right_hand = [0.02, 1.08, 0.48]
+right_elbow = [0.8, -0.5, -0.2]
+blade = [-0.15, 0.0, 1.0]
+
+[poses.follow]
+from = "impact"
+hips = [-0.06, -0.22, 0.17]
+hips_turn = [-26, 14, 0]
+chest_turn = [-30, 18, -6]
+head_turn = [-6, 10, 0]
+right_hand = [-0.16, 0.78, 0.36]
+right_elbow = [0.5, -0.8, 0.1]
+blade = [-0.75, -0.55, 0.2]
+left_elbow = [-1.0, -0.2, -0.4]
+
+[poses.zanshin]
+from = "follow"
+hips = [-0.06, -0.20, 0.16]
+right_hand = [-0.17, 0.79, 0.34]
+blade = [-0.74, -0.6, 0.12]
+
+[[keys]]
+t = 0.0
+pose = "stance"
+
+[[keys]]
+t = 0.17
+pose = "windup"
+ease = "out"
+follow = 0.06
+
+[[keys]]
+t = 0.24
+pose = "windup"
+
+[[keys]]
+t = 0.31
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.06
+
+[[keys]]
+t = 0.39
+pose = "follow"
+ease = "snap"
+follow = 0.14
+
+[[keys]]
+t = 0.62
+pose = "zanshin"
+
+[[keys]]
+t = 0.92
+pose = "stance"
+ease = "out"

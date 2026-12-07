@@ -1,0 +1,107 @@
+use crate::check::check;
+use crate::compile::join;
+use crate::load;
+use crate::skeleton::Skeleton;
+use std::path::PathBuf;
+
+const MOTIONS: [&str; 3] = ["slash_a", "slash_b", "finisher"];
+
+fn path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../motions/katana/{name}.toml"))
+}
+
+fn set(name: &str, value: f32) -> [(String, f32); 1] {
+    [(name.to_string(), value)]
+}
+
+#[test]
+fn shipped_motions_have_no_errors_and_hit_on_time_at_any_weight() {
+    for name in MOTIONS {
+        for weight in [0.0, 0.5, 1.0] {
+            let loaded = load(&path(name), &Skeleton::default(), &set("weight", weight)).unwrap();
+            let report = check(&loaded.clip, loaded.previous.as_ref());
+            let bad: Vec<_> = report
+                .issues
+                .iter()
+                .filter(|i| i.level == "error" || i.code == "weak_impact" || i.code == "seam_gap")
+                .map(|i| &i.message)
+                .collect();
+            assert!(bad.is_empty(), "{name} at weight {weight}: {bad:?}");
+        }
+    }
+}
+
+#[test]
+fn combo_attacks_start_where_the_previous_one_cancels() {
+    let clips: Vec<_> = MOTIONS
+        .iter()
+        .map(|n| load(&path(n), &Skeleton::default(), &[]).unwrap())
+        .collect();
+    for pair in &clips[1..] {
+        let report = check(&pair.clip, pair.previous.as_ref());
+        assert!(report.seam_cm.unwrap() < 0.1, "{}: {:?}", report.name, report.seam_cm);
+    }
+    let clips: Vec<_> = clips.into_iter().map(|l| l.clip).collect();
+    let expected = clips[0].cancel_frame().unwrap()
+        + clips[1].cancel_frame().unwrap()
+        + clips[2].frames.len();
+    assert_eq!(join(&clips).frames.len(), expected);
+}
+
+#[test]
+fn weight_slows_the_blade() {
+    let speed = |weight| {
+        let loaded = load(&path("slash_a"), &Skeleton::default(), &set("weight", weight)).unwrap();
+        check(&loaded.clip, None).peak_tip_speed_mps
+    };
+    assert!(speed(1.0) < speed(0.0) * 0.85);
+}
+
+#[test]
+fn stepping_holds_drawings_but_not_the_strike_and_punch_keeps_the_hit_pose() {
+    let clip = |s: &[(String, f32)]| load(&path("slash_a"), &Skeleton::default(), s).unwrap().clip;
+    let (plain, stepped) = (clip(&[]), clip(&set("step_fps", 12.0)));
+    let held = |c: &crate::compile::Clip, from: usize, to: usize| {
+        (from + 1..to).filter(|&i| c.poses[i].right_hand == c.poses[i - 1].right_hand).count()
+    };
+    // Zanshin (0.39-0.62 s) is held on fives; the strike (0.24-0.31 s) moves every frame.
+    assert!(held(&stepped, 24, 36) >= 8, "{}", held(&stepped, 24, 36));
+    let hit = (plain.hits[0] * 60.0).round() as usize;
+    assert_eq!(held(&stepped, 15, hit), 0);
+    assert_eq!(plain.poses[hit].right_hand, stepped.poses[hit].right_hand);
+
+    let punched = clip(&set("punch", 0.3));
+    let report = check(&punched, None);
+    assert!(report.issues.iter().all(|i| i.level != "error"));
+    assert!(report.peak_tip_speed_mps > check(&plain, None).peak_tip_speed_mps);
+}
+
+#[test]
+fn one_motion_file_fits_a_smaller_body_and_spin_turns_everything() {
+    let mut small = Skeleton::default();
+    for p in &mut small.rest {
+        *p *= 0.8;
+    }
+    let loaded = load(&path("slash_a"), &small, &[]).unwrap();
+    let report = check(&loaded.clip, None);
+    assert!(report.max_overreach_cm < 2.0, "{}", report.max_overreach_cm);
+    assert!(report.foot_slide_cm < 4.0);
+
+    let spec: crate::spec::MotionSpec = toml::from_str(
+        "name='s'
+[poses.a]
+[poses.b]
+spin=180.0
+[[keys]]
+t=0.0
+pose='a'
+[[keys]]
+t=0.5
+pose='b'",
+    )
+    .unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let (first, last) = (&clip.frames[0], clip.frames.last().unwrap());
+    let hand = crate::skeleton::Bone::RHand as usize;
+    assert!(first.position[hand].x > 0.1 && last.position[hand].x < -0.1);
+}

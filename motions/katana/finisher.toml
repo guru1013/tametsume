@@ -1,0 +1,92 @@
+# Finisher: raise high, hold, then drop the whole body into a straight cut.
+name = "katana_finisher"
+after = "slash_b.toml"
+
+[poses.stance]
+hips = [0.0, -0.07, 0.0]
+hips_turn = [20, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.14, 0.101, 0.22]
+right_foot = [0.16, 0.101, -0.18]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.jodan]
+from = "stance"
+hips = [0.0, -0.04, -0.10]
+hips_turn = [10, -10, 0]
+chest_turn = [0, -16, 0]
+head_turn = [0, 4, 0]
+right_hand = [0.03, 1.53, 0.14]
+right_elbow = [0.9, 0.1, 0.3]
+blade = [0.05, 0.45, -0.9]
+left_elbow = [-0.9, 0.0, 0.2]
+left_foot = [-0.13, 0.101, 0.14]
+
+[poses.impact]
+from = "stance"
+hips = [0.0, -0.24, 0.24]
+hips_turn = [0, 18, 0]
+chest_turn = [0, 18, 0]
+head_turn = [0, 10, 0]
+left_foot = [-0.15, 0.101, 0.56]
+right_foot_turn = [20, 40]
+right_hand = [0.02, 1.02, 0.50]
+right_elbow = [0.9, -0.4, -0.1]
+blade = [0.0, 0.05, 1.0]
+
+[poses.follow]
+from = "impact"
+hips = [0.0, -0.34, 0.27]
+hips_turn = [0, 24, 0]
+chest_turn = [0, 24, 0]
+head_turn = [0, 12, 0]
+right_hand = [0.02, 0.66, 0.46]
+right_elbow = [0.8, -0.2, -0.5]
+blade = [0.0, -0.5, 0.86]
+
+[poses.zanshin]
+from = "follow"
+hips = [0.0, -0.32, 0.26]
+right_hand = [0.02, 0.68, 0.45]
+
+[[keys]]
+t = 0.0
+pose = "stance"
+
+[[keys]]
+t = 0.30
+pose = "jodan"
+ease = "out"
+follow = 0.07
+
+[[keys]]
+t = 0.46
+pose = "jodan"
+
+[[keys]]
+t = 0.54
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.12
+
+[[keys]]
+t = 0.60
+pose = "follow"
+ease = "snap"
+follow = 0.18
+
+[[keys]]
+t = 0.92
+pose = "zanshin"
+
+[[keys]]
+t = 1.30
+pose = "stance"

@@ -1,0 +1,340 @@
+//! A tiny CPU renderer: enough to judge poses, arcs and timing, in milliseconds.
+
+use crate::spec::Kind;
+use crate::compile::{Clip, FPS, TAIL};
+use crate::skeleton::Bone;
+use glam::{Vec2, Vec3};
+use std::path::Path;
+
+pub struct Image {
+    pub w: usize,
+    pub h: usize,
+    pub rgb: Vec<u8>,
+}
+
+const BACK: [u8; 3] = [22, 24, 32];
+
+impl Image {
+    fn new(w: usize, h: usize) -> Self {
+        Self { w, h, rgb: BACK.repeat(w * h) }
+    }
+
+    fn put(&mut self, x: usize, y: usize, c: [u8; 3], a: f32) {
+        let i = (y * self.w + x) * 3;
+        for k in 0..3 {
+            self.rgb[i + k] = (self.rgb[i + k] as f32 * (1.0 - a) + c[k] as f32 * a) as u8;
+        }
+    }
+
+    fn span(&self, lo: f32, hi: f32, limit: usize) -> std::ops::Range<usize> {
+        (lo.floor().max(0.0) as usize)..((hi.ceil().max(0.0) as usize).min(limit))
+    }
+
+    /// A thick rounded segment with a darker rim, which reads as a 3D capsule.
+    fn capsule(&mut self, a: Vec2, b: Vec2, radius: f32, c: [u8; 3]) {
+        let d = b - a;
+        for y in self.span(a.y.min(b.y) - radius - 1.0, a.y.max(b.y) + radius + 1.0, self.h) {
+            for x in self.span(a.x.min(b.x) - radius - 1.0, a.x.max(b.x) + radius + 1.0, self.w) {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let t = ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let dist = p.distance(a + d * t);
+                let cover = (radius - dist + 0.5).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    let shade = 1.0 - 0.45 * (dist / radius.max(0.5)).powi(3);
+                    self.put(x, y, c.map(|v| (v as f32 * shade) as u8), cover);
+                }
+            }
+        }
+    }
+
+    fn triangle(&mut self, p: [Vec2; 3], c: [u8; 3], alpha: f32) {
+        let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+        if area.abs() < 1e-3 {
+            return;
+        }
+        let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+        for y in self.span(lo.y, hi.y, self.h) {
+            for x in self.span(lo.x, hi.x, self.w) {
+                let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let inside = (0..3).all(|i| (p[(i + 1) % 3] - p[i]).perp_dot(q - p[i]) * area >= 0.0);
+                if inside {
+                    self.put(x, y, c, alpha);
+                }
+            }
+        }
+    }
+
+    /// Digits, dot and 's' in a 3x5 font.
+    fn text(&mut self, x: usize, y: usize, text: &str, scale: usize, c: [u8; 3]) {
+        for (i, ch) in text.chars().enumerate() {
+            let bits: u16 = match ch {
+                '0' => 0b111_101_101_101_111,
+                '1' => 0b010_110_010_010_111,
+                '2' => 0b111_001_111_100_111,
+                '3' => 0b111_001_111_001_111,
+                '4' => 0b101_101_111_001_001,
+                '5' => 0b111_100_111_001_111,
+                '6' => 0b111_100_111_101_111,
+                '7' => 0b111_001_001_001_001,
+                '8' => 0b111_101_111_101_111,
+                '9' => 0b111_101_111_001_111,
+                '.' => 0b000_000_000_000_010,
+                'H' => 0b101_101_111_101_101,
+                'I' => 0b111_010_010_010_111,
+                'T' => 0b111_010_010_010_010,
+                _ => 0,
+            };
+            for row in 0..5 {
+                for col in 0..3 {
+                    if bits >> (14 - (row * 3 + col)) & 1 == 1 {
+                        for dy in 0..scale {
+                            for dx in 0..scale {
+                                let px = x + i * 4 * scale + col * scale + dx;
+                                let py = y + row * scale + dy;
+                                if px < self.w && py < self.h {
+                                    self.put(px, py, c, 1.0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn blit(&mut self, src: &Image, x: usize, y: usize) {
+        // 2x downsample for smooth edges.
+        for sy in 0..src.h / 2 {
+            for sx in 0..src.w / 2 {
+                for k in 0..3 {
+                    let at = |dx, dy| src.rgb[((sy * 2 + dy) * src.w + sx * 2 + dx) * 3 + k] as u32;
+                    self.rgb[((y + sy) * self.w + x + sx) * 3 + k] =
+                        ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
+                }
+            }
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.w as u32, self.h as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        encoder
+            .write_header()
+            .and_then(|mut w| w.write_image_data(&self.rgb))
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct View {
+    /// Camera azimuth around the character, degrees. 0 looks at her front.
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+pub const THREE_QUARTER: View = View { yaw: 35.0, pitch: 12.0 };
+pub const SIDE: View = View { yaw: 90.0, pitch: 0.0 };
+pub const TOP: View = View { yaw: 0.0, pitch: 89.0 };
+
+struct Camera {
+    right: Vec3,
+    up: Vec3,
+    toward: Vec3,
+    scale: f32,
+    center: Vec2,
+    look: Vec3,
+}
+
+impl Camera {
+    fn new(view: View, w: usize, h: usize, look: Vec3) -> Self {
+        let (sy, cy) = view.yaw.to_radians().sin_cos();
+        let (sp, cp) = view.pitch.to_radians().sin_cos();
+        // She faces -Z, so a camera in front of her sits on the -Z side.
+        let toward = Vec3::new(sy * cp, sp, -cy * cp);
+        let right = Vec3::new(-cy, 0.0, -sy);
+        let up = toward.cross(right).normalize();
+        let up = if up.y < -0.01 { -up } else { up };
+        Self {
+            right,
+            up,
+            toward,
+            scale: h as f32 / 2.75,
+            center: Vec2::new(w as f32 * 0.5, h as f32 * 0.5),
+            look,
+        }
+    }
+
+    fn project(&self, p: Vec3) -> (Vec2, f32) {
+        let q = p - self.look;
+        (
+            self.center + Vec2::new(q.dot(self.right), -q.dot(self.up)) * self.scale,
+            q.dot(self.toward),
+        )
+    }
+}
+
+enum Prim {
+    Capsule(Vec3, Vec3, f32, [u8; 3]),
+    Ribbon([Vec3; 3], [u8; 3], f32),
+}
+
+fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
+    use Bone::*;
+    let f = &clip.frames[frame];
+    let p = |b: Bone| f.position[b as usize];
+    let head = p(Head) + f.rotation[Head as usize] * Vec3::new(0.0, 0.08, 0.0);
+    let face = f.rotation[Head as usize] * Vec3::new(0.0, 0.0, -1.0);
+    const BODY: [u8; 3] = [214, 218, 228];
+    const LEFT: [u8; 3] = [80, 150, 240];
+    const RIGHT: [u8; 3] = [245, 140, 70];
+    const HAIR: [u8; 3] = [150, 110, 200];
+    let mut out = vec![
+        Prim::Capsule(p(Hips), p(Chest), 0.095, BODY),
+        Prim::Capsule(p(Chest), p(UpperChest), 0.115, BODY),
+        Prim::Capsule(p(LShoulder), p(LUpperArm), 0.05, BODY),
+        Prim::Capsule(p(RShoulder), p(RUpperArm), 0.05, BODY),
+        Prim::Capsule(p(UpperChest), p(Head), 0.035, BODY),
+        Prim::Capsule(head, head, 0.095, BODY),
+        Prim::Capsule(head + face * 0.085, head + face * 0.115, 0.025, [40, 40, 55]),
+        Prim::Capsule(p(LUpperLeg), p(RUpperLeg), 0.07, BODY),
+    ];
+    for (side, color) in [
+        ([LUpperArm, LLowerArm, LHand, LUpperLeg, LLowerLeg, LFoot, LToe], LEFT),
+        ([RUpperArm, RLowerArm, RHand, RUpperLeg, RLowerLeg, RFoot, RToe], RIGHT),
+    ] {
+        let [ua, la, hand, ul, ll, foot, toe] = side.map(p);
+        let fist = hand + f.rotation[side[2] as usize]
+            * Vec3::new(if color == LEFT { -0.07 } else { 0.07 }, 0.0, 0.0);
+        out.push(Prim::Capsule(ua, la, 0.042, color));
+        out.push(Prim::Capsule(la, hand, 0.034, color));
+        out.push(Prim::Capsule(hand, fist, 0.030, color));
+        out.push(Prim::Capsule(ul, ll, 0.065, color));
+        out.push(Prim::Capsule(ll, foot, 0.045, color));
+        out.push(Prim::Capsule(foot, toe, 0.036, color));
+    }
+    for i in 1..TAIL {
+        let t = &clip.tail[frame];
+        out.push(Prim::Capsule(t[i - 1], t[i], 0.045 * (1.0 - i as f32 / TAIL as f32) + 0.008, HAIR));
+    }
+    let sword = |out: &mut Vec<Prim>, pommel: Vec3, grip: Vec3, tip: Vec3| {
+        let guard = grip.lerp(tip, 0.04);
+        out.push(Prim::Capsule(pommel, guard, 0.018, [90, 70, 60]));
+        out.push(Prim::Capsule(guard, tip, 0.011, [235, 245, 255]));
+    };
+    match f.kind {
+        Kind::Sword | Kind::Dual => sword(&mut out, f.pommel, f.grip, f.tip),
+        Kind::Hammer => {
+            out.push(Prim::Capsule(f.pommel, f.tip, 0.022, [150, 120, 100]));
+            out.push(Prim::Capsule(f.grip.lerp(f.tip, 0.82), f.tip, 0.085, [225, 150, 200]));
+        }
+        Kind::Staff => {
+            out.push(Prim::Capsule(f.pommel, f.tip, 0.022, [150, 130, 170]));
+            out.push(Prim::Capsule(f.grip.lerp(f.tip, 0.93), f.tip, 0.07, [190, 150, 255]));
+        }
+        Kind::Pistol => out.push(Prim::Capsule(f.grip, f.tip, 0.028, [150, 160, 190])),
+    }
+    if let Some([grip, tip]) = f.off {
+        sword(&mut out, grip.lerp(tip, -0.18), grip, tip);
+    }
+    // Blade trail over the last few frames.
+    let reach = if f.kind == Kind::Pistol { 0 } else { 6.min(frame) };
+    for k in 0..reach {
+        let (a, b) = (&clip.frames[frame - k], &clip.frames[frame - k - 1]);
+        if a.tip.distance(b.tip) < 0.03 {
+            continue;
+        }
+        let alpha = 0.45 * (1.0 - k as f32 / 6.0);
+        let (ia, ib) = (a.grip.lerp(a.tip, 0.45), b.grip.lerp(b.tip, 0.45));
+        out.push(Prim::Ribbon([ia, a.tip, b.tip], [120, 235, 220], alpha));
+        out.push(Prim::Ribbon([ia, b.tip, ib], [120, 235, 220], alpha));
+    }
+    out
+}
+
+pub fn render(clip: &Clip, frame: usize, view: View, w: usize, h: usize) -> Image {
+    let mut img = Image::new(w * 2, h * 2);
+    let camera = Camera::new(view, w * 2, h * 2, Vec3::new(0.0, 1.05, -0.15));
+    // Floor grid, 25 cm.
+    for i in -6..=6 {
+        let k = i as f32 * 0.25;
+        let c = if i == 0 { [90, 96, 120] } else { [48, 52, 68] };
+        for (a, b) in [
+            (Vec3::new(k, 0.0, -1.5), Vec3::new(k, 0.0, 1.5)),
+            (Vec3::new(-1.5, 0.0, k), Vec3::new(1.5, 0.0, k)),
+        ] {
+            img.capsule(camera.project(a).0, camera.project(b).0, 1.0, c);
+        }
+    }
+    let mut prims: Vec<(f32, Prim)> = primitives(clip, frame)
+        .into_iter()
+        .map(|p| {
+            let depth = match &p {
+                Prim::Capsule(a, b, ..) => camera.project((*a + *b) * 0.5).1,
+                Prim::Ribbon(t, ..) => camera.project((t[0] + t[1] + t[2]) / 3.0).1,
+            };
+            (depth, p)
+        })
+        .collect();
+    prims.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, prim) in prims {
+        match prim {
+            Prim::Capsule(a, b, r, c) => {
+                img.capsule(camera.project(a).0, camera.project(b).0, r * camera.scale, c)
+            }
+            Prim::Ribbon(t, c, a) => img.triangle(t.map(|v| camera.project(v).0), c, a),
+        }
+    }
+    img
+}
+
+/// Rows are views, columns are moments: every key, plus the middle of the longer gaps.
+pub fn sheet(clip: &Clip) -> Image {
+    let mut times = clip.key_times.clone();
+    for w in clip.key_times.windows(2) {
+        if w[1] - w[0] > 0.04 {
+            times.push((w[0] + w[1]) * 0.5);
+        }
+    }
+    times.sort_by(f32::total_cmp);
+    let (w, h) = (230, 300);
+    let views = [THREE_QUARTER, SIDE, TOP];
+    let mut out = Image::new(w * times.len(), h * views.len());
+    for (col, &t) in times.iter().enumerate() {
+        let frame = ((t * FPS as f32).round() as usize).min(clip.frames.len() - 1);
+        for (row, &view) in views.iter().enumerate() {
+            out.blit(&render(clip, frame, view, w, h), col * w, row * h);
+        }
+        let hit = clip.hits.iter().any(|&x| (x - t).abs() < 1e-3);
+        let label = format!("{t:.2}{}", if hit { " HIT" } else { "" });
+        out.text(col * w + 6, 6, &label, 3, if hit { [255, 110, 110] } else { [220, 220, 230] });
+        for y in 0..out.h {
+            out.put(col * w, y, [70, 74, 92], 1.0);
+        }
+    }
+    out
+}
+
+/// Two views side by side, one PNG per frame, for encoding to video.
+pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let (w, h) = (480, 600);
+    let mut written = 0;
+    for i in 0..clip.frames.len() {
+        // Hold the hit frame for its hit-stop.
+        let stop: f32 = clip.hits.iter().zip(&clip.stops)
+            .filter(|(t, _)| (**t * FPS as f32).round() as usize == i)
+            .map(|(_, s)| *s)
+            .sum();
+        let mut out = Image::new(w * 2, h);
+        out.blit(&render(clip, i, THREE_QUARTER, w, h), 0, 0);
+        out.blit(&render(clip, i, SIDE, w, h), w, 0);
+        for _ in 0..=(stop * FPS as f32).round() as usize {
+            out.save(&dir.join(format!("{written:04}.png")))?;
+            written += 1;
+        }
+    }
+    Ok(())
+}
