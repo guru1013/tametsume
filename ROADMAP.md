@@ -10,7 +10,8 @@ Toward one command from request to game asset:
 
 Judging (the weakest part today):
 
-- Calibrate joint limits on professionally made motion; it still flags some of it
+- Joint limits: checked against a library of professional clips (80 of 112 pass; the rest are rolls and
+  dashes slightly past range). The tool's own motions fail on forearm roll: fix the solver next
 - Weapon handling: edge leads the cut, grip angle as the game mounts it, two hands on one haft
 - Timing: acceleration curves, dead holds, compared with reference clips
 

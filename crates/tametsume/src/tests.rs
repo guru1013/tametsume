@@ -155,8 +155,13 @@ fn joint_limits_pass_the_rest_pose_and_catch_a_wrung_wrist() {
     use glam::Quat;
     let rest = [Quat::IDENTITY; BODY];
     assert!(crate::limits::scan([&rest[..]; 5].into_iter()).is_empty());
+    // Elbow bent forward, then the hand turned almost all the way round the forearm.
     let mut wrung = rest;
-    wrung[Bone::RHand as usize] = Quat::from_rotation_x(170f32.to_radians());
+    let fold = Quat::from_rotation_y(90f32.to_radians());
+    wrung[Bone::RLowerArm as usize] = fold;
+    wrung[Bone::RHand as usize] = fold;
+    assert!(crate::limits::scan([&wrung[..]; 5].into_iter()).is_empty());
+    wrung[Bone::RHand as usize] = fold * Quat::from_rotation_x(170f32.to_radians());
     let found = crate::limits::scan([&wrung[..]; 5].into_iter());
     assert!(found.iter().any(|v| v.joint == "right forearm roll"));
 }

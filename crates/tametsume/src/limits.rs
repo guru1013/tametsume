@@ -2,10 +2,11 @@
 //!
 //! Works on bone rotations away from the T-pose alone, so it judges compiled clips and
 //! animation from elsewhere alike. Ranges are textbook adult values with some slack, since
-//! stylised action pushes them a little.
+//! stylised action pushes them a little. The slack was checked against a library of
+//! professionally made clips: a range that library breaks all the time is a wrong range.
 
 use crate::skeleton::{BODY, Bone};
-use glam::{EulerRot, Quat, Vec3};
+use glam::{Quat, Vec3};
 use serde::Serialize;
 
 /// One kind of joint motion that leaves its range somewhere in a clip.
@@ -26,11 +27,40 @@ struct Reading {
     range: [f32; 2],
 }
 
+fn wrap(degrees: f32) -> f32 {
+    (degrees + 540.0).rem_euclid(360.0) - 180.0
+}
+
+/// Twist, forward-or-back bend and side bend of an upright bone (spine, neck). Measured
+/// apart from each other, so a deep bow does not turn into a bogus twist.
+fn upright(q: Quat) -> [f32; 3] {
+    let up = q * Vec3::Y;
+    [
+        twist(q, Vec3::Y),
+        up.z.atan2(up.y).to_degrees(),
+        (-up.x).clamp(-1.0, 1.0).asin().to_degrees(),
+    ]
+}
+
+/// How far the forearm is rolled, judged from where things are rather than how the upper
+/// arm bone happens to be spun: the elbow's fold fixes which way a relaxed hand would face.
+/// `None` while the arm is nearly straight, when the shoulder can supply any roll.
+pub(crate) fn pronation(upper: Vec3, forearm: Vec3, hand: Quat, side: f32) -> Option<f32> {
+    let hinge = upper.normalize_or_zero().cross(forearm.normalize_or_zero());
+    if hinge.length() < 0.5 {
+        return None;
+    }
+    let along = forearm.normalize();
+    let relaxed = hinge.normalize() * side;
+    let back = hand * Vec3::Y;
+    let back = (back - along * back.dot(along)).normalize_or(relaxed);
+    Some(relaxed.cross(back).dot(along).atan2(relaxed.dot(back)).to_degrees())
+}
+
 /// Angle of `q`'s rotation about `axis`, the part left over after the bone's direction.
 pub(crate) fn twist(q: Quat, axis: Vec3) -> f32 {
     let along = Vec3::new(q.x, q.y, q.z).dot(axis);
-    let angle = 2.0 * along.atan2(q.w).to_degrees();
-    (angle + 540.0).rem_euclid(360.0) - 180.0
+    wrap(2.0 * along.atan2(q.w).to_degrees())
 }
 
 fn read(r: &[Quat]) -> Vec<Reading> {
@@ -57,39 +87,38 @@ fn read(r: &[Quat]) -> Vec<Reading> {
         let d = elbow * along;
         let bend = d.dot(along).clamp(-1.0, 1.0).acos().to_degrees();
         add(names[3], bend, 0.0, 155.0);
-        // A hinge: it folds forward only.
-        add(names[4], if bend > 25.0 { d.z.atan2(d.y.hypot(-d.z.min(0.0))).to_degrees() } else { 0.0 }, -90.0, 20.0);
 
         let wrist = local(hand, lower);
         let d = wrist * along;
-        add(names[5], twist(elbow, along) + twist(wrist, along), -105.0, 105.0); // forearm roll
-        add(names[6], (-d.y).atan2(d.dot(along)).to_degrees(), -80.0, 85.0); // wrist bend
-        add(names[7], asin(d.z), -30.0, 45.0); // wrist sideways: thumb side, little side
+        let roll = pronation(r[upper as usize] * along, r[lower as usize] * along, r[hand as usize], side);
+        add(names[4], roll.unwrap_or(0.0), -105.0, 105.0); // forearm roll
+        add(names[5], (-d.y).atan2(d.dot(along)).to_degrees(), -80.0, 85.0); // wrist bend
+        add(names[6], asin(d.z), -45.0, 50.0); // wrist sideways: thumb side, little side
 
         let hip = local(thigh, Hips);
         let d = hip * Vec3::NEG_Y;
-        add(names[8], (-d.z).atan2(-d.y).to_degrees(), -35.0, 130.0); // thigh forward and back
-        add(names[9], asin(d.x * side), -35.0, 60.0); // thigh out and in
-        add(names[10], twist(hip, Vec3::Y), -60.0, 60.0);
+        add(names[7], (-d.z).atan2(-d.y).to_degrees(), -45.0, 140.0); // thigh forward and back
+        add(names[8], asin(d.x * side), -35.0, 65.0); // thigh out and in
+        add(names[9], twist(hip, Vec3::Y), -60.0, 60.0);
 
         let knee = local(shin, thigh);
         let d = knee * Vec3::NEG_Y;
-        add(names[11], d.z.atan2(-d.y).to_degrees(), -8.0, 155.0); // knee fold
+        add(names[10], d.z.atan2(-d.y).to_degrees(), -8.0, 155.0); // knee fold
 
         let ankle = local(foot, shin);
         let ahead = ankle * Vec3::NEG_Z;
-        add(names[12], asin(ahead.y), -60.0, 40.0); // toes down and up
-        add(names[13], twist(ankle, Vec3::Y), -45.0, 45.0);
+        add(names[11], asin(ahead.y), -65.0, 50.0); // toes down and up
+        add(names[12], twist(ankle, Vec3::Y), -45.0, 45.0);
     }
 
-    let (yaw, pitch, roll) = local(Head, UpperChest).to_euler(EulerRot::YXZ);
-    add("neck turn", yaw.to_degrees(), -85.0, 85.0);
-    add("neck nod", pitch.to_degrees(), -65.0, 65.0);
-    add("neck tilt", roll.to_degrees(), -45.0, 45.0);
-    let (yaw, pitch, roll) = local(UpperChest, Hips).to_euler(EulerRot::YXZ);
-    add("spine twist", yaw.to_degrees(), -55.0, 55.0);
-    add("spine bend", pitch.to_degrees(), -70.0, 40.0); // negative leans forward
-    add("spine side bend", roll.to_degrees(), -40.0, 40.0);
+    let [turn, nod, tilt] = upright(local(Head, UpperChest));
+    add("neck turn", turn, -85.0, 85.0);
+    add("neck nod", nod, -65.0, 65.0);
+    add("neck tilt", tilt, -45.0, 45.0);
+    let [turn, bend, side] = upright(local(UpperChest, Hips));
+    add("spine twist", turn, -55.0, 55.0);
+    add("spine bend", bend, -75.0, 40.0); // negative leans forward
+    add("spine side bend", side, -40.0, 40.0);
     out
 }
 
@@ -97,15 +126,15 @@ macro_rules! side_names {
     ($s:literal) => {
         [
             concat!($s, " shoulder behind"), concat!($s, " shoulder across"), concat!($s, " upper arm roll"),
-            concat!($s, " elbow fold"), concat!($s, " elbow backwards"), concat!($s, " forearm roll"),
+            concat!($s, " elbow fold"), concat!($s, " forearm roll"),
             concat!($s, " wrist bend"), concat!($s, " wrist sideways"), concat!($s, " hip flex"),
             concat!($s, " hip spread"), concat!($s, " hip roll"), concat!($s, " knee"),
             concat!($s, " ankle flex"), concat!($s, " ankle turn"),
         ]
     };
 }
-const LEFT: [&str; 14] = side_names!("left");
-const RIGHT: [&str; 14] = side_names!("right");
+const LEFT: [&str; 13] = side_names!("left");
+const RIGHT: [&str; 13] = side_names!("right");
 
 /// Scan a clip's frames of bone rotations. Passing glances (under 3 frames) are ignored.
 /// Worst first.

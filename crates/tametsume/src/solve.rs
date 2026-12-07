@@ -1,7 +1,7 @@
 //! Turn a pose into bone rotations: two-bone IK for arms and legs, a natural wrist for the grip.
 
 use crate::hand::Hand;
-use crate::limits::twist as twist_deg;
+use crate::limits::{pronation, twist as twist_deg};
 use crate::pose::{Pose, turn};
 use crate::skeleton::{Bone, COUNT, PARENTS, Skeleton, finger};
 use crate::spec::{Kind, Weapon};
@@ -103,7 +103,9 @@ fn reach_with_hand(
         let hand = hand_for(forearm, lower);
         let wrist_local = lower.inverse() * hand;
         let d = wrist_local * along;
-        let roll = twist_deg(upper.inverse() * lower, along) + twist_deg(wrist_local, along);
+        // The same measure the report uses; on a straight arm, how wrung the skin would be.
+        let roll = pronation(elbow - limb.root, forearm, hand, side)
+            .unwrap_or_else(|| twist_deg(upper.inverse() * lower, along) + twist_deg(wrist_local, along));
         let bend = d.y.atan2(d.dot(along)).to_degrees();
         let sideways = d.z.clamp(-1.0, 1.0).asin().to_degrees();
         // A bent elbow shows where it is, so moving it from the hint costs; a straight
