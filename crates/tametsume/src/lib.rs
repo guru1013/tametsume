@@ -3,6 +3,7 @@
 pub mod anime;
 pub mod check;
 pub mod compile;
+pub mod hand;
 pub mod pose;
 pub mod preview;
 pub mod skeleton;

@@ -14,8 +14,7 @@ Motion quality:
 2. Preview: game-style quarter camera, onion skin, weapon path line
 3. Checks: centre of mass over the support foot, silhouette readability, arm through torso
 4. Read an existing animation back as key poses, to edit instead of starting over
-5. Clavicle motion and finger poses
-6. Export to glTF / VRMA
+5. Export to glTF / VRMA
 
 ## Done
 
@@ -23,3 +22,4 @@ Motion quality:
 - Adjustable weight, anime timing by default
 - Combos (`after` / `cancel`), hit-stop data, limited animation, exaggeration, moving holds
 - Weapon kinds, whole-body spin, fitting to any body size, reach corrections in reports
+- 52 joints: named hand shapes, collarbones that follow the arms, spine wave, toes

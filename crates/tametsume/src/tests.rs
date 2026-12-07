@@ -105,3 +105,46 @@ pose='b'",
     let hand = crate::skeleton::Bone::RHand as usize;
     assert!(first.position[hand].x > 0.1 && last.position[hand].x < -0.1);
 }
+
+#[test]
+fn hands_close_around_the_grip_and_take_the_named_shape() {
+    use crate::skeleton::{Bone, finger};
+    let spec: crate::spec::MotionSpec = toml::from_str(
+        r#"
+        name = "hands"
+        keys = [{ t = 0.0, pose = "a" }, { t = 0.5, pose = "b" }]
+        [poses.a]
+        left_fingers = "open"
+        [poses.b]
+        left_fingers = "seal"
+        left_hand = [-0.15, 1.7, 0.2]
+        "#,
+    )
+    .unwrap();
+    let skeleton = crate::skeleton::Skeleton::default();
+    let clip = crate::compile::compile(&spec, &skeleton, None).unwrap();
+    // Distance from the wrist to a finger's last joint: short when the finger is curled.
+    let reach = |frame: usize, side: usize, digit: usize| {
+        let f = &clip.frames[frame];
+        let hand = [Bone::LHand, Bone::RHand][side] as usize;
+        f.position[finger(side, digit, 2)].distance(f.position[hand])
+    };
+    let last = clip.frames.len() - 1;
+    assert!(reach(0, 0, 1) > 0.11 && reach(0, 0, 3) > 0.11, "open hand");
+    assert!(reach(last, 0, 1) > 0.11 && reach(last, 0, 3) < 0.08, "seal: index out, ring in");
+    assert!(reach(last, 1, 2) < 0.08, "the weapon hand grips by default");
+    // The raised arm lifts its collarbone.
+    let shoulder = |frame: usize| clip.frames[frame].position[Bone::LUpperArm as usize].y;
+    assert!(shoulder(last) > shoulder(0) + 0.015);
+}
+
+#[test]
+fn a_skeleton_without_fingers_gets_them_sized_to_its_arm() {
+    use crate::skeleton::{BODY, NAMES, Skeleton, finger};
+    let full = Skeleton::default();
+    let body: std::collections::HashMap<&str, [f32; 3]> =
+        (0..BODY).map(|i| (NAMES[i], (full.rest[i] * 0.8).to_array())).collect();
+    let small = Skeleton::load(&serde_json::to_string(&body).unwrap()).unwrap();
+    let tip = finger(1, 2, 2);
+    assert!((small.rest[tip] - full.rest[tip] * 0.8).length() < 0.002);
+}

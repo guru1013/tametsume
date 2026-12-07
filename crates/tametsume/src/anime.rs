@@ -14,6 +14,7 @@ fn exaggerate(pose: &Pose, hit: &Pose, k: f32) -> Pose {
     out.hips = more(pose.hips, hit.hips, k);
     out.hips_turn = more(pose.hips_turn, hit.hips_turn, k);
     out.chest_turn = more(pose.chest_turn, hit.chest_turn, k);
+    out.waist_turn = more(pose.waist_turn, hit.waist_turn, k);
     out.right_hand = more(pose.right_hand, hit.right_hand, k * 0.5);
     out.left_hand = more(pose.left_hand, hit.left_hand, k * 0.5);
     out.blade = more(pose.blade, hit.blade, k * 0.5).normalize_or(pose.blade);

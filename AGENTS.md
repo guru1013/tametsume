@@ -35,6 +35,9 @@ it keeps creeping (`drift`).
 - A guard reaches its pose in under 0.08 s (`snap`) and then barely moves.
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
 - Spins use `spin`, counting past 360. Lift the feet while turning.
+- Give the free hand a shape that says something (`left_fingers`: `claw` gathering power,
+  `spread` releasing it, `seal` along a blade, `fist` tucked back). A relaxed hand in a big
+  pose looks unfinished. Check the close-up row at the bottom of the sheet.
 - A long weapon has two ends: the butt points opposite the head. Check where it goes.
 
 ## Reading the report

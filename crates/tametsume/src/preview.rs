@@ -2,7 +2,8 @@
 
 use crate::spec::Kind;
 use crate::compile::{Clip, FPS, TAIL};
-use crate::skeleton::Bone;
+use crate::skeleton::{Bone, finger};
+use crate::solve::Solved;
 use glam::{Vec2, Vec3};
 use std::path::Path;
 
@@ -181,6 +182,23 @@ enum Prim {
     Ribbon([Vec3; 3], [u8; 3], f32),
 }
 
+/// Palm and fifteen finger segments. The thumb is drawn lighter so its side reads.
+fn hand_shape(out: &mut Vec<Prim>, f: &Solved, side: usize, wrist: Vec3, color: [u8; 3]) {
+    let light = color.map(|c| c / 2 + 125);
+    for digit in 0..5 {
+        let [a, b, c] = [0, 1, 2].map(|j| finger(side, digit, j));
+        let color = if digit == 0 { light } else { color };
+        // The last joint has no child bone: continue the finger a little past it.
+        let outward = if side == 0 { -1.0 } else { 1.0 };
+        let along = if digit == 0 { Vec3::new(outward * 0.75, 0.0, -0.66) } else { Vec3::X * outward };
+        let end = f.position[c] + f.rotation[c] * along * 0.02;
+        out.push(Prim::Capsule(wrist, f.position[a], 0.014, color));
+        out.push(Prim::Capsule(f.position[a], f.position[b], 0.0105, color));
+        out.push(Prim::Capsule(f.position[b], f.position[c], 0.0095, color));
+        out.push(Prim::Capsule(f.position[c], end, 0.0085, color));
+    }
+}
+
 fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
     use Bone::*;
     let f = &clip.frames[frame];
@@ -206,11 +224,9 @@ fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
         ([RUpperArm, RLowerArm, RHand, RUpperLeg, RLowerLeg, RFoot, RToe], RIGHT),
     ] {
         let [ua, la, hand, ul, ll, foot, toe] = side.map(p);
-        let fist = hand + f.rotation[side[2] as usize]
-            * Vec3::new(if color == LEFT { -0.07 } else { 0.07 }, 0.0, 0.0);
         out.push(Prim::Capsule(ua, la, 0.042, color));
         out.push(Prim::Capsule(la, hand, 0.034, color));
-        out.push(Prim::Capsule(hand, fist, 0.030, color));
+        hand_shape(&mut out, f, usize::from(color == RIGHT), hand, color);
         out.push(Prim::Capsule(ul, ll, 0.065, color));
         out.push(Prim::Capsule(ll, foot, 0.045, color));
         out.push(Prim::Capsule(foot, toe, 0.036, color));
@@ -268,7 +284,43 @@ pub fn render(clip: &Clip, frame: usize, view: View, w: usize, h: usize) -> Imag
             img.capsule(camera.project(a).0, camera.project(b).0, 1.0, c);
         }
     }
-    let mut prims: Vec<(f32, Prim)> = primitives(clip, frame)
+    paint(&mut img, &camera, primitives(clip, frame));
+    img
+}
+
+/// One hand held up to the camera: palm side, turned a little to the thumb, fingers upward.
+fn hand_closeup(clip: &Clip, frame: usize, side: usize, w: usize, h: usize) -> Image {
+    let f = &clip.frames[frame];
+    let hand = [Bone::LHand, Bone::RHand][side] as usize;
+    let (wrist, rotation) = (f.position[hand], f.rotation[hand]);
+    let up = rotation * if side == 0 { Vec3::NEG_X } else { Vec3::X };
+    let aside = (rotation * Vec3::new(0.0, -0.8, -0.6)).normalize();
+    let toward = (aside - up * aside.dot(up)).normalize();
+    let mut img = Image::new(w * 2, h * 2);
+    let camera = Camera {
+        right: up.cross(toward),
+        up,
+        toward,
+        scale: h as f32 * 2.0 / 0.23,
+        center: Vec2::new(w as f32, h as f32),
+        look: wrist + up * 0.07,
+    };
+    let color = [[80, 150, 240], [245, 140, 70]][side];
+    let elbow = f.position[[Bone::LLowerArm, Bone::RLowerArm][side] as usize];
+    let mut prims = vec![Prim::Capsule(wrist.lerp(elbow, 0.2), wrist, 0.018, color)];
+    hand_shape(&mut prims, f, side, wrist, color);
+    // The handle it holds, if any.
+    let near = |p: Vec3| p.distance(wrist) < 0.2;
+    if side == 1 && near(f.grip) {
+        let axis = (f.tip - f.grip).normalize_or(Vec3::Y);
+        prims.push(Prim::Capsule(f.grip - axis * 0.07, f.grip + axis * 0.07, 0.016, [110, 90, 80]));
+    }
+    paint(&mut img, &camera, prims);
+    img
+}
+
+fn paint(img: &mut Image, camera: &Camera, prims: Vec<Prim>) {
+    let mut prims: Vec<(f32, Prim)> = prims
         .into_iter()
         .map(|p| {
             let depth = match &p {
@@ -287,10 +339,10 @@ pub fn render(clip: &Clip, frame: usize, view: View, w: usize, h: usize) -> Imag
             Prim::Ribbon(t, c, a) => img.triangle(t.map(|v| camera.project(v).0), c, a),
         }
     }
-    img
 }
 
 /// Rows are views, columns are moments: every key, plus the middle of the longer gaps.
+/// The bottom row is both hands up close, left then right.
 pub fn sheet(clip: &Clip) -> Image {
     let mut times = clip.key_times.clone();
     for w in clip.key_times.windows(2) {
@@ -301,11 +353,16 @@ pub fn sheet(clip: &Clip) -> Image {
     times.sort_by(f32::total_cmp);
     let (w, h) = (230, 300);
     let views = [THREE_QUARTER, SIDE, TOP];
-    let mut out = Image::new(w * times.len(), h * views.len());
+    let (close_w, close_h) = (w / 2, 160);
+    let mut out = Image::new(w * times.len(), h * views.len() + close_h);
     for (col, &t) in times.iter().enumerate() {
         let frame = ((t * FPS as f32).round() as usize).min(clip.frames.len() - 1);
         for (row, &view) in views.iter().enumerate() {
             out.blit(&render(clip, frame, view, w, h), col * w, row * h);
+        }
+        for side in 0..2 {
+            let x = col * w + side * close_w;
+            out.blit(&hand_closeup(clip, frame, side, close_w, close_h), x, h * views.len());
         }
         let hit = clip.hits.iter().any(|&x| (x - t).abs() < 1e-3);
         let label = format!("{t:.2}{}", if hit { " HIT" } else { "" });

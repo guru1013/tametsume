@@ -1,6 +1,7 @@
 //! Poses with every value filled in, converted to model space.
 
-use crate::spec::{MotionSpec, PoseSpec, V3};
+use crate::hand::Hand;
+use crate::spec::{Kind, MotionSpec, PoseSpec, V3};
 use glam::{Quat, Vec2, Vec3};
 
 /// `[right, up, forward]` to model space (the character faces -Z).
@@ -15,6 +16,8 @@ pub struct Pose {
     /// Yaw, pitch, roll in degrees.
     pub hips_turn: Vec3,
     pub chest_turn: Vec3,
+    /// The chest turn as the lower spine sees it: the same at keys, slightly earlier between.
+    pub waist_turn: Vec3,
     pub head_turn: Vec3,
     pub right_hand: Vec3,
     pub right_elbow: Vec3,
@@ -24,6 +27,8 @@ pub struct Pose {
     pub left_elbow: Vec3,
     /// 0..1, so grabbing and releasing the grip blends.
     pub two_handed: f32,
+    /// Hand shapes, left then right.
+    pub fingers: [Hand; 2],
     pub feet: [Vec3; 2],
     pub foot_turn: [Vec2; 2],
 }
@@ -35,6 +40,7 @@ impl Default for Pose {
             spin: 0.0,
             hips_turn: Vec3::ZERO,
             chest_turn: Vec3::ZERO,
+            waist_turn: Vec3::ZERO,
             head_turn: Vec3::ZERO,
             right_hand: model([0.22, 0.80, 0.02]),
             right_elbow: model([0.5, -0.2, -1.0]).normalize(),
@@ -43,13 +49,14 @@ impl Default for Pose {
             left_elbow: model([-0.5, -0.2, -1.0]).normalize(),
             left_blade: model([-0.1, -0.5, 1.0]).normalize(),
             two_handed: 0.0,
+            fingers: [Hand::RELAX, Hand::GRIP],
             feet: [model([-0.09, 0.101, 0.0]), model([0.09, 0.101, 0.0])],
             foot_turn: [Vec2::ZERO; 2],
         }
     }
 }
 
-fn apply(pose: &mut Pose, s: &PoseSpec) {
+fn apply(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
     let direction = |v: V3| model(v).normalize_or_zero();
     if let Some(v) = s.hips { pose.hips = model(v) }
     if let Some(v) = s.spin { pose.spin = v }
@@ -67,6 +74,9 @@ fn apply(pose: &mut Pose, s: &PoseSpec) {
     if let Some(v) = s.right_foot { pose.feet[1] = model(v) }
     if let Some(v) = s.left_foot_turn { pose.foot_turn[0] = v.into() }
     if let Some(v) = s.right_foot_turn { pose.foot_turn[1] = v.into() }
+    if let Some(v) = &s.left_fingers { pose.fingers[0] = Hand::parse(v)? }
+    if let Some(v) = &s.right_fingers { pose.fingers[1] = Hand::parse(v)? }
+    Ok(())
 }
 
 pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
@@ -81,9 +91,15 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
         next = p.from.clone();
     }
     let mut pose = Pose::default();
-    for p in chain.iter().rev() {
-        apply(&mut pose, p);
+    match spec.weapon.kind {
+        Kind::Dual => pose.fingers[0] = Hand::GRIP,
+        Kind::Pistol => pose.fingers[1] = Hand::TRIGGER,
+        _ => {}
     }
+    for p in chain.iter().rev() {
+        apply(&mut pose, p)?;
+    }
+    pose.waist_turn = pose.chest_turn;
     Ok(pose)
 }
 

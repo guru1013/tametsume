@@ -64,6 +64,22 @@ The file is the reference: see [spec.rs](crates/tametsume/src/spec.rs) for every
 - Damped follow-through, and held poses that keep creeping (`drift`).
 - Arms and legs solved from hand and foot targets; wrists follow the weapon.
 
+### Joints and hands
+
+Clips drive 52 joints: 22 for the body and 15 in each hand. You do not key them one by one.
+Collarbones follow the arms, the twist climbs the spine, toes point once a foot leaves the
+floor, and a hand is one word:
+
+```toml
+left_fingers = "seal"                    # two fingers up
+right_fingers = [0.4, 0.0, 1, 1, 1]      # or curl per finger, thumb first
+```
+
+Shapes: `relax`, `grip`, `trigger`, `open`, `spread`, `blade`, `fist`, `claw`, `point`, `seal`,
+`victory`, `gun`, `thumbs_up`. By default the weapon hand grips and a free hand relaxes, and
+fingers close one after another. The bottom row of the sheet shows both hands up close.
+Hair and clothing are not keyed; leave them to the engine's spring bones.
+
 ### `[feel]`
 
 | field | meaning | default |

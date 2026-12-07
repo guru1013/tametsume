@@ -27,11 +27,12 @@ impl Spring {
     }
 }
 
-fn channels(p: &mut Pose) -> [&mut Vec3; 8] {
+fn channels(p: &mut Pose) -> [&mut Vec3; 9] {
     [
         &mut p.hips,
         &mut p.hips_turn,
         &mut p.chest_turn,
+        &mut p.waist_turn,
         &mut p.right_hand,
         &mut p.left_hand,
         &mut p.blade,

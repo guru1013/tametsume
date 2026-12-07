@@ -109,7 +109,10 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32) -> Pose {
         hips_turn: v(a.hips_turn, b.hips_turn, x),
         ..Pose::default()
     };
-    let (a, b, x) = at(t + f.chest_lead * ramp);
+    // The twist climbs the spine: waist first, then the ribs.
+    let (a, b, x) = at(t + f.chest_lead * 1.7 * ramp);
+    out.waist_turn = v(a.waist_turn, b.waist_turn, x);
+    let (a, b, x) = at(t + f.chest_lead * 0.6 * ramp);
     out.chest_turn = v(a.chest_turn, b.chest_turn, x);
     let (a, b, x) = at(t);
     out.spin = a.spin + (b.spin - a.spin) * x;
@@ -125,6 +128,20 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32) -> Pose {
         out.feet[s] = v(a.feet[s], b.feet[s], x) + Vec3::Y * lift;
         out.foot_turn[s] = a.foot_turn[s].lerp(b.foot_turn[s], x);
     }
+    // A hand closes from the little finger to the thumb, not all at once.
+    for finger in 0..5 {
+        let (a, b, x) = at(t - (4 - finger) as f32 * 0.008 * ramp);
+        for side in 0..2 {
+            let (from, to) = (a.fingers[side].curl[finger], b.fingers[side].curl[finger]);
+            out.fingers[side].curl[finger] = from + (to - from) * x;
+        }
+    }
+    let (a, b, x) = at(t);
+    for side in 0..2 {
+        let (from, to) = (a.fingers[side], b.fingers[side]);
+        out.fingers[side].spread = from.spread + (to.spread - from.spread) * x;
+        out.fingers[side].hook = from.hook + (to.hook - from.hook) * x;
+    }
     let (a, b, x) = at(t - f.blade_drag);
     out.blade = dir(a.blade, b.blade, x);
     out.left_blade = dir(a.left_blade, b.left_blade, x);
@@ -139,6 +156,7 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32) -> Pose {
     }
     for (a, b, k) in overshoot(keys, t - 0.02, hz, decay) {
         out.chest_turn += (b.chest_turn - a.chest_turn) * k;
+        out.waist_turn += (b.waist_turn - a.waist_turn) * k;
     }
     for (a, b, k) in overshoot(keys, t - 0.035, hz, decay) {
         out.right_hand += (b.right_hand - a.right_hand) * k * 0.6;

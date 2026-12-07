@@ -6,6 +6,14 @@ use std::collections::BTreeMap;
 
 pub type V3 = [f32; 3];
 
+/// A hand shape by name, or how far each finger is curled (0..1), thumb first.
+#[derive(Deserialize, Clone)]
+#[serde(untagged)]
+pub enum HandSpec {
+    Name(String),
+    Curl([f32; 5]),
+}
+
 /// A pose lists only what differs from `from` (or from the standing default).
 #[derive(Deserialize, Default, Clone)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +43,9 @@ pub struct PoseSpec {
     pub left_elbow: Option<V3>,
     /// The left hand holds the grip below the right hand.
     pub two_handed: Option<bool>,
+    /// Hand shapes, see `hand.rs`. Default: the weapon hand grips, a free hand relaxes.
+    pub left_fingers: Option<HandSpec>,
+    pub right_fingers: Option<HandSpec>,
     /// Ankle positions, measured from the character's origin (they do not follow the pelvis).
     pub left_foot: Option<V3>,
     pub right_foot: Option<V3>,
