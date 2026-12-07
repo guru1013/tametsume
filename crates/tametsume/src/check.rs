@@ -143,6 +143,21 @@ pub(crate) fn edge_off(frames: &[Solved], hit: f32) -> Option<(f32, f32)> {
 /// of 112 professional clips, sword attacks included, tops out at 0.70.
 const HAND_STEP: f32 = 0.75;
 
+/// Whether a shoulder jump is mostly roll: the upper arm points much where it did.
+fn rolled_over(frames: &[Solved], v: &crate::limits::Violation) -> bool {
+    use Bone::*;
+    let [upper, lower] = match v.joint.as_str() {
+        "left shoulder speed" => [LUpperArm, LLowerArm],
+        "right shoulder speed" => [RUpperArm, RLowerArm],
+        _ => return false,
+    };
+    let along = |f: &Solved| {
+        f.rotation[UpperChest as usize].inverse() * (f.position[lower as usize] - f.position[upper as usize])
+    };
+    let before = &frames[v.frame.saturating_sub(1)];
+    along(before).angle_between(along(&frames[v.frame])).to_degrees() < v.angle * 0.4
+}
+
 pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     use Bone::*;
     let dt = 1.0 / FPS as f32;
@@ -376,12 +391,14 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
         for v in crate::limits::snaps(frames.iter().map(|f| &f.rotation[..])) {
             let (code, remedy) = if v.joint.ends_with("wrist speed") {
-                ("wrist_snap", "make `blade` and the hand turn less between these keys")
+                ("wrist_snap", "give that change more time or make `blade` and the hand turn less between these keys")
+            } else if rolled_over(frames, &v) {
+                ("limb_snap", "the arm rolls over while barely moving, to hold the weapon another way: change that elbow hint or `blade` between these keys")
             } else {
-                ("limb_snap", "move less between these keys, or ease with something gentler than `snap`")
+                ("limb_snap", "give that change more time, move less between these keys, or ease with something gentler than `snap`")
             };
             issue("warning", code, v.frame as f32 * dt, format!(
-                "{} turns {:.0} degrees in one frame ({} such frames); give that change more time or {remedy}",
+                "{} turns {:.0} degrees in one frame ({} such frames); {remedy}",
                 v.joint.trim_end_matches(" speed"), v.angle, v.frames));
         }
     }

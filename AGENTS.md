@@ -61,7 +61,7 @@ it keeps creeping (`drift`).
 | `hand_off_haft` | the second hand is not touching the weapon. Keep the right hand near the middle of the body and close enough for the left arm, or set `two_handed = 0` there |
 | `wrist_snap` | the hand whips round in one frame: spread the change over more time, or turn `blade` less between the two keys |
 | `hand_jump` | a hand crosses most of an arm's length in one frame, which no professional clip does. Give the two keys more time or put the hand positions closer; changing the ease alone rarely cures it. Usually clears the `limb_snap` beside it |
-| `limb_snap` | a shoulder, elbow, hip, knee or the head jumps further in one frame than any professional clip does. Give the change more frames, move less between the two keys, or replace `snap`, which puts over half the motion into the first frame of a short move |
+| `limb_snap` | a shoulder, elbow, hip, knee or the head jumps further in one frame than any professional clip does. Give the change more frames, move less between the two keys, or replace `snap`, which puts over half the motion into the first frame of a short move. If the message says the arm rolls over, start with the elbow hint or `blade`, not the timing |
 | `wrist_bent` | turn `blade` more across the forearm, or move the elbow |
 | `foot_slide` | keep planted feet at the same position, or lift them while they move |
 | `weak_impact` | ease into the hit with `in`; a fast wind-up should not outrun the strike |

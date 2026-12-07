@@ -16,7 +16,9 @@ Judging (the weakest part today):
 - Joint speed: `wrist_snap`, `limb_snap` and `hand_jump` report motion further in a frame than any
   professional clip tried. Most motions made so far break them: hands cross up to 1.3 arm lengths
   in a frame against a reference maximum of 0.7. The cause is mostly keys that are too far apart
-  in too little time; a gentler `snap` curve removes only about one case in eight. Open: re-time
+  in too little time; a gentler `snap` curve removes only about one case in eight. Some shoulder
+  jumps are the solver switching how the arm is rolled; a price on that in the solver traded them
+  for joint-limit and blade-clipping cases and was left out. Open: re-time
   the shipped examples and compare them in motion, which still frames cannot do
 - Weapon handling: the edge now leads most cuts and `flat_cut` reports the rest (professional
   sword clips are 6 to 13 degrees off; two-handed backhands here are still 80 or more, the
