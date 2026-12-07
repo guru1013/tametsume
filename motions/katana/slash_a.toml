@@ -30,7 +30,7 @@ chest_turn = [18, -8, 0]
 head_turn = [0, 6, 0]
 right_hand = [0.16, 1.45, 0.10]
 right_elbow = [1.0, -0.1, 0.1]
-blade = [0.25, 0.55, -0.8]
+blade = [0.2, 0.2, -0.95]
 left_elbow = [-0.4, -0.7, 0.4]
 
 [poses.impact]
@@ -53,14 +53,14 @@ chest_turn = [-30, 18, -6]
 head_turn = [-6, 10, 0]
 right_hand = [-0.16, 0.78, 0.36]
 right_elbow = [0.5, -0.8, 0.1]
-blade = [-0.95, -0.3, 0.0]
+blade = [-0.85, -0.35, -0.4]
 left_elbow = [-1.0, -0.2, -0.4]
 
 [poses.zanshin]
 from = "follow"
 hips = [-0.06, -0.20, 0.16]
 right_hand = [-0.17, 0.79, 0.34]
-blade = [-0.94, -0.33, -0.08]
+blade = [-0.85, -0.35, -0.4]
 
 [[keys]]
 t = 0.0
@@ -73,7 +73,7 @@ ease = "out"
 follow = 0.06
 
 [[keys]]
-t = 0.24
+t = 0.21
 pose = "windup"
 
 [[keys]]
