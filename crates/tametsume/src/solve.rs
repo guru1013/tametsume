@@ -392,9 +392,13 @@ fn shrug(skeleton: &Skeleton, frame: &mut Frame, side: usize, target: Vec3) {
     place(skeleton, &mut frame.position, &frame.rotation, upper);
 }
 
-/// The middle of each palm, from the wrist, in the hand's own frame.
-const PALM_LEFT: Vec3 = Vec3::new(-0.07, -0.02, 0.0);
-const PALM_RIGHT: Vec3 = Vec3::new(0.07, -0.02, 0.0);
+/// Where a closed fist holds a haft, from the wrist, in the hand's own frame: level with
+/// the knuckles and a third of that length into the palm. `side` 0 is left.
+fn palm(skeleton: &Skeleton, side: usize) -> Vec3 {
+    let hand = if side == 0 { Bone::LHand } else { Bone::RHand } as usize;
+    let knuckle = skeleton.rest[finger(side, 2, 0)].x - skeleton.rest[hand].x;
+    Vec3::new(knuckle * 1.04, -knuckle.abs() * 0.31, 0.0)
+}
 
 /// Shape of the grip, shared by both hands.
 #[derive(Clone, Copy)]
@@ -445,9 +449,9 @@ fn right_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &W
 }
 
 /// The weapon where the right hand really holds it: grip point and direction.
-fn weapon_in(right: &Arm, weapon: &Weapon) -> (Vec3, Vec3) {
+fn weapon_in(skeleton: &Skeleton, right: &Arm, weapon: &Weapon) -> (Vec3, Vec3) {
     let blade = (right.hand * Grip::new(weapon).held_along).normalize();
-    (right.wrist + right.hand * PALM_RIGHT, blade)
+    (right.wrist + right.hand * palm(skeleton, 1), blade)
 }
 
 /// The left arm's choices.
@@ -455,19 +459,20 @@ fn left_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &We
     use Bone::*;
     let holder = Grip::new(weapon);
     let carry = carry(pose);
-    let (grip, blade) = weapon_in(right, weapon);
+    let (grip, blade) = weapon_in(skeleton, right, weapon);
 
     // Left arm: free, or holding the handle below the right hand.
     let on_grip = grip - blade * weapon.gap;
     let across = (on_grip - frame.position[LUpperArm as usize]).normalize();
     let along_hand = (across - blade * across.dot(blade)).normalize_or(blade.any_orthonormal_vector());
-    let target = (pose.left_hand + carry).lerp(on_grip - along_hand * 0.07, pose.two_handed);
+    let held = palm(skeleton, 0);
+    let target = (pose.left_hand + carry).lerp(on_grip - along_hand * held.x.abs(), pose.two_handed);
     shrug(skeleton, frame, 0, target);
     let arm = limb(skeleton, &frame.position, [LUpperArm, LLowerArm, LHand], Vec3::Z);
     let around = |forearm: Vec3| holder.fingers(blade, forearm, along_hand);
     // On the haft the wrist goes wherever it leaves the palm around the grip.
     let free = pose.left_hand + carry;
-    let seat = move |hand: Quat| free.lerp(on_grip - hand * PALM_LEFT, pose.two_handed);
+    let seat = move |hand: Quat| free.lerp(on_grip - hand * held, pose.two_handed);
     let chest = frame.rotation[UpperChest as usize];
     let options = reaches(arm, target, pose.left_elbow, chest, -1.0, None, seat, |forearm, lower| {
             let free = if weapon.kind == Kind::Dual {
@@ -544,11 +549,11 @@ fn finish(
     miss[1] = toward(left.wrist, left.aim);
     let wrist_bend = (right.wrist - right.elbow).angle_between(right.hand * Vec3::X).to_degrees();
 
-    let (grip, blade) = weapon_in(&right, weapon);
+    let (grip, blade) = weapon_in(skeleton, &right, weapon);
     let tip = grip + blade * weapon.length;
     let pommel = grip - blade * weapon.handle;
     let off = (weapon.kind == Kind::Dual).then(|| {
-        let grip = left.wrist + left.hand * PALM_LEFT;
+        let grip = left.wrist + left.hand * palm(skeleton, 0);
         [grip, grip + (left.hand * Vec3::new(-lean_sin, 0.0, -lean_cos)) * weapon.length]
     });
 
@@ -603,7 +608,7 @@ fn finish(
     let gave = [if pose.two_handed > 0.5 || weapon.kind == Kind::Dual { left.gave } else { 0.0 }, right.gave];
     let blade_used = Vec3::new(blade.x, blade.y, -blade.z);
     let haft_gap = if pose.two_handed > 0.99 && weapon.kind != Kind::Dual {
-        let from = left.wrist + left.hand * PALM_LEFT - (right.wrist + right.hand * PALM_RIGHT);
+        let from = left.wrist + left.hand * palm(skeleton, 0) - (right.wrist + right.hand * palm(skeleton, 1));
         let along = (right.hand * holder.held_along).normalize();
         (from - along * from.dot(along)).length()
     } else {

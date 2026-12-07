@@ -20,7 +20,8 @@ Judging (the weakest part today):
   sword clips are 6 to 13 degrees off; two-handed backhands here are still 80 or more, the
   shipped `slash_b` among them). The second
   palm now stays on the haft (`hand_off_haft` reports where it cannot), though its fingers
-  may lie at an angle across it. Open: grip angle as the game mounts it
+  may lie at an angle across it. The grip point now follows the size of the hand.
+  Open: games that mount a staff or pistol elsewhere in the hand than a fist does
 - Elbows: `raised_elbow` reports chicken wings (no professional clip tried has one). Elbows
   here still ride higher than professional ones on average; that comes mostly from the hints
 - Timing: `blink_swing` reports a weapon turning over 70 degrees in a frame (reference sword

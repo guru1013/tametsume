@@ -1,7 +1,7 @@
 use crate::check::check;
 use crate::compile::join;
 use crate::load;
-use crate::skeleton::Skeleton;
+use crate::skeleton::{finger, Bone, Skeleton};
 use std::path::PathBuf;
 
 const MOTIONS: [&str; 3] = ["slash_a", "slash_b", "finisher"];
@@ -90,6 +90,26 @@ fn both_hands_stay_on_the_haft() {
         let worst = clip.frames.iter().map(|f| f.haft_gap).fold(0.0, f32::max);
         assert!(worst < 0.03, "{name}: left palm {:.1} cm off the haft", worst * 100.0);
     }
+}
+
+#[test]
+fn a_smaller_hand_holds_the_weapon_closer_to_its_wrist() {
+    let reach = |size: f32| {
+        let mut skeleton = Skeleton::default();
+        for side in 0..2 {
+            let hand = if side == 0 { Bone::LHand } else { Bone::RHand } as usize;
+            let wrist = skeleton.rest[hand];
+            for digit in 0..5 {
+                for joint in 0..3 {
+                    let p = &mut skeleton.rest[finger(side, digit, joint)];
+                    *p = wrist + (*p - wrist) * size;
+                }
+            }
+        }
+        let clip = load(&path("slash_a"), &skeleton, &[]).unwrap().clip;
+        clip.frames[0].grip.distance(clip.frames[0].position[Bone::RHand as usize])
+    };
+    assert!((reach(0.75) / reach(1.0) - 0.75).abs() < 0.01);
 }
 
 #[test]
