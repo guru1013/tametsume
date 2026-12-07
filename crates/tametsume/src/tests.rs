@@ -113,6 +113,26 @@ fn a_smaller_hand_holds_the_weapon_closer_to_its_wrist() {
 }
 
 #[test]
+fn a_joint_that_jumps_in_one_frame_is_reported() {
+    use glam::{Quat, Vec3};
+    let rest = vec![Quat::IDENTITY; crate::skeleton::BODY];
+    let turned = |degrees: f32| {
+        let mut f = rest.clone();
+        f[Bone::LLowerArm as usize] = Quat::from_axis_angle(Vec3::Y, degrees.to_radians());
+        f[Bone::LHand as usize] = f[Bone::LLowerArm as usize];
+        f
+    };
+    let jump = |degrees| {
+        let frames = [rest.clone(), turned(degrees)];
+        crate::limits::snaps(frames.iter().map(Vec::as_slice))
+    };
+    assert!(jump(40.0).is_empty());
+    let found = jump(60.0);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].joint, "left elbow speed");
+}
+
+#[test]
 fn weight_slows_the_blade() {
     let speed = |weight| {
         let loaded = load(&path("slash_a"), &Skeleton::default(), &set("weight", weight)).unwrap();

@@ -179,24 +179,36 @@ pub fn scan<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
     found
 }
 
-/// Hands that snap round on the forearm between two frames of a 60 fps clip. No joint is
-/// out of range at either end, but no wrist moves like that: a library of professional
-/// clips, sword attacks included, never passes 20 degrees a frame.
+/// Joints that jump between two frames of a 60 fps clip. Neither end is out of range, but
+/// no body moves like that, and the eye sees a teleport instead of a motion. Each limit is
+/// just above the fastest frame found in a library of 112 professional clips, sword attacks
+/// and rolls included: wrist 19, head 24, elbow 34, hip 39, shoulder 48, knee 53 degrees.
 pub fn snaps<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
     use Bone::*;
-    const LIMIT: f32 = 30.0;
-    let sides = [("left wrist speed", LLowerArm, LHand), ("right wrist speed", RLowerArm, RHand)];
+    let joints = [
+        ("left wrist speed", LLowerArm, LHand, 30.0),
+        ("right wrist speed", RLowerArm, RHand, 30.0),
+        ("left elbow speed", LUpperArm, LLowerArm, 45.0),
+        ("right elbow speed", RUpperArm, RLowerArm, 45.0),
+        ("left shoulder speed", UpperChest, LUpperArm, 50.0),
+        ("right shoulder speed", UpperChest, RUpperArm, 50.0),
+        ("left hip speed", Hips, LUpperLeg, 45.0),
+        ("right hip speed", Hips, RUpperLeg, 45.0),
+        ("left knee speed", LUpperLeg, LLowerLeg, 55.0),
+        ("right knee speed", RUpperLeg, RLowerLeg, 55.0),
+        ("head speed", UpperChest, Head, 35.0),
+    ];
     let mut found: Vec<Violation> = Vec::new();
-    let mut last: Option<[Quat; 2]> = None;
+    let mut last: Option<[Quat; 11]> = None;
     for (frame, r) in frames.enumerate() {
         if r.len() < BODY {
             continue;
         }
-        let now = sides.map(|(_, lower, hand)| r[lower as usize].inverse() * r[hand as usize]);
-        for (side, &(joint, ..)) in sides.iter().enumerate() {
+        let now = joints.map(|(_, parent, child, _)| r[parent as usize].inverse() * r[child as usize]);
+        for (i, &(joint, .., limit)) in joints.iter().enumerate() {
             let Some(before) = last else { continue };
-            let angle = 2.0 * before[side].dot(now[side]).abs().min(1.0).acos().to_degrees();
-            if angle <= LIMIT {
+            let angle = 2.0 * before[i].dot(now[i]).abs().min(1.0).acos().to_degrees();
+            if angle <= limit {
                 continue;
             }
             match found.iter_mut().find(|v| v.joint == joint) {
@@ -206,7 +218,7 @@ pub fn snaps<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
                         (v.angle, v.frame) = (angle, frame);
                     }
                 }
-                None => found.push(Violation { joint: joint.into(), angle, limit: LIMIT, frame, frames: 1 }),
+                None => found.push(Violation { joint: joint.into(), angle, limit, frame, frames: 1 }),
             }
         }
         last = Some(now);

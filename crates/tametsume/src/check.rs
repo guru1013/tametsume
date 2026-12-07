@@ -355,8 +355,13 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             }
         }
         for v in crate::limits::snaps(frames.iter().map(|f| &f.rotation[..])) {
-            issue("warning", "wrist_snap", v.frame as f32 * dt, format!(
-                "{} turns {:.0} degrees in one frame ({} such frames); give that change more time or make `blade` and the hand turn less between these keys",
+            let (code, remedy) = if v.joint.ends_with("wrist speed") {
+                ("wrist_snap", "make `blade` and the hand turn less between these keys")
+            } else {
+                ("limb_snap", "move less between these keys, or ease with something gentler than `snap`")
+            };
+            issue("warning", code, v.frame as f32 * dt, format!(
+                "{} turns {:.0} degrees in one frame ({} such frames); give that change more time or {remedy}",
                 v.joint.trim_end_matches(" speed"), v.angle, v.frames));
         }
     }
