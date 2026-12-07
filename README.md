@@ -1,8 +1,11 @@
 # Tametsume
 
-**Anime action motion, compiled from key poses written as text.** Built so that a coding agent
-(or you) can author an attack, see what is wrong with it, and fix it in under a second — no
-editor, no engine, no GPU.
+**A harness for making motion assets with AI agents.** An agent writes key poses as text,
+the harness compiles them into game-ready clips with anime action timing, says what is wrong in
+numbers it can act on, and draws a contact sheet it can look at — in about a second, with no
+editor, engine or GPU.
+
+Point your agent at [AGENTS.md](AGENTS.md) and ask for the move you want.
 
 *Tame* (溜め) and *tsume* (詰め) are the animator's words for holding the anticipation and
 snapping through the spacing. [한국어 설명](README.ko.md)
