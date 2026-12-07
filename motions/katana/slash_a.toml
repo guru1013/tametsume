@@ -58,9 +58,9 @@ left_elbow = [-1.0, -0.2, -0.4]
 
 [poses.zanshin]
 from = "follow"
-hips = [-0.06, -0.20, 0.16]
-right_hand = [-0.29, 0.87, 0.36]
-blade = [-0.85, -0.35, -0.4]
+hips = [-0.07, -0.27, 0.18]
+right_hand = [-0.30, 0.78, 0.34]
+blade = [-0.8, -0.5, -0.35]
 
 [[keys]]
 t = 0.0
