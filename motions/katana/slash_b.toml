@@ -84,7 +84,7 @@ hit = true
 stop = 0.06
 
 [[keys]]
-t = 0.36
+t = 0.38
 pose = "follow"
 ease = "snap"
 follow = 0.16
