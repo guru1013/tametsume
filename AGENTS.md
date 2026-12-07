@@ -36,10 +36,11 @@ it keeps creeping (`drift`).
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
 - Spins use `spin`, counting past 360. Lift the feet while turning.
 - Judge from the game's camera, not eye level (top row of the sheet). From above and far
-  away only the outline reads: at the hit and follow-through make a star, with the weapon arm
-  straight, the blade continuing it across the screen, the free arm thrown the opposite way
-  and the legs far apart. Two hands bunched at the chest look small however well timed.
-  `silhouette_m2` measures this; compare it with the motion you are replacing.
+  away only the outline reads: at the hit and follow-through keep the weapon arm long and the
+  blade across the screen, and the legs apart. Two hands bunched at the chest look small however
+  well timed. `silhouette_m2` measures this; compare it with the motion you are replacing.
+- The free arm balances the swing; it is not a second thing to look at. Flung straight out or
+  up for a bigger outline, it reads as a pose, not a blow.
 - Give the free hand a shape that says something (`left_fingers`: `claw` gathering power,
   `spread` releasing it, `seal` along a blade, `fist` tucked back). A relaxed hand in a big
   pose looks unfinished. Check the close-up row at the bottom of the sheet.
