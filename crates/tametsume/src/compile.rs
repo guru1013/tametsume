@@ -61,9 +61,10 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
     // A combo's arms carry on from the frame it cancelled out of.
     let arms = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].arms));
-    let frames: Vec<Solved> = solve(skeleton, &poses, &spec.weapon, arms);
-    let tail = ponytail(&frames);
     let hits: Vec<f32> = keys.iter().filter(|k| k.hit).map(|k| k.t - start).collect();
+    let hit_frames: Vec<usize> = hits.iter().map(|t| (t * FPS as f32).round() as usize).collect();
+    let frames: Vec<Solved> = solve(skeleton, &poses, &spec.weapon, arms, &hit_frames);
+    let tail = ponytail(&frames);
     if let Some(c) = spec.cancel {
         if c <= hits.last().copied().unwrap_or(0.0) || c > end - start {
             return Err(format!("`cancel` = {c} must be after the last hit and within the motion"));

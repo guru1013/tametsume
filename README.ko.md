@@ -26,6 +26,7 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 - 베기는 보통 모으기 `out` → 정지 → 타격 `in` → 팔로스루 `snap` → 잔심 → 복귀.
 - `[feel]`: `weight`(0 애니메이션식, 1 관성), `punch`(과장), `drift`(정지 중 미세하게 더 들어감), `step_fps`(2·3코마).
 - `[weapon]`: `sword`, `dual`, `hammer`, `staff`, `pistol`.
+- 칼은 타격 때 날이 앞서도록 손목을 돌린다. 어떤 손목으로도 안 되는 베기는 `flat_cut`으로 알려준다.
 - 손목과 팔뚝은 사람의 가동 범위를 넘지 않는다. 적은 `blade` 방향을 팔이 못 만들면 무기를 돌리고, 실제 방향을 보고서에 알려준다.
 - 관절은 52개(몸 22 + 손가락 30). 쇄골, 척추, 발끝은 자동이고 손은 이름으로 고른다:
   `left_fingers = "seal"` (`open`, `fist`, `claw`, `point`, `seal`, `gun` 등). 시트 맨 아래 줄이 손 확대다.

@@ -58,7 +58,7 @@ fn no_blade_direction_can_break_a_wrist_or_forearm() {
             let mut pose = crate::pose::Pose::default();
             let (yaw, pitch) = ((yaw as f32).to_radians(), pitch.to_radians());
             pose.blade = glam::Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
-            let solved = crate::solve::solve(&skeleton, &[pose], &weapon, None).remove(0);
+            let solved = crate::solve::solve(&skeleton, &[pose], &weapon, None, &[]).remove(0);
             gave_way += (solved.gave[1] > 1.0) as usize;
             let frames = [solved.rotation; 3];
             let broken: Vec<_> = crate::limits::scan(frames.iter().map(|f| &f[..]))
@@ -70,6 +70,15 @@ fn no_blade_direction_can_break_a_wrist_or_forearm() {
         }
     }
     assert!(gave_way > 0, "some of these cannot be held as authored");
+}
+
+#[test]
+fn the_wrist_turns_over_so_the_edge_leads_a_cut() {
+    for name in ["slash_a", "finisher"] {
+        let clip = load(&path(name), &Skeleton::default(), &[]).unwrap().clip;
+        let (off, _) = crate::check::edge_off(&clip.frames, clip.hits[0]).unwrap();
+        assert!(off < 40.0, "{name}: edge {off:.0} degrees off");
+    }
 }
 
 #[test]

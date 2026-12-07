@@ -16,7 +16,11 @@ Judging (the weakest part today):
 - Wrist speed: the arms are now solved over the whole clip at once, and `wrist_snap` reports
   what is left (reference clips stay under 20 degrees a frame). Still unchecked: the same for
   the shoulder and elbow
-- Weapon handling: edge leads the cut, grip angle as the game mounts it, two hands on one haft
+- Weapon handling: the edge now leads most cuts and `flat_cut` reports the rest (professional
+  sword clips are 6 to 13 degrees off; two-handed backhands here are still 80 or more, the
+  shipped `slash_b` among them). Open: grip angle as the game mounts it, two hands on one haft
+- Elbows: the solver may swing one far from its hint to make a grip possible, and the right
+  elbow of the katana examples sticks out backwards through the cut. Nothing reports it
 - Timing: acceleration curves, dead holds, compared with reference clips
 
 Motion quality:
