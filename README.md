@@ -23,7 +23,7 @@ Each motion writes `<name>.clip.json` (for the game) and `<name>.sheet.png` (for
 `out/`, and prints one JSON line of measurements and problems:
 
 ```
-{"name":"katana_slash_a","hit_at":[0.31],"peak_tip_speed_mps":57.5,"blade_clearance_cm":18.0,"issues":[]}
+{"name":"katana_slash_a","hit_at":[0.31],"peak_tip_speed_mps":51.6,"blade_clearance_cm":19.3,"issues":[{"level":"hint","code":"small_silhouette","t":0.31,"message":"..."}, ...]}
 ```
 
 Exit code 0: fine. 1: the weapon passes through the body. 2: bad input. `--video` needs ffmpeg.
@@ -94,7 +94,10 @@ Override from the command line: `--set punch=0.2 --set step_fps=12`, or `--weigh
 ### Weapons, bodies, combos
 
 - `[weapon] kind` = `sword`, `dual`, `hammer`, `staff`, `pistol`, with `length`, `handle`,
-  `tilt` and `gap`. Match them to your game's attachment.
+  `tilt`, `lean` and `gap`. Match them to your game's attachment. `lean` tips the weapon
+  toward the fingertips, as a haft lying across a palm does (the katana examples use 15).
+- Hands never leave a human range. If no arm can hold the `blade` you wrote, the weapon is
+  turned as far as it must be and the report says so, with the direction it used.
 - One file fits characters of any size: positions are scaled to the target skeleton.
   `python tools/extract_skeleton.py model.vrm skel.json`, then `--skeleton skel.json`.
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.

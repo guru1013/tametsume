@@ -2,6 +2,10 @@
 name = "katana_finisher"
 after = "slash_b.toml"
 
+[weapon]
+# A katana lies across the palm, not square to it.
+lean = 15
+
 [poses.stance]
 hips = [0.0, -0.07, 0.0]
 hips_turn = [20, 4, 0]
@@ -47,14 +51,14 @@ hips = [0.0, -0.34, 0.27]
 hips_turn = [0, 24, 0]
 chest_turn = [0, 24, 0]
 head_turn = [0, 12, 0]
-right_hand = [0.02, 0.66, 0.46]
-right_elbow = [0.8, -0.2, -0.5]
-blade = [0.0, -0.5, 0.86]
+right_hand = [0.02, 0.68, 0.56]
+right_elbow = [0.5, -0.9, 0.0]
+blade = [0.0, -0.25, 0.97]
 
 [poses.zanshin]
 from = "follow"
 hips = [0.0, -0.32, 0.26]
-right_hand = [0.02, 0.68, 0.45]
+right_hand = [0.02, 0.69, 0.55]
 
 [[keys]]
 t = 0.0

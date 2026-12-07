@@ -16,7 +16,7 @@ marked. Open it and look; the numbers do not tell you whether a pose reads well.
 Collect these from the target game. Guessing them is the main source of rework.
 
 1. **Skeleton**: `python tools/extract_skeleton.py model.vrm character.skel.json`.
-2. **Weapon**: grip-to-tip `length`, grip-to-butt `handle`, and how it is mounted (`tilt`).
+2. **Weapon**: grip-to-tip `length`, grip-to-butt `handle`, and how it is mounted (`tilt`, `lean`).
 3. **The idle pose** the game returns to. Make it the first and last key, or the clip will pop.
 4. **Timing** the game expects: when the blow lands and when the next input is accepted. Put the
    hit key on the former and `cancel` on the latter.
@@ -51,6 +51,8 @@ it keeps creeping (`drift`).
 |---|---|
 | `blade_hits_body` | move the hand away from the body part named, or tilt `blade` away |
 | `out_of_reach` | add the printed vector to that hand or foot, or move the hips |
+| `blade_adjusted` | no arm can hold that `blade` there, so it was turned. Look at the direction printed: author it, or move the hand and elbow. A blade pointing below a level forearm is the usual cause |
+| `left_hand_adjusted` | the second hand cannot wrap the haft; bring the hands to the body's midline or let go |
 | `wrist_bent` | turn `blade` more across the forearm, or move the elbow |
 | `foot_slide` | keep planted feet at the same position, or lift them while they move |
 | `weak_impact` | ease into the hit with `in`; a fast wind-up should not outrun the strike |

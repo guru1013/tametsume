@@ -111,13 +111,16 @@ pub struct Weapon {
     pub handle: f32,
     /// Degrees the weapon is mounted off square to the hand; match the game's attachment.
     pub tilt: f32,
+    /// Degrees the weapon leans from square toward the fingertips, as a haft lying
+    /// diagonally across a palm does. Also part of the game's attachment.
+    pub lean: f32,
     /// Two-handed: how far below the right hand the left one holds.
     pub gap: f32,
 }
 
 impl Default for Weapon {
     fn default() -> Self {
-        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, gap: 0.10 }
+        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10 }
     }
 }
 

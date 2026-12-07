@@ -3,6 +3,10 @@ name = "katana_slash_b"
 after = "slash_a.toml"
 cancel = 0.46
 
+[weapon]
+# A katana lies across the palm, not square to it.
+lean = 15
+
 [poses.stance]
 hips = [0.0, -0.07, 0.0]
 hips_turn = [20, 4, 0]

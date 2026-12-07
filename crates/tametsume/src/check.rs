@@ -120,6 +120,8 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     let mut slide = 0.0;
     let mut over = (0.0f32, 0.0, 0, Vec3::ZERO);
     let mut wrist = (0.0f32, 0.0);
+    // Degrees given, time, frames, direction used; the weapon hand then the other.
+    let mut gave = [(0.0f32, 0.0, 0, Vec3::ZERO); 2];
     let mut peak = (0.0f32, 0.0);
 
     for (i, f) in frames.iter().enumerate() {
@@ -167,6 +169,14 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         if f.wrist_bend > wrist.0 {
             wrist = (f.wrist_bend, t);
         }
+        for (slot, degrees) in [f.gave[1], f.gave[0]].into_iter().enumerate() {
+            if degrees > 20.0 {
+                gave[slot].2 += 1;
+                if degrees > gave[slot].0 {
+                    gave[slot] = (degrees, t, gave[slot].2, f.blade_used);
+                }
+            }
+        }
         if i > 0 {
             let last = &frames[i - 1];
             let mut speed = f.tip.distance(last.tip) / dt;
@@ -208,7 +218,18 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             format!("`{limb}` is {:.0} cm beyond reach; move it by [{:.2}, {:.2}, {:.2}] or move the hips",
                 over.0 * 100.0, over.3.x, over.3.y, over.3.z));
     }
-    if wrist.0 > 75.0 {
+    let (degrees, t, count, used) = gave[0];
+    if count >= 3 {
+        issue("warning", "blade_adjusted", t, format!(
+            "no arm can hold `blade` as authored ({count} frames, {degrees:.0} degrees at worst); it was turned to [{:.2}, {:.2}, {:.2}] here. Author that, or move `right_hand` or `right_elbow`",
+            used.x, used.y, used.z));
+    }
+    let (degrees, t, count, _) = gave[1];
+    if count >= 3 {
+        issue("warning", "left_hand_adjusted", t, format!(
+            "the left hand cannot take that grip ({count} frames, {degrees:.0} degrees off at worst); move `right_hand`, change the blade, or let go with `two_handed = 0`"));
+    }
+    if wrist.0 > 80.0 {
         issue("warning", "wrist_bent", wrist.1, format!(
             "wrist bends {:.0} degrees; point `blade` more across the forearm or move `right_elbow`", wrist.0));
     }

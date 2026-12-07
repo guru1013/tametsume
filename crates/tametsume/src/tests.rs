@@ -49,6 +49,30 @@ fn combo_attacks_start_where_the_previous_one_cancels() {
 }
 
 #[test]
+fn no_blade_direction_can_break_a_wrist_or_forearm() {
+    let skeleton = Skeleton::default();
+    let weapon = crate::spec::Weapon::default();
+    let mut gave_way = 0;
+    for yaw in (0..360).step_by(30) {
+        for pitch in [-60.0f32, 0.0, 60.0] {
+            let mut pose = crate::pose::Pose::default();
+            let (yaw, pitch) = ((yaw as f32).to_radians(), pitch.to_radians());
+            pose.blade = glam::Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
+            let solved = crate::solve::solve(&skeleton, &pose, &weapon, None);
+            gave_way += (solved.gave[1] > 1.0) as usize;
+            let frames = [solved.rotation; 3];
+            let broken: Vec<_> = crate::limits::scan(frames.iter().map(|f| &f[..]))
+                .into_iter()
+                .filter(|v| v.joint.starts_with("right wrist") || v.joint == "right forearm roll")
+                .map(|v| (v.joint, v.angle))
+                .collect();
+            assert!(broken.is_empty(), "blade {:?}: {broken:?}", pose.blade);
+        }
+    }
+    assert!(gave_way > 0, "some of these cannot be held as authored");
+}
+
+#[test]
 fn weight_slows_the_blade() {
     let speed = |weight| {
         let loaded = load(&path("slash_a"), &Skeleton::default(), &set("weight", weight)).unwrap();

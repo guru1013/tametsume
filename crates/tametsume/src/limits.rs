@@ -57,6 +57,13 @@ pub(crate) fn pronation(upper: Vec3, forearm: Vec3, hand: Quat, side: f32) -> Op
     Some(relaxed.cross(back).dot(along).atan2(relaxed.dot(back)).to_degrees())
 }
 
+/// How the wrist is bent and tipped sideways, in degrees. The wrist's own axes turn with the
+/// forearm's roll, so both are read in the hand's frame: where the forearm comes in from.
+pub(crate) fn wrist(forearm: Vec3, hand: Quat, side: f32) -> [f32; 2] {
+    let from = hand.inverse() * forearm.normalize_or(Vec3::X * side);
+    [from.y.atan2(from.x * side).to_degrees(), (-from.z).clamp(-1.0, 1.0).asin().to_degrees()]
+}
+
 /// Angle of `q`'s rotation about `axis`, the part left over after the bone's direction.
 pub(crate) fn twist(q: Quat, axis: Vec3) -> f32 {
     let along = Vec3::new(q.x, q.y, q.z).dot(axis);
@@ -88,12 +95,11 @@ fn read(r: &[Quat]) -> Vec<Reading> {
         let bend = d.dot(along).clamp(-1.0, 1.0).acos().to_degrees();
         add(names[3], bend, 0.0, 155.0);
 
-        let wrist = local(hand, lower);
-        let d = wrist * along;
         let roll = pronation(r[upper as usize] * along, r[lower as usize] * along, r[hand as usize], side);
         add(names[4], roll.unwrap_or(0.0), -105.0, 105.0); // forearm roll
-        add(names[5], (-d.y).atan2(d.dot(along)).to_degrees(), -80.0, 85.0); // wrist bend
-        add(names[6], asin(d.z), -45.0, 50.0); // wrist sideways: thumb side, little side
+        let [bend, sideways] = wrist(r[lower as usize] * along, r[hand as usize], side);
+        add(names[5], bend, -80.0, 85.0); // wrist bend
+        add(names[6], sideways, -45.0, 50.0); // wrist sideways: thumb side, little side
 
         let hip = local(thigh, Hips);
         let d = hip * Vec3::NEG_Y;

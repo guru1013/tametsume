@@ -60,12 +60,16 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     );
     crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
     // Each frame starts from the last one's elbows, and a combo from the cancel frame's.
-    let mut elbows = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].swivel));
+    let mut arms = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].arms));
     let frames: Vec<Solved> = poses
         .iter()
         .map(|p| {
-            let solved = solve(skeleton, p, &spec.weapon, elbows);
-            elbows = Some(solved.swivel);
+            let solved = solve(skeleton, p, &spec.weapon, arms);
+            arms = Some(solved.arms);
+            if std::env::var("GV").is_ok() {
+                let b = p.blade;
+                eprintln!("{} g {:.0} {:.0} want {:.2} {:.2} {:.2} used {:.2} {:.2} {:.2} tip {:.2} {:.2} {:.2}", spec.name, solved.gave[1], solved.gave[0], b.x, b.y, -b.z, solved.blade_used.x, solved.blade_used.y, solved.blade_used.z, solved.tip.x, solved.tip.y, solved.tip.z);
+            }
             solved
         })
         .collect();
