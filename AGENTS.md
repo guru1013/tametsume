@@ -32,7 +32,8 @@ it keeps creeping (`drift`).
 - Twist the chest against the hips in the wind-up and let it pass through in the follow-through.
 - Heavier blows hold longer: `stop` about 0.05 light, 0.1 heavy, 0.2 finisher. Do not bake
   hit-stop into the poses if the game freezes at run time.
-- A guard reaches its pose in under 0.08 s (`snap`) and then barely moves.
+- A guard reaches its pose in about 0.08 s and then barely moves. If the hands start far from it
+  and `hand_jump` fires, ease with `out` or take a few frames more rather than `snap`.
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
 - Spins use `spin`, counting past 360. Lift the feet while turning.
 - Judge from the game's camera, not eye level (top row of the sheet). From above and far
