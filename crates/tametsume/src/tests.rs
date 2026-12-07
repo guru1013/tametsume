@@ -133,6 +133,15 @@ fn a_joint_that_jumps_in_one_frame_is_reported() {
 }
 
 #[test]
+fn a_hand_that_crosses_the_body_in_one_frame_is_reported() {
+    let mut clip = load(&path("slash_a"), &Skeleton::default(), &[]).unwrap().clip;
+    let jumps = |c: &crate::compile::Clip| check(c, None).issues.iter().filter(|i| i.code == "hand_jump").count();
+    assert_eq!(jumps(&clip), 0);
+    clip.frames[10].position[Bone::RHand as usize].x += 0.6;
+    assert_eq!(jumps(&clip), 1);
+}
+
+#[test]
 fn weight_slows_the_blade() {
     let speed = |weight| {
         let loaded = load(&path("slash_a"), &Skeleton::default(), &set("weight", weight)).unwrap();

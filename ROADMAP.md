@@ -13,11 +13,11 @@ Judging (the weakest part today):
 - Joint limits: checked against a library of professional clips (81 of 112 pass; the rest are rolls and
   dashes slightly past range). Forearm and wrist are now held in range by the solver; shoulder,
   hip and neck can still be authored out of it, and the report only says so
-- Joint speed: `wrist_snap` and `limb_snap` report joints that jump further in a frame than any
-  professional clip tried. The shipped examples and most motions made so far break it, shoulders
-  worst (89 degrees against a reference maximum of 48). Much of it is the `snap` curve, which
-  covers 59% of a five-frame move in its first frame. Open: a curve that is still sudden
-  without teleporting, judged by eye against the present one
+- Joint speed: `wrist_snap`, `limb_snap` and `hand_jump` report motion further in a frame than any
+  professional clip tried. Most motions made so far break them: hands cross up to 1.3 arm lengths
+  in a frame against a reference maximum of 0.7. The cause is mostly keys that are too far apart
+  in too little time; a gentler `snap` curve removes only about one case in eight. Open: re-time
+  the shipped examples and compare them in motion, which still frames cannot do
 - Weapon handling: the edge now leads most cuts and `flat_cut` reports the rest (professional
   sword clips are 6 to 13 degrees off; two-handed backhands here are still 80 or more, the
   shipped `slash_b` among them). The second
