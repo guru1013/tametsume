@@ -31,6 +31,8 @@ pub struct Solved {
     pub gave: [f32; 2],
     /// The direction the weapon really points, `[right, up, forward]`.
     pub blade_used: Vec3,
+    /// How far the left palm is from the haft it should be holding.
+    pub haft_gap: f32,
 }
 
 fn frame(axis: Vec3, pole: Vec3) -> Mat3 {
@@ -84,6 +86,8 @@ struct Arm {
     over: f32,
     hand: Quat,
     gave: f32,
+    /// Where the wrist was asked to be.
+    aim: Vec3,
     /// How bad this arm is on its own.
     cost: f32,
     memory: ArmMemory,
@@ -236,6 +240,7 @@ fn reaches(
     chest: Quat,
     side: f32,
     cut: Option<Cut>,
+    seat: impl Fn(Quat) -> Vec3,
     hand_for: impl Fn(Vec3, Quat) -> Quat,
 ) -> Vec<Arm> {
     let along = Vec3::X * side;
@@ -245,22 +250,39 @@ fn reaches(
     for step in -30..=30 {
         let swivel = step as f32 * 5.0;
         let turned = Quat::from_axis_angle(axis, swivel.to_radians()) * pole;
-        let (upper, lower, elbow, wrist, over) = two_bone(limb, target, turned);
-        let forearm = (wrist - elbow).normalize();
-        let natural = hand_for(forearm, lower);
+        let solved = |aim: Vec3, turn: f32, far: bool| {
+            let (upper, lower, elbow, wrist, over) = two_bone(limb, aim, turned);
+            let forearm = (wrist - elbow).normalize();
+            let natural = hand_for(forearm, lower);
+            let wanted = match cut {
+                Some(c) => Quat::from_axis_angle(c.blade, c.turn_for(natural * along) * turn) * natural,
+                None => natural,
+            };
+            let hand = within_anatomy(elbow - limb.root, forearm, wanted, side, far)?;
+            Some((upper, lower, elbow, wrist, over, forearm, wanted, hand))
+        };
         // During a cut, also try the hand turned about the weapon until its edge leads.
         let turns: &[f32] = if cut.is_some() { &[0.0, 0.25, 0.5, 0.75, 1.0] } else { &[0.0] };
         for (&turn, far) in turns.iter().flat_map(|t| [(t, false), (t, true)]) {
-            let wanted = match cut {
-                Some(c) => {
-                    let to_edge = c.turn_for(natural * along);
-                    Quat::from_axis_angle(c.blade, to_edge * turn) * natural
-                }
-                None => natural,
-            };
-            let Some(hand) = within_anatomy(elbow - limb.root, forearm, wanted, side, far) else {
+            let mut aim = target;
+            let Some(mut found_arm) = solved(aim, turn, far) else {
                 continue;
             };
+            // Where the wrist must be depends on how the hand ends up, and back again.
+            for _ in 0..4 {
+                let next = seat(found_arm.7);
+                if next.distance(aim) < 0.004 {
+                    break;
+                }
+                aim = next;
+                match solved(aim, turn, far) {
+                    Some(arm) => found_arm = arm,
+                    None => break,
+                }
+            }
+            let (upper, lower, elbow, wrist, over, forearm, wanted, hand) = found_arm;
+            // A hand left short of its seat is a hand off the weapon.
+            let adrift = seat(hand).distance(wrist);
             let gave = wanted.angle_between(hand).to_degrees();
             let flat = cut.map_or(0.0, |c| (c.turn_for(hand * along).to_degrees() / 35.0).powi(2) * c.weight);
             // The same measures the report uses; on a straight arm, how wrung the skin would be.
@@ -282,7 +304,8 @@ fn reaches(
                 + (winged(chest.inverse() * (elbow - limb.root).normalize(), chest.inverse() * forearm) / 8.0).powi(2)
                 // Moving the elbow is cheaper than not doing what was authored.
                 + (gave / 20.0).powi(2) * 1.5
-                + flat;
+                + flat
+                + (adrift / 0.02).powi(2);
             // Share the wrist's roll with the forearm so the skin does not pinch.
             let share = twist(hand * lower.inverse(), forearm);
             let lower = Quat::IDENTITY.slerp(share, 0.5) * lower;
@@ -292,7 +315,7 @@ fn reaches(
                 arm: upper.inverse() * hand,
                 shoulder: chest.inverse() * upper,
             };
-            found.push(Arm { upper, lower, elbow, wrist, over, hand, gave, cost, memory });
+            found.push(Arm { upper, lower, elbow, wrist, over, hand, gave, cost, memory, aim });
         }
     }
     found
@@ -369,6 +392,10 @@ fn shrug(skeleton: &Skeleton, frame: &mut Frame, side: usize, target: Vec3) {
     place(skeleton, &mut frame.position, &frame.rotation, upper);
 }
 
+/// The middle of each palm, from the wrist, in the hand's own frame.
+const PALM_LEFT: Vec3 = Vec3::new(-0.07, -0.02, 0.0);
+const PALM_RIGHT: Vec3 = Vec3::new(0.07, -0.02, 0.0);
+
 /// Shape of the grip, shared by both hands.
 #[derive(Clone, Copy)]
 struct Grip {
@@ -407,7 +434,7 @@ fn right_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &W
     // points where the fingers do, slide up.
     let blade = pose.blade;
     let chest = frame.rotation[UpperChest as usize];
-    reaches(arm, target, pose.right_elbow, chest, 1.0, cut, |forearm, _| {
+    reaches(arm, target, pose.right_elbow, chest, 1.0, cut, |_| target, |forearm, _| {
         if weapon.kind == Kind::Pistol {
             aim(Vec3::X, Vec3::NEG_Z, blade, Vec3::Y)
         } else {
@@ -420,11 +447,11 @@ fn right_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &W
 /// The weapon where the right hand really holds it: grip point and direction.
 fn weapon_in(right: &Arm, weapon: &Weapon) -> (Vec3, Vec3) {
     let blade = (right.hand * Grip::new(weapon).held_along).normalize();
-    (right.wrist + right.hand * Vec3::new(0.07, -0.02, 0.0), blade)
+    (right.wrist + right.hand * PALM_RIGHT, blade)
 }
 
-/// The left arm's choices, and the wrist target they aim for.
-fn left_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &Weapon, right: &Arm) -> (Vec<Arm>, Vec3) {
+/// The left arm's choices.
+fn left_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &Weapon, right: &Arm) -> Vec<Arm> {
     use Bone::*;
     let holder = Grip::new(weapon);
     let carry = carry(pose);
@@ -438,16 +465,11 @@ fn left_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &We
     shrug(skeleton, frame, 0, target);
     let arm = limb(skeleton, &frame.position, [LUpperArm, LLowerArm, LHand], Vec3::Z);
     let around = |forearm: Vec3| holder.fingers(blade, forearm, along_hand);
-    // First pass finds the forearm; the wrist then moves so the palm stays on the haft.
-    let target = if pose.two_handed > 0.0 {
-        let (_, _, elbow, wrist, _) = two_bone(arm, target, pose.left_elbow);
-        let seated = on_grip - around((wrist - elbow).normalize()) * 0.07;
-        (pose.left_hand + carry).lerp(seated, pose.two_handed)
-    } else {
-        target
-    };
+    // On the haft the wrist goes wherever it leaves the palm around the grip.
+    let free = pose.left_hand + carry;
+    let seat = move |hand: Quat| free.lerp(on_grip - hand * PALM_LEFT, pose.two_handed);
     let chest = frame.rotation[UpperChest as usize];
-    let options = reaches(arm, target, pose.left_elbow, chest, -1.0, None, |forearm, lower| {
+    let options = reaches(arm, target, pose.left_elbow, chest, -1.0, None, seat, |forearm, lower| {
             let free = if weapon.kind == Kind::Dual {
                 let blade = pose.left_blade;
                 let fingers = holder.fingers(blade, forearm, blade.any_orthonormal_vector());
@@ -457,7 +479,7 @@ fn left_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &We
             };
             free.slerp(aim(Vec3::NEG_X, Vec3::NEG_Z, around(forearm), blade), pose.two_handed)
         });
-    (options, target)
+    options
 }
 
 /// Solve a whole motion at once, so the arms can move through it without snapping. `seed`
@@ -480,17 +502,17 @@ pub fn solve(
         .map(|((f, p), cut)| right_options(skeleton, f, p, weapon, cut))
         .collect();
     let right = path(&options, seed.map(|s| s[1]));
-    let (options, targets): (Vec<_>, Vec<_>) = frames
+    let options: Vec<_> = frames
         .iter_mut()
         .zip(poses)
         .zip(&right)
         .map(|((f, p), r)| left_options(skeleton, f, p, weapon, r))
-        .unzip();
+        .collect();
     let left = path(&options, seed.map(|s| s[0]));
     frames
         .into_iter()
         .enumerate()
-        .map(|(i, f)| finish(skeleton, f, &poses[i], weapon, [left[i], right[i]], targets[i]))
+        .map(|(i, f)| finish(skeleton, f, &poses[i], weapon, [left[i], right[i]]))
         .collect()
 }
 
@@ -500,7 +522,6 @@ fn finish(
     pose: &Pose,
     weapon: &Weapon,
     [left, right]: [Arm; 2],
-    left_target: Vec3,
 ) -> Solved {
     use Bone::*;
     let Frame { mut rotation, mut position } = frame;
@@ -520,14 +541,14 @@ fn finish(
     overreach[0] = right.over;
     miss[0] = toward(right.wrist, pose.right_hand + carry(pose));
     overreach[1] = left.over;
-    miss[1] = toward(left.wrist, left_target);
+    miss[1] = toward(left.wrist, left.aim);
     let wrist_bend = (right.wrist - right.elbow).angle_between(right.hand * Vec3::X).to_degrees();
 
     let (grip, blade) = weapon_in(&right, weapon);
     let tip = grip + blade * weapon.length;
     let pommel = grip - blade * weapon.handle;
     let off = (weapon.kind == Kind::Dual).then(|| {
-        let grip = left.wrist + left.hand * Vec3::new(-0.07, -0.02, 0.0);
+        let grip = left.wrist + left.hand * PALM_LEFT;
         [grip, grip + (left.hand * Vec3::new(-lean_sin, 0.0, -lean_cos)) * weapon.length]
     });
 
@@ -581,8 +602,15 @@ fn finish(
     // A free hand has nothing authored to fall short of.
     let gave = [if pose.two_handed > 0.5 || weapon.kind == Kind::Dual { left.gave } else { 0.0 }, right.gave];
     let blade_used = Vec3::new(blade.x, blade.y, -blade.z);
+    let haft_gap = if pose.two_handed > 0.99 && weapon.kind != Kind::Dual {
+        let from = left.wrist + left.hand * PALM_LEFT - (right.wrist + right.hand * PALM_RIGHT);
+        let along = (right.hand * holder.held_along).normalize();
+        (from - along * from.dot(along)).length()
+    } else {
+        0.0
+    };
     Solved {
         rotation, position, grip, tip, pommel, kind: weapon.kind, off, overreach, miss, wrist_bend,
-        arms, gave, blade_used,
+        arms, gave, blade_used, haft_gap,
     }
 }

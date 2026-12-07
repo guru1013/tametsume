@@ -148,6 +148,8 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     let mut slide = 0.0;
     let mut over = (0.0f32, 0.0, 0, Vec3::ZERO);
     let mut wrist = (0.0f32, 0.0);
+    // Worst gap between the second hand and the haft, its time, and frames over 3 cm.
+    let mut haft = (0.0f32, 0.0, 0);
     // Degrees given, time, frames, direction used; the weapon hand then the other.
     let mut gave = [(0.0f32, 0.0, 0, Vec3::ZERO); 2];
     let mut peak = (0.0f32, 0.0);
@@ -196,6 +198,12 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
         if f.wrist_bend > wrist.0 {
             wrist = (f.wrist_bend, t);
+        }
+        if f.haft_gap > 0.03 {
+            haft.2 += 1;
+            if f.haft_gap > haft.0 {
+                haft = (f.haft_gap, t, haft.2);
+            }
         }
         for (slot, degrees) in [f.gave[1], f.gave[0]].into_iter().enumerate() {
             if degrees > 20.0 {
@@ -256,6 +264,11 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     if count >= 3 {
         issue("warning", "left_hand_adjusted", t, format!(
             "the left hand cannot take that grip ({count} frames, {degrees:.0} degrees off at worst); move `right_hand`, change the blade, or let go with `two_handed = 0`"));
+    }
+    if haft.2 >= 3 {
+        issue("warning", "hand_off_haft", haft.1, format!(
+            "the left hand is {:.0} cm off the weapon at worst, for {} frames; keep `right_hand` near the middle of the body, within the left arm's reach, or let go with `two_handed = 0`",
+            haft.0 * 100.0, haft.2));
     }
     if wrist.0 > 80.0 {
         issue("warning", "wrist_bent", wrist.1, format!(

@@ -84,6 +84,15 @@ fn the_wrist_turns_over_so_the_edge_leads_a_cut() {
 }
 
 #[test]
+fn both_hands_stay_on_the_haft() {
+    for name in MOTIONS {
+        let clip = load(&path(name), &Skeleton::default(), &[]).unwrap().clip;
+        let worst = clip.frames.iter().map(|f| f.haft_gap).fold(0.0, f32::max);
+        assert!(worst < 0.03, "{name}: left palm {:.1} cm off the haft", worst * 100.0);
+    }
+}
+
+#[test]
 fn weight_slows_the_blade() {
     let speed = |weight| {
         let loaded = load(&path("slash_a"), &Skeleton::default(), &set("weight", weight)).unwrap();
