@@ -21,7 +21,9 @@ Judging (the weakest part today):
   shipped `slash_b` among them). Open: grip angle as the game mounts it, two hands on one haft
 - Elbows: `raised_elbow` reports chicken wings (no professional clip tried has one). Elbows
   here still ride higher than professional ones on average; that comes mostly from the hints
-- Timing: acceleration curves, dead holds, compared with reference clips
+- Timing: `blink_swing` reports a weapon turning over 70 degrees in a frame (reference sword
+  attacks stay under 68). Measured but not judged: their swings run about 300 degrees over 6 to
+  16 frames, ours 150 to 220 over 4 to 6. Dead holds turned out not to be a problem
 
 Motion quality:
 

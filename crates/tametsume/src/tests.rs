@@ -23,7 +23,9 @@ fn shipped_motions_have_no_errors_and_hit_on_time_at_any_weight() {
             let bad: Vec<_> = report
                 .issues
                 .iter()
-                .filter(|i| i.level == "error" || i.code == "weak_impact" || i.code == "seam_gap")
+                .filter(|i| {
+                    i.level == "error" || ["weak_impact", "seam_gap", "blink_swing"].contains(&i.code)
+                })
                 .map(|i| &i.message)
                 .collect();
             assert!(bad.is_empty(), "{name} at weight {weight}: {bad:?}");

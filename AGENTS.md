@@ -55,6 +55,7 @@ it keeps creeping (`drift`).
 | `left_hand_adjusted` | the second hand cannot wrap the haft; bring the hands to the body's midline or let go |
 | `flat_cut` | the blade slaps with its side or back. The edge faces where the knuckles do: let the elbow trail the swing, or change the path the hand and `blade` take through the hit. Backhand cuts with both hands are the hardest |
 | `raised_elbow` | an elbow above the shoulder over a low hand. Aim the elbow hint more downward, or raise the hand |
+| `blink_swing` | the weapon jumps round between two frames and the arc is lost. Start the swing earlier so it takes more frames; keep the hit time |
 | `wrist_snap` | the hand whips round in one frame: spread the change over more time, or turn `blade` less between the two keys |
 | `wrist_bent` | turn `blade` more across the forearm, or move the elbow |
 | `foot_slide` | keep planted feet at the same position, or lift them while they move |

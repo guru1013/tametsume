@@ -330,6 +330,17 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
 
     // Drawings held on twos jump by design.
     if !clip.stepped {
+        // A swing the eye cannot follow reads as the weapon teleporting.
+        let turn = |i: usize| {
+            let along = |f: &Solved| (f.tip - f.grip).normalize_or_zero();
+            (along(&frames[i - 1]).angle_between(along(&frames[i])).to_degrees(), i)
+        };
+        if let Some((degrees, i)) = (1..frames.len()).map(turn).max_by(|a, b| a.0.total_cmp(&b.0)) {
+            if degrees > 70.0 && frames[0].kind != Kind::Pistol {
+                issue("warning", "blink_swing", i as f32 * dt, format!(
+                    "the weapon turns {degrees:.0} degrees in one frame, so the arc is never seen; give the swing more time (start it earlier, keep the hit where it is) or ease it with `in`"));
+            }
+        }
         for v in crate::limits::snaps(frames.iter().map(|f| &f.rotation[..])) {
             issue("warning", "wrist_snap", v.frame as f32 * dt, format!(
                 "{} turns {:.0} degrees in one frame ({} such frames); give that change more time or make `blade` and the hand turn less between these keys",
