@@ -393,17 +393,48 @@ pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin, split: 
             .flat_map(|s| s.indices.chunks(3).map(move |t| [t[0], t[1], t[2]].map(|i| s.positions[i as usize])))
             .collect();
         let tris = Triangles::new(uppers);
-        let toe = back_z - 0.040 * k;
+        let toe = back_z - 0.032 * k;
         let height = |x: f32, z: f32| tris.hit(vec3(x, 0.3, z), -Vec3::Y, 0.4, Vec3::Y).map(|d| 0.3 - d);
-        let (mut least, mut judged) = (f32::MAX, 0);
-        for z in [toe + 0.012 * k, toe + 0.020 * k] {
-            let lobe = [-1.0f32, 1.0].iter().filter_map(|s| height(sx + s * (half + 0.004 * k), z)).fold(f32::MIN, f32::max);
+        let front = tris.a.iter().flat_map(|t| t.iter().map(|p| p.z)).fold(f32::MAX, f32::min);
+        let (mut least, mut judged, mut width) = (f32::MAX, 0, f32::MAX);
+        for (n, ahead) in [0.008f32, 0.016].into_iter().enumerate() {
+            let z = front + ahead * k;
+            // Where the V should be at this depth, then the lobes just outside it.
+            let open = half * ((back_z - z) / (back_z - front + 0.004 * k)).clamp(0.0, 1.0);
+            let lobe = [-1.0f32, 1.0].iter().flat_map(|s| [0.004f32, 0.007].map(|o| s * (open + o * k))).filter_map(|o| height(sx + o, z)).fold(f32::MIN, f32::max);
             if lobe == f32::MIN {
                 continue;
             }
             let mid = height(sx, z).unwrap_or(0.0);
             least = least.min(lobe - mid);
             judged += 1;
+            if n == 0 {
+                // How wide the way in is at the tip: the first material either side.
+                let edge = |s: f32| (0..=24).map(|i| i as f32 * 0.001).find(|&o| height(sx + s * o, z).is_some()).unwrap_or(0.024);
+                width = edge(-1.0) + edge(1.0);
+            }
+        }
+        // Seen from the front, at the heights of the toe, the way in at the tip must run well
+        // back: material across the tip in front of the cut closes it into a window.
+        let mut shallow = f32::MAX;
+        for y in [0.006f32, 0.012, 0.018] {
+            let from = vec3(sx, y * k, toe - 0.05);
+            if let Some(d) = tris.hit(from, Vec3::Z, 0.2, -Vec3::Z) {
+                shallow = shallow.min(from.z + d);
+            }
+        }
+        let closed = shallow < back_z - 0.010 * k;
+        metrics["toe_split_depth_mm"] = json!(r3(if shallow == f32::MAX { 0.0 } else { (shallow - toe) * 1000.0 }));
+        if closed {
+            issues.push(issue("error", "toe_split", format!(
+                "the toe is closed across the tip: material {:.0} mm from the tip stands in front of the cut, so the split is a window, like a hole in a sock. The gap must be open at the front edge and narrow back to the joint about 32 mm from the tip",
+                (shallow - toe) * 1000.0)));
+        }
+        metrics["toe_split_tip_gap_mm"] = json!(r3(if width == f32::MAX { 0.0 } else { width * 1000.0 }));
+        if judged > 0 && width < 0.005 * k {
+            issues.push(issue("error", "toe_split", format!(
+                "the gap at the tip of the toe is only {:.1} mm wide at the close-up size (5 mm needed): the big-toe lobe and the others must stand apart at the front edge",
+                width * 1000.0)));
         }
         metrics["toe_split_dip_mm"] = json!(r3(if judged > 0 { least * 1000.0 } else { 0.0 }));
         if judged == 0 || least < 0.006 * k {

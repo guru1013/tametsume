@@ -48,8 +48,16 @@ fn shade(c: [u8; 3], k: f32) -> [u8; 3] {
     c.map(|v| (v as f32 * k).min(255.0) as u8)
 }
 
-/// `notch` false leaves a tabi's toe whole, for the test that a drawn-only split is caught.
-pub fn make_with(wearer: &crate::Wearer, d: &Design, notch: bool) -> Shoe {
+/// How a tabi's toe is split: not at all, closed (a hole with the tip joined across the
+/// front, kept so a test can show the check sees it) or open at the tip, as it should be.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Notch {
+    Whole,
+    Closed,
+    Open,
+}
+
+pub fn make_with(wearer: &crate::Wearer, d: &Design, notch: Notch) -> Shoe {
     let last = Last::new(wearer, d);
     let rig = last.rig;
     let k = rig.scale;
@@ -85,7 +93,7 @@ pub fn make_with(wearer: &crate::Wearer, d: &Design, notch: bool) -> Shoe {
         for (name, color, mesh) in trim {
             add(name, color, mesh, Skin::Flex);
         }
-        if d.upper == Upper::Tabi && !notch {
+        if d.upper == Upper::Tabi && notch == Notch::Whole {
             add("seam", d.sole_color, tabi_seam(&last), Skin::Flex);
         }
         for (name, color, mesh) in decorations(&last, d) {
@@ -131,20 +139,20 @@ fn rows_of(last: &Last) -> Vec<f32> {
 
 const COLUMNS: usize = 72;
 
-fn upper(last: &Last, d: &Design, notch: bool) -> (Mesh, Vec<(&'static str, [u8; 3], Mesh)>) {
+fn upper(last: &Last, d: &Design, notch: Notch) -> (Mesh, Vec<(&'static str, [u8; 3], Mesh)>) {
     let k = last.rig.scale;
     let mm = |v: f32| v * k / 1000.0;
     let rows = rows_of(last);
     let grid = samples(rows.len() * COLUMNS, |i| last.at(rows[i / COLUMNS], (i % COLUMNS) as f32 * 360.0 / COLUMNS as f32));
     let mut mesh = Mesh::grid(rows.len(), COLUMNS, true, |r, c| grid[r * COLUMNS + c]);
 
-    if d.upper == Upper::Tabi && notch {
+    if d.upper == Upper::Tabi && notch != Notch::Whole {
         // The split between the big toe and the others: a V cut back from the tip, through
         // the whole toe, so that two lobes stand apart.
         let (split, half, back) = last.tabi_split();
         let tip = last.front - mm(4.0);
-        // Above the sole only: the board under the toes stays whole.
-        let base = mm(d.sole + 7.0);
+        // The closed shape keeps the underside whole, which joins the lobes across the tip.
+        let base = if notch == Notch::Closed { mm(d.sole + 7.0) } else { f32::MIN };
         mesh = mesh
             .split(|p| {
                 let across = ((p.x - split).abs() / half).min(1.0);
@@ -177,7 +185,18 @@ fn upper(last: &Last, d: &Design, notch: bool) -> (Mesh, Vec<(&'static str, [u8;
     let rim = if d.upper == Upper::Tabi { d.sole_color } else { d.accent };
     let mut bead = Mesh::default();
     for (ring, closed) in open.boundary() {
-        let path: Vec<Vec3> = ring.iter().map(|&(p, n)| p + n * mm(if d.upper == Upper::Tabi { 1.5 } else { 2.7 })).collect();
+        let floor = open.positions.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let path: Vec<Vec3> = ring
+            .iter()
+            .map(|&(p, n)| {
+                let mut q = p + n * mm(if d.upper == Upper::Tabi { 1.5 } else { 2.7 });
+                if d.upper == Upper::Tabi {
+                    // Along the underside the bead must not dip below the sole.
+                    q.y = q.y.max(floor + mm(3.0));
+                }
+                q
+            })
+            .collect();
         let path = tidy(&path, mm(4.0), closed);
         if path.len() > 6 {
             bead.append(&Mesh::tube(&path, mm(if d.upper == Upper::Tabi { 1.4 } else { 2.5 }), closed));
@@ -344,18 +363,18 @@ fn laces(last: &Last, d: &Design) -> Vec<(&'static str, [u8; 3], Mesh)> {
         let loop_path: Vec<Vec3> = (0..18)
             .map(|i| {
                 let a = i as f32 / 18.0 * std::f32::consts::TAU;
-                let (u, phi) = (u_b + mm(7.0) * a.sin(), 90.0 + s * 13.0 * (1.0 - a.cos()));
+                let (u, phi) = (u_b - mm(5.0) + mm(5.5) * a.sin(), 90.0 + s * 12.0 * (1.0 - a.cos()));
                 let (p, nrm) = last.at(u, phi);
-                p + nrm * (mm(3.6) + mm(0.5) * (1.0 - a.cos()))
+                p + nrm * (mm(2.6) + mm(0.3) * (1.0 - a.cos()))
             })
             .collect();
-        cords.append(&Mesh::tube(&loop_path, mm(1.9), true));
+        cords.append(&Mesh::tube(&loop_path, mm(1.6), true));
         // The tails lie down on the vamp, toward the toe and out to the sides.
         let tail: Vec<Vec3> = [(0.0f32, 4.0f32), (-8.0, 16.0), (-17.0, 30.0), (-25.0, 44.0)]
             .iter()
             .map(|&(du, dphi)| {
-                let (p, nrm) = last.at((u_b + mm(du)).max(u_a * 0.5), 90.0 + s * dphi);
-                p + nrm * mm(3.3)
+                let (p, nrm) = last.at((u_b - mm(5.0) + mm(du)).max(u_a * 0.5), 90.0 + s * dphi);
+                p + nrm * mm(2.8)
             })
             .collect();
         cords.append(&Mesh::tube(&tail, mm(1.8), false));

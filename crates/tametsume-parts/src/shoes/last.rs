@@ -260,7 +260,7 @@ impl Last {
     /// tip, and how far back it runs.
     pub fn tabi_split(&self) -> (f32, f32, f32) {
         let k = self.rig.scale;
-        (self.rig.ankle.x + 0.011 * k, 0.0105 * k, self.toe + 0.040 * k)
+        (self.rig.ankle.x + 0.011 * k, 0.0085 * k, self.toe + 0.032 * k)
     }
 
     /// A level ring round the shaft: `phi` 90 is the front of the shin, 0 the inner side.

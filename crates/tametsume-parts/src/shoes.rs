@@ -72,11 +72,11 @@ fn shade_tone(c: [u8; 3]) -> [u8; 3] {
 }
 
 pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
-    build_with(spec, wearer, true)
+    build_with(spec, wearer, make::Notch::Open)
 }
 
-/// `notch` false leaves a tabi's toe whole: the tests use it to see that a drawn split is caught.
-fn build_with(spec: &toml::Table, wearer: &Wearer, notch: bool) -> Result<Part, String> {
+/// `notch` picks the tabi's toe: the tests use the other shapes to see that they are caught.
+fn build_with(spec: &toml::Table, wearer: &Wearer, notch: make::Notch) -> Result<Part, String> {
     let d = design::Design::new(spec)?;
     let shoe = make::make_with(wearer, &d, notch);
     let rig = shoe.last.rig;
