@@ -55,7 +55,9 @@ it keeps creeping (`drift`).
   off there. Drop it again on the landing pose.
 - When replacing a clip, compare `stance` (feet and knee spread on the first frame and at each
   hit) with what you replace: it says in numbers whether the new one stands wider.
-- Judge from the game's camera, not eye level (top row of the sheet). From above and far
+- Judge from the game's camera, not eye level (top row of the sheet). The row above the hands is
+  the same camera at the size a game draws the character, about 50 pixels tall: what does not
+  read there does not read in play. From above and far
   away only the outline reads: at the hit and follow-through keep the weapon arm long and the
   blade across the screen, and the legs apart. Two hands bunched at the chest look small however
   well timed. `silhouette_m2` measures this; compare it with the motion you are replacing.

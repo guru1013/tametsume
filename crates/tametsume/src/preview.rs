@@ -120,6 +120,18 @@ impl Image {
         std::fs::write(path, self.png()?).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// Each pixel as a `k` by `k` block, so a small picture can be judged by eye.
+    fn grow(&self, k: usize) -> Image {
+        let mut out = Image::new(self.w * k, self.h * k);
+        for y in 0..out.h {
+            for x in 0..out.w {
+                let i = ((y / k) * self.w + x / k) * 3;
+                out.rgb[(y * out.w + x) * 3..][..3].copy_from_slice(&self.rgb[i..i + 3]);
+            }
+        }
+        out
+    }
+
     /// Half the size each way, averaging, for sending over a wire.
     pub fn half(&self) -> Image {
         let mut out = Image::new(self.w / 2, self.h / 2);
@@ -160,6 +172,8 @@ pub const SIDE: View = View { yaw: 90.0, pitch: 0.0 };
 /// How an action game sees the character: from above, as she attacks across the screen.
 pub const GAME: View = View { yaw: 90.0, pitch: 36.0 };
 pub const TOP: View = View { yaw: 0.0, pitch: 89.0 };
+/// The game-size row draws the game view this many times smaller.
+const GAME_SHRINK: usize = 3;
 
 struct Camera {
     right: Vec3,
@@ -398,7 +412,8 @@ fn paint(img: &mut Image, camera: &Camera, prims: Vec<Prim>) {
 }
 
 /// Rows are views, columns are moments: every key, plus the middle of the longer gaps.
-/// The bottom row is both hands up close, left then right.
+/// Below them, the game camera at the size a game shows the character (about 50 pixels
+/// tall), blown up so the pixels can be seen; then both hands up close, left then right.
 pub fn sheet(clip: &Clip) -> Image {
     let mut times = clip.key_times.clone();
     for w in clip.key_times.windows(2) {
@@ -416,15 +431,17 @@ pub fn sheet(clip: &Clip) -> Image {
     let (w, h) = (230, 300);
     let views = [GAME, THREE_QUARTER, SIDE, TOP];
     let (close_w, close_h) = (w / 2, 160);
-    let mut out = Image::new(w * times.len(), h * views.len() + close_h);
+    let mut out = Image::new(w * times.len(), h * (views.len() + 1) + close_h);
     for (col, &t) in times.iter().enumerate() {
         let frame = ((t * FPS as f32).round() as usize).min(clip.frames.len() - 1);
         for (row, &view) in views.iter().enumerate() {
             out.blit(&render(clip, frame, view, w, h), col * w, row * h);
         }
+        let small = render(clip, frame, GAME, w / GAME_SHRINK, h / GAME_SHRINK).half();
+        out.blit(&small.grow(GAME_SHRINK * 2), col * w, h * views.len());
         for side in 0..2 {
             let x = col * w + side * close_w;
-            out.blit(&hand_closeup(clip, frame, side, close_w, close_h), x, h * views.len());
+            out.blit(&hand_closeup(clip, frame, side, close_w, close_h), x, h * (views.len() + 1));
         }
         let hit = clip.hits.iter().any(|&x| (x - t).abs() < 1e-3);
         let label = format!("{t:.2}{}", if hit { " HIT" } else { "" });
