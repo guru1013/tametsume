@@ -175,8 +175,7 @@ pub(crate) fn edge_off(frames: &[Solved], hit: f32) -> Option<(f32, f32)> {
             if across.length() < 0.6 * travel.length() || travel.length() * (FPS as f32) < 8.0 {
                 return None;
             }
-            let edge = f.rotation[Bone::RHand as usize] * Vec3::X;
-            let edge = edge - blade * edge.dot(blade);
+            let edge = f.edge - blade * f.edge.dot(blade);
             Some((travel.length(), edge.angle_between(across).to_degrees(), i))
         })
         .collect();

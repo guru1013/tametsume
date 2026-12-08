@@ -1013,3 +1013,24 @@ fn a_motion_is_told_when_it_does_not_end_where_the_next_one_starts() {
     assert_eq!(home, None, "{combo:?}");
     assert!(combo.as_deref().is_some_and(|m| m.contains("katana_slash_b")), "{combo:?}");
 }
+
+#[test]
+fn a_weapon_file_says_which_way_the_edge_faces() {
+    let text = std::fs::read_to_string(path("slash_a")).unwrap();
+    let skeleton = Skeleton::default();
+    let dir = std::env::temp_dir().join(format!("tametsume-edge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let off = |edge: &str| {
+        let text = text.replacen("[weapon]", &format!("[weapon]\nedge = {edge}"), 1);
+        std::fs::write(dir.join("edge.toml"), text).unwrap();
+        let clip = load(&dir.join("edge.toml"), &skeleton, &[]).map(|l| l.clip);
+        clip.map(|c| crate::check::edge_off(&c.frames, c.hits[0]).unwrap().0)
+    };
+    let (usual, written, reversed, along) = (off("[0.0, -1.0, 0.0]"), off("[0, -1, 0.2]"), off("[0.0, 1.0, 0.0]"), off("[0, 0, 1]"));
+    std::fs::remove_dir_all(&dir).ok();
+    // The default is the knuckle side, as before; the back of the blade leading is a slap.
+    assert!(usual.as_ref().unwrap() < &35.0, "{usual:?}");
+    assert!((written.unwrap() - usual.unwrap()).abs() < 1.0);
+    assert!(reversed.unwrap() > 145.0);
+    assert!(along.is_err());
+}

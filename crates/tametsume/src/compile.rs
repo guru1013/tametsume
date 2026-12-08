@@ -55,6 +55,10 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         let frame = p.cancel_frame().ok_or(format!("`{}` has no `cancel` time to follow", p.name))?;
         keys[0].pose = p.poses[frame];
     }
+    let edge = glam::Vec3::from(spec.weapon.edge);
+    if edge.length() < 1e-3 || edge.normalize().z.abs() > 0.95 {
+        return Err(format!("`edge` = {:?} must point across the weapon, not along it", spec.weapon.edge));
+    }
     if !(0.0..=1.0).contains(&spec.feel.weight) {
         return Err(format!("`weight` = {} is outside 0..1", spec.feel.weight));
     }

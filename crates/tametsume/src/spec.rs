@@ -131,11 +131,15 @@ pub struct Weapon {
     pub head: f32,
     /// Kilograms, for `[physics]`. 0 takes the usual weight of the kind.
     pub mass: f32,
+    /// The way the cutting side (or a hammer's face) points, in the weapon's own frame:
+    /// `[0, 0, 1]` runs from the grip to the tip and `[0, -1, 0]`, the default, is the side
+    /// the knuckles face, as in an ordinary sword grip. A weapon file gives it as `frame.edge`.
+    pub edge: [f32; 3],
 }
 
 impl Default for Weapon {
     fn default() -> Self {
-        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0 }
+        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0, edge: [0.0, -1.0, 0.0] }
     }
 }
 

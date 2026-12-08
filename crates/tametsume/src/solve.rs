@@ -35,6 +35,8 @@ pub struct Solved {
     pub gave: [f32; 2],
     /// The direction the weapon really points, `[right, up, forward]`.
     pub blade_used: Vec3,
+    /// The way the edge faces, in model space.
+    pub edge: Vec3,
     /// Degrees between the authored blade and the one held.
     pub blade_off: f32,
     /// Radius of a hammer's head.
@@ -463,6 +465,8 @@ struct Grip {
     lean: [f32; 2],
     /// The weapon's direction in the right hand's own frame.
     held_along: Vec3,
+    /// The way its edge faces in that frame.
+    edge: Vec3,
 }
 
 impl Grip {
@@ -474,7 +478,12 @@ impl Grip {
             let (sin, cos) = weapon.tilt.to_radians().sin_cos();
             Vec3::new(lean_sin, -sin * lean_cos, -cos * lean_cos)
         };
-        Self { lean: [lean_sin, lean_cos], held_along }
+        // The weapon's frame has the tip at +Z and the knuckle side at -Y; held level, the tip
+        // points down the hand's -Z and the knuckles face the hand's +X.
+        let [x, y, z] = weapon.edge;
+        let level = Vec3::new(-y, x, -z);
+        let edge = Quat::from_rotation_arc(Vec3::NEG_Z, held_along.normalize()) * level.normalize_or(Vec3::X);
+        Self { lean: [lean_sin, lean_cos], held_along, edge }
     }
 
     /// Fingers that follow the forearm while holding something that points `blade`.
@@ -719,6 +728,7 @@ fn finish(
     // A free hand has nothing authored to fall short of.
     let gave = [if pose.two_handed > 0.5 || weapon.kind == Kind::Dual { left.gave } else { 0.0 }, if empty { 0.0 } else { right.gave }];
     let blade_used = Vec3::new(blade.x, blade.y, -blade.z);
+    let edge = rotation[RHand as usize] * holder.edge;
     let haft_gap = if pose.two_handed > 0.99 && weapon.kind != Kind::Dual {
         let from = left.wrist + left.hand * palm(skeleton, 0) - (right.wrist + right.hand * palm(skeleton, 1));
         let along = (right.hand * holder.held_along).normalize();
@@ -728,7 +738,7 @@ fn finish(
     };
     Solved {
         rotation, position, grip, tip, pommel, kind: weapon.kind, off, free_hand, overreach, miss, wrist_bend,
-        arms, gave, blade_used, haft_gap,
+        arms, gave, blade_used, haft_gap, edge,
         air: pose.air,
         blade_off: if empty { 0.0 } else { pose.blade.angle_between(blade).to_degrees() },
         head: weapon.head,
