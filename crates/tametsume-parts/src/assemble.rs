@@ -223,7 +223,12 @@ fn body_surface(
         return Err("the body preset produced no surface".into());
     }
     body::decimate(&mut soup, EDGE);
-    let y_cut = j[body::NECK].y + 0.3 * (j[body::HEAD].y - j[body::NECK].y);
+    let mut y_cut = j[body::NECK].y + 0.3 * (j[body::HEAD].y - j[body::NECK].y);
+    // A broad shoulder or a short neck leaves the trapezius above that: cut where only the neck
+    // is left, or the cut has a loop for each shoulder.
+    while m.distance(vec3(0.09 * placement.scale, y_cut, 0.0)) < 0.0 && y_cut < j[body::HEAD].y {
+        y_cut += 0.004;
+    }
     let (soup, rim) = body::cut_above(&soup, y_cut);
     if rim.len() < 8 {
         return Err("the body has no single opening at the neck; this preset cannot take a head".into());

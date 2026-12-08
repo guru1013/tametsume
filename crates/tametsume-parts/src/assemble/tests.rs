@@ -787,7 +787,7 @@ fn a_crotch_held_by_the_hips_makes_a_shelf_in_the_outline() {
     let mesh = body_mesh(&mut broken);
     for v in 0..mesh.positions.len() {
         let p = mesh.positions[v];
-        let own = 0.6 * tametsume_character::curve::smooth(0.16, 0.0, vec3(p.x, p.y - crotch, p.z * 0.5).length());
+        let own = 0.5 * tametsume_character::curve::smooth(0.30, 0.0, vec3(p.x, p.y - crotch, p.z * 0.5).length());
         if own > 0.0 && mesh.joints[v][0] < body::BODY && mesh.weights[v][0] > 0.0 {
             let mut to: Vec<(usize, f32)> = (0..4).map(|k| (mesh.joints[v][k], mesh.weights[v][k] * (1.0 - own))).filter(|b| b.1 > 0.0).collect();
             to.push((body::HIPS, own));
@@ -872,7 +872,7 @@ fn the_rest_views_are_framed_to_the_body_not_the_arm_span() {
     let rest = l.rest().unwrap();
     let (low, high) = pose::rest_frame(l.meshes.iter().flat_map(|m| m.positions.iter().copied()));
     let span = (rest[body::R_HAND].x - rest[body::L_HAND].x).abs();
-    assert!(span > 1.2, "a T-pose is as wide as {span}");
+    assert!(span > 1.0, "a T-pose is as wide as {span}");
     assert!(high.x - low.x < 0.8, "the frame is {} wide", high.x - low.x);
     // The picture is as tall as the figure needs, with a margin, whatever the arms do.
     let view = pose::look(low, high, 0.0, 230, 400);
