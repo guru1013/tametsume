@@ -719,6 +719,13 @@ fn finish(
         miss[2 + s] = toward(ankle, target);
         rotation[up as usize] = upper;
         rotation[low as usize] = lower;
+        // Off the floor the foot's pitch is measured from the shin, as an ankle bends: a pointed
+        // foot stays pointed however far the leg swings, instead of being set against the floor
+        // that is not there and wrenching the ankle past its range.
+        // Only as the foot actually rises: at take-off and landing `air` is already partly on
+        // while the toes are still on the floor, and turning the foot with the shin there slid them.
+        let lifted = ((height - 0.04) / 0.1).clamp(0.0, 1.0);
+        let sole = if lifted > 0.0 { sole.slerp(lower * turn(Vec3::new(0.0, pitch, 0.0)), lifted) } else { sole };
         rotation[foot as usize] = sole;
         // The foot bends at the ball: the toes stay flat while the heel is up. With the toes
         // up, or off the floor, they go with the foot.

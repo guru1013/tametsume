@@ -1,11 +1,17 @@
-# Combo 1/3, light: a fast diagonal cut from over the right shoulder down to the left hip.
-# Short wind-up, one held frame, a snap through, and a brief pose-stop on the follow-through.
+# Combo 1/3, light: a diagonal cut from over the right shoulder down to the left hip,
+# staged anime-style. 溜め: the body sinks back onto the rear leg and coils away, the blade
+# shouldered far behind the head, held a few frames. 詰め: one burst into a long diagonal
+# lunge, back heel to blade tip in one line. The follow-through is held low as zanshin and
+# is the pose combo 2 starts from.
 name = "anime_combo_1"
 cancel = 0.45
 then = "idle.toml"
 
 [weapon]
 lean = 15
+
+[feel]
+tsume = 1
 
 [poses.stance]
 hips = [0.0, -0.09, 0.0]
@@ -22,84 +28,129 @@ blade = [-0.1, 0.45, 1.0]
 two_handed = true
 left_elbow = [-0.8, -0.6, -0.3]
 
+# 溜め: low and compact, weight back, trunk wound away from the target, blade over the
+# right shoulder hanging down the back. Eyes stay on the target.
 [poses.windup]
 from = "stance"
-hips = [0.04, -0.13, -0.08]
-hips_turn = [48, -2, 0]
-chest_turn = [26, -10, 0]
-head_turn = [0, 6, 0]
-right_hand = [0.22, 1.42, -0.02]
-right_elbow = [1.0, -0.1, 0.1]
-blade = [0.25, 0.15, -0.95]
-left_elbow = [-0.4, -0.7, 0.4]
+hips = [0.10, -0.30, -0.14]
+hips_turn = [52, 4, 0]
+chest_turn = [26, -16, 14]
+head_turn = [14, 10, 0]
+left_foot = [-0.16, 0.101, 0.36]
+left_foot_turn = [-8, -15]
+right_foot_turn = [35, 10]
+right_hand = [0.25, 1.29, -0.06]
+right_elbow = [1.0, 0.0, 0.0]
+blade = [0.3, 0.15, -0.94]
+left_elbow = [-0.6, -0.6, 0.5]
 
+# The held anticipation keeps sinking and winding.
+[poses.windup_deep]
+from = "windup"
+hips = [0.11, -0.33, -0.15]
+hips_turn = [55, 5, 0]
+chest_turn = [29, -18, 15]
+
+# 詰め: the lunge. Back leg straight, trunk pitched along it, both arms long, the blade
+# carrying the line on past the hands.
 [poses.impact]
 from = "stance"
-hips = [-0.02, -0.22, 0.20]
-hips_turn = [-6, 12, 0]
-chest_turn = [-16, 16, 0]
-head_turn = [0, 8, 0]
-left_foot = [-0.18, 0.101, 0.48]
-right_foot_turn = [30, 30]
-right_hand = [0.03, 0.86, 0.52]
-right_elbow = [0.8, -0.5, -0.2]
-blade = [-0.25, 0.2, 0.95]
+hips = [-0.04, -0.27, 0.30]
+hips_turn = [-14, 22, 0]
+chest_turn = [-14, 22, 0]
+head_turn = [-4, 14, 0]
+left_foot = [-0.20, 0.101, 0.62]
+left_foot_turn = [-12, 0]
+right_foot_turn = [30, 35]
+right_hand = [-0.08, 1.02, 0.64]
+right_elbow = [0.9, -0.2, 0.3]
+blade = [-0.86, -0.43, 0.27]
+two_handed = false
+left_hand = [-0.26, 0.86, -0.08]
+left_elbow = [-0.5, -0.5, -0.7]
+left_fingers = "fist"
 
+# Zanshin: the blade swept low past the left hip, held. Combo 2 starts from this pose.
 [poses.follow]
-from = "impact"
+from = "stance"
 hips = [-0.06, -0.26, 0.20]
 hips_turn = [-26, 14, 0]
 chest_turn = [-28, 18, -6]
 head_turn = [-6, 10, 0]
-right_hand = [-0.26, 0.84, 0.38]
+left_foot = [-0.18, 0.101, 0.48]
+right_foot_turn = [30, 30]
+right_hand = [-0.27, 0.84, 0.37]
 right_elbow = [0.5, -0.8, 0.1]
 blade = [-0.85, -0.35, -0.4]
-left_elbow = [-1.0, 0.1, -0.3]
+left_elbow = [-0.9, -0.4, -0.3]
 
+# Zanshin: further out and lower than the handover, the blade laid across the screen.
 [poses.zanshin]
 from = "follow"
-hips = [-0.07, -0.28, 0.20]
-right_hand = [-0.27, 0.80, 0.37]
-right_elbow = [0.8, -0.6, 0.0]
-blade = [-0.82, -0.42, -0.38]
+hips = [-0.07, -0.30, 0.24]
+hips_turn = [-30, 18, 0]
+chest_turn = [-30, 22, -6]
+right_hand = [-0.40, 0.84, 0.40]
+right_elbow = [0.4, -0.8, 0.2]
+blade = [-0.92, -0.3, -0.2]
+two_handed = false
+left_hand = [-0.26, 0.86, -0.08]
+left_elbow = [-0.5, -0.5, -0.7]
+left_fingers = "fist"
+
+# Back to guard: the blade comes up the middle first, so the forearms stay apart.
+[poses.recover]
+from = "stance"
+hips = [-0.02, -0.16, 0.10]
+right_hand = [-0.05, 0.90, 0.27]
+blade = [-0.35, 0.25, 0.9]
+right_elbow = [0.9, -0.4, -0.2]
+left_elbow = [-1.0, -0.3, -0.1]
+head_turn = [-3, 6, 0]
 
 [[keys]]
 t = 0.0
 pose = "stance"
 [[keys]]
-t = 0.14
+t = 0.12
 pose = "windup"
 ease = "out"
-follow = 0.06
 [[keys]]
-t = 0.18
-pose = "windup"
+t = 0.17
+pose = "windup_deep"
+ease = "out"
+hold = 0.07
 [[keys]]
 t = 0.28
 pose = "impact"
 ease = "in"
 hit = true
-stop = 0.05
+stop = 0.06
 [[keys]]
-t = 0.35
-pose = "follow"
+t = 0.34
+pose = "zanshin"
 ease = "snap"
 follow = 0.12
+hold = 0.06
 [[keys]]
-t = 0.55
-pose = "zanshin"
+t = 0.45
+pose = "follow"
+hold = 0.15
+[[keys]]
+t = 0.72
+pose = "recover"
 [[keys]]
 t = 0.88
 pose = "stance"
 ease = "out"
 
 [[face]]
-t = 0.12
+t = 0.10
 set = { angry = 0.6 }
 [[face]]
 t = 0.28
 over = 0.04
-set = { angry = 0.9, aa = 0.6 }
+set = { angry = 1.0, aa = 0.7 }
 [[face]]
-t = 0.6
+t = 0.62
 over = 0.2

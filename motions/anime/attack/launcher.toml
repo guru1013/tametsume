@@ -1,11 +1,16 @@
-# Rising launcher: sink low with the blade trailing low on the right, then one rising cut
-# that carries the whole body up off the floor. It ends in the air, blade overhead, feet
-# tucked; the game moves the body up and plays an aerial follow-up (aerial.toml).
+# Rising launcher, staged anime-style. 溜め: folded almost to the floor, wound right, the
+# blade trailing low behind the right foot and the free hand clawed forward, held. 詰め: one
+# rising cut that unrolls the body from the back toes up through the arm, then the whole
+# figure stretched into one vertical line off the floor, blade straight up. It ends in the
+# air, blade cocked, feet tucked; the game moves the body up and plays aerial.toml.
 name = "anime_launcher"
 cancel = 0.66
 
 [weapon]
 lean = 15
+
+[feel]
+tsume = 1
 
 [poses.stance]
 hips = [0.0, -0.09, 0.0]
@@ -22,57 +27,65 @@ blade = [-0.1, 0.45, 1.0]
 two_handed = true
 left_elbow = [-0.8, -0.6, -0.3]
 
-# Loaded: very low, trunk folded forward and wound right, blade low and back past the
-# right knee, the point near the floor.
+# 溜め: very low, trunk folded forward over the front knee and wound right, blade low and back
+# past the right foot, point near the floor; the free hand clawed forward.
 [poses.load]
 from = "stance"
-hips = [0.04, -0.36, 0.02]
-hips_turn = [40, 20, 0]
-chest_turn = [16, 24, 0]
-head_turn = [0, 14, 0]
-left_foot = [-0.20, 0.101, 0.32]
-right_foot_turn = [40, 20]
-right_hand = [0.36, 0.62, 0.04]
+hips = [0.04, -0.40, 0.0]
+hips_turn = [42, 26, 0]
+chest_turn = [18, 44, 0]
+head_turn = [0, 22, 0]
+left_foot = [-0.20, 0.101, 0.34]
+right_foot_turn = [40, 25]
+right_hand = [0.40, 0.50, 0.0]
 right_elbow = [0.9, -0.3, -0.3]
-blade = [0.32, -0.17, -0.93]
+blade = [0.30, -0.10, -0.95]
 two_handed = false
-left_hand = [-0.18, 0.80, 0.36]
+left_hand = [-0.16, 0.84, 0.40]
 left_elbow = [-0.8, -0.6, -0.1]
 left_fingers = "claw"
 
-# The cut lands rising: the body uncoils upward and forward, heels coming up.
+[poses.load_deep]
+from = "load"
+hips = [0.05, -0.42, -0.01]
+hips_turn = [44, 28, 0]
+chest_turn = [20, 46, 0]
+
+# 詰め: the cut lands rising. The body unrolls up and forward, back leg straight and up on its
+# toes, the chest opening back, the sword arm long and the blade carrying the line up.
 [poses.impact]
 from = "load"
-hips = [0.0, -0.12, 0.22]
-hips_turn = [4, 0, 0]
-chest_turn = [-4, -8, 0]
-head_turn = [0, -4, 0]
+hips = [0.0, -0.10, 0.24]
+hips_turn = [4, -2, 0]
+chest_turn = [-4, -12, 0]
+head_turn = [0, -8, 0]
 left_foot_turn = [-8, 30]
-right_foot_turn = [35, 50]
-right_hand = [0.10, 1.17, 0.39]
+right_foot_turn = [35, 45]
+right_hand = [0.10, 1.21, 0.37]
 right_elbow = [0.8, -0.6, -0.1]
 blade = [0.4, 0.7, 0.6]
-left_hand = [-0.34, 0.92, 0.10]
+left_hand = [-0.36, 0.88, 0.02]
 left_elbow = [-0.7, -0.7, -0.2]
 left_fingers = "spread"
 
-# Off the floor: the arm thrown straight up, the body arched, feet trailing under.
+# Off the floor: one vertical line from pointed toes to the blade tip, the sword arm straight
+# up, the free arm swept down and back.
 [poses.rise]
 from = "impact"
 air = true
 hips = [0.0, 0.0, 0.12]
 hips_turn = [0, -6, 0]
 chest_turn = [-4, -14, 0]
-head_turn = [0, -14, 0]
-left_foot = [-0.14, 0.30, 0.16]
-left_foot_turn = [-8, 50]
-right_foot = [0.14, 0.20, -0.18]
-right_foot_turn = [20, 60]
-right_hand = [0.22, 1.55, 0.05]
+head_turn = [0, -16, 0]
+left_foot = [-0.10, 0.22, 0.08]
+left_foot_turn = [-8, 45]
+right_foot = [0.14, 0.30, -0.18]
+right_foot_turn = [20, 45]
+right_hand = [0.18, 1.62, 0.06]
 right_elbow = [0.9, -0.35, 0.25]
 blade = [0.0, 0.95, -0.3]
-left_hand = [-0.40, 1.10, 0.0]
-left_elbow = [-0.8, -0.5, 0.0]
+left_hand = [-0.40, 0.95, -0.12]
+left_elbow = [-0.8, -0.5, -0.2]
 
 # Airborne hold: knees tucked, blade cocked over the head for the next blow.
 [poses.air_ready]
@@ -82,24 +95,28 @@ hips_turn = [10, 10, 0]
 chest_turn = [6, -4, 0]
 head_turn = [0, 4, 0]
 left_foot = [-0.14, 0.45, 0.28]
+left_foot_turn = [-8, 50]
 right_foot = [0.14, 0.38, 0.02]
-right_hand = [0.18, 1.50, 0.02]
-right_elbow = [0.9, 0.0, 0.4]
+right_foot_turn = [20, 60]
+right_hand = [0.22, 1.55, 0.05]
+right_elbow = [0.9, -0.35, 0.25]
 blade = [0.1, 0.3, -0.95]
 left_hand = [-0.30, 1.10, 0.20]
+left_elbow = [-0.8, -0.5, 0.0]
 left_fingers = "fist"
 
 [[keys]]
 t = 0.0
 pose = "stance"
 [[keys]]
-t = 0.18
+t = 0.16
 pose = "load"
 ease = "out"
-follow = 0.05
 [[keys]]
-t = 0.26
-pose = "load"
+t = 0.24
+pose = "load_deep"
+ease = "out"
+hold = 0.07
 [[keys]]
 t = 0.36
 pose = "impact"
@@ -107,10 +124,11 @@ ease = "in"
 hit = true
 stop = 0.08
 [[keys]]
-t = 0.46
+t = 0.45
 pose = "rise"
 ease = "snap"
 follow = 0.1
+hold = 0.06
 [[keys]]
 t = 0.70
 pose = "air_ready"

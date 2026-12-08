@@ -53,6 +53,8 @@ pub struct Report {
     pub weight_on_left_at_hit: Vec<u8>,
     /// Per hit: the order the body's parts reach top speed and the posture at the blow.
     pub chain: Vec<Chain>,
+    /// Per hit: how the blow is staged, its 溜め against its release.
+    pub staging: Vec<Staging>,
     /// With `[physics]`: what the motors were asked, as multiples of what they have.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub load: Option<crate::physics::Load>,
@@ -329,6 +331,69 @@ fn swing_turn(clip: &Clip, bone: Bone) -> Option<f32> {
                 .fold(0.0, f32::max)
         })
         .reduce(f32::max)
+}
+
+/// How a blow is staged: the gathered pose before it (溜め, the frame the body is most compact
+/// in the half second before the hit) against the hit itself.
+#[derive(Serialize, Clone)]
+pub struct Staging {
+    pub t: f32,
+    /// When the gathered pose is.
+    pub gather_t: f32,
+    /// Degrees the trunk (pelvis to neck) leans from upright: gathered, then at the hit.
+    pub lean_deg: [f32; 2],
+    /// The body's longest reach, foot to hand or weapon tip, in metres: gathered, then at the hit.
+    pub extent_m: [f32; 2],
+    /// Frames the body holds nearly still just before the burst.
+    pub held_frames: u32,
+}
+
+fn staging(clip: &Clip) -> Vec<Staging> {
+    use Bone::*;
+    let frames = &clip.frames;
+    let points = |f: &Solved| {
+        let mut p: Vec<Vec3> = [Head, LHand, RHand, LFoot, RFoot, Hips].map(|b| f.position[b as usize]).into();
+        if f.kind != Kind::Empty {
+            p.push(f.tip);
+        }
+        p
+    };
+    // How far the limb ends reach from the pelvis on average. Head to foot is the body's height
+    // in any pose, so the widest span says little; the spread of the ends is what opens and closes.
+    let extent = |f: &Solved| {
+        let hips = f.position[Hips as usize];
+        let mut ends: Vec<Vec3> = [LHand, RHand, LFoot, RFoot].map(|b| f.position[b as usize]).into();
+        if f.kind != Kind::Empty {
+            ends.push(f.tip);
+        }
+        ends.iter().map(|p| p.distance(hips)).sum::<f32>() / ends.len() as f32
+    };
+    let lean = |f: &Solved| (f.position[Neck as usize] - f.position[Hips as usize]).angle_between(Vec3::Y).to_degrees();
+    clip.hits
+        .iter()
+        .filter_map(|&hit| {
+            let at = ((hit * FPS as f32).round() as usize).min(frames.len().checked_sub(1)?);
+            let from = at.saturating_sub(FPS as usize / 2);
+            // The gather is the key the blow starts from, not the idle before it, which is
+            // compact too but is not a pose the attack shows.
+            let key = clip.key_times.iter().rev().find(|&&k| k < hit - 0.02).copied()?;
+            let gather = ((key * FPS as f32).round() as usize).min(at);
+            // Still: no body point moves more than 8 mm in a frame.
+            let still = |i: usize| {
+                i > 0 && points(&frames[i]).iter().zip(points(&frames[i - 1])).all(|(a, b)| a.distance(b) < 0.008)
+            };
+            let burst = (from..at).rev().find(|&i| still(i)).unwrap_or(at);
+            let held = (from..=burst).rev().take_while(|&i| still(i)).count() as u32;
+            let round = |v: f32, k: f32| (v * k).round() / k;
+            Some(Staging {
+                t: hit,
+                gather_t: round(gather as f32 / FPS as f32, 1000.0),
+                lean_deg: [lean(&frames[gather]).round(), lean(&frames[at]).round()],
+                extent_m: [round(extent(&frames[gather]), 100.0), round(extent(&frames[at]), 100.0)],
+                held_frames: held,
+            })
+        })
+        .collect()
 }
 
 /// How the whole body delivers one blow: the order in which the parts reach their top speed,
@@ -927,6 +992,25 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     }
 
     let chained = chain(clip);
+    // Anime staging, asked for with `tsume`: a blow reads by the contrast between a held,
+    // gathered pose (溜め) and a long release, with the body leaning into it.
+    if clip.tsume >= 0.5 && clip.windup {
+        for st in staging(clip) {
+            if st.held_frames < 3 {
+                issue("hint", "no_tame", st.gather_t, format!(
+                    "the body holds still for {} frames before the burst; anime action holds the gathered pose for 3 or more (0.05 s): key the wind-up pose a second time with `hold`",
+                    st.held_frames));
+            }
+            // The spread of the limbs (`extent_m`) is reported but not judged: a sword raised
+            // overhead is as open as the hit and still a strong wind-up.
+            if st.lean_deg[0].max(st.lean_deg[1]) < 20.0 {
+                issue("hint", "upright_trunk", st.t, format!(
+                    "the trunk leans {:.0} degrees gathered and {:.0} at the hit, which reads as standing up; lean the pelvis and chest 30 degrees or more into the gather or the blow (`hips_turn` and `chest_turn` pitch)",
+                    st.lean_deg[0], st.lean_deg[1]));
+            }
+        }
+    }
+
     // Weightless, the hips swing back against a blow by design: the ground-driven chain is moot.
     for c in chained.iter().filter(|_| clip.windup && !clip.floating) {
         for (level, code, message) in chain_issues(c) {
@@ -1021,6 +1105,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             .collect(),
         seam_cm: seam,
         chain: chained,
+        staging: staging(clip),
         issues,
     }
 }

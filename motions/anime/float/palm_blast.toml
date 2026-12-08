@@ -25,32 +25,35 @@ left_fingers = "spread"
 # 溜め: curl up, palm drawn back past the hip, chest turned away.
 [poses.coil]
 from = "hang"
-hips = [0.0, 0.04, -0.04]
-chest_turn = [-45, 18, 0]
+hips = [0.0, 0.06, -0.06]
+hips_turn = [10, 25, 0]
+chest_turn = [-45, 22, 0]
 head_turn = [20, 8, 0]
-right_hand = [0.22, 1.0, -0.22]
+right_hand = [0.21, 1.04, -0.16]
 right_elbow = [0.6, -0.5, -0.6]
 left_hand = [-0.18, 1.18, 0.34]
 left_elbow = [-0.6, -0.3, 0.6]
 right_fingers = "claw"
 left_fingers = "spread"
-left_foot = [-0.06, 0.34, 0.06]
-right_foot = [0.08, 0.26, 0.12]
+left_foot = [-0.06, 0.46, 0.10]
+right_foot = [0.08, 0.40, 0.16]
 
 # The blast: chest whipped round, palm out at full length, free arm flung back for balance.
 [poses.blast]
 from = "hang"
 hips = [0.0, 0.0, 0.16]
-chest_turn = [40, -10, 0]
+hips_turn = [0, 30, 0]
+chest_turn = [40, 0, 0]
 head_turn = [0, 0, 0]
-right_hand = [0.14, 1.28, 0.37]
+right_hand = [0.13, 1.31, 0.41]
 right_elbow = [0.6, -0.6, 0.3]
 left_hand = [-0.46, 1.14, -0.12]
 left_elbow = [-0.6, -0.5, -0.4]
 right_fingers = "spread"
 left_fingers = "spread"
-left_foot = [-0.10, 0.2, -0.18]
-right_foot = [0.10, 0.20, -0.06]
+left_foot = [-0.10, 0.38, -0.37]
+right_foot = [0.10, 0.40, -0.22]
+
 
 [[keys]]
 t = 0.0

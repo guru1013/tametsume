@@ -1648,3 +1648,49 @@ fn a_floating_body_trails_its_legs_and_turns_back_against_a_blow() {
     assert!(report.issues.iter().all(|i| !matches!(i.code.as_ref(), "foot_slide" | "stiff_hit" | "trunk_against")), "{:?}",
         report.issues.iter().map(|i| &i.code).collect::<Vec<_>>());
 }
+
+#[test]
+fn anime_staging_asks_for_a_held_gather_and_a_leaning_trunk() {
+    let motion = |gather: &str, hold: &str, lean: f32| format!(
+        "name = \"s\"\n[feel]\ntsume = 1\n[poses.stance]\nright_hand = [0.2, 1.0, 0.2]\nright_elbow = [0.8, -0.6, 0.0]\nblade = [0.1, 0.5, 1.0]\n\
+         [poses.gather]\nfrom = \"stance\"\n{gather}\nhips_turn = [0, {lean}, 0]\n\
+         [poses.deep]\nfrom = \"gather\"\nright_hand = [0.2, 1.2, -0.25]\n\
+         [poses.hit]\nfrom = \"stance\"\nhips = [0.0, -0.15, 0.25]\nhips_turn = [0, {lean}, 0]\nright_hand = [0.1, 1.0, 0.65]\nblade = [0.0, 0.1, 1.0]\nleft_foot = [-0.12, 0.101, 0.4]\nright_foot = [0.14, 0.101, -0.3]\n\
+         [[keys]]\nt = 0\npose = \"stance\"\n{hold}\n[[keys]]\nt = 0.6\npose = \"hit\"\nease = \"in\"\nhit = true\n[[keys]]\nt = 1.0\npose = \"hit\"\n");
+    let codes = |m: String| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&m).unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        crate::check::check(&clip, None).issues.into_iter().map(|i| i.code).collect::<Vec<_>>()
+    };
+    // A key under anime spacing lingers by itself; creeping on into a deeper pose never stops.
+    let (stop, creep) = (
+        "[[keys]]\nt = 0.3\npose = \"gather\"\nease = \"out\"",
+        "[[keys]]\nt = 0.2\npose = \"gather\"\nease = \"linear\"\n[[keys]]\nt = 0.45\npose = \"deep\"\nease = \"linear\"",
+    );
+    let tight = "right_hand = [0.15, 1.15, -0.1]\nhips = [0.0, -0.15, -0.05]\nblade = [0.2, 0.6, -0.8]";
+    let has = |c: &[_], code: &str| c.iter().any(|x| *x == code);
+    // Gathered, held, leaning: neither.
+    let good = codes(motion(tight, stop, 35.0));
+    assert!(!has(&good, "no_tame") && !has(&good, "upright_trunk"), "{good:?}");
+    // Straight through with no hold.
+    assert!(has(&codes(motion(tight, creep, 35.0)), "no_tame"));
+    // Bolt upright throughout.
+    assert!(has(&codes(motion(tight, stop, 0.0)), "upright_trunk"));
+}
+
+#[test]
+fn a_pointed_foot_in_the_air_stays_pointed_as_the_leg_swings() {
+    // Off the floor the foot's pitch is from the shin: a leg swung far back keeps the same ankle.
+    let motion = |foot: &str| format!(
+        "name = \"k\"\n[weapon]\nkind = \"empty\"\n[poses.a]\nair = true\nright_foot = {foot}\nright_foot_turn = [0, 40]\n[[keys]]\nt = 0\npose = \"a\"\n[[keys]]\nt = 0.3\npose = \"a\"\n");
+    let ankle = |foot: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&motion(foot)).unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        let f = &clip.frames[0];
+        let report = crate::check::check(&clip, None);
+        assert!(!report.issues.iter().any(|i| i.code == "joint_limit" && i.message.contains("ankle")), "{foot}");
+        (f.rotation[Bone::RLowerLeg as usize].inverse() * f.rotation[Bone::RFoot as usize]).to_euler(glam::EulerRot::XYZ).0.to_degrees()
+    };
+    let (hanging, swung) = (ankle("[0.1, 0.35, 0.0]"), ankle("[0.1, 0.5, -0.45]"));
+    assert!((hanging - swung).abs() < 5.0, "{hanging} vs {swung}");
+}
