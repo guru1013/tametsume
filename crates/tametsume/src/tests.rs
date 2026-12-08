@@ -775,3 +775,23 @@ fn the_face_holds_then_changes_just_before_its_key() {
     assert!(error.unwrap_err().contains("angy"));
 }
 
+
+#[test]
+fn what_comes_later_does_not_move_the_first_frame() {
+    let skeleton = Skeleton::default();
+    let idle = "hips = [0.0, -0.06, 0.0]\nright_hand = [0.5, 0.95, -0.05]\nleft_hand = [-0.5, 0.95, -0.05]\n\
+                right_elbow = [0.8, -0.4, 0.4]\nleft_elbow = [-0.8, -0.4, 0.4]\nblade = [0.0, -1.0, -0.2]";
+    let motion = |hands: &str| {
+        let text = format!(
+            "name = \"t\"\n[poses.idle]\n{idle}\n[poses.next]\nfrom = \"idle\"\n{hands}\n\
+             [[keys]]\nt = 0.0\npose = \"idle\"\n[[keys]]\nt = 0.25\npose = \"next\"\n"
+        );
+        let spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+        crate::compile::compile(&spec, &skeleton, None).unwrap().frames[0].rotation
+    };
+    let up = motion("right_hand = [0.2, 1.7, -0.3]\nleft_hand = [-0.2, 1.7, -0.3]");
+    let across = motion("right_hand = [-0.3, 1.1, -0.35]\nleft_hand = [0.3, 1.1, -0.35]");
+    for (bone, (a, b)) in up.iter().zip(&across).enumerate() {
+        assert!(a.dot(*b).abs() > 0.99999, "{}", crate::skeleton::NAMES[bone]);
+    }
+}

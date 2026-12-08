@@ -89,7 +89,10 @@ fn tools() -> Value {
         {
             "name": "judge",
             "description": "Judge a finished *.clip.json, ours or anyone's, for joint ranges, joint speeds, raised elbows and arms through the body. Weapon and timing checks need the motion file.",
-            "inputSchema": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }
+            "inputSchema": { "type": "object", "properties": {
+                "path": { "type": "string" },
+                "skeleton": { "type": "string", "description": "Whose body to try the arms on: its .vrm or .glb file, or joint positions as JSON. Default: the built-in one." }
+            }, "required": ["path"] }
         }
     ])
 }
@@ -151,7 +154,11 @@ fn compile(args: &Value) -> Result<Vec<Value>, String> {
 fn judge(args: &Value) -> Result<Vec<Value>, String> {
     let path = args["path"].as_str().ok_or("give `path`")?;
     let body = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let found = crate::judge(&body)?;
+    let skeleton = match args["skeleton"].as_str() {
+        Some(path) => Skeleton::open(path.as_ref())?,
+        None => Skeleton::default(),
+    };
+    let found = crate::judge(&body, &skeleton)?;
     Ok(vec![text(json!({ "clip": path, "violations": found }).to_string())])
 }
 

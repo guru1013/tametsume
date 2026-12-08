@@ -9,7 +9,9 @@ view: `[-0.2, 1.0, 0.4]` is a little to their left, chest high, in front. Hands 
 the floor point under the pelvis, so they travel with `hips`: after a 0.4 m lunge, a hand at
 `forward = 0.5` is 0.9 m from the start. Feet are measured from the character's origin and stay put
 when the pelvis moves. On the built-in body a hand hangs at about `[0.22, 0.80, 0.02]`, an ankle standing on the
-floor is `up = 0.101`, and a hand reaches about 0.5 m forward, less with both on the grip.
+floor is `up = 0.101`, and a hand reaches about 0.5 m forward, less with both on the grip. A foot's
+`up` is not the ankle's height on your character: `0.101` stands it on the floor on any skeleton,
+and what you write above that is the lift (scaled with the body).
 Its shoulders are 1.27 m up, the arm is 0.43 m from shoulder to wrist and the leg 0.77 m from hip
 to ankle.
 

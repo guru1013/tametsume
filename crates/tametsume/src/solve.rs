@@ -126,9 +126,17 @@ fn travel(a: &ArmMemory, b: &ArmMemory) -> f32 {
 /// back: an elbow starts moving before it would otherwise have to jump.
 fn path(options: &[Vec<Arm>], seed: Option<ArmMemory>) -> Vec<Arm> {
     // A combo must start where the last attack was cancelled, so hold on to that tightly.
+    // Any other motion starts on the arm its first pose would take alone: what comes later must
+    // not move it, or two clips that begin on the same idle would not meet.
+    let alone = (0..options[0].len()).min_by(|&a, &b| options[0][a].cost.total_cmp(&options[0][b].cost));
     let mut total: Vec<f32> = options[0]
         .iter()
-        .map(|a| a.cost + seed.map_or(0.0, |s| travel(&s, &a.memory) * 30.0))
+        .enumerate()
+        .map(|(i, a)| match seed {
+            Some(s) => a.cost + travel(&s, &a.memory) * 30.0,
+            None if Some(i) == alone => a.cost,
+            None => f32::INFINITY,
+        })
         .collect();
     let mut back: Vec<Vec<usize>> = Vec::with_capacity(options.len());
     for pair in options.windows(2) {

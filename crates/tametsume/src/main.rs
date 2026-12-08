@@ -77,7 +77,7 @@ fn run() -> Result<bool, String> {
         // A finished clip, ours or anyone's: only judge it.
         if path.ends_with(".json") {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            let found = tametsume::judge(&text).map_err(|e| format!("{path}: {e}"))?;
+            let found = tametsume::judge(&text, &skeleton).map_err(|e| format!("{path}: {e}"))?;
             println!("{}", serde_json::json!({ "clip": path, "joint_limits": found }));
             continue;
         }

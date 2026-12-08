@@ -92,7 +92,8 @@ pub fn build(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(Str
 }
 
 /// Joint-limit report for a `*.clip.json`, whether this tool made it or an exporter did.
-pub fn judge(text: &str) -> Result<Vec<limits::Violation>, String> {
+/// A clip holds no body, so `body` says whose arms and trunk its rotations are tried on.
+pub fn judge(text: &str, body: &skeleton::Skeleton) -> Result<Vec<limits::Violation>, String> {
     #[derive(serde::Deserialize)]
     struct External {
         bones: Vec<String>,
@@ -119,10 +120,8 @@ pub fn judge(text: &str) -> Result<Vec<limits::Violation>, String> {
         v
     }));
     found.extend(limits::wings(frames.iter().map(Vec::as_slice)));
-    // The file holds no body, so its rotations are tried on the built-in one.
-    let body = skeleton::Skeleton::default();
-    let places: Vec<_> = frames.iter().map(|f| limits::pose(&body, f)).collect();
-    found.extend(limits::buried(&body, places.iter().map(Vec::as_slice).zip(frames.iter().map(Vec::as_slice))));
+    let places: Vec<_> = frames.iter().map(|f| limits::pose(body, f)).collect();
+    found.extend(limits::buried(body, places.iter().map(Vec::as_slice).zip(frames.iter().map(Vec::as_slice))));
     Ok(found)
 }
 
