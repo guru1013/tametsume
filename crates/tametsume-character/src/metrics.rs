@@ -501,6 +501,10 @@ fn front_features(p: &dyn Params, art: &Shot, a: &Frame, model: &Shot, m: &Frame
         ("brows", "brow_thickness_pct_e", "brows.thickness", 0.22, 0.7, (brow_weight(art, a), brow_weight(model, m))),
     ] {
         match values {
+            // Thicker than any brow can be set: the probe is reading hair across it.
+            (Some(x), Some(y)) if region == "brows" && x.max(y) > 12.0 => {
+                out.push(unmeasured(region, name, "line", "hair crosses the brow"));
+            }
             (Some(x), Some(y)) => {
                 let mut metric = judged(region, name, "line", (x, y), y - x, tolerance, "low");
                 if metric.status != "ok" {
