@@ -28,10 +28,9 @@ pub const CREASE_MAX: f32 = 110.0;
 pub const CREASE_EDGES: usize = 6;
 /// The most the arms may drag the skin of the chest from where the trunk's own bones put it.
 pub const TRUNK_DRAG_MAX: f32 = 0.03;
-/// The most the pelvis floor between the legs may move against the hips, metres: it is the
-/// hips' skin, and when it follows the thighs it arches up like the seam of trousers.
-pub const CROTCH_SHIFT_MAX: f32 = 0.06;
 /// Crotch height over body height, the range an anime figure has; outside it is a warning.
+/// The outline of the gap between the thighs may have this many corners (its top is one).
+pub const GAP_CORNERS_MAX: usize = 1;
 pub const CROTCH_RANGE: (f32, f32) = (0.48, 0.55);
 
 fn error(code: &'static str, message: String) -> Issue {
@@ -407,6 +406,8 @@ pub struct Frame {
     pub drag: f32,
     /// How far the pelvis floor has moved against the hips, metres.
     pub crotch: f32,
+    /// The gap between the thighs seen from the front, when the legs are apart.
+    pub gap: Option<super::contour::Contour>,
 }
 
 pub struct Regions {
@@ -422,6 +423,8 @@ pub struct Regions {
     pub chest: Vec<usize>,
     /// The skin between the legs, up to a hand's breadth above the crotch.
     pub floor: Vec<usize>,
+    /// Where the crotch is at rest.
+    pub crotch_y: f32,
 }
 
 pub struct Fold {
@@ -515,7 +518,7 @@ pub fn regions(body: &LoadedMesh, rest: &[Vec3; COUNT]) -> Regions {
         .collect();
     let crotch = body::crotch_floor(crotch_height(body), rest[body::L_UPPER_LEG].y);
     let floor = (0..body.positions.len()).filter(|&i| on_body(i) && body.positions[i].x.abs() < 0.02 && body.positions[i].y > crotch - 0.005 && body.positions[i].y < crotch + 0.04).collect();
-    Regions { near, edges, web, folds, chest, floor }
+    Regions { near, edges, web, folds, chest, floor, crotch_y: crotch }
 }
 
 pub fn measure(body: &LoadedMesh, rest: &[Vec3; COUNT], pose: &Pose, r: &Regions) -> Frame {
@@ -579,7 +582,10 @@ pub fn measure(body: &LoadedMesh, rest: &[Vec3; COUNT], pose: &Pose, r: &Regions
         .fold(0.0, f32::max);
     let hips = body::HIPS;
     let crotch = r.floor.iter().map(|&i| (pose.rotation[hips].inverse() * (placed[i] - pose.position[hips])).distance(body.positions[i] - rest[hips])).fold(0.0, f32::max);
-    Frame { crotch, web, stretch, squeeze, stretch_at, squeeze_at, kept, crease, drag }
+    // The crotch where the pose has put it, not where it stood at rest.
+    let crotch_now = if r.floor.is_empty() { r.crotch_y } else { r.floor.iter().map(|&i| placed[i].y).sum::<f32>() / r.floor.len() as f32 };
+    let gap = super::contour::inner_thigh(&placed, &body.indices, crotch_now);
+    Frame { gap, crotch, web, stretch, squeeze, stretch_at, squeeze_at, kept, crease, drag }
 }
 
 /// The bone a region's joint points at.
@@ -622,6 +628,8 @@ pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
     let mut worst_drag = (0.0f32, 0usize);
     let mut per_frame = Vec::new();
     let mut worst_crotch = (0.0f32, 0usize);
+    // Corners in the thigh gap's outline, the sharpest turn, its frame and where.
+    let mut worst_gap = (0usize, 0.0f32, 0usize, glam::Vec2::ZERO);
     let mut gap: Option<(usize, usize, f32, usize)> = None;
     for frame in 0..clip.rotations.len() {
         let pose = forward(&rest, clip, frame);
@@ -632,7 +640,12 @@ pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
                 *slot = (c.0, frame, c.1);
             }
         }
-        per_frame.push(json!({ "f": frame, "crease": m.crease.iter().map(|c| c.0.round()).collect::<Vec<_>>(), "kept": m.kept.iter().map(|c| (c * 100.0).round() / 100.0).collect::<Vec<_>>(), "drag_mm": (m.drag * 1000.0).round() }));
+        per_frame.push(json!({ "f": frame, "crease": m.crease.iter().map(|c| c.0.round()).collect::<Vec<_>>(), "kept": m.kept.iter().map(|c| (c * 100.0).round() / 100.0).collect::<Vec<_>>(), "drag_mm": (m.drag * 1000.0).round(), "gap_corners": m.gap.as_ref().map(|g| g.corners) }));
+        if let Some(g) = &m.gap {
+            if (g.corners, g.turn) > (worst_gap.0, worst_gap.1) {
+                worst_gap = (g.corners, g.turn, frame, g.at);
+            }
+        }
         if m.crotch > worst_crotch.0 {
             worst_crotch = (m.crotch, frame);
         }
@@ -688,8 +701,8 @@ pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
     if worst_drag.0 > TRUNK_DRAG_MAX {
         issues.push(error("collapse", format!("`{name}` frame {}: the arms drag the skin of the chest {:.0} mm from where the trunk puts it; the arm weights reach too far in", worst_drag.1, worst_drag.0 * 1000.0)));
     }
-    if worst_crotch.0 > CROTCH_SHIFT_MAX {
-        issues.push(error("crotch_arch", format!("`{name}` frame {}: the skin between the legs moves {:.0} mm against the hips; carried by the thighs it arches up like the seam of trousers", worst_crotch.1, worst_crotch.0 * 1000.0)));
+    if worst_gap.0 > GAP_CORNERS_MAX {
+        issues.push(error("crotch_contour", format!("`{name}` frame {}: the gap between the thighs seen from the front has {} corners (sharpest {:.0} degrees at x {:.2} m, y {:.2} m); the inner thighs should meet in one clean V or arch, not a step or a kink", worst_gap.2, worst_gap.0, worst_gap.1, worst_gap.3.x, worst_gap.3.y)));
     }
     if !clip.check.is_empty() && wrist.0 > WRIST_TOLERANCE {
         issues.push(error("fk_mismatch", format!("`{name}` frame {}: the right wrist is {:.1} mm from where the clip puts it; the file's rest pose is not the one the clip was made for", wrist.1, wrist.0 * 1000.0)));
@@ -707,7 +720,8 @@ pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
         "skin_kept_near_joint": REGIONS.iter().zip(&worst_kept).map(|(r, k)| json!({ "region": r.0, "share": k.0, "frame": k.1 })).collect::<Vec<_>>(),
         "crease_deg": REGIONS.iter().zip(&worst_crease).map(|(r, c)| json!({ "region": r.0, "degrees": c.0, "frame": c.1, "at": near_bone(&rest, c.2) })).collect::<Vec<_>>(),
         "chest_drag_mm": { "mm": worst_drag.0 * 1000.0, "frame": worst_drag.1 },
-        "crotch_shift_mm": { "mm": worst_crotch.0 * 1000.0, "frame": worst_crotch.1 },
+        "thigh_gap": { "corners": worst_gap.0, "sharpest_deg": worst_gap.1, "frame": worst_gap.2 },
+        "crotch_shift_mm_reported": { "mm": worst_crotch.0 * 1000.0, "frame": worst_crotch.1 },
         "per_frame": per_frame,
         "crotch_web_stretch_max": web,
         "right_wrist_error_mm": wrist.0 * 1000.0,

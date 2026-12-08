@@ -696,7 +696,7 @@ fn the_cut_that_wrung_the_old_shoulders_passes_on_these() {
     // Numbers, so the margin is seen: what the arms drag of the chest, the worst fold and the
     // crotch's movement against the hips.
     assert!(found.measures["chest_drag_mm"]["mm"].as_f64().unwrap() < 30.0);
-    assert!(found.measures["crotch_shift_mm"]["mm"].as_f64().unwrap() < 60.0);
+    assert!(found.measures["thigh_gap"]["corners"].as_u64().unwrap() <= 1, "{}", found.measures["thigh_gap"]);
     for region in found.measures["crease_deg"].as_array().unwrap().iter().take(4) {
         assert!(region["degrees"].as_f64().unwrap() < 100.0, "{region}");
     }
@@ -776,20 +776,31 @@ fn thighs_that_take_the_skin_above_the_hip_fold_the_pelvis() {
 }
 
 #[test]
-fn a_crotch_carried_by_the_thighs_arches_up() {
+fn a_crotch_held_by_the_hips_makes_a_shelf_in_the_outline() {
+    // The weights of the last round: the skin round the crotch point mostly the hips', falling
+    // off over 16 cm. The thighs swing from under it and the gap between them gets a flat top
+    // with a wall each side: three corners where a clean arch has one.
     let l = &fixture().loaded;
-    let mut broken = l.clone();
+    let rest = l.rest().unwrap();
     let crotch = check::crotch_height(l.mesh("body").unwrap());
+    let mut broken = l.clone();
     let mesh = body_mesh(&mut broken);
     for v in 0..mesh.positions.len() {
         let p = mesh.positions[v];
-        if p.x.abs() < 0.04 && p.y > crotch - 0.02 && p.y < crotch + 0.1 && mesh.joints[v][0] < body::BODY && mesh.weights[v][0] > 0.0 {
-            bind(mesh, v, &[(body::L_UPPER_LEG, 0.5), (body::R_UPPER_LEG, 0.5)]);
+        let own = 0.6 * tametsume_character::curve::smooth(0.16, 0.0, vec3(p.x, p.y - crotch, p.z * 0.5).length());
+        if own > 0.0 && mesh.joints[v][0] < body::BODY && mesh.weights[v][0] > 0.0 {
+            let mut to: Vec<(usize, f32)> = (0..4).map(|k| (mesh.joints[v][k], mesh.weights[v][k] * (1.0 - own))).filter(|b| b.1 > 0.0).collect();
+            to.push((body::HIPS, own));
+            bind(mesh, v, &to);
         }
     }
-    let found = check::posed(&broken, &cut_clip());
-    let issue = found.issues.iter().find(|i| i.code == "crotch_arch").unwrap_or_else(|| panic!("{}", found.measures["crotch_shift_mm"]));
-    assert!(issue.message.contains("arches up"), "{}", issue.message);
+    let _ = rest;
+    let clip = cut_clip();
+    let fine = check::posed(l, &clip);
+    assert!(fine.issues.iter().all(|i| i.code != "crotch_contour"), "{}", fine.measures["thigh_gap"]);
+    let found = check::posed(&broken, &clip);
+    let issue = found.issues.iter().find(|i| i.code == "crotch_contour").unwrap_or_else(|| panic!("{}", found.measures["thigh_gap"]));
+    assert!(issue.message.contains("corners") && issue.level == "error", "{}", issue.message);
 }
 
 #[test]

@@ -15,6 +15,7 @@
 //! hand toward +X, arms level (a T-pose).
 
 pub mod body;
+pub mod contour;
 pub mod check;
 pub mod pose;
 pub mod vrm;
@@ -58,7 +59,7 @@ Issues (error unless noted):
   crack_posed     an edge of the body is stretched or squeezed more than allowed once posed
   collapse        a joint's skin shrinks toward its centre once posed (shoulders, elbows, hips, knees, neck);
                   or folds over itself across one edge at a shoulder or hip; or the arms drag the chest's skin
-  crotch_arch     the skin between the legs rides up with the thighs instead of staying with the hips
+  crotch_contour  seen from the front, the gap between the thighs has a step or a kink, not one clean arch or V
   part_clash      (warning for hair) a part's vertices are inside the posed body deeper than 10 mm
   crotch_height   (warning) the crotch is outside 0.48 to 0.55 of the height; the preset's legs set it
   fk_mismatch     posing the file does not put the right wrist where the clip says

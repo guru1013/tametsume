@@ -388,7 +388,7 @@ pub fn trunk_weights(y: f32, j: &[Vec3; COUNT]) -> [f32; 6] {
 }
 
 /// Weights of a point of the body surface to the 22 body bones, before smoothing.
-fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], crotch: f32, p: Vec3) -> [f32; BODY] {
+fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
     let mut w = [0.0f32; BODY];
     let side = usize::from(p.x >= 0.0);
     let ax = p.x.abs();
@@ -397,10 +397,8 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], crotch: f32, p: Vec3) -> [f32; 
     let d_trunk = trunk.distance(p);
     let arm_share = smooth(0.025, -0.025, arm.distance(q) - d_trunk) * smooth(j[HIPS].y + 0.15, j[HIPS].y + 0.25, p.y);
     // Far from a volume its distance is only a bound: the legs belong below the hips.
-    let mut leg_share = smooth(0.05, -0.05, leg.distance(q) - d_trunk) * smooth(j[L_UPPER_LEG].y + 0.07, j[L_UPPER_LEG].y - 0.05, p.y);
-    // The floor of the pelvis between the legs belongs to the hips: carried by the thighs it
-    // rides up into an arch as they swing, like the seam of trousers.
-    leg_share *= 1.0 - FLOOR_OWN * smooth(FLOOR_REACH, 0.0, vec3(p.x, p.y - crotch, p.z * 0.5).length());
+    let leg_share = smooth(0.05, -0.05, leg.distance(q) - d_trunk) * smooth(j[L_UPPER_LEG].y + 0.07, j[L_UPPER_LEG].y - 0.05, p.y);
+
 
     let (shoulder, elbow, wrist) = (j[L_UPPER_ARM].x.abs(), j[L_LOWER_ARM].x.abs(), j[L_HAND].x.abs());
     let upper = smooth(shoulder + 0.0, shoulder + 0.15, ax);
@@ -415,8 +413,10 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], crotch: f32, p: Vec3) -> [f32; 
     let below_knee = smooth(knee.y + 0.055, knee.y - 0.055, p.y);
     let below_ankle = smooth(ankle.y + 0.035, ankle.y - 0.02, p.y);
     let ahead = smooth(toe.z + 0.035, toe.z - 0.005, p.z);
-    // At the midline a leg is the nearer one only by a hair: share the seam.
-    let left = smooth(0.01, -0.01, p.x);
+    // At the midline a leg is the nearer one only by a hair: both thighs share the skin between
+    // them about equally, so the crotch travels to the middle of the two and the inner thighs meet
+    // in a V. The hips' share rises with height, through the leg ramp above.
+    let left = smooth(SPLIT, -SPLIT, p.x);
     let parts = [
         leg_share * (1.0 - below_knee),
         leg_share * below_knee * (1.0 - below_ankle),
@@ -441,16 +441,8 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], crotch: f32, p: Vec3) -> [f32; 
 }
 
 const EXTRA: usize = 40;
-/// How much of the skin at the crotch is the hips' own, and how far (metres, round the crotch
-/// point) that reaches into the thighs' inner skin.
-const FLOOR_OWN: f32 = 0.6;
-const FLOOR_REACH: f32 = 0.16;
-
-/// Height of the crotch: the lowest skin on the midline below the hip joints.
-pub fn crotch_of(soup: &Soup, j: &[Vec3; COUNT]) -> f32 {
-    let lowest = soup.p.iter().filter(|p| p.x.abs() < 0.015 && p.y > 0.3 && p.y < j[L_UPPER_LEG].y).map(|p| p.y).fold(j[L_UPPER_LEG].y - 0.15, f32::min);
-    crotch_floor(lowest, j[L_UPPER_LEG].y)
-}
+/// Half the width, metres, over which the skin between the thighs goes from one leg to the other.
+const SPLIT: f32 = 0.035;
 
 /// Thighs that touch leave skin on the midline far down; the pelvis ends a hand's breadth or
 /// two under the hip joint.
@@ -461,8 +453,7 @@ pub fn crotch_floor(lowest: f32, joint: f32) -> f32 {
 /// Smooth weights for every vertex, four bones each, summing to one.
 pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, f32); 4]> {
     let n = soup.p.len();
-    let crotch = crotch_of(soup, j);
-    let mut w: Vec<[f32; BODY]> = soup.p.iter().map(|&p| raw_weights(m, j, crotch, p)).collect();
+    let mut w: Vec<[f32; BODY]> = soup.p.iter().map(|&p| raw_weights(m, j, p)).collect();
     let mut near: Vec<Vec<u32>> = vec![Vec::new(); n];
     for t in &soup.t {
         for k in 0..3 {
@@ -509,13 +500,6 @@ pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, 
                 }
             }
         }
-    }
-    // The smoothing carries thigh weights across the midline; the floor of the pelvis is the
-    // hips' own, and is put back after it.
-    for (row, p) in w.iter_mut().zip(&soup.p) {
-        let own = FLOOR_OWN * smooth(FLOOR_REACH, 0.0, vec3(p.x, p.y - crotch, p.z * 0.5).length());
-        row.iter_mut().for_each(|v| *v *= 1.0 - own);
-        row[HIPS] += own;
     }
     w.iter().map(|row| top_four(row)).collect()
 }
