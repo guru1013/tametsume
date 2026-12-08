@@ -19,8 +19,9 @@ cargo run --release -- motions/katana/slash_a.toml
 cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml motions/katana/finisher.toml --video --combo
 ```
 
-Each motion writes `<name>.clip.json` (for the game) and `<name>.sheet.png` (for review) to
-`out/`, and prints one JSON line of measurements and problems:
+Each motion writes `<name>.clip.json` (for the game), `<name>.vrma` ([VRM Animation](https://vrm.dev/en/vrma/),
+for VRM 1.0 players; body only, hit times and weapon stay in the clip) and `<name>.sheet.png`
+(for review) to `out/`, and prints one JSON line of measurements and problems:
 
 ```
 {"name":"katana_slash_a","hit_at":[0.31],"peak_tip_speed_mps":55.7,"blade_clearance_cm":14.0,"issues":[{"level":"hint","code":"small_silhouette","t":0.31,"message":"..."}, ...]}

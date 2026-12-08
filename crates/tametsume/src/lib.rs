@@ -12,6 +12,7 @@ pub mod skeleton;
 pub mod solve;
 pub mod spec;
 pub mod timeline;
+pub mod vrma;
 pub mod weight;
 
 use compile::Clip;
@@ -68,8 +69,8 @@ pub(crate) fn safe_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Compile the motion at `path`, judge it, and write `<name>.clip.json` and
-/// `<name>.sheet.png` into `out`.
+/// Compile the motion at `path`, judge it, and write `<name>.clip.json`, `<name>.vrma`
+/// and `<name>.sheet.png` into `out`.
 pub fn build(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Built, String> {
     let start = std::time::Instant::now();
     let Loaded { clip, previous } = load(path, skeleton, set)?;
@@ -78,10 +79,12 @@ pub fn build(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(Str
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));
     std::fs::write(file(".clip.json"), compile::export(&clip, skeleton).to_string()).map_err(|e| e.to_string())?;
+    std::fs::write(file(".vrma"), vrma::export(&clip, skeleton)).map_err(|e| e.to_string())?;
     preview::sheet(&clip).save(&file(".sheet.png"))?;
     let ok = !report.issues.iter().any(|i| i.level == "error");
     let mut report = serde_json::to_value(&report).map_err(|e| e.to_string())?;
     report["clip"] = file(".clip.json").display().to_string().into();
+    report["vrma"] = file(".vrma").display().to_string().into();
     report["sheet"] = file(".sheet.png").display().to_string().into();
     report["ms"] = (start.elapsed().as_millis() as u64).into();
     Ok(Built { clip, report, ok })

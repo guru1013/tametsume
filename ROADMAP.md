@@ -55,10 +55,11 @@ Motion quality:
 2. Preview: game-style quarter camera, onion skin, weapon path line
 3. Checks: centre of mass over the support foot, silhouette readability
 4. Read an existing animation back as key poses, to edit instead of starting over
-5. Export to glTF / VRMA
+5. Try the `.vrma` output in UniVRM / three-vrm players (so far checked as glTF in Godot only)
 
 ## Done
 
+- `.vrma` (VRM Animation) written beside every clip
 - Key-pose compiler, follow-through, checks, preview, Godot playback
 - Adjustable weight, anime timing by default
 - Combos (`after` / `cancel`), hit-stop data, limited animation, exaggeration, moving holds

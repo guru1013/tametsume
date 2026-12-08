@@ -705,3 +705,51 @@ fn a_skeleton_facing_backwards_is_refused() {
     let error = Skeleton::load(&serde_json::to_string(&turned).unwrap()).err().unwrap();
     assert!(error.contains("+Z"), "{error}");
 }
+
+#[test]
+fn the_vrma_puts_the_wrist_where_the_clip_does() {
+    let skeleton = Skeleton::default();
+    let clip = crate::load(&path("slash_a"), &skeleton, &[]).unwrap().clip;
+    let bytes = crate::vrma::export(&clip, &skeleton);
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    assert_eq!(word(8), bytes.len());
+    let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + word(12)]).unwrap();
+    let bin = &bytes[28 + word(12)..];
+    assert_eq!(json["buffers"][0]["byteLength"], bin.len());
+    // The values of the channel moving `path` of `node`, at `frame`.
+    let value = |node: usize, path: &str, frame: usize, width: usize| -> Vec<f32> {
+        let animation = &json["animations"][0];
+        let channel = animation["channels"].as_array().unwrap().iter()
+            .find(|c| c["target"]["node"] == node && c["target"]["path"] == path)
+            .unwrap();
+        let sampler = &animation["samplers"][channel["sampler"].as_u64().unwrap() as usize];
+        let accessor = &json["accessors"][sampler["output"].as_u64().unwrap() as usize];
+        let view = &json["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
+        let at = view["byteOffset"].as_u64().unwrap() as usize + frame * width * 4;
+        (0..width).map(|k| f32::from_le_bytes(bin[at + k * 4..at + k * 4 + 4].try_into().unwrap())).collect()
+    };
+    let hand = json["extensions"]["VRMC_vrm_animation"]["humanoid"]["humanBones"]["rightHand"]["node"]
+        .as_u64()
+        .unwrap() as usize;
+    let mut chain = vec![hand];
+    while crate::skeleton::PARENTS[*chain.last().unwrap()] >= 0 {
+        chain.push(crate::skeleton::PARENTS[*chain.last().unwrap()] as usize);
+    }
+    for frame in [0, clip.frames.len() / 2, clip.frames.len() - 1] {
+        let (mut position, mut rotation) = (glam::Vec3::ZERO, glam::Quat::IDENTITY);
+        for &node in chain.iter().rev() {
+            let local = if node == 0 {
+                glam::Vec3::from_slice(&value(0, "translation", frame, 3))
+            } else {
+                let t = &json["nodes"][node]["translation"];
+                glam::Vec3::new(t[0].as_f64().unwrap() as f32, t[1].as_f64().unwrap() as f32, t[2].as_f64().unwrap() as f32)
+            };
+            position += rotation * local;
+            rotation *= glam::Quat::from_slice(&value(node, "rotation", frame, 4));
+        }
+        let want = clip.frames[frame].position[Bone::RHand as usize];
+        let want = glam::Vec3::new(-want.x, want.y, -want.z);
+        assert!(position.distance(want) < 1e-3, "frame {frame}: {position} not {want}");
+    }
+}
+
