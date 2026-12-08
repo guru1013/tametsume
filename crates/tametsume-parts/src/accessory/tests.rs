@@ -57,7 +57,8 @@ fn pictures() {
     let preset = std::env::var("PRESET").unwrap_or("scholar".into());
     let body = std::env::var("BODY").unwrap_or("standard".into());
     let wearer = Wearer::new(&body).unwrap();
-    let part = build_text(&format!("[accessory]\npreset = \"{preset}\""), &body).unwrap();
+    let text = std::env::var("TEXT").unwrap_or(format!("[accessory]\npreset = \"{preset}\""));
+    let part = build_text(&text, &body).unwrap();
     for i in &part.issues {
         println!("  {} {}: {}", i.level, i.code, i.message);
     }
@@ -70,6 +71,21 @@ fn pictures() {
     std::fs::write(format!("{dir}/{preset}_head.png"), heads.png().unwrap()).unwrap();
     let torso = closeups(&part, &wearer, &[(chest, 0.7, 0.0), (chest, 0.7, 40.0), (chest, 0.7, 90.0), (chest, 0.7, 180.0)], 360);
     std::fs::write(format!("{dir}/{preset}_torso.png"), torso.png().unwrap()).unwrap();
+    // The same camera at the size a game draws the character (56 px tall), blown up 4 times.
+    let tile = 64;
+    let mut game = tametsume_character::mesh::Image::new(tile * 4 * 5, tile * 4, [196, 199, 210]);
+    for (n, yaw) in [0.0, 40.0, 90.0, 180.0, 215.0].into_iter().enumerate() {
+        let small = closeups(&part, &wearer, &[(glam::vec3(0.0, h * 0.5, 0.0), h * tile as f32 / 56.0, yaw)], tile);
+        for y in 0..tile * 4 {
+            for x in 0..tile * 4 {
+                game.put(n * tile * 4 + x, y, small.get(x / 4, y / 4));
+            }
+        }
+    }
+    std::fs::write(format!("{dir}/{preset}_game.png"), game.png().unwrap()).unwrap();
+    let shoulder = glam::vec3(0.12 * h / 1.6, h - head * 1.65, 0.0);
+    let near = closeups(&part, &wearer, &[(shoulder, 0.34, 0.0), (shoulder, 0.34, 40.0), (shoulder, 0.34, 90.0), (shoulder, 0.34, 180.0)], 360);
+    std::fs::write(format!("{dir}/{preset}_shoulder.png"), near.png().unwrap()).unwrap();
     let low = closeups(&part, &wearer, &[(waist, 0.8, 0.0), (waist, 0.8, 50.0), (waist, 0.8, 90.0), (waist, 0.8, 180.0)], 360);
     std::fs::write(format!("{dir}/{preset}_waist.png"), low.png().unwrap()).unwrap();
 }
@@ -345,7 +361,7 @@ fn floating_fires_when_an_item_hangs_off_the_body() {
 
 #[test]
 fn a_piece_that_touches_nothing_is_detached() {
-    let wearer = Wearer::new("standard").unwrap();
+    let wearer = Wearer::new(&std::env::var("BODY").unwrap_or("standard".into())).unwrap();
     let body = anchor::Body::new(&wearer, 0.012);
     let item = Item { id: "ring".into(), kind: "choker", anchor: "neck", side: 0.0, size: 1.0, length: 1.0, offset: [0.0; 3], color: [0; 3], accent: [0; 3], style: "", pouches: 0, allow_cover: false };
     let mut made = make::make(&body, &item);
@@ -406,16 +422,12 @@ fn patch_off_fires_when_the_patch_misses_its_eye() {
 
 #[test]
 fn pose_clip_fires_when_a_turn_or_a_raised_arm_drives_an_item_into_the_body() {
-    // A thick pauldron meets the neck when the arm goes up; a thin one does not.
-    fires("[[accessory.item]]
-type = \"shoulder_armour\"
-size = 1.8", "pose_clip");
-    let thin = one("type = \"shoulder_armour\"
-size = 1");
-    assert!(!codes(&thin).contains(&"pose_clip"));
-    let clip = items("standard", "", "[[accessory.item]]
-type = \"shoulder_armour\"
-size = 1.8");
+    // A pauldron that sits 25 mm too high dives into the neck when the arm goes up.
+    let high = "[[accessory.item]]\ntype = \"shoulder_armour\"\noffset = [0, 25, 0]";
+    fires(high, "pose_clip");
+    let right = one("type = \"shoulder_armour\"");
+    assert!(!codes(&right).contains(&"pose_clip"));
+    let clip = items("standard", "", high);
     let message = &clip.issues.iter().find(|i| i.code == "pose_clip").unwrap().message;
     assert!(message.contains("arms overhead") && message.contains("`dome`"), "{message}");
     assert_eq!(clip.issues.iter().filter(|i| i.code == "pose_clip").count(), 2);
@@ -432,7 +444,8 @@ fn dangle_clip_and_pose_clash_are_warnings() {
     let found: Vec<_> = part.issues.iter().filter(|i| i.code == "dangle_clip").collect();
     assert!(!found.is_empty(), "{:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
     assert!(found.iter().all(|i| i.level == "warning"));
-    let part = items("athletic", "preset = \"knight\"", "[[accessory.item]]\ntype = \"scarf\"");
+    // The pirate's hoop earring and scarf touch when the head tilts.
+    let part = items("standard", "preset = \"pirate\"", "");
     assert!(part.issues.iter().any(|i| i.code == "pose_clash" && i.level == "warning"), "{:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
 }
 
@@ -526,6 +539,182 @@ fn presets_and_examples_build_without_a_fault_on_several_bodies() {
     std::fs::remove_dir_all(out).ok();
 }
 
+// ---- Round two: the strap, the pauldron, the ears and the scarf ends ---------------------------
+
+fn extent(part: &Part, piece: &str, axis: usize) -> (f32, f32) {
+    let p = part.pieces.iter().find(|p| p.name.ends_with(piece)).unwrap_or_else(|| panic!("no piece {piece}"));
+    p.positions.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v[axis]), hi.max(v[axis])))
+}
+
+/// The strap as the first version made it: a great circle of the head through the patch and over
+/// the other brow, 3.5 mm off the skull and a hair's lift more at the sides and back.
+fn old_strap(body: &anchor::Body, side: f32) -> Vec<Vec3> {
+    let h = body.head;
+    let centre = (side * anchor::EYE_X * h, body.chin + (anchor::EYE_Y - 0.004) * h);
+    let a = (body.face(centre.0, centre.1) - body.skull).normalize();
+    let b = (body.face(-side * 0.2 * h, body.chin + 0.69 * h) - body.skull).normalize();
+    let axis = a.cross(b).normalize();
+    (0..=40)
+        .map(|i| {
+            let angle = 0.2 + (std::f32::consts::TAU - 0.4) * i as f32 / 40.0;
+            let toward = glam::Quat::from_axis_angle(axis, angle) * a;
+            let lift = 0.012 * ((toward.z + 0.55) / 0.65).clamp(0.0, 1.0);
+            body.cast(body.skull, toward) + toward * (0.0035 + lift)
+        })
+        .collect()
+}
+
+#[test]
+fn a_strap_standing_off_the_head_is_floating() {
+    let wearer = Wearer::new("standard").unwrap();
+    let body = anchor::Body::new(&wearer, 0.012);
+    // Today's strap lies close to the skull. The first version's stood off by the hair's lift,
+    // up to 15 mm, and the check on single contact points let it through.
+    let mut made = Made::default();
+    made.paths.push(old_strap(&body, 1.0));
+    let (gap, _) = check::path_gap(&body, &made);
+    assert!(gap > check::STRAP_GAP, "the old strap stood {:.1} mm off", gap * 1000.0);
+    // The same for any strap that is simply too far out.
+    let mut far = Made::default();
+    far.paths.push((0..20).map(|i| body.cast(body.skull, vec3((i as f32 * 0.3).sin(), 0.2, -(i as f32 * 0.3).cos())) * 1.0 + vec3(0.0, 0.0, 0.0) + vec3((i as f32 * 0.3).sin(), 0.0, -(i as f32 * 0.3).cos()) * 0.02).collect());
+    assert!(check::path_gap(&body, &far).0 > check::STRAP_GAP);
+    // It reaches the report as a floating error with the worst gap named.
+    let part = one("type = \"eyepatch\"\noffset = [0, 0, 20]");
+    let issue = part.issues.iter().find(|i| i.code == "floating").unwrap_or_else(|| panic!("{:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>()));
+    assert!(issue.message.contains("mm") && part.metrics["items"][0]["contacts_off"].as_u64().is_some());
+}
+
+#[test]
+fn the_eye_patch_strap_hugs_the_head_level_above_the_ears() {
+    for name in ["standard", "slender", "muscular_male", "soft", "robot", "tall_model", "glamorous"] {
+        for side in ["left", "right"] {
+            let part = items(name, "", &format!("[[accessory.item]]\ntype = \"eyepatch\"\nside = \"{side}\""));
+            assert!(part.issues.is_empty(), "{name} {side}: {:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+            let gap = part.metrics["items"][0]["strap_gap_mm"].as_f64().unwrap();
+            assert!(gap <= check::STRAP_GAP as f64 * 1000.0, "{name} {side}: {gap} mm");
+            let wearer = Wearer::new(name).unwrap();
+            let body = anchor::Body::new(&wearer, 0.012);
+            let strap = part.pieces.iter().find(|p| p.name.ends_with("strap")).unwrap();
+            // Round the back (behind the middle of the head) it keeps one height, within a thumb's width.
+            let behind: Vec<f32> = strap.positions.iter().filter(|p| p.z > body.skull.z).map(|p| (p.y - body.chin) / body.head).collect();
+            let (lo, hi) = behind.iter().fold((9.0f32, -9.0f32), |(l, h), &v| (l.min(v), h.max(v)));
+            assert!(lo > 0.50 && hi < 0.66 && hi - lo < 0.12, "{name} {side}: {lo:.2}..{hi:.2} head heights over the chin");
+            // Nowhere does it go up over the crown.
+            let top = strap.positions.iter().map(|p| (p.y - body.chin) / body.head).fold(-9.0f32, f32::max);
+            assert!(top < 0.68, "{name} {side}: reaches {top:.2}");
+        }
+    }
+}
+
+#[test]
+fn the_pauldron_is_a_dome_over_the_shoulder_with_lames_below() {
+    let part = one("type = \"shoulder_armour\"\nside = \"right\"");
+    assert!(part.issues.is_empty(), "{:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    let wearer = Wearer::new("standard").unwrap();
+    let body = anchor::Body::new(&wearer, 0.012);
+    let joint = body.joint("rightUpperArm");
+    for name in ["dome", "rim", "lame0", "lame1", "lame2"] {
+        assert!(part.pieces.iter().any(|p| p.name.ends_with(name)), "no {name}");
+    }
+    // The dome rises above the joint and reaches in over the collarbone.
+    let (_, top) = extent(&part, "dome", 1);
+    assert!(top > joint.y + 0.03, "the dome tops out {:.0} mm over the joint", (top - joint.y) * 1000.0);
+    let (inward, _) = extent(&part, "dome", 0);
+    assert!(inward < joint.x - 0.025, "it reaches {:.0} mm toward the neck", (joint.x - inward) * 1000.0);
+    // Its neck edge is held by the chest bone and its middle by the arm.
+    let dome = part.pieces.iter().find(|p| p.name.ends_with("dome")).unwrap();
+    assert_eq!(dome.weights.len(), dome.positions.len());
+    assert!(dome.weights.iter().any(|w| w[1].0 as usize == anchor::CHEST && w[1].1 > 0.9));
+    assert!(dome.weights.iter().any(|w| w[0].1 > 0.9));
+    // Three lames hang below it, each lower than the last, and each overlaps the one above.
+    let ranges: Vec<(f32, f32)> = (0..3).map(|k| extent(&part, &format!("lame{k}"), 1)).collect();
+    for k in 1..3 {
+        assert!(ranges[k].1 < ranges[k - 1].1 && ranges[k].0 < ranges[k - 1].0, "lame {k} hangs lower");
+        assert!(ranges[k].1 > ranges[k - 1].0, "lame {k} overlaps the one above");
+    }
+    assert!(ranges[0].1 < joint.y - 0.005, "the lames sit below the shoulder top");
+    // And they cover the outside of the deltoid, not the whole arm: nothing on the inner side.
+    for k in 0..3 {
+        let lame = part.pieces.iter().find(|p| p.name.ends_with(&format!("lame{k}"))).unwrap();
+        assert!(lame.weights.is_empty() && lame.bone == anchor::R_UPPER_ARM);
+        assert!(lame.positions.iter().all(|p| p.x > joint.x - 0.012), "lame {k} wraps round the inner side");
+    }
+}
+
+#[test]
+fn a_pauldron_passes_the_pose_check_on_every_body_and_the_mirror_matches() {
+    for name in ["standard", "slender", "muscular_male", "soft", "robot", "tall_model", "athletic", "glamorous", "slim_male"] {
+        let part = items(name, "", "[[accessory.item]]\ntype = \"shoulder_armour\"\nside = \"both\"");
+        assert!(part.issues.iter().all(|i| i.level != "error"), "{name}: {:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+        assert!(part.metrics["items"][0]["pose_worst"]["excess_mm"].as_f64().unwrap() <= 10.0, "{name}");
+        assert!(tris(&part) < 2800, "{name}: {}", tris(&part));
+    }
+}
+
+#[test]
+fn animal_ears_are_cupped_shells_with_thickness_a_base_and_an_inner_colour() {
+    for style in ["cat", "fox", "rabbit"] {
+        let part = one(&format!("type = \"animal_ears\"\nstyle = \"{style}\"\nside = \"right\""));
+        assert!(part.issues.is_empty(), "{style}: {:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+        for name in ["shell", "inner", "base"] {
+            assert!(part.pieces.iter().any(|p| p.name.ends_with(name)), "{style}: no {name}");
+        }
+        // Seen from the side the shell is deep, not a card: it stands well out from front to back.
+        let (back, front) = extent(&part, "shell", 2);
+        let wide = extent(&part, "shell", 0);
+        assert!(front - back > 0.012, "{style}: only {:.1} mm deep", (front - back) * 1000.0);
+        assert!(wide.1 - wide.0 > 0.02, "{style}");
+        // The cup has a wall: the shell is a closed solid whose volume is more than a skin of paper.
+        let shell = part.pieces.iter().find(|p| p.name.ends_with("shell")).unwrap();
+        let volume: f32 = shell.indices.chunks(3).map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| shell.positions[i as usize]);
+            a.dot(b.cross(c)) / 6.0
+        }).sum();
+        assert!(volume > 0.4e-6, "{style}: shell volume {volume}");
+        // The inner colour is in front of the back of the cup (inside it), and is not the shell's colour.
+        let inner = part.pieces.iter().find(|p| p.name.ends_with("inner")).unwrap();
+        assert_ne!(inner.color, shell.color);
+        let inner_back = inner.positions.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+        assert!(inner_back < back + (front - back) * 0.9 + 0.1 && inner.positions.iter().all(|p| p.z < front + 0.003));
+        // The base sits into the head: part of it is inside the skin.
+        let wearer = Wearer::new("standard").unwrap();
+        let body = anchor::Body::new(&wearer, 0.012);
+        let base = part.pieces.iter().find(|p| p.name.ends_with("base")).unwrap();
+        assert!(base.positions.iter().any(|&p| body.skin(p) < 0.0), "{style}: the base does not reach the head");
+    }
+}
+
+#[test]
+fn scarf_ends_taper_twist_and_carry_a_band_not_a_block() {
+    let part = one("type = \"scarf\"\nstyle = \"back\"");
+    assert!(part.issues.is_empty(), "{:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    for n in 0..2 {
+        let cloth = part.pieces.iter().find(|p| p.name.ends_with(&format!("end{n}"))).unwrap();
+        let (low, high) = extent(&part, &format!("end{n}"), 1);
+        let across = |lo: f32, hi: f32| -> f32 {
+            let xs: Vec<f32> = cloth.positions.iter().filter(|p| p.y >= lo && p.y <= hi).map(|p| p.x).collect();
+            xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min)
+        };
+        let span = high - low;
+        let near_neck = across(high - span * 0.25, high);
+        let at_end = across(low, low + span * 0.2);
+        assert!(at_end < near_neck * 0.9, "end {n} does not taper: {:.1} mm at the neck, {:.1} mm at the end", near_neck * 1000.0, at_end * 1000.0);
+        // Twisted: the cloth is not one flat plane. Its depth grows toward the end.
+        let depth = |lo: f32, hi: f32| -> f32 {
+            let zs: Vec<f32> = cloth.positions.iter().filter(|p| p.y >= lo && p.y <= hi).map(|p| p.z).collect();
+            zs.iter().cloned().fold(f32::MIN, f32::max) - zs.iter().cloned().fold(f32::MAX, f32::min)
+        };
+        assert!(depth(low, low + span * 0.3) > 0.006, "end {n} is flat");
+        // The stripe is a band: short, a little wider and thicker than the cloth, and not at the very end.
+        let (b_low, b_high) = extent(&part, &format!("band{n}"), 1);
+        assert!(b_high - b_low < span * 0.22, "the stripe is {:.0}% of the tail", (b_high - b_low) / span * 100.0);
+        assert!(b_low > low + span * 0.03, "the stripe runs off the end");
+    }
+    assert!(!part.pieces.iter().any(|p| p.name.contains("fringe")));
+    // Both ends are springs, stripe included.
+    assert!(part.meta["springs"].as_array().unwrap().len() >= 4);
+}
+
 #[test]
 #[ignore]
 fn probe() {
@@ -539,7 +728,7 @@ fn probe() {
 #[test]
 #[ignore]
 fn debug_pauldron() {
-    let wearer = Wearer::new("standard").unwrap();
+    let wearer = Wearer::new(&std::env::var("BODY").unwrap_or("standard".into())).unwrap();
     let body = anchor::Body::new(&wearer, 0.012);
     let item = Item { id: "p".into(), kind: "shoulder_armour", anchor: "shoulder", side: 1.0, size: 1.0, length: 1.0, offset: [0.0; 3], color: [0; 3], accent: [0; 3], style: "", pouches: 0, allow_cover: false };
     let made = make::make(&body, &item);

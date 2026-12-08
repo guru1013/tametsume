@@ -31,14 +31,14 @@ struct Kind {
 
 const KINDS: [Kind; 13] = [
     Kind { name: "glasses", about: "two rims, a bridge, nose pads and temples over the ears", anchors: &["eyes"], sides: &["middle"], styles: &["oval", "round", "square"], length: false, color: "#2b2b33", accent: "#2b2b33" },
-    Kind { name: "eyepatch", about: "a patch over one eye and a strap round the head", anchors: &["eyes"], sides: &["right", "left"], styles: &[], length: false, color: "#1d1d24", accent: "#3a3a46" },
+    Kind { name: "eyepatch", about: "a patch over one eye and a strap that runs level round the head above the ears", anchors: &["eyes"], sides: &["right", "left"], styles: &[], length: false, color: "#1d1d24", accent: "#3a3a46" },
     Kind { name: "ribbon", about: "a bow with two hanging tails (spring bones), clipped on", anchors: &["head_side", "head_top", "head_back", "chest"], sides: &["left", "right", "both", "middle"], styles: &[], length: true, color: "#d4375a", accent: "#a52544" },
-    Kind { name: "animal_ears", about: "a pair of upright ears with an inner patch", anchors: &["head_side"], sides: &["both", "left", "right"], styles: &["cat", "fox", "rabbit"], length: true, color: "#c98f55", accent: "#f2b6b6" },
+    Kind { name: "animal_ears", about: "a pair of upright cupped ears with a wall, a rounded base and an inner colour", anchors: &["head_side"], sides: &["both", "left", "right"], styles: &["cat", "fox", "rabbit"], length: true, color: "#c98f55", accent: "#f2b6b6" },
     Kind { name: "horns", about: "a pair of horns with a coloured tip", anchors: &["forehead", "head_side"], sides: &["both", "left", "right"], styles: &["curved", "straight", "ram"], length: true, color: "#e8e0cf", accent: "#7a5a3a" },
     Kind { name: "choker", about: "a band round the neck with a pendant", anchors: &["neck"], sides: &["middle"], styles: &[], length: false, color: "#1f1f26", accent: "#e0b84a" },
-    Kind { name: "scarf", about: "two coils round the neck and two hanging ends (spring bones); style front or back", anchors: &["neck_base"], sides: &["middle"], styles: &["front", "back"], length: true, color: "#b83b3b", accent: "#f0e6d0" },
+    Kind { name: "scarf", about: "two coils round the neck and two tapering, slightly twisted hanging ends with a stripe band (spring bones); style front or back", anchors: &["neck_base"], sides: &["middle"], styles: &["front", "back"], length: true, color: "#b83b3b", accent: "#f0e6d0" },
     Kind { name: "belt", about: "a belt with a buckle and up to four pouches", anchors: &["hips", "waist"], sides: &["middle"], styles: &[], length: false, color: "#6b4a2f", accent: "#d8b45a" },
-    Kind { name: "shoulder_armour", about: "a domed pauldron with a rim and one plate below it, riding the upper arm", anchors: &["shoulder"], sides: &["both", "left", "right"], styles: &[], length: false, color: "#8e97a6", accent: "#d8b45a" },
+    Kind { name: "shoulder_armour", about: "a domed pauldron over the shoulder cap and collarbone with three overlapping lames below, riding the upper arm", anchors: &["shoulder"], sides: &["both", "left", "right"], styles: &[], length: false, color: "#8e97a6", accent: "#d8b45a" },
     Kind { name: "bracelet", about: "a band with a stone", anchors: &["wrist", "upper_arm", "thigh"], sides: &["left", "right", "both"], styles: &[], length: false, color: "#d8b45a", accent: "#3fa9d8" },
     Kind { name: "cape_clasp", about: "two discs on the collarbones joined by a chain", anchors: &["collar"], sides: &["both"], styles: &[], length: true, color: "#d8b45a", accent: "#c4243a" },
     Kind { name: "earrings", about: "a stud and a drop (spring bone); style drop or hoop", anchors: &["ear"], sides: &["both", "left", "right"], styles: &["drop", "hoop"], length: true, color: "#d8b45a", accent: "#4aa3d8" },
@@ -72,21 +72,27 @@ anime head's proportions (eye line 0.40 of a head above the chin).
 Types, their anchors and styles (first is the default):
   glasses          two rims, a bridge, nose pads, temples over the ears
                    anchor eyes; side middle; styles oval, round, square
-  eyepatch         a patch over one eye and a strap round the head
+  eyepatch         a patch over one eye and a strap that runs level round the head above the ears
+                   (it lies on the skull, not on the hair: the hair has to pass over it)
                    anchor eyes; side right, left; no style
   ribbon           a bow clipped on, with two hanging tails (spring bones)
                    anchors head_side, head_top, head_back, chest; side left, right, both, middle; length
-  animal_ears      a pair of upright ears with an inner patch
+  animal_ears      a pair of upright cupped ears: a shell with a wall, a rounded base that sits
+                   into the head and an inner colour (accent) inside the cup
                    anchor head_side; side both, left, right; styles cat, fox, rabbit; length
   horns            a pair of horns with a coloured tip
                    anchors forehead, head_side; side both, left, right; styles curved, straight, ram; length
   choker           a band round the neck with a pendant
                    anchor neck; side middle
-  scarf            two coils round the neck and two hanging ends (spring bones)
+  scarf            two coils round the neck and two hanging ends that taper and turn a little,
+                   each with a stripe band in the accent colour (spring bones)
                    anchor neck_base; side middle; styles front, back; length
   belt             a belt with a buckle and up to four pouches (`pouches`)
                    anchors hips, waist; side middle
-  shoulder_armour  a domed pauldron with a rim and a plate below it, riding the upper arm
+  shoulder_armour  a domed pauldron over the shoulder cap reaching in over the collarbone, with three
+                   overlapping lames below it over the deltoid. The neck edge and crown are skinned
+                   to the chest bone, so a raised arm does not drive it into the neck; the lames
+                   ride the upper arm
                    anchor shoulder; side both, left, right
   bracelet         a band with a stone
                    anchors wrist, upper_arm, thigh; side left, right, both
@@ -129,7 +135,8 @@ Presets: scholar, beast, knight, ranger, pirate, oni
 
 Issues (errors fail the build):
   buried          error   part of an item is inside the skin (not at its marked root); move it out
-  floating        error   too many of the places that should rest on the skin are further off than 8 mm
+  floating        error   too many of the places that should rest on the skin are further off than 8 mm,
+                          or a strap stands more than 7 mm off the skin anywhere along its length
   detached        error   a piece touches neither the rest of its item nor the body
   clash           error   two items pass through each other; move one or change its anchor
   covers_face     error   an item hides an eye, the nose or the mouth (from 0 or 20 degrees aside) unless allow_cover

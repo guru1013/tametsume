@@ -42,6 +42,8 @@ pub struct Made {
     pub pieces: Vec<Piece>,
     /// Places that should rest on the skin (or on the hair over it).
     pub contacts: Vec<Vec3>,
+    /// Lines that should follow the skin all the way along (straps), closely sampled.
+    pub paths: Vec<Vec<Vec3>>,
     /// Balls inside which the item is meant to sink into the body.
     pub roots: Vec<(Vec3, f32)>,
     pub lift: f32,
@@ -64,6 +66,7 @@ impl Made {
             p.positions.iter_mut().for_each(|v| *v += by);
         }
         self.contacts.iter_mut().for_each(|v| *v += by);
+        self.paths.iter_mut().for_each(|p| p.iter_mut().for_each(|v| *v += by));
         self.chains.iter_mut().for_each(|c| c.joints.iter_mut().for_each(|v| *v += by));
     }
 }
@@ -246,25 +249,36 @@ fn eyepatch(body: &Body, item: &Item, made: &mut Made) {
         outer.push(ring.iter().map(|p| p.1).collect::<Vec<_>>());
     }
     made.piece("patch", item.color, shape::slab(&inner, &outer, true), HEAD);
-    // The strap: a great circle of the head through the patch and over the other brow.
-    let a = (body.face(centre.0, centre.1) - body.skull).normalize();
-    let b = (body.face(-side * 0.2 * h, body.chin + 0.69 * h) - body.skull).normalize();
-    let axis = a.cross(b).normalize();
-    let start = 0.55 * half[0] / (body.face(centre.0, centre.1) - body.skull).length();
-    const STEPS: usize = 40;
+    // The strap runs level round the head just above the ears, and crosses the forehead
+    // diagonally to the top corner of the patch. Heights are in head heights over the chin.
+    let top = (EYE_Y - 0.004) + 0.8 * 0.108 * item.size;
+    let keys: [(f32, f32); 11] = [(55.0, EYE_Y), (72.0, 0.47), (95.0, 0.55), (135.0, 0.57), (180.0, 0.57), (225.0, 0.57), (265.0, 0.58), (305.0, 0.62), (335.0, 0.585), (352.0, (0.585 + top) / 2.0), (368.0, top)];
+    let height_at = |deg: f32| -> f32 {
+        let k = keys.windows(2).find(|w| deg <= w[1].0).unwrap_or(&keys[9..11]);
+        k[0].1 + (k[1].1 - k[0].1) * smooth(k[0].0, k[1].0, deg)
+    };
+    const STEPS: usize = 72;
     let path: Vec<Vec3> = (0..=STEPS)
         .map(|i| {
-            let angle = start + (TAU - 2.0 * start) * i as f32 / STEPS as f32;
-            let toward = glam::Quat::from_axis_angle(axis, angle) * a;
-            // Close on the face, over the hair at the sides and back.
-            let gap = 0.0035 + body.hair * smooth(-0.55, 0.1, toward.z);
-            clear(body, body.cast(body.skull, toward) + toward * gap, toward, 0.0028, 0.02)
+            let deg = 55.0 + (368.0 - 55.0) * i as f32 / STEPS as f32;
+            let phi = side * deg.to_radians();
+            let from = vec3(body.skull.x, body.chin + height_at(deg) * h, body.skull.z);
+            let surface = body.cast(from, vec3(phi.sin(), 0.0, -phi.cos()));
+            let out = body.wearer.normal(surface);
+            clear(body, surface + out * 0.0032, out, 0.0026, 0.01)
         })
         .collect();
     made.contacts.extend(path.iter().step_by(4).copied());
-    let strap = shape::strip(&path, &vec![axis; path.len()], &vec![0.045 * h * item.size; path.len()], 0.003);
-    made.piece("strap", item.accent, strap, HEAD);
-    made.lift = body.hair;
+    made.paths.push(path.clone());
+    let sides: Vec<Vec3> = path
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| {
+            let along = path[(i + 1).min(STEPS)] - path[i.saturating_sub(1)];
+            body.wearer.normal(p).cross(along).normalize_or(Vec3::Y)
+        })
+        .collect();
+    made.piece("strap", item.accent, shape::strip(&path, &sides, &vec![0.045 * h * item.size; path.len()], 0.003), HEAD);
     made.at = body.face(centre.0, centre.1);
     made.bone = HEAD;
 }
@@ -334,9 +348,9 @@ fn animal_ears(body: &Body, item: &Item, made: &mut Made) {
     let rabbit = item.style == "rabbit";
     let (length, width) = (length * h * item.size * item.length, width * h * item.size);
     let a = (spot.out + Vec3::Y * if rabbit { 2.0 } else { 0.8 }).normalize();
+    // The cup opens toward the front; the tip leans a little that way.
     let forward = (-Vec3::Z - a * a.dot(-Vec3::Z)).normalize();
     let r = a.cross(forward).normalize();
-    let depth = width * 0.55;
     let profile = |t: f32| -> f32 {
         let t = t.max(0.0);
         if rabbit {
@@ -345,15 +359,33 @@ fn animal_ears(body: &Body, item: &Item, made: &mut Made) {
             width * (1.0 - t).powf(0.85) + 0.005
         }
     };
-    let root = -(spot.lift + 0.014) / length;
-    let point = |t: f32, c: f32, bow: f32| spot.at + a * (t * length) + r * (c * profile(t)) + forward * (-depth * bow * (1.0 - c * c));
-    let rows: Vec<f32> = std::iter::once(root).chain((0..=12).map(|i| i as f32 / 12.0)).collect();
-    let columns: Vec<f32> = (0..9).map(|c| c as f32 / 4.0 - 1.0).collect();
-    let sheet = |bow: f32, push: f32, ts: &[f32], cs: &[f32]| -> Vec<Vec<Vec3>> { ts.iter().map(|&t| cs.iter().map(|&c| point(t, c, bow) + forward * push).collect()).collect() };
-    made.piece("shell", item.color, shape::slab(&sheet(1.0, -0.002, &rows, &columns), &sheet(0.35, 0.004, &rows, &columns), false), HEAD);
-    let ts: Vec<f32> = (0..=8).map(|i| 0.06 + 0.72 * i as f32 / 8.0).collect();
-    let cs: Vec<f32> = (0..7).map(|c| (c as f32 / 3.0 - 1.0) * 0.64).collect();
-    made.piece("inner", item.accent, shape::slab(&sheet(0.35, 0.0035, &ts, &cs), &sheet(0.35, 0.0065, &ts, &cs), false), HEAD);
+    // How far the back of the shell bulges behind the plane of its rim.
+    let bulge = |t: f32| {
+        let t = t.max(0.0);
+        let deep = if rabbit { 0.55 * width * (1.0 - t * t).max(0.0).sqrt() } else { 0.6 * width * (1.0 - t).powf(0.55) };
+        deep.max(0.004 + 0.3 * profile(t))
+    };
+    let wall = 0.0035 * item.size;
+    let curl = if rabbit { 0.05 } else { 0.10 };
+    // A point of the shell: along it `t`, round the cup `psi` from one rim over the back to the other.
+    let surface = |t: f32, psi: f32, thick: f32| -> Vec3 {
+        let (w, d) = (profile(t), bulge(t));
+        let (w, d) = if thick > 0.0 { ((w - wall.min(0.4 * w)).max(0.0), (d - wall).max(0.45 * d)) } else { (w, d) };
+        spot.at + a * (t * length) + forward * (curl * length * t.max(0.0) * t.max(0.0)) + r * (w * psi.sin()) - forward * (d * psi.cos())
+    };
+    let root = -(spot.lift + 0.016) / length;
+    let rows: Vec<f32> = std::iter::once(root).chain((0..=14).map(|i| i as f32 / 14.0)).collect();
+    let columns: Vec<f32> = (0..11).map(|c| (c as f32 / 5.0 - 1.0) * PI / 2.0).collect();
+    let sheet = |thick: f32, ts: &[f32], cs: &[f32], push: f32| -> Vec<Vec<Vec3>> { ts.iter().map(|&t| cs.iter().map(|&c| surface(t, c, thick) + forward * push).collect()).collect() };
+    // Outer face of the shell and its inner (the cup), a wall apart.
+    made.piece("shell", item.color, shape::slab(&sheet(1.0, &rows, &columns, 0.0), &sheet(0.0, &rows, &columns, 0.0), false), HEAD);
+    // The inner colour lies in the cup, thin, on the inside wall.
+    let ts: Vec<f32> = (0..=9).map(|i| 0.07 + 0.70 * i as f32 / 9.0).collect();
+    let cs: Vec<f32> = (0..7).map(|c| (c as f32 / 3.0 - 1.0) * 0.62 * PI / 2.0).collect();
+    made.piece("inner", item.accent, shape::slab(&sheet(1.0, &ts, &cs, 0.0005), &sheet(1.0, &ts, &cs, 0.0017), false), HEAD);
+    // A rounded base that sits into the head and takes the ear into it.
+    let heart = spot.at + a * (0.004 * item.size) - forward * (0.85 * bulge(0.0)) - spot.out * (0.85 * spot.lift);
+    made.piece("base", item.color, shape::lump(heart, Mat3::from_cols(r, a, forward), vec3(width * 0.85, width * 0.42, bulge(0.0) * 0.65 + wall), 0.7, 14), HEAD);
     let foot = spot.at - spot.out * spot.lift;
     made.contacts.push(foot);
     made.roots.push((foot, width * 1.5 + 0.012));
@@ -529,7 +561,7 @@ fn scarf(body: &Body, item: &Item, ring: &Ring, made: &mut Made) {
     }
     let back = item.style == "back";
     let away = if back { Vec3::Z } else { -Vec3::Z };
-    let ends: [(f32, f32); 2] = if back { [(150.0, 0.36), (-160.0, 0.28)] } else { [(-34.0, 0.31), (-10.0, 0.23)] };
+    let ends: [(f32, f32); 2] = if back { [(148.0, 0.36), (-156.0, 0.28)] } else { [(-34.0, 0.31), (-10.0, 0.23)] };
     for (number, (degrees, length)) in ends.into_iter().enumerate() {
         let a = degrees.to_radians();
         let (skin, out) = body.around(ring, a, -0.5 * r * a.cos());
@@ -538,20 +570,41 @@ fn scarf(body: &Body, item: &Item, ring: &Ring, made: &mut Made) {
         let drift = vec3(if number == 0 { -0.12 } else { 0.07 }, 0.0, 0.0);
         let clearance = 0.008 + 0.009 * number as f32;
         let mut path = hang(body, start, away, drift, length * item.length * body.k, clearance);
-        // Cloth is wide: keep its edges out of the body too.
-        for p in &mut path {
+        let n = path.len();
+        // Narrower toward the end, and turned a little more along the way, as cloth hangs.
+        let widths: Vec<f32> = (0..n).map(|i| width * (0.94 - 0.30 * (i as f32 / (n - 1) as f32))).collect();
+        let twist_total = [0.35f32, -0.3][number];
+        let twists: Vec<f32> = (0..n).map(|i| twist_total * smooth(0.05, 1.0, i as f32 / (n - 1) as f32)).collect();
+        let sides = |path: &[Vec3]| -> Vec<Vec3> {
+            (0..n)
+                .map(|i| {
+                    let along = (path[(i + 1).min(n - 1)] - path[i.saturating_sub(1)]).normalize_or(-Vec3::Y);
+                    let flat = (Vec3::X - along * along.dot(Vec3::X)).normalize_or(Vec3::X);
+                    glam::Quat::from_axis_angle(along, twists[i]) * flat
+                })
+                .collect()
+        };
+        // Cloth is wide: keep its edges out of the body too, turned as they are.
+        let turned = sides(&path);
+        for (i, p) in path.iter_mut().enumerate() {
             for edge in [-0.5, -0.25, 0.25, 0.5f32] {
-                let side = Vec3::X * (edge * width);
+                let side = turned[i] * (edge * widths[i]);
                 *p = clear(body, *p + side, away, clearance * 0.6, 0.15) - side;
             }
         }
-        let n = path.len();
-        let widths: Vec<f32> = (0..n).map(|i| width * (0.7 + 0.3 * smooth(0.0, 0.5, i as f32 / (n - 1) as f32))).collect();
-        let cut = n - 4;
-        let side = vec![Vec3::X; n];
-        let cloth = made.piece(&format!("end{number}"), item.color, shape::strip(&path[..=cut], &side[..=cut], &widths[..=cut], 0.008), ring.bone);
-        let fringe = made.piece(&format!("fringe{number}"), item.accent, shape::strip(&path[cut..], &side[cut..], &widths[cut..], 0.0085), ring.bone);
-        for piece in [cloth, fringe] {
+        let side = sides(&path);
+        let cloth = made.piece(&format!("end{number}"), item.color, shape::strip(&path, &side, &widths, 0.008), ring.bone);
+        // A stripe near the end: a band a little wider and thicker than the cloth, not a block.
+        let along_path = |u: f32| -> (Vec3, Vec3, f32) {
+            let f = u * (n - 1) as f32;
+            let (i, t) = (f.floor() as usize, f.fract());
+            let j = (i + 1).min(n - 1);
+            (path[i].lerp(path[j], t), side[i].lerp(side[j], t), widths[i] + (widths[j] - widths[i]) * t)
+        };
+        let marks: Vec<(Vec3, Vec3, f32)> = [0.80, 0.835, 0.87, 0.905].iter().map(|&u| along_path(u)).collect();
+        let band = shape::strip(&marks.iter().map(|m| m.0).collect::<Vec<_>>(), &marks.iter().map(|m| m.1).collect::<Vec<_>>(), &marks.iter().map(|m| m.2 * 1.03).collect::<Vec<_>>(), 0.0115);
+        let band = made.piece(&format!("band{number}"), item.accent, band, ring.bone);
+        for piece in [cloth, band] {
             made.chains.push(Chain { piece, parent: ring.bone, joints: joints(&path, 5), radius: 0.016, stiffness: 0.6, gravity: 0.4, drag: 0.45 });
         }
     }
@@ -566,59 +619,97 @@ fn shoulder_armour(body: &Body, item: &Item, made: &mut Made) {
     let name = |n: &str| format!("{}{n}", if side < 0.0 { "left" } else { "right" });
     let shoulder = body.joint(&name("UpperArm"));
     let elbow = body.joint(&name("LowerArm"));
+    let size = item.size;
+    // The cap of the shoulder: out and up from the joint.
     let axis = vec3(side * 0.84, 0.54, 0.0).normalize();
     let across = Vec3::Z;
+    // Down the outside of the arm; the way to the neck is its opposite.
     let third = axis.cross(across).normalize() * side;
-    let widest = 66f32.to_radians() * item.size.sqrt();
-    let arm = |toward: Vec3| Body::exit(|p| body.loft(1, p), shoulder, toward);
-    let base = arm(axis);
-    const AROUND: usize = 24;
+    let widest = 72f32.to_radians() * size.sqrt();
+    const AROUND: usize = 22;
+    const ROWS: usize = 7;
+    const CROWN: f32 = 0.6;
     let mut inner = Vec::new();
     let mut outer = Vec::new();
     let mut rim = Vec::new();
-    for r in 0..8 {
+    for r in 0..ROWS {
+        let q = r as f32 / (ROWS - 1) as f32;
         let row: Vec<(Vec3, Vec3)> = (0..AROUND)
             .map(|i| {
                 let (s, c) = (i as f32 / AROUND as f32 * TAU).sin_cos();
-                // Reaches further down the outside of the arm than up toward the neck.
-                let phi = widest * (0.52 + 0.48 * s) * (r as f32 / 7.0).max(0.001);
+                // Reaches furthest down the outside of the arm, and over the collarbone in
+                // front of the neck, least straight up toward the neck.
+                let reach = 0.82 + 0.15 * s + 0.60 * (-s).max(0.0).powf(1.2) + 0.1 * (-c).max(0.0) * (-s).max(0.0);
+                let phi = widest * reach * q;
                 let d = axis * phi.cos() + (across * c + third * s) * phi.sin();
-                let radius = (arm(d) + 0.0015).max(base * 0.93) + 0.002 * item.size * (phi / widest).powi(2);
-                let at = clear(body, shoulder + d * radius, d, 0.003, 0.025);
-                (at, at + d * (0.005 * item.size))
+                let skin = Body::exit(|p| body.skin(p), shoulder, d);
+                // A dome: stands well off the cap in the middle and comes down to the skin at the edge.
+                let stand = (0.003 + 0.0085 * (1.0 - q * q)) * size;
+                let at = clear(body, shoulder + d * (skin + stand), d, 0.003, 0.025);
+                (at, at + d * (0.0045 * size))
             })
             .collect();
-        if r <= 3 {
-            made.contacts.extend(row.iter().step_by(4).map(|p| p.0));
-        }
-        if r == 7 {
-            rim = row.iter().map(|p| p.0.lerp(p.1, 0.3)).collect();
+        if r == ROWS - 1 {
+            made.contacts.extend(row.iter().step_by(3).map(|p| p.0));
+            rim = row.iter().map(|p| p.0.lerp(p.1, 0.35)).collect();
         }
         inner.push(row.iter().map(|p| p.0).collect::<Vec<_>>());
         outer.push(row.iter().map(|p| p.1).collect::<Vec<_>>());
     }
-    made.piece("dome", item.color, shape::slab(&inner, &outer, true), bone);
-    made.piece("rim", item.accent, shape::tube(&rim, &[0.003 * item.size; AROUND], 6, true), bone);
-    // One plate below, round the outside of the arm only.
-    let ring = Ring { centre: shoulder.lerp(elbow, 0.17), axis: (shoulder - elbow).normalize(), front: -Vec3::Z, bone, loft: 1 };
-    let mut inner = Vec::new();
-    let mut outer = Vec::new();
-    for r in 0..5 {
-        let along = 0.052 * item.size * body.k * (r as f32 / 4.0 - 0.5);
-        let flare = 0.009 + 0.008 * (1.0 - r as f32 / 4.0);
-        let row: Vec<(Vec3, Vec3)> = (0..=18)
-            .map(|i| {
-                let angle = side * (90.0 + (i as f32 / 18.0 - 0.5) * 190.0).to_radians();
-                let (skin, out) = body.around(&ring, angle, along);
-                let at = skin + out * flare;
-                (at, at + out * (0.006 * item.size))
-            })
-            .collect();
-        inner.push(row.iter().map(|p| p.0).collect::<Vec<_>>());
-        outer.push(row.iter().map(|p| p.1).collect::<Vec<_>>());
+    // The edge toward the neck rests on the chest bone, so a raised arm does not push it in.
+    let chest_share = |p: Vec3| -> f32 {
+        let v = (p - shoulder).normalize_or(axis);
+        let toward_neck = (-v.dot(third)).max(0.0);
+        let angle = v.dot(axis).clamp(-1.0, 1.0).acos();
+        let neck = smooth(0.1, 0.55, toward_neck * angle / (widest * 0.55));
+        // The crown of the dome is held by the chest bone as well, so it does not dive into the neck.
+        let crown = CROWN * (1.0 - smooth(0.0, 0.6, angle / widest));
+        neck.max(crown)
+    };
+    let weigh = |piece: &mut crate::Piece| {
+        piece.weights = piece.positions.iter().map(|&p| {
+            let w = chest_share(p);
+            [(bone as u8, 1.0 - w), (CHEST as u8, w), (0, 0.0), (0, 0.0)]
+        }).collect();
+    };
+    let dome = made.piece("dome", item.color, shape::slab(&inner, &outer, true), bone);
+    weigh(&mut made.pieces[dome]);
+    let rim = made.piece("rim", item.accent, shape::tube(&rim, &[0.003 * size; AROUND], 6, true), bone);
+    weigh(&mut made.pieces[rim]);
+    // Three lames below, each overlapping the one above, round the outside of the arm only.
+    let down = (elbow - shoulder).normalize();
+    let shade = |k: usize| item.color.map(|v| (v as f32 * (0.92 - 0.06 * k as f32)) as u8);
+    for k in 0..3usize {
+        let centre = shoulder + down * ((0.040 + 0.030 * k as f32) * body.k);
+        let ring = Ring { centre, axis: -down, front: -Vec3::Z, bone, loft: 1 };
+        let reach = [58.0f32, 50.0, 42.0][k];
+        let height = 0.040 * size * body.k;
+        let stand = [0.010, 0.0065, 0.0035][k] * size;
+        const COLUMNS: usize = 11;
+        let mut inner = Vec::new();
+        let mut outer = Vec::new();
+        for r in 0..4 {
+            let row: Vec<(Vec3, Vec3)> = (0..COLUMNS)
+                .map(|i| {
+                    let u = i as f32 / (COLUMNS - 1) as f32 - 0.5;
+                    let angle = side * (90.0 + u * 2.0 * reach).to_radians();
+                    // The lower edge dips in the middle and the ends are shorter, like a scale.
+                    let dip = 0.012 * size * body.k * (1.0 - (2.0 * u).powi(2));
+                    let top = height * 0.5;
+                    let bottom = -height * 0.5 - dip;
+                    let along = top + (bottom - top) * (r as f32 / 3.0);
+                    let (skin, out) = body.around(&ring, angle, along);
+                    // The lower edge lifts away a little, as plates hang.
+                    let at = clear(body, skin + out * (stand + 0.002 * (r as f32 / 3.0)), out, 0.002, 0.02);
+                    (at, at + out * (0.0028 * size))
+                })
+                .collect();
+            inner.push(row.iter().map(|p| p.0).collect::<Vec<_>>());
+            outer.push(row.iter().map(|p| p.1).collect::<Vec<_>>());
+        }
+        made.piece(&format!("lame{k}"), shade(k), shape::slab(&inner, &outer, false), bone);
     }
-    made.piece("plate", item.color.map(|v| (v as f32 * 0.85) as u8), shape::slab(&inner, &outer, false), bone);
-    made.at = shoulder + axis * base;
+    made.at = shoulder + axis * Body::exit(|p| body.skin(p), shoulder, axis);
     made.bone = bone;
 }
 

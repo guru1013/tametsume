@@ -283,6 +283,24 @@ pub fn colliders(body: &Body) -> Value {
 
 // ---- The checks --------------------------------------------------------------------------------
 
+/// How far a strap may stand off the bare skin anywhere along its length, in metres. The hair
+/// lift is not allowed for: a strap lies on the head.
+pub(super) const STRAP_GAP: f32 = 0.007;
+
+/// The widest gap between the skin and the lines of an item that should follow it, and where.
+pub(super) fn path_gap(body: &Body, made: &Made) -> (f32, Vec3) {
+    let mut worst = (0.0f32, Vec3::ZERO);
+    for path in &made.paths {
+        for &p in path {
+            let g = body.skin(p);
+            if g > worst.0 {
+                worst = (g, p);
+            }
+        }
+    }
+    worst
+}
+
 pub(super) fn run(body: &Body, items: &[Item], made: &[Made], budget: usize, issues: &mut Vec<Issue>) -> Vec<Value> {
     let meshes: Vec<Vec<Mesh>> = made.iter().map(|m| m.pieces.iter().map(mesh_of).collect()).collect();
     let all: Vec<Vec<Sample>> = made.iter().map(samples).collect();
@@ -322,6 +340,15 @@ pub(super) fn run(body: &Body, items: &[Item], made: &[Made], budget: usize, iss
         let off: Vec<f32> = m.contacts.iter().map(|&c| body.skin(c) - m.lift).collect();
         let far = off.iter().filter(|&&g| g > 0.008).count();
         let worst = off.iter().copied().fold(0.0f32, f32::max);
+        let (strap_gap, strap_at) = path_gap(body, m);
+        if !m.paths.is_empty() {
+            say(i, "strap_gap_mm", json!((strap_gap * 10000.0).round() / 10.0));
+        }
+        if strap_gap > STRAP_GAP {
+            warn(issues, "error", "floating", format!(
+                "`{}`: a strap stands {:.0} mm off the skin at its worst, near height {:.2} m (limit {:.0} mm); a strap has to lie on the head or body all the way along. Move it with `offset` or make it smaller",
+                item.id, strap_gap * 1000.0, strap_at.y, STRAP_GAP * 1000.0));
+        }
         say(i, "contacts", json!(off.len()));
         say(i, "contacts_off", json!(far));
         say(i, "worst_gap_mm", json!((worst * 10000.0).round() / 10.0));
