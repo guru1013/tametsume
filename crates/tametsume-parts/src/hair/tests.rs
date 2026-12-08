@@ -510,11 +510,12 @@ fn model_of(part: &Part, body: &Triangles) -> Model {
     const SCALE: f32 = 2.5;
     let turn = |v: Vec3| vec3(-v.x, v.y, -v.z);
     let mut model = Model { primitives: Vec::new(), expressions: Vec::new(), materials: Vec::new(), textures: Vec::new(), toony: 0.95, shift: -0.05, scale: 1.0 / SCALE };
-    let mut add = |color: [u8; 3], shade: [u8; 3], mesh: Mesh| {
+    // As `output::model`: an inner layer draws no outline of its own.
+    let mut add = |color: [u8; 3], shade: [u8; 3], outlined: bool, mesh: Mesh| {
         let at = model.textures.len();
         model.textures.push(("lit", Image::new(4, 4, color)));
         model.textures.push(("shade", Image::new(4, 4, shade)));
-        model.materials.push(Material { name: "part", lit: at, shade: at + 1, outline_color: color.map(|v| v / 4), outline_width: 0.005, double_sided: true, outline_mask: None, surface: Default::default() });
+        model.materials.push(Material { name: "part", lit: at, shade: at + 1, outline_color: color.map(|v| v / 4), outline_width: if outlined { 0.005 } else { 0.0 }, double_sided: true, outline_mask: None, surface: Default::default() });
         model.primitives.push(Primitive { part: Surface::Outfit, group: "part", mesh, material: model.materials.len() - 1 });
     };
     let mut mesh = Mesh::default();
@@ -525,7 +526,7 @@ fn model_of(part: &Part, body: &Triangles) -> Model {
             mesh.indices.push(v);
         }
     }
-    add([214, 204, 196], [214, 204, 196].map(|v| (v as f32 * 0.68) as u8), mesh);
+    add([214, 204, 196], [214, 204, 196].map(|v| (v as f32 * 0.68) as u8), true, mesh);
     for p in &part.pieces {
         let mut mesh = Mesh::default();
         for (&at, &n) in p.positions.iter().zip(&p.normals) {
@@ -533,7 +534,7 @@ fn model_of(part: &Part, body: &Triangles) -> Model {
             mesh.normals[v as usize] = turn(n);
         }
         mesh.indices = p.indices.clone();
-        add(p.color, p.shade_color(), mesh);
+        add(p.color, p.shade_color(), !p.name.ends_with("_shade"), mesh);
     }
     model
 }
@@ -1526,5 +1527,37 @@ fn hair_silhouette_fires_on_hair_combed_flat_to_the_skull() {
     for name in ["bob", "braid", "hime_cut", "long_straight", "ponytail", "short_male", "spiky", "twin_tails"] {
         let (part, _, _) = rig_of(name, "standard");
         assert!(!part.issues.iter().any(|i| i.code == "hair_silhouette"), "{name}: {:?}", part.metrics["sway"]["slash"]["hair_silhouette_ratio"]);
+    }
+}
+
+#[test]
+#[ignore = "prints the contrast inside the hair from behind"]
+fn contrast_numbers() {
+    for name in names() {
+        let (part, wearer, _) = rig_of(name, "standard");
+        println!("CONTRAST {name:14} {:?}", super::look::inner_contrast(&part, &wearer));
+    }
+}
+
+#[test]
+fn hair_inner_contrast_fires_on_one_flat_fill() {
+    let (part, wearer, _) = rig_of("hime_cut", "standard");
+    let shown = super::look::inner_contrast(&part, &wearer).unwrap();
+    assert!(super::look::issue(&shown).is_none(), "{shown:?}");
+    // Every piece, lit, shaded and highlight, in the one dark colour the preset used to have.
+    let mut flat = Part { pieces: part.pieces.clone(), meta: part.meta.clone(), ..Part::default() };
+    for p in &mut flat.pieces {
+        p.color = [0x24, 0x1c, 0x2e];
+        p.shade = Some(p.color);
+    }
+    let c = super::look::inner_contrast(&flat, &wearer).unwrap();
+    assert!(super::look::issue(&c).is_some_and(|i| i.code == "hair_inner_contrast"), "{c:?}");
+    // The lock count: three lit places with creases between them, and a flat row as one.
+    assert_eq!(super::look::count_locks(&[60.0, 62.0, 40.0, 61.0, 63.0, 41.0, 64.0]), 3);
+    assert_eq!(super::look::count_locks(&[50.0; 12]), 1);
+    // Every preset has lit locks, shade and highlight apart.
+    for name in names() {
+        let (part, _, _) = rig_of(name, "standard");
+        assert!(!part.issues.iter().any(|i| i.code == "hair_inner_contrast"), "{name}: {}", part.metrics["hair_inner_contrast"]);
     }
 }

@@ -4,6 +4,7 @@
 
 mod check;
 mod geo;
+mod look;
 mod mass;
 mod ring;
 pub mod sim;
@@ -90,6 +91,9 @@ Issues (all errors unless marked):
   hair_silhouette   (warning) the hair hugs the skull: it rises under 0.06 + 0.08 * volume head heights
                     over the crown, or its outline at the ears is under 1.2 times the skull's width, at
                     rest or in a swing. Raise `volume`
+  hair_inner_contrast (warning) inside its outline the hair is one flat value from behind: the 10th to
+                    90th percentile of its luma spreads under 25 of 255 at sheet size or under 15 at game
+                    size. Lift `color` off black, keeping the hue
   hair_volume       (warning) the hanging hair is not a mass: under 0.02 head heights deep round the back of
                     the head below the ears at rest (thin ribbons), or thinning to under 40% of that in a swing
   hair_stiff        (warning) hanging hair hardly moves in a head turn
@@ -105,7 +109,7 @@ head, neck, trunk, arms and forearms (VRM 0.x gets them as rows of spheres).
 ";
 
 /// How far from the base colour toward the shade the lit surface turns out of the light.
-const MID_TONE: f32 = 0.55;
+const MID_TONE: f32 = 0.7;
 
 /// How far (head heights) full hair (`volume = 1`) rises off the crown beyond the rest of the
 /// head's standoff: anime hair stands about an eye's height above the skull on top.
@@ -317,6 +321,10 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     let mut part = Part { pieces, meta, ..Part::default() };
     check::run(&mut part, wearer, spec.whole("triangle_budget"));
     sim::sway_checks(&mut part, wearer);
+    if let Some(c) = look::inner_contrast(&part, wearer) {
+        part.metrics["hair_inner_contrast"] = json!({ "spread": c.spread.map(|v| v.map(f32::round)), "locks": c.locks, "how": "from behind, [sheet size, game size]: luma 10th to 90th percentile inside the hair, and lit locks with a darker crease between them across the middle of the back" });
+        part.issues.extend(look::issue(&c));
+    }
     Ok(part)
 }
 
