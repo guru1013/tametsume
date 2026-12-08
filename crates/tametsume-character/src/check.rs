@@ -8,8 +8,9 @@ use crate::mesh::{Model, Part, Primitive};
 use crate::paint::{Eye, brow_line};
 use crate::proportions::{self, Proportion};
 use crate::registry::{Character, Kind, find};
-use crate::render::{Frame, Pixel, Renderer, View};
-use glam::{Vec2, vec2};
+use crate::render::{Frame, Pixel, Renderer, View, camera};
+use crate::sheet;
+use glam::{Vec2, vec2, vec3};
 use serde::Serialize;
 
 pub const TRIANGLE_BUDGET: usize = 34_000;
@@ -23,6 +24,9 @@ pub const CODES: &[&str] = &[
     "fringe_gap",
     "far_eye_lost",
     "shadow_islands",
+    "half_face_shadow",
+    "floating_shadow",
+    "faint_at_distance",
     "eyes_washed_out",
     "hair_blends_with_skin",
     "strand_inside_head",
@@ -430,6 +434,222 @@ fn shadows(c: &Character, renderer: &Renderer, layout: &Layout, out: &mut Vec<Is
     }
 }
 
+/// Where a sheet light falls on the face: degrees round from the front of the face.
+fn light_from_front(view: &View) -> f32 {
+    let (around, above) = (view.light.0.to_radians(), view.light.1.to_radians());
+    let l = camera(view.yaw, view.pitch).transpose() * vec3(around.sin() * above.cos(), above.sin(), around.cos() * above.cos());
+    l.x.atan2(l.z).to_degrees().abs()
+}
+
+/// What the face shows of shadow under one light: the share of the front of the face in
+/// shadow, and the share in shadow that floats, cut off from the outline by lit skin.
+pub struct FaceShadow {
+    pub label: &'static str,
+    pub from_front: f32,
+    pub shaded: f32,
+    pub floating: f32,
+}
+
+/// The face under each light of the review sheet. Drawings keep a face's shadow small and
+/// designed: a crescent along the far cheek and jaw that grows from the outline as the light
+/// turns. Half the face shaded down a line through the nose, or a patch out in the cheek with
+/// lit skin between it and the outline, reads as a rendering fault.
+pub fn face_shadows(renderer: &Renderer, layout: &Layout) -> Vec<FaceShadow> {
+    let mut out = Vec::new();
+    for (light, yaw, label) in sheet::LIGHTS {
+        let v = View { light, ..view(yaw) };
+        let frame = renderer.draw(&v, |p| p.part == Part::Face && p.group == "head", false);
+        // The front of the face between the brows and the jaw; the underside of the jaw shades
+        // as it should.
+        let front = |p: &Pixel| {
+            p.part == Some(Part::Face) && p.at.z > 0.12 && p.at.y > layout.chin_y + 0.07 && p.at.y < layout.eye_y + 0.10
+        };
+        let (mut all, mut shaded, mut floating) = (0usize, 0usize, 0usize);
+        for row in frame.pixels.chunks(v.width) {
+            let face: Vec<&Pixel> = row.iter().filter(|p| p.part == Some(Part::Face)).collect();
+            // Lit skin that cuts a shadow off from the outline. The side of the skull behind
+            // the face does not count.
+            let cuts = |p: &&Pixel| p.lit >= 0.5 && p.at.z > 0.05;
+            for (i, p) in face.iter().enumerate() {
+                if !front(p) {
+                    continue;
+                }
+                all += 1;
+                if p.lit < 0.5 {
+                    shaded += 1;
+                    let reached = !face[..i].iter().any(cuts) || !face[i + 1..].iter().any(cuts);
+                    floating += usize::from(!reached);
+                }
+            }
+        }
+        let all = all.max(1) as f32;
+        out.push(FaceShadow { label, from_front: light_from_front(&v), shaded: shaded as f32 / all, floating: floating as f32 / all });
+    }
+    out
+}
+
+/// Light from within this many degrees of the front of the face must leave most of it lit.
+const HALF_FACE_LIGHT: f32 = 75.0;
+const HALF_FACE_SHARE: f32 = 0.3;
+const FLOATING_SHARE: f32 = 0.02;
+
+fn designed_shadow(c: &Character, renderer: &Renderer, layout: &Layout, out: &mut Vec<Issue>) {
+    let found = face_shadows(renderer, layout);
+    let half = found
+        .iter()
+        .filter(|s| s.from_front <= HALF_FACE_LIGHT)
+        .max_by(|a, b| a.shaded.total_cmp(&b.shaded));
+    if let Some(s) = half.filter(|s| s.shaded > HALF_FACE_SHARE) {
+        let message = format!(
+            "under {} ({:.0} degrees from the front of the face) {:.0}% of the face is in shadow; a drawn face keeps a \
+             crescent along the far cheek, not half the face",
+            s.label.to_lowercase(),
+            s.from_front,
+            s.shaded * 100.0
+        );
+        let change = vec![nudge(c, "shading.shift", 0.15), set(c, "shading.face_smoothing", 1.0)];
+        out.push(measured(issue("warning", "half_face_shadow", message, change), s.shaded, HALF_FACE_SHARE));
+    }
+    let worst = found.iter().max_by(|a, b| a.floating.total_cmp(&b.floating));
+    if let Some(s) = worst.filter(|s| s.floating > FLOATING_SHARE) {
+        let message = format!(
+            "under {} {:.1}% of the face is a shadow patch with lit skin between it and the outline",
+            s.label.to_lowercase(),
+            s.floating * 100.0
+        );
+        let change = vec![set(c, "shading.face_smoothing", 1.0)];
+        out.push(measured(issue("warning", "floating_shadow", message, change), s.floating, FLOATING_SHARE));
+    }
+}
+
+/// How well a feature stands out of the skin in one game-distance thumbnail: lightness (L*) of
+/// the skin around it less the darkest pixel of the feature.
+pub struct Distant {
+    pub size: usize,
+    pub eyes: f32,
+    pub nose: f32,
+    pub mouth: f32,
+    pub brows: f32,
+    /// Mean contrast over the pixels of the eyes: whether they read as a mark or a speck.
+    pub eye_mass: f32,
+}
+
+pub fn at_distance(c: &Character, renderer: &Renderer, layout: &Layout) -> Vec<Distant> {
+    let eyes = [Eye::new(c, layout, 1.0), Eye::new(c, layout, -1.0)];
+    let half = crate::paint::mouth_half(c);
+    let brows: Vec<Vec2> = [1.0, -1.0].into_iter().flat_map(|side| brow_line(c, layout, side)).collect();
+    let feature = |p: &Pixel| -> Option<usize> {
+        if p.part != Some(Part::Face) || p.at.z < 0.1 {
+            return None;
+        }
+        let q = vec2(p.at.x, p.at.y);
+        // The opening and the lash over it.
+        if eyes.iter().any(|e| e.contains(q) || e.contains(q - vec2(0.0, e.lash_width(c)))) {
+            return Some(0);
+        }
+        if q.x.abs() < 0.035 && q.y > layout.nose_y - 0.02 && q.y < layout.nose_y + 0.035 {
+            return Some(1);
+        }
+        if q.x.abs() < half && (q.y - layout.mouth_y).abs() < 0.02 {
+            return Some(2);
+        }
+        if brows.iter().any(|b| b.distance_squared(q) < 0.006 * 0.006) {
+            return Some(3);
+        }
+        None
+    };
+    let mut out = Vec::new();
+    for size in sheet::DISTANT {
+        let v = sheet::distant_view(size);
+        let big = View { width: v.width * 3, height: v.height * 3, ..v };
+        let frame = renderer.draw(&big, |_| true, true);
+        let (mut darkest, mut skin, mut eye_sum) = ([f32::MAX; 4], Vec::new(), Vec::new());
+        for y in 0..v.height {
+            for x in 0..v.width {
+                let mut sum = [0u32; 3];
+                let mut count = [0usize; 5];
+                for dy in 0..3 {
+                    for dx in 0..3 {
+                        let (bx, by) = (x * 3 + dx, y * 3 + dy);
+                        let color = frame.image.get(bx, by);
+                        for k in 0..3 {
+                            sum[k] += color[k] as u32;
+                        }
+                        let p = &frame.pixels[by * big.width + bx];
+                        match feature(p) {
+                            Some(f) => count[f] += 1,
+                            None if p.part == Some(Part::Face)
+                                && p.at.z > 0.15
+                                && p.at.y > layout.mouth_y + 0.03
+                                && p.at.y < layout.eye_y - layout.eye_h
+                                && p.at.x.abs() > 0.05 =>
+                            {
+                                count[4] += 1
+                            }
+                            None => {}
+                        }
+                    }
+                }
+                let light = lab(sum.map(|s| ((s + 4) / 9) as u8))[0];
+                if count[0] >= 3 {
+                    eye_sum.push(light);
+                }
+                for f in 0..4 {
+                    if count[f] >= 3 {
+                        darkest[f] = darkest[f].min(light);
+                    }
+                }
+                if count[4] == 9 {
+                    skin.push(light);
+                }
+            }
+        }
+        skin.sort_by(f32::total_cmp);
+        let ground = skin.get(skin.len() / 2).copied().unwrap_or(0.0);
+        let contrast = |d: f32| if d == f32::MAX { 0.0 } else { (ground - d).max(0.0) };
+        out.push(Distant { size, eyes: contrast(darkest[0]), nose: contrast(darkest[1]), mouth: contrast(darkest[2]), brows: contrast(darkest[3]),
+            eye_mass: eye_sum.iter().map(|l| (ground - l).max(0.0)).sum::<f32>() / eye_sum.len().max(1) as f32,
+        });
+    }
+    out
+}
+
+/// Least contrast (L*) for each feature: the darkest pixel of the eyes in every thumbnail and
+/// of the nose and mouth in the largest, where a player still looks at the face; and in the
+/// smallest, the eyes on average (opening and lash), or they shrink to a pale speck.
+const EYES_AT_DISTANCE: f32 = 40.0;
+const EYE_MASS_SMALLEST: f32 = 24.0;
+const NOSE_AT_DISTANCE: f32 = 10.0;
+const MOUTH_AT_DISTANCE: f32 = 14.0;
+
+fn distance_reading(c: &Character, renderer: &Renderer, layout: &Layout, out: &mut Vec<Issue>) {
+    let found = at_distance(c, renderer, layout);
+    let mut faint: Vec<(String, f32, f32)> = Vec::new();
+    for d in &found {
+        if d.eyes < EYES_AT_DISTANCE {
+            faint.push((format!("the eyes at {} pixels", d.size), d.eyes, EYES_AT_DISTANCE));
+        }
+    }
+    if let Some(d) = found.last().filter(|d| d.eye_mass < EYE_MASS_SMALLEST) {
+        faint.push((format!("the eyes as a whole at {} pixels", d.size), d.eye_mass, EYE_MASS_SMALLEST));
+    }
+    if let Some(d) = found.first() {
+        if d.nose < NOSE_AT_DISTANCE {
+            faint.push((format!("the nose at {} pixels", d.size), d.nose, NOSE_AT_DISTANCE));
+        }
+        if d.mouth < MOUTH_AT_DISTANCE {
+            faint.push((format!("the mouth at {} pixels", d.size), d.mouth, MOUTH_AT_DISTANCE));
+        }
+    }
+    let Some(worst) = faint.iter().max_by(|a, b| (a.2 - a.1).total_cmp(&(b.2 - b.1))) else { return };
+    let names: Vec<&str> = faint.iter().map(|f| f.0.as_str()).collect();
+    let mut message = format!("at game distance these barely stand out of the skin: {}", names.join(", "));
+    if faint.iter().any(|f| f.0.starts_with("the eyes")) {
+        message += "; darken `eyes.lash.color` and `eyes.iris.top_color`, or raise `eyes.lash.thickness`";
+    }
+    out.push(measured(issue("warning", "faint_at_distance", message, Vec::new()), worst.1, worst.2));
+}
+
 fn budget(c: &Character, model: &Model, out: &mut Vec<Issue>) {
     let triangles = model.triangles();
     if triangles > TRIANGLE_BUDGET {
@@ -476,6 +696,8 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     eye_visibility(c, &renderer, &eyes, &mut issues);
     fringe(c, &renderer, &layout, &mut issues);
     shadows(c, &renderer, &layout, &mut issues);
+    designed_shadow(c, &renderer, &layout, &mut issues);
+    distance_reading(c, &renderer, &layout, &mut issues);
     let proportions = proportions::compare(c);
     reference(c, &proportions, &mut issues);
     Verdict { issues, proportions }

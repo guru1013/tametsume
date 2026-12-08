@@ -65,6 +65,24 @@ pub(crate) fn label(image: &mut Image, x: usize, y: usize, text: &str) {
     }
 }
 
+/// The lights of the middle row: around and above the camera, the camera's turn, and the label.
+/// The checks look at the face under these same lights.
+pub const LIGHTS: [((f32, f32), f32, &str); 5] = [
+    ((-90.0, 10.0), 20.0, "LIGHT LEFT"),
+    ((-45.0, 20.0), 20.0, "LIGHT 45 LEFT"),
+    ((0.0, 10.0), 20.0, "LIGHT FRONT"),
+    ((55.0, 20.0), -30.0, "LIGHT RIGHT"),
+    ((0.0, 70.0), 20.0, "LIGHT TOP"),
+];
+
+/// The game-distance thumbnails: height of the face picture in pixels, turned 25 degrees and
+/// seen from 15 degrees above.
+pub const DISTANT: [usize; 3] = [150, 80, 44];
+
+pub fn distant_view(size: usize) -> View {
+    View { pitch: 15.0, half: 0.80, ..View::face(25.0, size, size * 5 / 4) }
+}
+
 const WIDTH: usize = 1920;
 const TOP: usize = 620;
 const MIDDLE: usize = 440;
@@ -83,15 +101,8 @@ pub fn render(c: &Character, model: &Model) -> Image {
         cell(View::face(yaw, 478, TOP - 2), i * 480, 0, text);
     }
     // The same face as the light moves.
-    let lights = [
-        ((-90.0, 10.0), "LIGHT LEFT"),
-        ((-45.0, 20.0), "LIGHT 45 LEFT"),
-        ((0.0, 10.0), "LIGHT FRONT"),
-        ((55.0, 20.0), "LIGHT RIGHT"),
-        ((0.0, 70.0), "LIGHT TOP"),
-    ];
-    for (i, (light, text)) in lights.into_iter().enumerate() {
-        let view = View { light, half: 0.60, ..View::face(if i == 3 { -30.0 } else { 20.0 }, 382, MIDDLE - 2) };
+    for (i, (light, yaw, text)) in LIGHTS.into_iter().enumerate() {
+        let view = View { light, half: 0.60, ..View::face(yaw, 382, MIDDLE - 2) };
         cell(view, i * 384, TOP, text);
     }
     let y = TOP + MIDDLE;
@@ -126,9 +137,8 @@ pub fn render(c: &Character, model: &Model) -> Image {
     });
     // As small as a game shows it.
     let mut distant = Image::new(382, BOTTOM - 2, [196, 199, 210]);
-    for (i, size) in [150usize, 80, 44].into_iter().enumerate() {
-        let view = View { pitch: 15.0, half: 0.80, ..View::face(25.0, size, size * 5 / 4) };
-        distant.blit(&renderer.picture(&view), [20, 200, 305][i], 90 + i * 40);
+    for (i, size) in DISTANT.into_iter().enumerate() {
+        distant.blit(&renderer.picture(&distant_view(size)), [20, 200, 305][i], 90 + i * 40);
     }
     label(&mut distant, 10, 10, "GAME DISTANCE");
     sheet.blit(&distant, 1536, y);

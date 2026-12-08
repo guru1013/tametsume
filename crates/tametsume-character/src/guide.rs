@@ -123,6 +123,9 @@ read from anime drawings.
 | `fringe_gap` | a straight fringe lets the forehead show through like a comb |
 | `far_eye_lost` | at 45 degrees the far eye is hidden, by hair or by the face itself |
 | `shadow_islands` | the face breaks into shadow patches as the light moves |
+| `half_face_shadow` | a light from the front half shades a third or more of the face instead of a crescent along the far cheek |
+| `floating_shadow` | a shadow patch sits out on the cheek with lit skin between it and the outline |
+| `faint_at_distance` | eyes, nose or mouth barely stand out of the skin in the game-distance thumbnails |
 | `eyes_washed_out` | the iris is too pale to read at a distance |
 | `hair_blends_with_skin` | hair and skin are the same lightness |
 | `strand_inside_head` | a hand-placed lock goes into the skull |
