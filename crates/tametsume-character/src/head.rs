@@ -26,7 +26,11 @@ pub fn face_uv(x: f32, y: f32) -> Vec2 {
 pub fn outline_factor(x: f32, y: f32, layout: &Layout) -> f32 {
     // Fainter around the nose and mouth, but enough to draw the profile from the side.
     let middle = (-(x / 0.07).powi(2)).exp() * smooth(layout.chin_y + 0.035, layout.chin_y + 0.09, y);
-    0.85 * (1.0 - 0.55 * middle)
+    // None round the eyes: they never make the silhouette, and where a closing lid folds the
+    // skin the hull would show as loose dark hairs under the lash.
+    let eye = (1.0 - smooth(layout.eye_w * 0.6, layout.eye_w * 0.9, (x.abs() - layout.eye_x).abs()))
+        * (1.0 - smooth(layout.eye_h * 1.0, layout.eye_h * 1.6, (y - layout.eye_y).abs()));
+    0.85 * (1.0 - 0.55 * middle) * (1.0 - eye)
 }
 
 /// Where the features sit, in head heights.

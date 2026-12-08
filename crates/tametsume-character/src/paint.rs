@@ -432,30 +432,39 @@ impl Eye {
         canvas.fill(&band, lash_color, 1.0);
         // The top of the lash mass is not a clean line: short points rise out of it, leaning
         // outward, the way drawn lashes are bunched.
+        // Under a low brow they stay in the lower half of the room between lid and brow: the
+        // closing lid carries that half down whole, and stretches what lies above it.
+        let layout = Head::new(c).layout();
+        let brow = brow_line(c, &layout, self.side);
+        let brow_weight = brow_weight(c);
+        let under_brow = |x: f32| {
+            brow.iter().min_by(|p, q| (p.x - x).abs().total_cmp(&(q.x - x).abs())).map_or(f32::MAX, |p| p.y - brow_weight * 0.8)
+        };
         for (t, lean, rise) in [(0.36, 0.06, 0.16), (0.48, 0.08, 0.20), (0.60, 0.10, 0.18)] {
             let a = through(&self.upper, t - 0.05, t - 0.05, 1)[0] + vec2(0.0, up(t - 0.05) * 0.85);
             let b = through(&self.upper, t + 0.04, t + 0.04, 1)[0] + vec2(0.0, up(t + 0.04) * 0.85);
-            let tip = a.lerp(b, 0.75) + vec2(lean, rise * (0.4 + 0.6 * c.num("eyes.lash.thickness")));
+            let base = a.lerp(b, 0.75);
+            let lid = self.at(through(&self.upper, t, t, 1)[0]).y;
+            let room = (under_brow(self.at(base).x) - lid).max(0.0);
+            let full = rise * (0.4 + 0.6 * c.num("eyes.lash.thickness"));
+            // Eye-local units are half the eye's height.
+            let allowed = (lid + 0.45 * room - self.at(base).y) / (self.height * 0.5);
+            let tip = base + vec2(lean, full.min(allowed.max(0.0)));
             canvas.fill(&[self.at(a + vec2(0.0, -0.06)), self.at(b + vec2(0.0, -0.06)), self.at(tip)], lash_color, 1.0);
         }
-        // Single lashes: a few sweeping up and out, one at the inner end.
+        // Two single lashes sweeping up and out: bold and tapered, so they still read as
+        // strokes, not scratches, when the eye shuts or is drawn small. None at the inner end:
+        // a hair there turns into a hook when the lid closes.
         if flick > 0.05 {
-            let root = |t: f32| through(&self.upper, t, t, 1)[0] + vec2(0.0, up(t) * 0.75);
-            let fine = weight * 0.34;
-            for (t, bend, tip) in [
-                (0.62, vec2(0.16, 0.10), vec2(0.28, 0.34)),
-                (0.76, vec2(0.22, 0.05), vec2(0.40, 0.24)),
-                (0.87, vec2(0.22, 0.00), vec2(0.42, 0.10)),
-            ] {
+            let root = |t: f32| through(&self.upper, t, t, 1)[0] + vec2(0.0, up(t) * 0.6);
+            let bold = weight * 0.62;
+            for (t, bend, tip) in [(0.70, vec2(0.18, 0.08), vec2(0.32, 0.26)), (0.85, vec2(0.22, 0.02), vec2(0.40, 0.12))] {
                 let from = root(t);
-                let long = 0.45 + flick;
-                canvas.fill(&lash_hair(self.at(from), self.at(from + bend * long), self.at(from + tip * long), fine), lash_color, 1.0);
+                let long = 0.35 + 0.7 * flick;
+                canvas.fill(&lash_hair(self.at(from), self.at(from + bend * long), self.at(from + tip * long), bold), lash_color, 1.0);
             }
-            let from = root(0.14);
-            let hair = lash_hair(self.at(from), self.at(from + vec2(-0.08, 0.08)), self.at(from + vec2(-0.20, 0.10) * (0.5 + flick)), fine * 0.6);
-            canvas.fill(&hair, lash_color, 0.9);
         }
-        // Lower lash: a short firm line under the iris, two ticks outside it.
+        // Lower lash: a short firm line under the iris.
         let under = c.num("eyes.lash.lower");
         if under > 0.0 {
             // A fine line along the outer two thirds that firms up toward the corner and joins
@@ -466,22 +475,19 @@ impl Eye {
             canvas.fill(&shape, mix(lash, skin, 0.08), 1.0);
             let shape = stroke(&self.lower_line(0.66, 0.86), |t| self.height * 0.045 * under * (1.0 - 0.5 * t));
             canvas.fill(&shape, mix(lash, skin, 0.3), 0.9);
-            for t in [0.74, 0.81] {
-                let base = through(&self.lower, t, t, 1)[0];
-                let dash = stroke(&[self.at(base + vec2(0.0, -0.05)), self.at(base + vec2(0.07, -0.17))], |s| {
-                    self.height * 0.065 * under * (1.0 - 0.5 * s)
-                });
-                canvas.fill(&dash, mix(lash, skin, 0.15), 0.95);
-            }
         }
-        // The crease of the lid: close over the lash and following it.
+        // The crease of the lid: close over the lash and following it. Under a low brow it
+        // stays in the part of the room the closing lid carries down whole; higher up it is
+        // stretched into a row of teeth.
         let crease = c.num("eyes.double_lid");
         if crease > 0.0 {
             let line: Vec<Vec2> = (0..=32)
                 .map(|i| {
                     let t = lerp(0.22, 0.80, i as f32 / 32.0);
-                    let lid = through(&self.upper, t, t, 1)[0];
-                    self.at(lid) + vec2(0.0, thickness(t) + self.height * (0.085 + 0.03 * (t * PI).sin()))
+                    let lid = self.at(through(&self.upper, t, t, 1)[0]);
+                    let room = (under_brow(lid.x) - lid.y).max(0.0);
+                    let want = thickness(t) + self.height * (0.085 + 0.03 * (t * PI).sin());
+                    lid + vec2(0.0, want.min(0.40 * room))
                 })
                 .collect();
             let shape = stroke(&line, |t| self.height * 0.036 * (0.25 + 0.75 * (t * PI).sin()));

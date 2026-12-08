@@ -245,7 +245,14 @@ impl Face {
         if beside <= 0.0 || !s.any(&["eye_", "iris_", "gaze_"]) {
             return p;
         }
-        let o = self.opening(i, p.x, s);
+        let mut o = self.opening(i, p.x, s);
+        // Room from the lash line up to the underside of the brow.
+        let brow = (height_at(&self.brows[i].2, p.x) - self.brow_weight * 0.8 - o.was_upper).max(0.008);
+        // A widened eye pushes the skin above it into that room: no further than the room can
+        // take without folding over (see `brow`).
+        if o.upper > o.was_upper {
+            o.upper = o.was_upper + (o.upper - o.was_upper).min(brow / 2.5);
+        }
         let mut q = p;
         // Inside the opening the iris slides and resizes; the white around it takes up the
         // difference unseen.
@@ -265,9 +272,15 @@ impl Face {
             // A low brow (common on male faces) leaves little room. The lash points and the lid
             // crease then all come down with the lid, and only the bare skin just under the brow
             // stretches: stretching them drew grey zig-zags over the closed eye.
-            let brow = (height_at(&self.brows[i].2, p.x) - self.brow_weight * 0.8 - o.was_upper).max(0.008);
+            if o.upper > o.was_upper {
+                // Widened: the skin up to the brow gives way evenly.
+                return p.lerp(vec2(q.x, q.y + (o.upper - o.was_upper) * (1.0 - smooth(0.0, brow, p.y - o.was_upper))), beside);
+            }
             let lid = self.lash * 1.6 + 0.008;
-            let band = if brow < 2.5 * lid { brow - (brow * 0.15).max(0.004) } else { lid };
+            // Blended, not switched: a switch made a hard step across the eye wherever an arched
+            // brow crossed the limit, and dragged the middle of the brow down as a block.
+            let tight = brow - (brow * 0.15).max(0.004);
+            let band = lerp(tight, lid, smooth(1.5 * lid, 2.5 * lid, brow));
             let reach = (brow - band).clamp(0.003, 0.07);
             q.y + (o.upper - o.was_upper) * (1.0 - smooth(band, band + reach, p.y - o.was_upper))
         } else if p.y <= o.was_lower {
@@ -288,19 +301,35 @@ impl Face {
         let t = ((p.x - inner.x) / (outer.x - inner.x)).clamp(0.0, 1.0);
         let by_x = height_at(by_x, p.x);
         let beyond = (inner.x.min(outer.x) - p.x).max(p.x - inner.x.max(outer.x)).max(0.0);
-        // Less reach downward, where the lashes are.
-        let away = p.y - by_x;
-        let reach = if away < 0.0 { 0.048 } else { 0.085 };
-        let weight = (1.0 - smooth(0.012, reach, away.abs())) * (1.0 - smooth(0.0, 0.055, beyond));
-        if weight <= 0.0 {
-            return Vec2::ZERO;
-        }
-        let up = 0.034 * s.n("brow_y")
+        let mut up = 0.034 * s.n("brow_y")
             + 0.040 * s.n("brow_inner") * (1.0 - t).powf(1.3)
             + 0.032 * s.n("brow_outer") * t
             + 0.022 * s.n("brow_arch") * 4.0 * t * (1.0 - t);
+        // The skin the brow moves toward is squeezed over the fall-off: a fall-off shorter than
+        // about two and a half times the move folds it over, and the brow smears into a dark
+        // blob with kinks. So the fall-off grows with the move, down only as far as the lash,
+        // and a move with no room for it is made smaller.
+        const PLATEAU: f32 = 0.012;
+        const SQUEEZE: f32 = 2.5;
+        let lids = &self.lids[i];
+        let lash_top = height_at(&lids.upper, p.x.clamp(lids.from, lids.to)) + self.lash * 1.6 + 0.008;
+        let room = (by_x - self.brow_weight * 0.8 - lash_top).max(0.048);
+        let (down, top) = (
+            (PLATEAU + SQUEEZE * (-up).max(0.0)).clamp(0.048, room),
+            (PLATEAU + SQUEEZE * up.max(0.0)).clamp(0.085, 0.14),
+        );
+        up = up.clamp(-(down - PLATEAU) / SQUEEZE, (top - PLATEAU) / SQUEEZE);
+        let away = p.y - by_x;
+        let reach = if away < 0.0 { down } else { top };
+        // Sideways the same: the pinch squeezes the skin past the inner end.
+        let pinch = 0.022 * s.n("brow_pinch");
+        let side_reach = (3.5 * pinch).max(0.055);
+        let weight = (1.0 - smooth(PLATEAU, reach, away.abs())) * (1.0 - smooth(0.0, side_reach, beyond));
+        if weight <= 0.0 {
+            return Vec2::ZERO;
+        }
         let side = if i == 0 { 1.0 } else { -1.0 };
-        vec2(-side * 0.022 * s.n("brow_pinch") * (1.0 - t), up) * weight
+        vec2(-side * pinch * (1.0 - t), up) * weight
     }
 
     /// Half the width of the mouth in this expression.
@@ -490,6 +519,50 @@ pub struct Expression {
     /// Whether the eyes are mostly shut, and whether the mouth opens: for VRM's overrides.
     pub shuts_eyes: bool,
     pub opens_mouth: bool,
+}
+
+/// For each expression, the share of skin triangles round the brows that the morph folds over
+/// or squeezes to under a third of their area. A folded brow region draws the brow as a dark
+/// smear with kinks at both ends.
+pub fn brow_folds(c: &Character, extra: &[(String, Parts)]) -> Vec<(String, f32)> {
+    let head = Head::new(c);
+    let face = Face::new(c, &head);
+    let mesh = head.unposed_mesh();
+    let area = |a: Vec3, b: Vec3, c: Vec3| ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) * 0.5;
+    // Above the lash: the opening below closes on purpose.
+    let above_lash = |p: Vec3| {
+        face.lids.iter().all(|lids| {
+            p.x < lids.from - 0.01 || p.x > lids.to + 0.01 || p.y > height_at(&lids.upper, p.x.clamp(lids.from, lids.to)) + face.lash * 1.6 + 0.008
+        })
+    };
+    let near_brow = |p: Vec3| {
+        p.z > 0.02
+            && above_lash(p)
+            && face.brows.iter().any(|(inner, outer, by_x)| {
+                let (low, high) = (inner.x.min(outer.x) - 0.02, inner.x.max(outer.x) + 0.02);
+                p.x > low && p.x < high && (p.y - height_at(by_x, p.x)).abs() < 0.07
+            })
+    };
+    of(c)
+        .into_iter()
+        .chain(extra.iter().cloned())
+        .map(|(name, parts)| {
+            let moved: Vec<Vec3> = mesh.positions.iter().map(|&p| face.point(&head, p, &parts)).collect();
+            let (mut all, mut folded) = (0usize, 0usize);
+            for t in mesh.indices.chunks_exact(3) {
+                let [a, b, d] = [t[0], t[1], t[2]].map(|i| i as usize);
+                let centre = (mesh.positions[a] + mesh.positions[b] + mesh.positions[d]) / 3.0;
+                let rest = area(mesh.positions[a], mesh.positions[b], mesh.positions[d]);
+                if !near_brow(centre) || rest.abs() < 1e-9 {
+                    continue;
+                }
+                all += 1;
+                let now = area(moved[a], moved[b], moved[d]);
+                folded += usize::from(now / rest < 0.33);
+            }
+            (name, folded as f32 / all.max(1) as f32)
+        })
+        .collect()
 }
 
 /// The morph targets of every expression of `c` on its built primitives.

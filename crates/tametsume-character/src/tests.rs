@@ -227,7 +227,8 @@ fn every_check_catches_a_broken_file() {
         ("straight_terminator", &[("shading.face_smoothing", "0.0")]),
         ("faint_at_distance", &[("eyes.lash.color", "\"#f2d6c8\""), ("eyes.iris.top_color", "\"#efe4e4\""), ("eyes.iris.bottom_color", "\"#f7f2f2\"")]),
         ("mouth_lost_at_distance", &[("mouth.width", "-1.0"), ("expressions.aa.mouth_open", "0.45")]),
-        ("stray_lid_marks", &[("brows.height", "-1.0")]),
+        ("stray_lid_marks", &[("brows.height", "-1.5")]),
+        ("lash_noise", &[("eyes.lash.thickness", "0.0")]),
         ("face_proportions", &[("eyes.line", "0.42")]),
         ("eyes_washed_out", &[("eyes.iris.top_color", "\"#cfe8ff\"")]),
         ("hair_blends_with_skin", &[("hair.color", "\"#f8ddcc\"")]),
@@ -1199,8 +1200,8 @@ fn the_middle_of_the_face_is_anime_short() {
 }
 
 /// Closing the eyes leaves no lash or crease paint smeared above the lid. Ren's low brows and
-/// narrow eyes smeared it into a grey zig-zag while the face rows were coarse there; a low
-/// brow on the default face still does when its lid has no room.
+/// narrow eyes smeared it into a grey zig-zag while the face rows were coarse there; a brow
+/// pressed right down on the default face still does when its lid has no room.
 #[test]
 fn closed_eyes_leave_no_smear() {
     let worst = |c: &Character| {
@@ -1209,6 +1210,77 @@ fn closed_eyes_leave_no_smear() {
     let ren = examples().into_iter().find(|p| p.ends_with("ren.toml")).unwrap();
     let ren = crate::load(&ren).unwrap();
     assert!(worst(&ren) < check::STRAY_SHARE, "ren: {}", worst(&ren));
-    let low = with(BASE, &[("brows.height", "-1.0")]);
+    let low = with(BASE, &[("brows.height", "-1.5")]);
     assert!(worst(&low) > check::STRAY_SHARE, "a smear left unseen: {}", worst(&low));
 }
+
+/// Closed eyes are drawn with a few bold lash strokes in every example, not loose hairs.
+#[test]
+fn closed_lashes_are_bold_strokes() {
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        let model = model::build_expressive(&c);
+        for l in crate::check::lash_noise(&c, &model) {
+            assert!(l.share <= crate::check::LASH_NOISE, "{} {}: {:.3} of the closed lash is hair-fine", c.name, l.name, l.share);
+        }
+    }
+}
+
+/// Following the far-eye advice once makes the far eye read better, whichever way it points.
+/// Moving the eyes inward does not always help: past some spacing it shrinks the far eye faster
+/// than the cheek uncovers it.
+#[test]
+fn far_eye_advice_points_the_right_way() {
+    let mio = crate::load(&examples().into_iter().find(|p| p.ends_with("mio.toml")).unwrap()).unwrap();
+    let cases = [
+        with(BASE, &[("eyes.spacing", "1.8"), ("eyes.width", "0.30")]),
+        with(BASE, &[("eyes.spacing", "1.5"), ("eyes.width", "0.30")]),
+        with(BASE, &[("eyes.spacing", "1.0"), ("eyes.width", "0.30"), ("face.width", "-0.6")]),
+        mio.with("eyes.spacing", 0.9),
+    ];
+    let mut tried = 0;
+    for c in cases {
+        let verdict = judged(&c);
+        let Some(issue) = verdict.issues.iter().find(|i| i.code == "far_eye_lost") else { continue };
+        let before = crate::check::far_eye_ratio(&c);
+        let mut fixed = c.clone();
+        for change in &issue.change {
+            fixed = fixed.with(&change.param, change.suggest);
+        }
+        if issue.change.is_empty() {
+            continue;
+        }
+        tried += 1;
+        let after = crate::check::far_eye_ratio(&fixed);
+        assert!(after > before, "{}: advice {:?} took the far eye from {before:.3} to {after:.3}", issue.message, issue.change.iter().map(|c| &c.param).collect::<Vec<_>>());
+    }
+    assert!(tried >= 2, "only {tried} cases lost the far eye");
+}
+
+/// No expression folds the skin round the brows over itself, whatever way the brows go. Before
+/// the fall-off grew with the move, a lowered brow folded up to a fifth of these triangles and
+/// drew the brow as a dark smear with kinks. What is left (under 2.5%) is a few triangles at the
+/// inner eye corner, where the closing lid's drop changes faster across than the rings are tall.
+#[test]
+fn brows_do_not_fold_in_any_expression() {
+    let extreme = |parts: &[(&str, f32)]| parts.iter().map(|(k, v)| (k.to_string(), *v)).collect::<crate::expressions::Parts>();
+    let extra = vec![
+        ("down".to_string(), extreme(&[("brow_y", -1.0)])),
+        ("up".to_string(), extreme(&[("brow_y", 1.0)])),
+        ("angry".to_string(), extreme(&[("brow_inner", -1.0), ("brow_pinch", 1.0)])),
+        ("worried".to_string(), extreme(&[("brow_inner", 1.0), ("brow_outer", -1.0)])),
+        ("flat".to_string(), extreme(&[("brow_arch", -1.0), ("brow_y", -1.0)])),
+        ("shut".to_string(), extreme(&[("brow_y", -1.0), ("eye_close", 1.0)])),
+    ];
+    let mut worst = Vec::new();
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        for (name, share) in crate::expressions::brow_folds(&c, &extra) {
+            if share > 0.025 {
+                worst.push(format!("{} {name} {share:.3}", c.name));
+            }
+        }
+    }
+    assert!(worst.is_empty(), "brow skin folds: {worst:?}");
+}
+

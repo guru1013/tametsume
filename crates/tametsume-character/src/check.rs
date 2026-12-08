@@ -30,6 +30,7 @@ pub const CODES: &[&str] = &[
     "faint_at_distance",
     "mouth_lost_at_distance",
     "stray_lid_marks",
+    "lash_noise",
     "face_proportions",
     "eyes_washed_out",
     "hair_blends_with_skin",
@@ -322,15 +323,25 @@ fn eye_visibility(c: &Character, renderer: &Renderer, eyes: &[Eye; 2], out: &mut
         let near = 1 - far;
         let without_hair = bare[far] as f32 / bare[near].max(1) as f32;
         let ratio = seen[far] as f32 / bare[near].max(1) as f32;
-        if ratio >= 0.30 {
+        if ratio >= FAR_EYE {
             continue;
         }
         let side = ["left", "right"][far];
         let (message, change) = if without_hair < 0.34 {
-            (
-                format!("at 45 degrees the face itself swallows the {side} eye; bring the eyes inward"),
-                vec![nudge(c, "eyes.spacing", -0.15), nudge(c, "face.width", 0.2)],
-            )
+            // How much of the far eye the cheek hides depends on spacing, face width and the
+            // eye's own size together, and not always the same way round: past some spacing,
+            // moving the eyes inward shrinks the far eye faster than it uncovers it. So try
+            // the candidates and advise the one that helps most.
+            match far_eye_remedy(c, ratio) {
+                Some((change, after)) => (
+                    format!("at 45 degrees the face itself swallows the {side} eye; the change below raises it to {after:.2} of the near eye"),
+                    vec![change],
+                ),
+                None => (
+                    format!("at 45 degrees the face itself swallows the {side} eye, and no single change of spacing, face width or eye size brings it back; try a rounder cheek or larger eyes together"),
+                    Vec::new(),
+                ),
+            }
         } else {
             let group = culprit(renderer, &v, eyes, far, bare[far]);
             (
@@ -338,9 +349,45 @@ fn eye_visibility(c: &Character, renderer: &Renderer, eyes: &[Eye; 2], out: &mut
                 clear_hair(c, group, without_hair - ratio),
             )
         };
-        out.push(measured(issue("warning", "far_eye_lost", message, change), ratio, 0.30));
+        out.push(measured(issue("warning", "far_eye_lost", message, change), ratio, FAR_EYE));
         break;
     }
+}
+
+/// How much of the near eye the far one shows at three quarters, at least.
+pub const FAR_EYE: f32 = 0.30;
+
+/// The far eye's pixels against the near eye's bare pixels, the worse of the two turns.
+pub fn far_eye_ratio(c: &Character) -> f32 {
+    let model = crate::model::build(c);
+    let renderer = Renderer::new(&model);
+    let layout = Head::new(c).layout();
+    let eyes = [Eye::new(c, &layout, 1.0), Eye::new(c, &layout, -1.0)];
+    [(45.0, 1usize), (-45.0, 0)]
+        .into_iter()
+        .map(|(yaw, far)| {
+            let v = view(yaw);
+            let bare = eye_pixels(&renderer.draw(&v, |p| p.part != Part::Hair, false), &eyes);
+            let seen = eye_pixels(&renderer.draw(&v, |_| true, false), &eyes);
+            seen[far] as f32 / bare[1 - far].max(1) as f32
+        })
+        .fold(f32::MAX, f32::min)
+}
+
+/// The single change that brings the far eye back furthest, tried on a copy, and the ratio it
+/// gives. None when nothing tried improves it.
+fn far_eye_remedy(c: &Character, now: f32) -> Option<(Change, f32)> {
+    let tries = [("eyes.spacing", -0.12), ("eyes.spacing", 0.12), ("face.width", 0.2), ("eyes.width", 0.02)];
+    tries
+        .into_iter()
+        .map(|(key, by)| nudge(c, key, by))
+        .filter(|change| (change.now - change.suggest).abs() > 1e-4)
+        .map(|change| {
+            let after = far_eye_ratio(&c.with(&change.param, change.suggest));
+            (change, after)
+        })
+        .filter(|(_, after)| *after > now + 0.002)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// A straight fringe should read as one mass, not a comb.
@@ -866,6 +913,120 @@ pub fn closed_lids(c: &Character, model: &Model) -> Vec<ClosedLid> {
     out
 }
 
+/// A closed eye's lash, as drawn: how much of its ink is hair-fine strokes (two pixels or less
+/// across in the eye close-up) rather than the few bold tapered strokes a closed eye is drawn
+/// with. Loose hairs and hooks left at the corners read as scratches at game size.
+pub struct LashNoise {
+    pub name: String,
+    pub share: f32,
+}
+
+pub const LASH_NOISE: f32 = 0.04;
+
+pub fn lash_noise(c: &Character, model: &Model) -> Vec<LashNoise> {
+    let layout = Head::new(c).layout();
+    // One eye at a time, about 240 pixels across.
+    let view = |side: f32| View {
+        target: vec3(side * layout.eye_x, layout.eye_y, 0.33),
+        half: layout.eye_w * 0.42,
+        ..View::face(0.0, 440, 200)
+    };
+    let mut out = Vec::new();
+    for (name, parts) in crate::expressions::of(c) {
+        if parts.get("eye_close").copied().unwrap_or(0.0) < 0.9 {
+            continue;
+        }
+        let Some(worn) = sheet::wearing(model, &name) else { continue };
+        let renderer = Renderer::new(&worn);
+        let (mut ink, mut fine) = (0usize, 0usize);
+        for side in [-1.0f32, 1.0] {
+        let view = view(side);
+        let frame = renderer.draw(&view, |_| true, true);
+        let (w, h) = (view.width, view.height);
+        let near = |p: &Pixel| {
+            p.part == Some(Part::Face)
+                && p.group == "head"
+                && (p.at.x.abs() - layout.eye_x).abs() < layout.eye_w * 0.85
+                && (p.at.y - layout.eye_y).abs() < layout.eye_h * 1.1
+        };
+        let light = |i: usize| lab(frame.image.get(i % w, i / w))[0];
+        let mut skin: Vec<f32> = (0..w * h).filter(|&i| near(&frame.pixels[i])).map(light).collect();
+        if skin.len() < 50 {
+            continue;
+        }
+        skin.sort_by(f32::total_cmp);
+        let ground = skin[skin.len() * 3 / 4];
+        let dark: Vec<bool> = (0..w * h).map(|i| near(&frame.pixels[i]) && light(i) < ground - 40.0).collect();
+        // Length of the dark run through (x, y) along (dx, dy), up to 4 each way.
+        let run = |x: usize, y: usize, dx: i32, dy: i32| {
+            let mut n = 1;
+            for sign in [-1, 1] {
+                for k in 1..=4 {
+                    let (px, py) = (x as i32 + sign * k * dx, y as i32 + sign * k * dy);
+                    if px < 0 || py < 0 || px >= w as i32 || py >= h as i32 || !dark[py as usize * w + px as usize] {
+                        break;
+                    }
+                    n += 1;
+                }
+            }
+            n
+        };
+        // Across a stroke is its narrowest direction of four.
+        let across: Vec<i32> = (0..w * h)
+            .map(|i| {
+                if !dark[i] {
+                    return 0;
+                }
+                let (x, y) = (i % w, i / w);
+                [(1, 0), (0, 1), (1, 1), (1, -1)].iter().map(|&(dx, dy)| run(x, y, dx, dy)).min().unwrap_or(0)
+            })
+            .collect();
+        // A fine pixel counts when no bold ink is within a few pixels: a loose hair or hook,
+        // not the tapering end or the soft edge of a bold stroke.
+        const NEAR: i32 = 4;
+        let bold_near = |x: usize, y: usize| {
+            (-NEAR..=NEAR).any(|dy| {
+                (-NEAR..=NEAR).any(|dx| {
+                    let (px, py) = (x as i32 + dx, y as i32 + dy);
+                    px >= 0 && py >= 0 && px < w as i32 && py < h as i32 && across[py as usize * w + px as usize] >= 4
+                })
+            })
+        };
+        for y in 0..h {
+            for x in 0..w {
+                let a = across[y * w + x];
+                if a == 0 {
+                    continue;
+                }
+                ink += 1;
+                if a <= 2 && !bold_near(x, y) {
+                    fine += 1;
+                }
+            }
+        }
+        }
+        if ink > 0 {
+            out.push(LashNoise { name, share: fine as f32 / ink as f32 });
+        }
+    }
+    out
+}
+
+fn closed_lash_noise(c: &Character, model: &Model, out: &mut Vec<Issue>) {
+    let found = lash_noise(c, model);
+    let Some(worst) = found.iter().max_by(|a, b| a.share.total_cmp(&b.share)) else { return };
+    if worst.share <= LASH_NOISE {
+        return;
+    }
+    let message = format!(
+        "with the eyes shut in {} {:.0}% of the lash ink is hair-fine strokes; at game size they read as scratches. Draw the lash bolder: raise `eyes.lash.thickness`",
+        worst.name,
+        worst.share * 100.0
+    );
+    let change = vec![nudge(c, "eyes.lash.thickness", 0.3)];
+    out.push(measured(issue("warning", "lash_noise", message, change), worst.share, LASH_NOISE));
+}
+
 fn stray_lid_marks(c: &Character, model: &Model, out: &mut Vec<Issue>) {
     let found = closed_lids(c, model);
     let Some(worst) = found.iter().max_by(|a, b| a.stray.total_cmp(&b.stray)) else { return };
@@ -873,7 +1034,7 @@ fn stray_lid_marks(c: &Character, model: &Model, out: &mut Vec<Issue>) {
         return;
     }
     let message = format!(
-        "with the eyes shut in {} {:.1}% of the skin between lid and brow is dark marks: lash or crease texture left          behind and stretched by the closing lid; raise the brows",
+        "with the eyes shut in {} {:.1}% of the skin between lid and brow is dark marks: lash or crease texture left behind and stretched by the closing lid; raise the brows",
         worst.name,
         worst.stray * 100.0
     );
@@ -1015,6 +1176,7 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     if !model.expressions.is_empty() {
         mouths_at_distance(c, model, &mut issues);
         stray_lid_marks(c, model, &mut issues);
+        closed_lash_noise(c, model, &mut issues);
     }
     let proportions = proportions::compare(c);
     reference(c, &proportions, &mut issues);
