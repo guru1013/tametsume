@@ -384,7 +384,7 @@ fn front(head: &Head, s: &Style, lift: f32) -> Mesh {
                     let end = lerp(high, crown - 0.06, smooth(0.7, 0.95, from_part));
                     base(part + away * 0.02, tip, 0.62, end, lift + 0.012 + 0.012 * (1.0 - from_part))
                 };
-                let clumps = (s.count as f32 / 2.0).ceil().max(1.0).min(4.0);
+                let clumps = (s.count as f32 / 2.0).ceil().clamp(1.0, 4.0);
                 volume(&mut mesh, head, &Volume { column, clumps, notch, relief: 0.026, depth });
             }
         }

@@ -3,7 +3,7 @@ use crate::matching::{self, Camera, Kindview, Reference};
 use crate::mesh::Image;
 use crate::metrics::Metric;
 use crate::registry::{self, Character, PARAMS};
-use crate::{guide, gltf, mcp, model, proportions};
+use crate::{guide, gltf, mcp, model, nose, proportions};
 use glam::vec2;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -88,12 +88,12 @@ fn metrics_point_back() {
         ("eyes.highlight.size", "1.0", "highlight_area_percent", 1),
         ("eyes.lash.thickness", "0.2", "lash_thickness_pct_e", -1),
         ("brows.thickness", "1.1", "brow_thickness_pct_e", 1),
-        ("nose.height", "1.3", "profile_line_distance_pct_e", 1),
+        ("nose.height", "1.3", "nose_depth_e", 1),
     ];
     let base = with(BASE, &[]);
     let check = |&(param, value, name, direction): &(&str, &str, &str, i32)| {
         let target = with(BASE, &[(param, value)]);
-        let view = if name.starts_with("profile") { Kindview::Side } else { Kindview::Front };
+        let view = if name.starts_with("profile") || name.starts_with("nose_depth") { Kindview::Side } else { Kindview::Front };
         let found = metrics(&base, &target, view);
         let m = named(&found, name);
         let noticed = m.status == "off" || m.status == "far";
@@ -396,4 +396,135 @@ fn the_run_log_is_versioned_linked_and_never_overwrites() {
     assert!(run(&third)["previous"].is_string());
     assert_eq!(std::fs::read_dir(log.join("refs")).unwrap().count(), 1, "the picture is copied once");
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// Marks taken from a character with a known nose, turned by a known amount and nudged as a
+/// careful marker would be, must give its depth back, and say so when they cannot.
+#[test]
+fn nose_depth_is_recovered_from_turned_views() {
+    // The model asking differs from the art in more than the nose.
+    let model = with(BASE, &[("face.width", "0.3"), ("eyes.width", "0.28")]);
+    for height in ["-0.8", "0.9"] {
+        let target = with(BASE, &[("nose.height", height)]);
+        let mut errors = Vec::new();
+        for (view, yaw) in [(Kindview::Front, 3.0f32), (Kindview::Front, 12.0), (Kindview::Quarter, 20.0), (Kindview::Quarter, 35.0), (Kindview::Quarter, 50.0), (Kindview::Side, 90.0)] {
+            let camera = Camera { yaw, pitch: 0.0, turn: vec2(520.0, 0.0), offset: vec2(450.0, 540.0) };
+            let mut reference = matching::self_reference(&target, Path::new("unused.png"), view, 1.0, camera);
+            // Marks are never exact: shift them by up to 0.7% of eye to chin.
+            let e = reference.span();
+            for (i, p) in reference.points.values_mut().enumerate() {
+                *p += vec2((i as f32 * 7.3).sin(), (i as f32 * 3.1).cos()) * (0.007 * e);
+            }
+            let truth = {
+                let own = matching::solve(&matching::anchors(&target, view, 1.0), &reference);
+                nose::estimate(&target, &reference, &own).model
+            };
+            let placed = matching::solve(&matching::anchors(&model, view, 1.0), &reference);
+            let found = nose::estimate(&model, &reference, &placed);
+            println!(
+                "nose.height {height} yaw {yaw:>3} solved {:>3}: true {truth:.3} found {:?} {}",
+                placed.camera.yaw,
+                found.depth,
+                found.note.clone().unwrap_or_default()
+            );
+            match found.depth {
+                None => assert!(yaw < 25.0, "should have told at {yaw}"),
+                Some((depth, error)) => {
+                    assert!(yaw > 8.0, "a front view cannot tell");
+                    assert!((depth - truth).abs() < 2.0 * error, "yaw {yaw}: {depth} against {truth}, error {error}");
+                    errors.push(error);
+                }
+            }
+        }
+        // The error falls as the head turns toward the profile.
+        assert!(errors.windows(2).all(|w| w[1] <= w[0]), "{errors:?}");
+        assert!(errors.len() >= 3);
+    }
+}
+
+/// Views drawn with different noses are reported apart, not averaged.
+#[test]
+fn views_that_disagree_about_the_nose_are_not_averaged() {
+    let estimate = |depth: f32, error: f32| nose::Estimate {
+        reference: String::new(),
+        yaw_deg: 40.0,
+        depth: Some((depth, error)),
+        model: 0.1,
+        how: "the turn of the head",
+        note: None,
+    };
+    let agree = nose::combine(&[estimate(0.12, 0.02), estimate(0.13, 0.01)]);
+    assert!(!agree.disagree && (agree.depth.unwrap().0 - 0.128).abs() < 0.002);
+    let apart = nose::combine(&[estimate(0.05, 0.01), estimate(0.16, 0.01)]);
+    assert!(apart.disagree && apart.depth.is_none());
+}
+
+/// A side picture earns nose and profile measures only by showing them.
+#[test]
+fn a_side_view_without_a_profile_is_not_judged_as_one() {
+    let c = with(BASE, &[]);
+    let (reference, art) = art_of(&c, Kindview::Side);
+    let measured = |reference: &Reference, art: &Image| {
+        let found = matching::evaluate(&c, reference, art);
+        ["profile_line_distance_pct_e", "nose_depth_e"].map(|n| named(&found, n).status != "cannot measure")
+    };
+    assert_eq!(measured(&reference, &art), [true, true], "a true profile is judged");
+    // The marker saw the other eye.
+    let mut far = reference.clone();
+    far.points.insert("far_eye", reference.points["eye_top"]);
+    assert_eq!(measured(&far, &art), [false, false]);
+    // The outline in front of the face is a smooth cheek with no nose, whatever was marked.
+    let mut smooth = art.clone();
+    let (eye, chin, nose) = (reference.points["eye_top"], reference.points["chin"], reference.points["nose"]);
+    for y in eye.y as usize..chin.y as usize {
+        for x in 0..smooth.width {
+            let ahead = (x as f32 - nose.x) * -reference.facing;
+            let inside = ((x as f32 - eye.x) * -reference.facing) >= 0.0;
+            if inside {
+                smooth.put(x, y, if ahead <= 0.0 { [200, 150, 130] } else { smooth.get(0, 0) });
+            }
+        }
+    }
+    let mut flat = reference.clone();
+    assert_eq!(measured(&flat, &smooth), [false, false]);
+    flat.judge(&smooth);
+    assert!(flat.no_profile.as_deref().is_some_and(|w| w.starts_with("cannot be judged from this art")));
+    assert!(!flat.points.contains_key("nose"));
+}
+
+/// A hidden point is accepted, and what needs it is listed rather than scored.
+#[test]
+fn hidden_points_are_skipped_and_listed() {
+    let directory = scratch("hidden");
+    let target = with(BASE, &[]);
+    let reference = write_reference(&target, &directory);
+    let text = std::fs::read_to_string(&reference).unwrap();
+    let text: String = text.lines().map(|l| if l.starts_with("nose = ") { "nose = \"hidden\"\n".to_string() } else { format!("{l}\n") }).collect();
+    std::fs::write(&reference, text).unwrap();
+    let character = directory.join("base.toml");
+    std::fs::write(&character, BASE).unwrap();
+    let report = matching::run(&character, std::slice::from_ref(&reference), &directory.join("out"), false).unwrap().report;
+    let view = &report["views"][0];
+    assert_eq!(view["hidden"], json!(["nose"]));
+    let skipped = view["skipped"].to_string();
+    assert!(skipped.contains("nose_below_eyes") && skipped.contains("not visible"), "{skipped}");
+    assert!(!view["metrics"].as_array().unwrap().iter().any(|m| m["name"] == "nose_below_eyes"));
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// With a profile to look at, the fit starts from the right end of the style; without one it
+/// says the profile is only a default.
+#[test]
+fn the_profile_start_follows_the_picture() {
+    for (height, depth, expected) in [("-0.9", "-0.9", "flat anime"), ("0.9", "0.9", "sculpted")] {
+        let target = with(BASE, &[("nose.height", height), ("nose.ridge", height), ("face.profile_depth", depth)]);
+        let (mut reference, art) = art_of(&target, Kindview::Side);
+        reference.judge(&art);
+        let (_, report) = matching::profile_start(&with(BASE, &[]), std::slice::from_ref(&reference));
+        assert_eq!(report["chosen"], expected, "{report}");
+    }
+    let (reference, _) = art_of(&with(BASE, &[]), Kindview::Front);
+    let (start, report) = matching::profile_start(&with(BASE, &[]), std::slice::from_ref(&reference));
+    assert_eq!(start.num("nose.height"), 0.0);
+    assert!(report["note"].as_str().unwrap().contains("default, not a measurement"), "{report}");
 }

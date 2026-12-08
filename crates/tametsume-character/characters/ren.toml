@@ -53,7 +53,7 @@ length = 0.5
 color = "#14161c"
 
 [nose]
-height = 0.35
+height = 0.2
 ridge = 0.6
 
 [mouth]

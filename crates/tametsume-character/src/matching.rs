@@ -13,7 +13,7 @@ use crate::mesh::Image;
 use crate::paint::{Eye, brow_line, mouth_half};
 use crate::registry::{Character, Kind, find, parse_color};
 use crate::render::{Renderer, View, camera};
-use crate::{hair, model, sheet};
+use crate::{hair, model, nose, sheet};
 use glam::{Vec2, Vec3, vec2, vec3};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -44,13 +44,15 @@ pub const LANDMARKS: &[(&str, &str, f32, &str)] = &[
     ("eye_top", "eyes", 1.0, "side view: top of the upper lash"),
     ("eye_bottom", "eyes", 1.0, "side view: lower edge of the eye"),
     ("iris", "eyes", 0.5, "side view: centre of the iris"),
+    ("far_eye", "eyes", 0.0, "both eyes show (white or iris; a lone lash tip does not count): label the picture `quarter`, not `side`. In a side file this mark says the view is not a profile"),
     ("brow_l_inner", "brows", 0.4, "inner end of the picture-left brow"),
     ("brow_l_outer", "brows", 0.4, "outer end of the picture-left brow"),
     ("brow_r_inner", "brows", 0.4, "inner end of the picture-right brow"),
     ("brow_r_outer", "brows", 0.4, "outer end of the picture-right brow"),
     ("brow_inner", "brows", 0.4, "side view: front end of the brow"),
     ("brow_outer", "brows", 0.4, "side view: rear end of the brow"),
-    ("nose", "nose_mouth", 1.5, "tip of the nose"),
+    ("nose", "nose_mouth", 1.5, "tip of the nose (does not steer the camera, so that its depth can be read)"),
+    ("nose_root", "nose_mouth", 0.0, "midline between the eyes where the nose bridge starts; in a side view, on the profile"),
     ("mouth", "nose_mouth", 1.2, "middle of the mouth line"),
     ("mouth_l", "nose_mouth", 0.5, "picture-left corner of the mouth"),
     ("mouth_r", "nose_mouth", 0.5, "picture-right corner of the mouth"),
@@ -64,6 +66,8 @@ pub const LANDMARKS: &[(&str, &str, f32, &str)] = &[
 pub const LINES: &[(&str, &str)] = &[
     ("outline", "front or quarter: the jaw line, from beside one eye down through the chin and up to the other"),
     ("profile", "side: the front edge of the face from the forehead down over nose and lips to the chin"),
+    ("bridge", "the drawn line of the nose bridge, from between the eyes to the tip"),
+    ("nose_shadow", "the outline of the shadow wedge beside the nose, if one is drawn"),
 ];
 
 const REGIONS: [&str; 5] = ["outline", "eyes", "brows", "nose_mouth", "hair"];
@@ -71,6 +75,8 @@ const REGIONS: [&str; 5] = ["outline", "eyes", "brows", "nose_mouth", "hair"];
 /// Parameters `fit` may move. Everything else (hair cut, pupil shape, colours it cannot
 /// sample) is the caller's choice.
 const FITTED: &[&str] = &[
+    "nose.ridge",
+    "face.profile_depth",
     "face.width",
     "face.jaw_width",
     "face.chin_length",
@@ -109,6 +115,11 @@ pub struct Reference {
     pub facing: f32,
     pub points: BTreeMap<&'static str, Vec2>,
     pub lines: BTreeMap<&'static str, Vec<Vec2>>,
+    /// Landmarks the picture does not show: `name = "hidden"`.
+    pub hidden: Vec<&'static str>,
+    /// Why a side picture cannot support profile measures, when it cannot.
+    pub no_profile: Option<String>,
+    pub warnings: Vec<String>,
 }
 
 fn pair(value: &toml::Value) -> Option<Vec2> {
@@ -139,31 +150,36 @@ impl Reference {
             _ => return Err("`facing` must be left or right: where the nose points in the picture".into()),
         };
         let mut points = BTreeMap::new();
+        let mut hidden = Vec::new();
         for (key, value) in table.get("points").and_then(|v| v.as_table()).ok_or("a reference needs [points]")? {
             let Some((known, ..)) = LANDMARKS.iter().find(|l| l.0 == key) else {
                 let names: Vec<&str> = LANDMARKS.iter().map(|l| l.0).collect();
                 return Err(format!("unknown landmark `{key}`; known: {}", names.join(", ")));
             };
             let two_sided = ["_l", "_r"].iter().any(|s| known.ends_with(s) || known.contains(&format!("{s}_")));
-            let one_sided = ["eye_outer", "eye_inner", "eye_top", "eye_bottom", "iris", "brow_inner", "brow_outer"].contains(known);
+            let one_sided = ["eye_outer", "eye_inner", "eye_top", "eye_bottom", "iris", "brow_inner", "brow_outer", "far_eye"].contains(known);
             if view == Kindview::Side && two_sided && !known.starts_with("hair") {
                 return Err(format!("`{key}` is for front and quarter views; in a side view use the names without _l or _r"));
             }
             if view != Kindview::Side && one_sided {
                 return Err(format!("`{key}` is for side views; here use the `_l` or `_r` names"));
             }
-            points.insert(*known, pair(value).ok_or_else(|| format!("`{key}` must be [x, y] in pixels"))?);
+            if value.as_str() == Some("hidden") {
+                hidden.push(*known);
+                continue;
+            }
+            points.insert(*known, pair(value).ok_or_else(|| format!("`{key}` must be [x, y] in pixels, or \"hidden\""))?);
         }
         let mut lines = BTreeMap::new();
         for (key, value) in table.get("lines").and_then(|v| v.as_table()).into_iter().flatten() {
             let Some((known, _)) = LINES.iter().find(|l| l.0 == key) else {
-                return Err(format!("unknown line `{key}`; known: outline, profile"));
+                return Err(format!("unknown line `{key}`; known: outline, profile, bridge, nose_shadow"));
             };
             let list: Option<Vec<Vec2>> = value.as_array().and_then(|a| a.iter().map(pair).collect());
             let list = list.filter(|l| (2..=200).contains(&l.len()));
             lines.insert(*known, list.ok_or_else(|| format!("`{key}` must be [[x, y], ...] with 2 to 200 points"))?);
         }
-        let reference = Reference { name: name.to_string(), image, view, facing, points, lines };
+        let reference = Reference { name: name.to_string(), image, view, facing, points, lines, hidden, no_profile: None, warnings: Vec::new() };
         if !reference.points.contains_key("chin") || reference.eye_centre().is_none() || reference.points.len() < 5 {
             return Err("mark at least `chin`, one eye (its corners, top and bottom) and five points in all".into());
         }
@@ -181,14 +197,109 @@ impl Reference {
         Reference::parse(&text, path.parent().unwrap_or(Path::new(".")), name).map_err(fail)
     }
 
-    fn eye_centre(&self) -> Option<Vec2> {
+    pub(crate) fn eye_centre(&self) -> Option<Vec2> {
         eye_centre(|name| self.points.get(name).copied())
+    }
+
+    /// Look at the picture before believing a side view: unless it shows a true profile, the
+    /// nose and the profile line are taken out, and everything that needs them is skipped.
+    pub fn judge(&mut self, art: &Image) {
+        if self.view != Kindview::Side {
+            return;
+        }
+        match profile_evidence(self, art) {
+            Ok(warning) => self.warnings.extend(warning),
+            Err(why) => {
+                self.points.remove("nose");
+                self.points.remove("nose_root");
+                self.lines.remove("profile");
+                self.lines.remove("bridge");
+                self.no_profile = Some(format!("cannot be judged from this art: {why}"));
+            }
+        }
     }
 
     /// The unit `E`: eye centre to chin, in pixels.
     pub fn span(&self) -> f32 {
         self.eye_centre().map_or(0.0, |e| e.distance(self.points["chin"]))
     }
+}
+
+/// How far the nose must stand out of the outline above and below it, as a share of E.
+const BUMP: f32 = 0.03;
+
+/// Whether a side picture really is a profile: no far eye, and a nose that stands out against
+/// the background with the outline falling back above and below it. This is a test of what the
+/// marks claim, not a landmark detector.
+fn profile_evidence(reference: &Reference, art: &Image) -> Result<Option<String>, String> {
+    if reference.points.contains_key("far_eye") {
+        return Err("both eyes show, so this is not a side view: label it `view = \"quarter\"`".into());
+    }
+    let e = reference.span();
+    let (chin, eye) = (reference.points["chin"], reference.eye_centre().unwrap_or(Vec2::ZERO));
+    // Forward in the picture: where the nose points.
+    let forward = -reference.facing;
+    // The front edge of the face by picture row. Hair often hangs past the nose bridge, so
+    // the edge is that of the skin, flooded from the cheek, not of the whole silhouette.
+    let background = foreground(art).ok();
+    let (width, height) = (art.width, art.height);
+    let seed = eye.lerp(chin, 0.5);
+    let inside = |x: f32, y: f32| x >= 0.0 && y >= 0.0 && (x as usize) < width && (y as usize) < height;
+    if !inside(seed.x, seed.y) {
+        return Err("the eye and chin marks are outside the picture".into());
+    }
+    let skin = art.get(seed.x as usize, seed.y as usize);
+    let mut front: Vec<Option<f32>> = vec![None; height];
+    let mut seen = vec![false; width * height];
+    let mut stack = vec![(seed.x as usize, seed.y as usize)];
+    while let Some((x, y)) = stack.pop() {
+        let i = y * width + x;
+        if seen[i] || distance(art.get(x, y), skin) >= 18 || seed.distance(vec2(x as f32, y as f32)) > 1.3 * e {
+            continue;
+        }
+        seen[i] = true;
+        let u = x as f32 * forward;
+        front[y] = Some(front[y].map_or(u, |f: f32| f.max(u)));
+        let near = [(x > 0).then(|| (x - 1, y)), (x + 1 < width).then(|| (x + 1, y)), (y > 0).then(|| (x, y - 1)), (y + 1 < height).then(|| (x, y + 1))];
+        stack.extend(near.into_iter().flatten());
+    }
+    let edge = |y: f32| (y >= 0.0 && (y as usize) < height).then(|| front[y as usize]).flatten();
+    // Rows from a little above the eye to the chin.
+    let top = eye.y - 0.1 * e;
+    let rows: Vec<(f32, Option<f32>)> = (0..)
+        .map(|i| top + i as f32)
+        .take_while(|y| *y <= chin.y)
+        .map(|y| (y, edge(y)))
+        .collect();
+    let lowest = |from: f32, to: f32| rows.iter().filter(|r| r.0 >= from && r.0 <= to).filter_map(|r| r.1).fold(f32::MAX, f32::min);
+    let highest = |from: f32, to: f32| rows.iter().filter(|r| r.0 >= from && r.0 <= to).filter_map(|r| r.1).fold(f32::MIN, f32::max);
+    let mut best: Option<(f32, f32, f32)> = None;
+    for &(y, u) in &rows {
+        let Some(u) = u else { continue };
+        if y < eye.y + 0.2 * e || y > eye.y + 0.75 * e || u < highest(y - 0.07 * e, y + 0.07 * e) {
+            continue;
+        }
+        let bump = (u - lowest(y - 0.3 * e, y)).min(u - lowest(y, y + 0.2 * e));
+        if bump >= BUMP * e && best.is_none_or(|b| bump > b.0) {
+            best = Some((bump, u * forward, y));
+        }
+    }
+    let Some((_, x, y)) = best else {
+        return Err("the outline in front of the face has no nose standing out with the line falling back above and below it".into());
+    };
+    // And it must stand against the background, not lie inside the far cheek or the hair.
+    if let Some(mask) = &background {
+        let open = (1..=(0.1 * e) as usize).any(|step| {
+            let at = x + forward * step as f32;
+            inside(at, y) && !mask[y as usize * width + at as usize]
+        });
+        if !open {
+            return Err("the nose does not stand out against the background".into());
+        }
+    }
+    Ok(reference.points.get("nose").filter(|n| n.distance(vec2(x, y)) > 0.12 * e).map(|n| {
+        format!("`nose` = [{:.0}, {:.0}] is away from the bump the picture shows near [{x:.0}, {y:.0}]; check the mark", n.x, n.y)
+    }))
 }
 
 /// The mean of whatever eye corners and lids are there.
@@ -210,6 +321,12 @@ pub struct Anchors {
     eye_y: f32,
     mouth_y: f32,
     hair: Vec<Vec3>,
+}
+
+impl Anchors {
+    pub(crate) fn point(&self, name: &str) -> Option<Vec3> {
+        self.points.iter().find(|p| p.0 == name).map(|p| p.1)
+    }
 }
 
 /// The point of the face that the painted texture puts at `(x, y)`.
@@ -261,6 +378,7 @@ pub fn anchors(c: &Character, view: Kindview, facing: f32) -> Anchors {
     let half = mouth_half(c);
     let corner = c.num("mouth.corner") * 0.015;
     points.push(("mouth", on_face(&head, vec2(0.0, layout.mouth_y))));
+    points.push(("nose_root", head.surface(0.0, head.ring_of(layout.eye_y))));
     points.push(("mouth_l", on_face(&head, vec2(-half, layout.mouth_y + corner))));
     points.push(("mouth_r", on_face(&head, vec2(half, layout.mouth_y + corner))));
     points.push(("chin", vec3(0.0, layout.chin_y, head.surface(0.0, 0.012).z)));
@@ -363,7 +481,7 @@ fn place(anchors: &Anchors, reference: &Reference, yaw: f32, pitch: f32) -> Proj
     // Least squares similarity from the camera plane to the picture.
     let pairs: Vec<(Vec2, Vec2, f32)> = LANDMARKS
         .iter()
-        .filter(|l| l.2 > 0.0)
+        .filter(|l| l.2 > 0.0 && l.0 != "nose")
         .filter_map(|l| Some((*plane.get(l.0)?, *reference.points.get(l.0)?, l.2)))
         .collect();
     let total: f32 = pairs.iter().map(|p| p.2).sum::<f32>().max(1e-6);
@@ -419,10 +537,13 @@ fn traced(reference: &Reference) -> Option<&[Vec2]> {
 }
 
 /// How badly a placement fits the marks that steer the camera, in units of E squared.
-fn misfit(placed: &Projected, reference: &Reference) -> f32 {
+fn misfit(placed: &Projected, reference: &Reference, with_nose: bool) -> f32 {
     let e = reference.span();
     let mut sum = 0.0;
     for (name, _, weight, _) in LANDMARKS {
+        if *name == "nose" && !with_nose {
+            continue;
+        }
         if let (Some(a), Some(b)) = (placed.points.get(name), reference.points.get(name)) {
             // Hair does not steer the camera but does count when fitting parameters.
             let weight = if name.starts_with("hair") { 0.15 } else { *weight };
@@ -444,12 +565,14 @@ pub fn solve(anchors: &Anchors, reference: &Reference) -> Projected {
         Kindview::Front => (0.0, -18.0, 18.0),
         Kindview::Quarter if f > 0.0 => (40.0, 15.0, 70.0),
         Kindview::Quarter => (-40.0, -70.0, -15.0),
+        Kindview::Side if reference.no_profile.is_some() && f > 0.0 => (65.0, 40.0, 80.0),
+        Kindview::Side if reference.no_profile.is_some() => (-65.0, -80.0, -40.0),
         Kindview::Side if f > 0.0 => (90.0, 75.0, 100.0),
         Kindview::Side => (-90.0, -100.0, -75.0),
     };
     // The camera is steered by the face; leaving the hair out makes this search quick.
     let bare = Anchors { hair: Vec::new(), points: anchors.points.clone(), rings: anchors.rings.clone(), ring_h: anchors.ring_h.clone(), ..*anchors };
-    let score = |yaw: f32, pitch: f32| misfit(&place(&bare, reference, yaw, pitch), reference);
+    let score = |yaw: f32, pitch: f32| misfit(&place(&bare, reference, yaw, pitch), reference, false);
     let (mut yaw, mut pitch) = (start, 0.0f32);
     let mut best = score(yaw, pitch);
     let mut step = 12.0f32;
@@ -893,7 +1016,11 @@ fn pictures(c: &Character, reference: &Reference, art: &Image, placed: &Projecte
     let on_art = Shot { image: &plain(art), mask: fore.as_ref().ok().map(Vec::as_slice), points: &reference.points, line };
     let on_model = Shot { image: &ours.picture, mask: Some(&ours.mask), points: &placed.points, line: &placed.contour };
     let mut found = from_marks(c, reference, placed);
-    found.push(metrics::contour(c, &on_art, &on_model, side_view));
+    match &reference.no_profile {
+        Some(why) => found.push(metrics::unmeasured("profile", "profile_line_distance_pct_e", "shape", why.clone())),
+        None => found.push(metrics::contour(c, &on_art, &on_model, side_view)),
+    }
+    found.push(nose::metric(c, reference, placed));
     found.extend(metrics::from_pictures(c, &on_art, &on_model, side_view, fore.as_ref().err().map(String::as_str)));
     let crops = region_crops(reference, placed, on_art.image, &ours.picture);
     let mut overlay = faded(art);
@@ -1060,6 +1187,9 @@ pub fn compare(before: &Value, after: &Value) -> Value {
 
 /// Every metric for one reference.
 pub fn evaluate(c: &Character, reference: &Reference, art: &Image) -> Vec<Metric> {
+    let mut reference = reference.clone();
+    reference.judge(art);
+    let reference = &reference;
     let placed = solve(&anchors(c, reference.view, reference.facing), reference);
     pictures(c, reference, art, &placed).metrics
 }
@@ -1068,7 +1198,7 @@ fn total(c: &Character, start: &Character, references: &[Reference]) -> f32 {
     let mut sum = 0.0;
     for reference in references {
         let placed = solve(&anchors(c, reference.view, reference.facing), reference);
-        sum += misfit(&placed, reference);
+        sum += misfit(&placed, reference, true);
     }
     // Stay near where the author put things unless the marks say otherwise.
     for key in FITTED {
@@ -1078,17 +1208,71 @@ fn total(c: &Character, start: &Character, references: &[Reference]) -> f32 {
     sum
 }
 
+/// Clearly different profiles to begin from. The local search stays near its start, so the
+/// start has to be on the right side of the drawing's style.
+const PROFILE_STARTS: &[(&str, &[(&str, f32)])] = &[
+    ("as written", &[]),
+    ("flat anime", &[("nose.height", -0.8), ("nose.ridge", -0.6), ("face.profile_depth", -0.8)]),
+    ("middle", &[("nose.height", 0.0), ("nose.ridge", 0.0), ("face.profile_depth", 0.0)]),
+    ("sculpted", &[("nose.height", 0.8), ("nose.ridge", 0.6), ("face.profile_depth", 0.8)]),
+];
+
+/// Whether a picture may be used to judge the profile.
+fn judges_profile(r: &Reference) -> bool {
+    r.view == Kindview::Side && r.no_profile.is_none() && (traced(r).is_some() || r.points.contains_key("nose"))
+}
+
+/// How far a character's profile is from the pictures that can judge it: the traced line, and
+/// the depth of the nose, each as a share of E.
+fn profile_error(c: &Character, references: &[Reference]) -> f32 {
+    let mut each = Vec::new();
+    for reference in references.iter().filter(|r| judges_profile(r)) {
+        let placed = solve(&anchors(c, reference.view, reference.facing), reference);
+        if let Some(line) = traced(reference) {
+            let squares: f32 = line.iter().map(|p| to_line(*p, &placed.contour).powi(2)).sum();
+            each.push((squares / line.len() as f32).sqrt() / reference.span());
+        }
+        let nose = nose::estimate(c, reference, &placed);
+        if let Some((depth, _)) = nose.depth {
+            each.push((depth - nose.model).abs());
+        }
+    }
+    each.iter().sum::<f32>() / each.len().max(1) as f32
+}
+
+/// Where the search should begin, and what to say about it. Without a picture that can judge
+/// the profile the character keeps its own, which is then a default and not a measurement.
+pub fn profile_start(c: &Character, references: &[Reference]) -> (Character, Value) {
+    let judges: Vec<&str> = references.iter().filter(|r| judges_profile(r)).map(|r| r.name.as_str()).collect();
+    if judges.is_empty() {
+        let note = "no picture here can judge a profile: it is the character's default, not a measurement";
+        return (c.clone(), json!({ "measured": false, "note": note }));
+    }
+    let mut best: Option<(f32, &str, Character)> = None;
+    let mut tried = Vec::new();
+    for (name, values) in PROFILE_STARTS {
+        let candidate = values.iter().fold(c.clone(), |c, (key, value)| c.with(key, *value));
+        let error = profile_error(&candidate, references);
+        tried.push(json!({ "start": name, "profile_error_pct_e": metrics::round(error * 100.0) }));
+        if best.as_ref().is_none_or(|b| error < b.0 - 0.0005) {
+            best = Some((error, name, candidate));
+        }
+    }
+    let (_, chosen, start) = best.expect("starts");
+    (start, json!({ "measured": true, "judged_by": judges, "tried": tried, "chosen": chosen }))
+}
+
 /// Search the continuous shape parameters, within their safe ranges, for the closest fit.
 pub fn fit(start: &Character, references: &[Reference]) -> Character {
-    // Depth cannot be read off front views.
-    let depth_visible = references.iter().any(|r| r.view != Kindview::Front);
     let mut best = start.clone();
     let mut score = total(&best, start, references);
     for fraction in [0.2, 0.1, 0.05, 0.025] {
         for _ in 0..3 {
             let mut moved = false;
             for key in FITTED {
-                if *key == "nose.height" && !depth_visible {
+                // The depth is read from the nose's offset from the midline, below, and the
+                // rest of the profile is chosen among distinct starts, not nudged.
+                if ["nose.height", "nose.ridge", "face.profile_depth"].contains(key) {
                     continue;
                 }
                 let (low, high) = safe_of(key);
@@ -1114,7 +1298,20 @@ pub fn fit(start: &Character, references: &[Reference]) -> Character {
             }
         }
     }
+    // One depth for all the views, and none at all where they disagree or cannot tell.
+    if let Some((depth, _)) = nose::combine(&nose_estimates(&best, references)).depth
+        && let Some((value, _)) = nose::height_for(&best, references[0].view, references[0].facing, depth)
+    {
+        best = best.with("nose.height", (value * 1000.0).round() / 1000.0);
+    }
     best
+}
+
+fn nose_estimates(c: &Character, references: &[Reference]) -> Vec<nose::Estimate> {
+    references
+        .iter()
+        .map(|r| nose::estimate(c, r, &solve(&anchors(c, r.view, r.facing), r)))
+        .collect()
 }
 
 /// The character file with the changed values written into it.
@@ -1157,14 +1354,41 @@ fn cannot_tell(references: &[Reference]) -> Vec<&'static str> {
     if references.iter().all(|r| r.view == Kindview::Front) {
         out.push("depth (nose height, profile, jaw depth): a front view does not show it; add a side or quarter view");
     }
-    if !references.iter().any(|r| r.view == Kindview::Side) {
+    if !references.iter().any(|r| r.view == Kindview::Side && r.no_profile.is_none()) {
         out.push("the profile line: add a side view with `profile` traced");
     }
     out
 }
 
+/// Measures the model has and the picture cannot give, with the hidden points behind each.
+fn skipped(reference: &Reference, placed: &Projected) -> Vec<Value> {
+    let had: Vec<&str> = measures(&reference.points).iter().map(|m| m.name).collect();
+    let without = |name: &str| {
+        let mut points = placed.points.clone();
+        points.remove(name);
+        measures(&points).iter().map(|m| m.name).collect::<Vec<_>>()
+    };
+    let mut gone: Vec<&str> = reference.hidden.clone();
+    if reference.no_profile.is_some() {
+        gone.extend(["nose", "nose_root"]);
+    }
+    measures(&placed.points)
+        .iter()
+        .filter(|m| !had.contains(&m.name))
+        .map(|m| {
+            let needs: Vec<&str> = gone.iter().copied().filter(|p| !without(p).contains(&m.name)).collect();
+            let why = if needs.is_empty() { "not marked" } else { "not visible in this art" };
+            json!({ "metric": m.name, "because": why, "needs": needs })
+        })
+        .collect()
+}
+
 fn view_report(reference: &Reference, placed: &Projected, metrics: &[Metric]) -> Value {
     json!({
+        "not_a_profile": reference.no_profile,
+        "warnings": reference.warnings,
+        "hidden": reference.hidden,
+        "skipped": skipped(reference, placed),
         "reference": reference.name,
         "camera": {
             "yaw_deg": placed.camera.yaw.round(),
@@ -1184,8 +1408,11 @@ pub fn run(path: &Path, references: &[PathBuf], out: &Path, search: bool) -> Res
     if references.is_empty() || references.len() > 6 {
         return Err("give between one and six reference files".into());
     }
-    let references: Vec<Reference> = references.iter().map(|p| Reference::load(p)).collect::<Result<_, _>>()?;
+    let mut references: Vec<Reference> = references.iter().map(|p| Reference::load(p)).collect::<Result<_, _>>()?;
     let arts: Vec<Image> = references.iter().map(|r| read_png(&r.image)).collect::<Result<_, _>>()?;
+    for (reference, art) in references.iter_mut().zip(&arts) {
+        reference.judge(art);
+    }
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let save = |file: PathBuf, bytes: &[u8]| {
         std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display())).map(|()| file.display().to_string())
@@ -1234,13 +1461,20 @@ pub fn run(path: &Path, references: &[PathBuf], out: &Path, search: bool) -> Res
         "fix_first": fix_first(&listed),
         "views": views,
         "cannot_determine": cannot_tell(&references),
+        "profile": if references.iter().any(judges_profile) {
+            "a picture here can judge the profile; `--fit` chooses among distinct starts"
+        } else {
+            "no picture here can judge a profile: the character's profile is a default, not a measurement"
+        },
+        "nose_depth": nose::report(&character, &nose_estimates(&character, &references), (references[0].view, references[0].facing)),
     });
     if let Some(previous) = previous {
         report["since_last_run"] = compare(&previous["views"], &report["views"]);
     }
 
     if search {
-        let fitted = fit(&character, &references);
+        let (start, profile) = profile_start(&character, &references);
+        let fitted = fit(&start, &references);
         let changes: Vec<Change> = FITTED
             .iter()
             .filter(|k| (fitted.num(k) - character.num(k)).abs() > 0.004)
@@ -1270,6 +1504,7 @@ pub fn run(path: &Path, references: &[PathBuf], out: &Path, search: bool) -> Res
             "colour_changes": colours,
             "file": toml_path,
             "effect": effect,
+            "profile_start": profile,
             "after": after,
             "note": "a lower error means the landmarks lie closer, not that it looks more like the art: look at the pictures",
         });
@@ -1287,6 +1522,9 @@ pub fn document() -> String {
          view = \"front\"             # front, quarter or side\n# facing = \"left\"          # quarter and side: where the nose points\n\n\
          [points]                   # pixels, from the top left\nchin = [512, 707]\neye_l_outer = [372, 448]\n# ...\n\n\
          [lines]\noutline = [[350, 470], [372, 560], [430, 650], [512, 707], [590, 650], [650, 560], [672, 470]]\n```\n\n\
+         For the depth of the nose mark `nose`, `nose_root`, `mouth` and `chin` (and trace `bridge` and `nose_shadow` if drawn).\n\
+         It is read from the tip's sideways offset from the midline, so it needs a turned or side view: `nose_depth` in the\n\
+         report gives each view's value and error, says `cannot tell` near a front view, and does not average views that disagree.\n\n\
          1. `marks` (CLI: `tametsume-character marks hero_front.ref.toml marks.png`) draws your marks on the art. Look, correct, repeat.\n\
          2. `match` (CLI: `tametsume-character match hero.toml hero_front.ref.toml [more.ref.toml] [--fit] [--out dir]`) returns many\n\
          separate metrics per region (geometry, shape, colour, line, shading), each with art and model values, a status\n\
@@ -1295,6 +1533,13 @@ pub fn document() -> String {
          folder and `since_last_run` says what got better and worse. `--fit` also searches the continuous shape\n\
          parameters, writes `<name>.fitted.toml` and reports the `effect` metric by metric.\n\
          3. Look at the side-by-side. Choose the hair cut and other discrete things yourself; `fit` does not.\n\n\
+         Labelling rules. When both eyes show, label the picture `quarter`, never `side`. When the outline in front of the\n\
+         face has no nose standing out of it, leave `nose` and the `profile` line out (write `nose = \"hidden\"`).\n\n\
+         A side picture counts as a profile only if no `far_eye` is marked and the nose stands out against the background\n\
+         with the outline falling back above and below it; otherwise nose and profile measures say `cannot be judged from\n\
+         this art`. Write `nose = \"hidden\"` for anything the picture does not show instead of guessing; what depends on it\n\
+         is listed under `skipped`. `--fit` tries clearly different profiles from flat to sculpted before its local search\n\
+         and reports which won in `fit.profile_start`; with no picture that can judge, the profile stays a default.\n\n\
          There is no single score. Mark errors matter: a mark off by 5% of E shows up as 5% of error.\n\n\
          | landmark | region | meaning |\n|---|---|---|\n",
     );
@@ -1317,6 +1562,9 @@ pub fn self_reference(c: &Character, image: &Path, view: Kindview, facing: f32, 
         facing,
         points: BTreeMap::new(),
         lines: BTreeMap::new(),
+        hidden: Vec::new(),
+        no_profile: None,
+        warnings: Vec::new(),
     };
     let mut placed = place(&anchors, &seed, camera.yaw, camera.pitch);
     // `place` had no marks to fit, so apply the wanted similarity itself.

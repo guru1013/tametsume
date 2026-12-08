@@ -1,10 +1,12 @@
 //! Landmark ratios of the built head beside the same ratios read off anime drawings.
 //!
 //! The reference values were measured by hand from a small set of portraits made with a local
-//! anime image model (three front views of one adult woman, one front view of one adult man,
-//! one profile of each). They are a style target, not ground truth: a handful of drawings, read
-//! to within a few pixels, and the profile numbers come from heads that are slightly tilted.
-//! The unit `E` is the height from the eye centre to the chin.
+//! anime image model: three front views of one adult woman and one of one adult man, and for the
+//! profile five true profiles of different women and four of different men, each accepted by the
+//! same test `match` applies before it judges a profile (one eye, the nose standing out against
+//! the background). Profile values are medians, their ranges the spread of those drawings. They
+//! are distances from lines between points of the profile, so a tilted head does not move them.
+//! A style target, not ground truth. The unit `E` is the distance from the eye centre to the chin.
 
 use crate::head::Head;
 use crate::mesh::Mesh;
@@ -43,9 +45,9 @@ pub const REFERENCES: &[Reference] = &[
     r("mouth_width", "mouth width / E", (0.26, 0.22, 0.30), (0.36, 0.30, 0.42), "mouth.width"),
     r("neck_width", "neck width / face width", (0.46, 0.40, 0.51), (0.60, 0.52, 0.70), "face.neck_width"),
     r("hair_width", "hair width beside the face / face width", (1.55, 1.35, 1.80), (1.40, 1.20, 1.70), "hair.volume"),
-    r("nose_projection", "profile: nose tip ahead of the bridge-to-lip line / E", (0.13, 0.09, 0.17), (0.14, 0.10, 0.18), "nose.height"),
-    r("chin_setback", "profile: chin behind the nose tip / E", (0.20, 0.14, 0.32), (0.22, 0.14, 0.38), "nose.height"),
-    r("lip_inset", "profile: upper lip behind the nose-to-chin line / E", (0.035, 0.0, 0.08), (0.03, 0.0, 0.08), "face.profile_depth"),
+    r("nose_projection", "profile: nose tip ahead of the bridge-to-lip line / E", (0.18, 0.14, 0.20), (0.163, 0.13, 0.20), "nose.height"),
+    r("convexity", "profile: nose tip ahead of the bridge-to-chin line / E", (0.25, 0.20, 0.27), (0.213, 0.155, 0.245), "nose.height"),
+    r("lip_inset", "profile: upper lip behind the nose-to-chin line / E", (0.016, 0.0, 0.045), (0.056, 0.005, 0.085), "face.profile_depth"),
 ];
 
 #[derive(Serialize)]
@@ -130,7 +132,11 @@ pub fn measure(c: &Character) -> Vec<f32> {
     let lip = furthest(&line, layout.mouth_y + 0.004, layout.mouth_y + 0.035);
     let chin = furthest(&line, layout.chin_y + 0.015, layout.chin_y + 0.07);
     let bridge = Vec2::new(centre, depth_at(&line, centre));
-    let on = |a: Vec2, b: Vec2, y: f32| a.y + (b.y - a.y) * (y - a.x) / (b.x - a.x);
+    // Distance of `p` in front of the line from `a` up to `b`, all as (height, depth).
+    let ahead = |p: Vec2, a: Vec2, b: Vec2| {
+        let along = (b - a).normalize_or(Vec2::X) * (b.x - a.x).signum();
+        (p.y - a.y) * along.x - (p.x - a.x) * along.y
+    };
 
     let neck = bust::neck(c.num("face.neck_width"));
     let hair_width = hair::build(c, &head)
@@ -155,9 +161,9 @@ pub fn measure(c: &Character) -> Vec<f32> {
         mouth_half(c) * 2.0 / e,
         half_width(&neck, layout.chin_y - 0.12) * 2.0 / width,
         hair_width / width,
-        (tip.y - on(bridge, lip, tip.x)) / e,
-        (tip.y - chin.y) / e,
-        (on(chin, tip, lip.x) - lip.y) / e,
+        ahead(tip, bridge, lip) / e,
+        ahead(tip, bridge, chin) / e,
+        -ahead(lip, chin, tip) / e,
     ]
 }
 

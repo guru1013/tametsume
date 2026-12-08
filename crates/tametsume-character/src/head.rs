@@ -100,11 +100,11 @@ impl<'a> Head<'a> {
     fn front(&self, h: f32) -> f32 {
         let base = spline(
             &[
-                (0.0, 0.292),
-                (0.022, 0.340),
-                (0.055, 0.354),
-                (0.10, 0.355),
-                (0.17, 0.373),
+                (0.0, 0.257),
+                (0.022, 0.303),
+                (0.055, 0.319),
+                (0.10, 0.334),
+                (0.17, 0.368),
                 (0.25, 0.382),
                 (0.33, 0.374),
                 (0.40, 0.372),
@@ -190,7 +190,7 @@ impl<'a> Head<'a> {
         let depth = 1.0 + 0.8 * self.n("face.profile_depth");
         let size = 1.0 + 0.45 * self.n("nose.size");
         // Nose: a short steep underside and a long shallow bridge.
-        let tip = (0.050 + 0.026 * self.n("nose.height")).max(0.004);
+        let tip = (0.076 + 0.030 * self.n("nose.height")).max(0.004);
         let d = h - NOSE_H;
         let shape = if d < 0.0 {
             1.0 - smooth(0.0, 0.034, -d)
@@ -203,7 +203,7 @@ impl<'a> Head<'a> {
         // Lips: barely there, enough to break the line from nose to chin.
         let mouth = self.layout().mouth_y;
         let y = self.y(h);
-        let lips = 0.0032 * bump(y, mouth + 0.017, 0.013) - 0.0018 * bump(y, mouth, 0.008) + 0.0015 * bump(y, mouth - 0.017, 0.013);
+        let lips = 0.009 * bump(y, mouth + 0.017, 0.017) + 0.0055 * bump(y, mouth - 0.017, 0.016);
         z += lips * depth * (-(x / 0.07).powi(2)).exp();
         z -= 0.004 * depth * bump(y, mouth - 0.05, 0.024) * (-(x / 0.09).powi(2)).exp();
         let layout = self.layout();

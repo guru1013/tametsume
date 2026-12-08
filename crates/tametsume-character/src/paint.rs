@@ -511,7 +511,7 @@ pub fn face(c: &Character, head: &Head, fringe: &[&Mesh], shaded: bool) -> Image
     }
     // The nose is a hint: a sliver of shadow on one side under the tip.
     let tip = layout.nose_y + 0.014;
-    let mark = [vec2(0.004, tip + 0.044), vec2(0.029, tip - 0.003), vec2(0.002, tip - 0.008), vec2(0.011, tip + 0.004)];
+    let mark = [vec2(0.003, tip + 0.040), vec2(0.021, tip - 0.003), vec2(0.002, tip - 0.007), vec2(0.008, tip + 0.004)];
     canvas.fill(&mark, mix(shade, [0.62, 0.28, 0.26], 0.45), 1.0);
     let dash = stroke(&[vec2(0.0125, tip - 0.006), vec2(0.0045, tip - 0.016)], |t| 0.0085 * (1.0 - 0.55 * t));
     canvas.fill(&dash, rgb(c.color("eyes.lash.color")), 0.95);

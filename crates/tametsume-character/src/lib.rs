@@ -14,6 +14,7 @@ pub mod mcp;
 pub mod mesh;
 pub mod metrics;
 pub mod model;
+pub mod nose;
 pub mod paint;
 pub mod proportions;
 pub mod registry;
