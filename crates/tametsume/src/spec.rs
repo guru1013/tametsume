@@ -182,6 +182,10 @@ impl Default for Feel {
     }
 }
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MotionSpec {
@@ -198,6 +202,11 @@ pub struct MotionSpec {
     /// motion is computed as if it had always been repeating.
     #[serde(default, rename = "loop")]
     pub looping: bool,
+    /// `false` for a blow that lands from wherever the character is, with no wind-up: a
+    /// parry, a counter, a reflex swat. The checks then stop asking for a bigger, lower hit
+    /// than the first pose and report how far the weapon gets in the first 0.1 s instead.
+    #[serde(default = "yes")]
+    pub windup: bool,
     #[serde(default)]
     pub feel: Feel,
     #[serde(default)]

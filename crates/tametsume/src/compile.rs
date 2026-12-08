@@ -26,6 +26,8 @@ pub struct Clip {
     pub hits: Vec<f32>,
     /// The last frame is the first again.
     pub looping: bool,
+    /// Expected to wind up before its hits; `false` for parries.
+    pub windup: bool,
     pub key_times: Vec<f32>,
     /// The pose each of `key_times` names.
     pub key_poses: Vec<String>,
@@ -143,6 +145,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         frames,
         hits,
         looping: spec.looping,
+        windup: spec.windup,
         key_times: keys.iter().map(|k| k.t - start).collect(),
         key_poses: spec.keys.iter().map(|k| k.pose.clone()).collect(),
         face,
@@ -185,6 +188,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         frames: Vec::new(),
         hits: Vec::new(),
         looping: false,
+        windup: true,
         key_times: Vec::new(),
         key_poses: Vec::new(),
         tail: Vec::new(),

@@ -46,6 +46,8 @@ it keeps creeping (`drift`).
   way is enough.
 - A guard reaches its pose in about 0.08 s and then barely moves. If the hands start far from it
   and `hand_jump` fires, ease with `out` or take a few frames more rather than `snap`.
+- A parry is a short strike that knocks the blow aside, not a held guard: set `windup = false`, put the
+  hit within the first 0.1 s and check `early_travel_cm` (a parry that has not moved has met nothing).
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
 - Spins use `spin`, counting past 360. Lift the feet while turning.
 - Off the ground (jumps, dives) set `air = true` on those poses. The game moves the body, so keep

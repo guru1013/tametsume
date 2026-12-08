@@ -55,6 +55,10 @@ pub struct Report {
     pub load: Option<crate::physics::Load>,
     /// Largest joint jump from the previous attack's cancel frame to this one's start (cm).
     pub seam_cm: Option<f32>,
+    /// With `windup = false`: how far the weapon's tip (or the striking hand) is from where
+    /// it started, 0.1 s in, in cm. A parry that has not travelled has not met anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub early_travel_cm: Option<f32>,
     pub issues: Vec<Issue>,
 }
 
@@ -501,7 +505,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     for &hit in &clip.hits {
         let from = (hit * FPS as f32) as usize;
         let opened = sizes[from..(from + 12).min(sizes.len())].iter().copied().fold(0.0, f32::max);
-        if frames[0].kind != Kind::Pistol && opened < sizes[0] * 1.15 {
+        if clip.windup && frames[0].kind != Kind::Pistol && opened < sizes[0] * 1.15 {
             issue("hint", "small_silhouette", hit, format!(
                 "the blow looks no bigger than the first pose ({opened:.2} vs {:.2} m^2 from the game camera); extend the arm and blade sideways, fling the free hand the other way",
                 sizes[0]));
@@ -602,7 +606,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     }
 
     // An attack that stands like the idle pose reads as weightless however fast it is.
-    if let Some(&hit) = clip.hits.first() {
+    if let Some(&hit) = clip.hits.first().filter(|_| clip.windup) {
         let at = &frames[((hit * FPS as f32).round() as usize).min(frames.len() - 1)];
         let spread = |f: &Solved| f.position[LFoot as usize].distance(f.position[RFoot as usize]);
         let drop = frames[0].position[Hips as usize].y - at.position[Hips as usize].y;
@@ -646,6 +650,10 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         peak_tip_speed_mps: peak.0,
         peak_tip_speed_at: peak.1,
         blade_clearance_cm: clearance.0 * 100.0,
+        early_travel_cm: (!clip.windup).then(|| {
+            let at = (FPS as usize / 10).min(frames.len() - 1);
+            frames[at].tip.distance(frames[0].tip) * 100.0
+        }),
         foot_slide_cm: slide * 100.0,
         max_overreach_cm: over.0 * 100.0,
         max_wrist_bend_deg: wrist.0,

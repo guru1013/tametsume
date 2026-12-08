@@ -955,3 +955,40 @@ hit = true
     assert!(clip.frames.iter().all(|f| f.grip.distance(f.tip) < 0.1));
     assert!(compile("two_handed = true").is_err());
 }
+
+#[test]
+fn a_parry_is_not_asked_to_wind_up() {
+    let codes = |windup: bool| {
+        let text = format!(
+            "name = \"parry\"
+windup = {windup}
+[poses.guard]
+right_hand = [0.2, 1.0, 0.25]
+blade = [0.0, 1.0, 0.2]
+[poses.knock]
+from = \"guard\"
+right_hand = [-0.05, 1.1, 0.35]
+blade = [-0.8, 0.6, 0.3]
+[[keys]]
+t = 0.0
+pose = \"guard\"
+[[keys]]
+t = 0.07
+pose = \"knock\"
+hit = true
+[[keys]]
+t = 0.4
+pose = \"guard\"
+"
+        );
+        let spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        let report = check(&clip, None);
+        (report.issues.iter().map(|i| i.code).collect::<Vec<_>>(), report.early_travel_cm)
+    };
+    let (attack, none) = codes(true);
+    assert!(attack.contains(&"stiff_hit") && none.is_none());
+    let (parry, travel) = codes(false);
+    assert!(!parry.contains(&"stiff_hit") && !parry.contains(&"small_silhouette"));
+    assert!(travel.unwrap() > 10.0);
+}
