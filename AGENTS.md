@@ -59,7 +59,7 @@ it keeps creeping (`drift`).
   frame the hands let go with `release = true`; clip.json's `events` then say where the hands are and
   how fast they move, for the game to launch from.
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
-- Spins use `spin`, counting past 360, about the pelvis. Lift the feet while turning: a foot left on the floor is dragged round and reported as `foot_slide`. Keep the final value (`flip = 360`) on every later pose, or the body turns back (`turn_unwinds`).
+- Spins use `spin`, counting past 360, about the pelvis. Lift the feet while turning, or pivot on one: a foot written on the same spot of the floor at two keys (its local position turned back by the spin) stays there between them; any other foot left on the floor is dragged round and reported as `foot_slide`. Moving the hips during a spin moves that spot too. Keep the final value (`flip = 360`) on every later pose, or the body turns back (`turn_unwinds`).
 - Flips use `flip` (head over heels, negative for a back flip) and cartwheels `tumble`, both
   about the pelvis and counting past 360. Tuck the feet toward the hips while upside down and
   key `air = true` from take-off to landing; the pelvis stays put and the game carries the body.

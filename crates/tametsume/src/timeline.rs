@@ -279,6 +279,22 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
         let lift = (travel.length() * 0.18).min(0.12) * (x * PI).sin();
         out.feet[s] = v(a.feet[s], b.feet[s], x) + Vec3::Y * lift;
         out.foot_turn[s] = a.foot_turn[s].lerp(b.foot_turn[s], x);
+        // A foot planted through a spin stays put on the floor while the body turns over it.
+        // Feet are written in the turned frame, so between keys a planted foot would cut the
+        // chord of its own arc (and lift, having "travelled"): carry it in the world instead.
+        if a.spin != b.spin {
+            let ground = |p: &Pose| Vec3::new(p.hips.x, 0.0, p.hips.z);
+            let world = |p: &Pose, f: Vec3| ground(p) + crate::pose::turn(Vec3::new(p.spin, 0.0, 0.0)) * (f - ground(p));
+            let (w0, w1) = (world(a, a.feet[s]), world(b, b.feet[s]));
+            let planted = a.feet[s].y < 0.13 && b.feet[s].y < 0.13 && a.air < 0.5 && b.air < 0.5;
+            if planted && w0.distance(w1) < 0.12 {
+                let g = ground(&out);
+                let w = w0.lerp(w1, x);
+                out.feet[s] = g + crate::pose::turn(Vec3::new(out.spin, 0.0, 0.0)).inverse() * (w - g);
+                let yaw = |p: &Pose| p.spin + p.foot_turn[s].x;
+                out.foot_turn[s].x = yaw(a) + (yaw(b) - yaw(a)) * x - out.spin;
+            }
+        }
     }
     // A hand closes from the little finger to the thumb, not all at once.
     for finger in 0..5 {

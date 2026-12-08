@@ -1738,3 +1738,19 @@ fn a_held_key_does_not_wobble_with_follow_through() {
     let worst = (from..to).map(|f| hand(f).distance(hand(f + 1))).fold(0.0, f32::max);
     assert!(worst < 0.003, "the hand moves {worst} m a frame inside the hold");
 }
+
+#[test]
+fn a_foot_planted_through_a_spin_stays_on_its_spot() {
+    // Written in the turned frame, the same spot on the floor is a different local position at
+    // each key; between them the foot must not cut the chord of its arc or lift.
+    let spec: crate::spec::MotionSpec = toml::from_str(
+        "name = \"p\"\n[weapon]\nkind = \"empty\"\n\
+         [poses.a]\nleft_foot = [-0.15, 0.101, 0.1]\nright_foot = [0.15, 0.35, -0.1]\n\
+         [poses.b]\nfrom = \"a\"\nspin = 90\nleft_foot = [-0.1, 0.101, -0.15]\n\
+         [[keys]]\nt = 0\npose = \"a\"\n[[keys]]\nt = 0.5\npose = \"b\"\nease = \"linear\"\n[[keys]]\nt = 0.7\npose = \"b\"\n").unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let foot = |f: usize| clip.frames[f].position[Bone::LFoot as usize];
+    let start = foot(0);
+    let worst = (0..clip.frames.len()).map(|f| foot(f).distance(start)).fold(0.0, f32::max);
+    assert!(worst < 0.02, "the planted foot wanders {worst} m while the body turns over it");
+}

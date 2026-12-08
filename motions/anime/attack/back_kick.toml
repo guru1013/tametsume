@@ -98,7 +98,7 @@ right_foot = [0.22, 0.92, -0.87]
 [poses.rechamber]
 from = "chamber"
 spin = 180
-hips = [0.10, -0.14, -0.10]
+hips = [0.12, -0.14, -0.14]
 hips_turn = [0, 40, 0]
 chest_turn = [0, 12, 0]
 head_turn = [60, 2, 0]
@@ -114,11 +114,19 @@ hips = [0.16, -0.12, 0.10]
 hips_turn = [0, 12, 0]
 chest_turn = [0, 6, 0]
 head_turn = [40, 0, 0]
-left_foot = [0.27, 0.101, 0.08]
+left_foot = [0.039, 0.101, 0.192]
 right_foot = [0.10, 0.30, -0.10]
 right_foot_turn = [0, 50]
 right_hand = [0.24, 1.24, 0.20]
 left_hand = [-0.12, 1.30, 0.24]
+
+# The kicking foot lands; the standing foot, which pivoted in place, steps back into the guard.
+[poses.step]
+from = "guard"
+spin = 310
+hips = [0.08, -0.12, 0.05]
+left_foot = [0.054, 0.22, 0.159]
+right_foot = [-0.063, 0.101, -0.2]
 
 [poses.end]
 from = "guard"
@@ -160,6 +168,9 @@ pose = "rechamber"
 [[keys]]
 t = 0.86
 pose = "retract"
+[[keys]]
+t = 0.95
+pose = "step"
 [[keys]]
 t = 1.05
 pose = "end"
