@@ -755,6 +755,13 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
+    // In anime spacing the crossing is meant to be this fast: the game draws it as a smear.
+    let drawn = clip.tsume >= 0.5;
+    let (fast, smear) = if drawn {
+        ("hint", " (anime spacing: clip.json `smears` lists it for the game to draw)")
+    } else {
+        ("warning", "")
+    };
     // Drawings held on twos jump by design.
     if !clip.stepped {
         for v in crate::limits::pops(frames.iter().map(|f| &f.rotation[..])).iter().take(3) {
@@ -860,8 +867,8 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         };
         if let Some((degrees, i)) = (1..frames.len()).map(turn).max_by(|a, b| a.0.total_cmp(&b.0)) {
             if degrees > 70.0 && frames[0].kind != Kind::Pistol {
-                issue("warning", "blink_swing", i as f32 * dt, format!(
-                    "the weapon turns {degrees:.0} degrees in one frame, so the arc is never seen; give the swing more time (start it earlier, keep the hit where it is) or ease it with `in`"));
+                issue(fast, "blink_swing", i as f32 * dt, format!(
+                    "the weapon turns {degrees:.0} degrees in one frame, so the arc is never seen; give the swing more time (start it earlier, keep the hit where it is) or ease it with `in`{smear}"));
             }
         }
         // The usual cause of a `limb_snap`: the keys ask for more travel than the frames hold.
@@ -874,8 +881,8 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             let travel = (1..frames.len()).map(|i| (at(&frames[i - 1]).distance(at(&frames[i])), i));
             if let Some((metres, i)) = travel.max_by(|a, b| a.0.total_cmp(&b.0)) {
                 if metres > arm * HAND_STEP {
-                    issue("warning", "hand_jump", i as f32 * dt, format!(
-                        "the {side} hand crosses {:.0} cm in one frame, and no more than {:.0} cm reads as movement for this arm; give those two keys more time or bring their `{side}_hand` closer",
+                    issue(fast, "hand_jump", i as f32 * dt, format!(
+                        "the {side} hand crosses {:.0} cm in one frame, and no more than {:.0} cm reads as movement for this arm; give those two keys more time or bring their `{side}_hand` closer{smear}",
                         metres * 100.0, arm * HAND_STEP * 100.0));
                 }
             }
@@ -899,8 +906,11 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             } else {
                 ""
             };
-            issue("warning", code, v.frame as f32 * dt, format!(
-                "{} turns {:.0} degrees in one frame ({} such frames); {remedy}{why}",
+            // A rolled-over arm is a wrong solution whatever the spacing.
+            let level = if rolled_over(frames, &v) { "warning" } else { fast };
+            let smear = if level == "hint" { smear } else { "" };
+            issue(level, code, v.frame as f32 * dt, format!(
+                "{} turns {:.0} degrees in one frame ({} such frames); {remedy}{why}{smear}",
                 v.joint.trim_end_matches(" speed"), v.angle, v.frames));
         }
     }

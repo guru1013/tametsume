@@ -218,6 +218,11 @@ pub struct Feel {
     pub follow_decay: f32,
     /// Breathing amplitude in metres, so held poses are not frozen.
     pub breath: f32,
+    /// Anime spacing, 0..1 (溜め・詰め): the in-betweens are packed toward the keys, so the body
+    /// lingers on each strong pose and crosses to the next in a few frames. 0 spaces them as the
+    /// key's `ease` says; 1 is hand-drawn action. The fast crossings it makes are exported as
+    /// `smears` for the game to draw, and are not reported as snaps.
+    pub tsume: f32,
 }
 
 impl Default for Feel {
@@ -235,6 +240,7 @@ impl Default for Feel {
             follow_hz: 4.5,
             follow_decay: 0.11,
             breath: 0.006,
+            tsume: 0.0,
         }
     }
 }

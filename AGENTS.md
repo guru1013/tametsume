@@ -45,6 +45,7 @@ it keeps creeping (`drift`).
 - The hit is the picture the game freezes on: the blade should already be at the target there,
   arm long. Check that frame on the sheet. If `blade_adjusted` names the hit, the hand is too
   high or too close for that blade; lower it or reach further.
+- For anime action set `[feel] tsume = 1`: the body lingers on each key pose and crosses in a few frames, and the game draws the crossing from clip.json `smears`. That spacing only pays off with strong key poses: a pose that does not read held still will not read faster.
 - Heavier blows hold longer: `stop` about 0.05 light, 0.1 heavy, 0.2 finisher. Do not bake
   hit-stop into the poses if the game freezes at run time.
 - An idle or hover is a `loop = true` motion: start and end on one pose, two to four seconds,

@@ -1597,3 +1597,26 @@ fn a_somersault_left_out_of_the_landing_is_said_to_unwind() {
     assert!(codes("hips = [0.0, -0.1, 0.0]").iter().any(|c| *c == "turn_unwinds"));
     assert!(!codes("flip = 360").iter().any(|c| *c == "turn_unwinds"));
 }
+
+#[test]
+fn anime_spacing_lingers_on_the_poses_and_hands_the_crossing_to_the_game() {
+    let motion = |tsume: f32| format!(
+        "name = \"cut\"\n[feel]\ntsume = {tsume}\n[poses.up]\nright_hand = [0.25, 1.5, 0.1]\nright_elbow = [0.9, 0.1, 0.2]\nblade = [0.1, 0.9, -0.3]\n\
+         [poses.down]\nright_hand = [0.05, 0.9, 0.5]\nright_elbow = [0.5, -0.85, 0.0]\nblade = [0.0, 0.2, 1.0]\n\
+         [[keys]]\nt = 0\npose = \"up\"\n[[keys]]\nt = 0.4\npose = \"down\"\nhit = true\n[[keys]]\nt = 0.8\npose = \"up\"\n");
+    let clip = |tsume: f32| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&motion(tsume)).unwrap();
+        crate::compile::compile(&spec, &Skeleton::default(), None).unwrap()
+    };
+    let (even, drawn) = (clip(0.0), clip(1.0));
+    let hand = |c: &crate::compile::Clip, t: f32| c.frames[(t * 60.0).round() as usize].position[Bone::RHand as usize];
+    // A quarter of the way into the cut, the drawn one has barely left the raised pose.
+    let start = hand(&even, 0.0);
+    assert!(hand(&drawn, 0.1).distance(start) < hand(&even, 0.1).distance(start) * 0.6);
+    // Same keys, same hit.
+    assert!(hand(&drawn, 0.4).distance(hand(&even, 0.4)) < 0.01);
+    let json = crate::compile::export(&drawn, &Skeleton::default());
+    assert!(!json["smears"].as_array().unwrap().is_empty());
+    let report = crate::check::check(&drawn, None);
+    assert!(report.issues.iter().all(|i| !matches!(i.code.as_ref(), "blink_swing" | "hand_jump") || i.level == "hint"));
+}

@@ -43,6 +43,8 @@ pub struct Clip {
     pub fires: Option<glam::Vec3>,
     /// What the weapon weighs, kg (the fist and forearm for a bare hand).
     pub weapon_mass: f32,
+    /// Anime spacing (`[feel] tsume`): fast crossings are smears to draw, not snaps.
+    pub tsume: f32,
 }
 
 pub const TAIL: usize = 7;
@@ -174,7 +176,38 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
             crate::spec::Kind::Empty => 1.5,
             _ => crate::physics::weapon_mass(&spec.weapon),
         },
+        tsume: spec.feel.tsume,
     })
+}
+
+/// Frames where a part crosses more in one frame than the eye follows: in anime spacing these
+/// are drawn as smears, multiples or speed lines, which the game does. Each gives the part and
+/// where it was on the frame before and on this one, in `[right, up, forward]`.
+pub fn smears(clip: &Clip) -> serde_json::Value {
+    use crate::skeleton::Bone;
+    let out = |v: glam::Vec3| [v.x, v.y, -v.z];
+    let mut list = Vec::new();
+    for i in 1..clip.frames.len() {
+        let (a, b) = (&clip.frames[i - 1], &clip.frames[i]);
+        let mut parts: Vec<(&str, glam::Vec3, glam::Vec3)> = vec![
+            ("right_hand", a.position[Bone::RHand as usize], b.position[Bone::RHand as usize]),
+            ("left_hand", a.position[Bone::LHand as usize], b.position[Bone::LHand as usize]),
+            ("right_foot", a.position[Bone::RFoot as usize], b.position[Bone::RFoot as usize]),
+            ("left_foot", a.position[Bone::LFoot as usize], b.position[Bone::LFoot as usize]),
+        ];
+        if a.kind != crate::spec::Kind::Empty {
+            parts.insert(0, ("weapon_tip", a.tip, b.tip));
+        }
+        for (part, from, to) in parts {
+            // About a hand's length a frame at 60 fps: 6 m/s, past what reads as motion.
+            if from.distance(to) > 0.1 {
+                list.push(serde_json::json!({
+                    "t": i as f32 / FPS as f32, "frame": i, "part": part, "from": out(from), "to": out(to),
+                }));
+            }
+        }
+    }
+    serde_json::Value::Array(list)
 }
 
 /// Scale authored positions to the target body. Weapons keep their real size.
@@ -222,6 +255,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         load: None,
         fires: None,
         weapon_mass: clips.first().map_or(1.1, |c| c.weapon_mass),
+        tsume: clips.iter().map(|c| c.tsume).fold(0.0, f32::max),
     };
     for (i, clip) in clips.iter().enumerate() {
         // The cancel frame itself is dropped: it is the next clip's first frame.
@@ -334,6 +368,7 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         // Hits and releases with where the hands and the weapon are and how fast they move,
         // `[right, up, forward]` in metres of this body, so the game can launch or spawn from them.
         "events": events(clip),
+        "smears": smears(clip),
         "stepped": clip.stepped,
         "loop": clip.looping,
         "bones": NAMES,

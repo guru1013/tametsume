@@ -74,15 +74,37 @@ fn turn_between(a: Vec3, b: Vec3) -> Quat {
     Quat::from_axis_angle(axis, a.angle_between(b))
 }
 
+/// Anime spacing: progress packed toward the keys (溜め before leaving one, 詰め arriving at the
+/// next), so the drawings between sit near the poses and the crossing takes few frames. A move
+/// eased `in` arrives at full speed, as a blow into its target does, so only its start is packed.
+fn packed(e: Ease, x: f32, tsume: f32) -> f32 {
+    if tsume <= 0.0 {
+        return x;
+    }
+    let p = 1.0 + 3.0 * tsume.clamp(0.0, 1.0);
+    let x = x.clamp(0.0, 1.0);
+    match e {
+        // Its ease already lingers at the start.
+        Ease::In => x.powf(1.0 + (p - 1.0) * 0.5),
+        Ease::Linear => x,
+        _ => {
+            let (a, b) = (x.powf(p), (1.0 - x).powf(p));
+            a / (a + b)
+        }
+    }
+}
+
 /// Segment index and eased progress at time `t`.
-fn locate(keys: &[Key], t: f32) -> (usize, f32) {
+fn locate(keys: &[Key], t: f32, tsume: f32) -> (usize, f32) {
     if t <= keys[0].t {
         return (0, 0.0);
     }
     for i in 0..keys.len() - 1 {
         if t < keys[i + 1].t {
             let x = (t - keys[i].t) / (keys[i + 1].t - keys[i].t);
-            return (i, ease(keys[i + 1].ease, x));
+            // A short move has no room to pack: the crossing still needs two or three drawings.
+            let room = ((keys[i + 1].t - keys[i].t - 0.05) / 0.25).clamp(0.0, 1.0);
+            return (i, ease(keys[i + 1].ease, packed(keys[i + 1].ease, x, tsume * room)));
         }
     }
     (keys.len() - 2, 1.0)
@@ -157,7 +179,7 @@ fn chain_offset(keys: &[Key], t: f32, lead: f32, brake: f32) -> f32 {
 /// passed on the way keeps the speed it had, and only a key where the turn stops or reverses
 /// brings it to rest. Eased per key, a somersault nearly stopped at every key on the way round.
 fn turning(keys: &[Key], t: f32, value: impl Fn(&Pose) -> f32) -> f32 {
-    let (i, _) = locate(keys, t);
+    let (i, _) = locate(keys, t, 0.0);
     let (k0, k1) = (&keys[i], &keys[i + 1]);
     let span = (k1.t - k0.t).max(1e-4);
     let u = ((t - k0.t) / span).clamp(0.0, 1.0);
@@ -206,7 +228,7 @@ const PIVOT: Vec3 = Vec3::new(0.0, 1.22, 0.0);
 pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Pose {
     let f = &spec.feel;
     let at = |t: f32| {
-        let (i, x) = locate(keys, t);
+        let (i, x) = locate(keys, t, f.tsume);
         (&keys[i].pose, &keys[i + 1].pose, x)
     };
     let v = |a: Vec3, b: Vec3, x: f32| a.lerp(b, x);
