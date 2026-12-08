@@ -14,6 +14,9 @@ const FONT: &[(char, [u8; 7])] = &[
     ('3', [30, 1, 1, 14, 1, 1, 30]),
     ('4', [2, 6, 10, 18, 31, 2, 2]),
     ('5', [31, 16, 30, 1, 1, 17, 14]),
+    ('6', [6, 8, 16, 30, 17, 17, 14]),
+    ('7', [31, 1, 2, 4, 8, 8, 8]),
+    ('8', [14, 17, 17, 14, 17, 17, 14]),
     ('9', [14, 17, 17, 15, 1, 2, 12]),
     ('A', [14, 17, 17, 31, 17, 17, 17]),
     ('B', [30, 17, 17, 30, 17, 17, 30]),
@@ -40,7 +43,7 @@ const FONT: &[(char, [u8; 7])] = &[
     (' ', [0; 7]),
 ];
 
-fn label(image: &mut Image, x: usize, y: usize, text: &str) {
+pub(crate) fn label(image: &mut Image, x: usize, y: usize, text: &str) {
     for (i, ch) in text.chars().enumerate() {
         let Some((_, rows)) = FONT.iter().find(|(c, _)| *c == ch) else { continue };
         for (row, bits) in rows.iter().enumerate() {

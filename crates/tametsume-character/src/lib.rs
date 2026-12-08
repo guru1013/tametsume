@@ -4,12 +4,15 @@
 pub mod bust;
 pub mod check;
 pub mod curve;
+pub mod datalog;
 pub mod gltf;
 pub mod guide;
 pub mod hair;
 pub mod head;
+pub mod matching;
 pub mod mcp;
 pub mod mesh;
+pub mod metrics;
 pub mod model;
 pub mod paint;
 pub mod proportions;

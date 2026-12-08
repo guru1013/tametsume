@@ -1,1 +1,400 @@
+use crate::check::{self, CODES, Verdict};
+use crate::matching::{self, Camera, Kindview, Reference};
+use crate::mesh::Image;
+use crate::metrics::Metric;
+use crate::registry::{self, Character, PARAMS};
+use crate::{guide, gltf, mcp, model, proportions};
+use glam::vec2;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
+/// A character whose features are all plainly visible.
+const BASE: &str = "name = \"base\"\n[hair]\ncolor = \"#6a4a86\"\nshade_color = \"#3a2450\"\n[hair.front]\npreset = \"blunt\"\nlength = 0.34\n";
+
+/// `base` with dotted keys set to new values, written as TOML values.
+fn with(base: &str, changes: &[(&str, &str)]) -> Character {
+    let mut table: toml::Table = base.parse().unwrap();
+    for (key, value) in changes {
+        let mut parts: Vec<&str> = key.split('.').collect();
+        let last = parts.pop().unwrap();
+        let mut at = &mut table;
+        for part in parts {
+            at = at.entry(part).or_insert_with(|| toml::Value::Table(Default::default())).as_table_mut().unwrap();
+        }
+        let parsed: toml::Table = format!("v = {value}").parse().unwrap();
+        at.insert(last.into(), parsed["v"].clone());
+    }
+    Character::parse(&toml::to_string(&table).unwrap()).unwrap()
+}
+
+/// Render `target` as if it were the user's art, with its own landmarks as the marks.
+fn art_of(target: &Character, view: Kindview) -> (Reference, Image) {
+    let yaw = if view == Kindview::Side { 90.0 } else { 0.0 };
+    let camera = Camera { yaw, pitch: 0.0, turn: vec2(520.0, 0.0), offset: vec2(450.0, 540.0) };
+    let art = matching::render_over(target, &camera, 900, 1060).picture;
+    (matching::self_reference(target, Path::new("unused.png"), view, 1.0, camera), art)
+}
+
+fn metrics(model: &Character, target: &Character, view: Kindview) -> Vec<Metric> {
+    let (reference, art) = art_of(target, view);
+    matching::evaluate(model, &reference, &art)
+}
+
+fn named<'a>(list: &'a [Metric], name: &str) -> &'a Metric {
+    list.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("no metric {name}"))
+}
+
+fn line(m: &Metric) -> String {
+    format!("{} {} art={} model={} diff={:?} change={}", m.name, m.status, m.art, m.model, m.difference, Value::from(m.change.clone()))
+}
+
+#[test]
+fn a_character_matches_its_own_render() {
+    let c = with(BASE, &[]);
+    for view in [Kindview::Front, Kindview::Side] {
+        let wrong: Vec<String> =
+            metrics(&c, &c, view).iter().filter(|m| m.status == "off" || m.status == "far").map(line).collect();
+        assert!(wrong.is_empty(), "{view:?} {wrong:#?}");
+    }
+}
+
+/// Perturb one parameter of the art and confirm the right metric points back at it.
+#[test]
+fn metrics_point_back() {
+    // (parameter, value of the art, metric that must notice, +1/-1 for the suggested direction,
+    // 0 when the metric only has to notice)
+    let cases: &[(&str, &str, &str, i32)] = &[
+        ("face.width", "0.9", "face_width_at_eyes", 1),
+        ("face.jaw_width", "0.9", "jaw_width_over_face", 1),
+        ("face.jaw_width", "0.9", "jaw_contour_distance_pct_e", 1),
+        ("eyes.width", "0.31", "eye_width", 1),
+        ("eyes.aspect", "0.45", "eye_height_over_width", -1),
+        ("eyes.spacing", "1.45", "eye_gap_over_width", 1),
+        ("eyes.tilt_deg", "13.0", "eye_tilt_deg", 1),
+        ("eyes.line", "0.38", "nose_below_eyes", -1),
+        ("mouth.height", "0.6", "mouth_below_eyes", 1),
+        ("mouth.width", "0.9", "mouth_width", 1),
+        ("brows.height", "0.9", "brow_above_eyes", 1),
+        ("brows.angle_deg", "17.0", "brow_angle_deg", 1),
+        ("hair.volume", "1.2", "hair_width", 1),
+        ("hair.volume", "1.2", "crown_overlap_percent", 1),
+        ("hair.volume", "1.2", "side_edge_distance_pct_e", 0),
+        ("hair.back.length", "1.4", "hair_bottom_below_eyes", 1),
+        ("hair.front.length", "0.18", "forehead_covered_percent", -1),
+        ("skin.color", "\"#c98f6c\"", "skin_colour_oklab", 0),
+        ("hair.color", "\"#a8443a\"", "hair_colour_oklab", 0),
+        ("eyes.iris.top_color", "\"#7a2020\"", "iris_top_colour_oklab", 0),
+        ("eyes.iris.bottom_color", "\"#e0a030\"", "iris_bottom_colour_oklab", 0),
+        ("eyes.highlight.size", "1.0", "highlight_area_percent", 1),
+        ("eyes.lash.thickness", "0.2", "lash_thickness_pct_e", -1),
+        ("brows.thickness", "1.1", "brow_thickness_pct_e", 1),
+        ("shading.outline_mm", "0.7", "jaw_line_thickness_pct_e", -1),
+        ("nose.height", "1.3", "profile_line_distance_pct_e", 1),
+    ];
+    let base = with(BASE, &[]);
+    let check = |&(param, value, name, direction): &(&str, &str, &str, i32)| {
+        let target = with(BASE, &[(param, value)]);
+        let view = if name.starts_with("profile") { Kindview::Side } else { Kindview::Front };
+        let found = metrics(&base, &target, view);
+        let m = named(&found, name);
+        let noticed = m.status == "off" || m.status == "far";
+        let pointed = direction == 0
+            || m.change.iter().any(|c| {
+                c["param"] == param && ((c["try"].as_f64().unwrap() - c["now"].as_f64().unwrap()) > 0.0) == (direction > 0)
+            });
+        (!noticed || !pointed).then(|| format!("{param}={value}: {}", line(m)))
+    };
+    let failed: Vec<String> = std::thread::scope(|scope| {
+        let threads: Vec<_> =
+            cases.chunks(4).map(|part| scope.spawn(|| part.iter().filter_map(&check).collect::<Vec<_>>())).collect();
+        threads.into_iter().flat_map(|t| t.join().expect("case")).collect()
+    });
+    assert!(failed.is_empty(), "{} of {} failed:\n{}", failed.len(), cases.len(), failed.join("\n"));
+}
+
+fn examples() -> Vec<PathBuf> {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("characters");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(directory).unwrap().map(|e| e.unwrap().path()).collect();
+    found.sort();
+    found
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("tametsume-character-test-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn judged(c: &Character) -> Verdict {
+    check::judge(c, &model::build(c))
+}
+
+#[test]
+fn registry_rejects_what_it_does_not_know_and_says_what_would_work() {
+    let error = |text: &str| Character::parse(text).unwrap_err();
+    assert!(error("[eyes]\nwidth = 0.25").contains("name"));
+    assert!(error("name = \"a\"\n[eyes]\nwidht = 0.25").contains("eyes.width"));
+    assert!(error("name = \"a\"\n[eyes]\nwidth = 2.0").contains("out of range"));
+    assert!(error("name = \"a\"\n[eyes]\nwidth = \"wide\"").contains("number"));
+    assert!(error("name = \"a\"\n[skin]\ncolor = \"red\"").contains("#"));
+    assert!(error("name = \"a\"\n[hair.front]\npreset = \"mohawk\"").contains("blunt"));
+    assert!(error("name = \"a\"\n[hair.front]\ncount = 4.5").contains("whole"));
+    assert!(error("name = \"a\"\n[[hair.strand]]\npoints = [[0, 1, 0, 0.1, 0.1]]").contains("2 to 12"));
+    assert!(crate::safe_name("../x").is_err() && crate::safe_name("aoi").is_ok());
+}
+
+#[test]
+fn every_parameter_has_a_sane_range_and_is_documented() {
+    let document = registry::document();
+    let c = Character::parse("name = \"a\"").unwrap();
+    assert!(c.beyond_safe().is_empty(), "a default outside its safe range");
+    for p in PARAMS {
+        let (_, name) = p.key.rsplit_once('.').unwrap();
+        assert!(document.contains(&format!("| `{name}` |")), "{} undocumented", p.key);
+        if let registry::Kind::Number { safe, hard, .. } = p.kind {
+            assert!(hard.0 <= safe.0 && safe.0 < safe.1 && safe.1 <= hard.1, "{}", p.key);
+        }
+    }
+    // The committed parameter document is the generated one.
+    let committed = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("PARAMETERS.md")).unwrap();
+    assert_eq!(committed.replace("\r\n", "\n"), document, "run `tametsume-character params > PARAMETERS.md`");
+}
+
+#[test]
+fn the_guide_explains_every_code_and_landmark() {
+    let text = guide::text();
+    for code in CODES {
+        assert!(text.contains(&format!("| `{code}` |")), "{code}");
+    }
+    for (name, ..) in matching::LANDMARKS {
+        assert!(text.contains(&format!("| `{name}` |")), "{name}");
+    }
+}
+
+#[test]
+fn examples_have_no_errors_and_the_defaults_sit_inside_the_references() {
+    assert!(examples().len() >= 3);
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        let errors: Vec<String> =
+            judged(&c).issues.iter().filter(|i| i.level == "error").map(|i| i.message.clone()).collect();
+        assert!(errors.is_empty(), "{}: {errors:?}", path.display());
+    }
+    for p in proportions::compare(&Character::parse("name = \"a\"").unwrap()) {
+        assert_eq!(p.verdict, "ok", "{} = {} outside {:?}", p.name, p.model, p.range);
+    }
+}
+
+/// Each check catches a file broken on purpose, and following its advice helps.
+#[test]
+fn every_check_catches_a_broken_file() {
+    let broken: &[(&str, &[(&str, &str)])] = &[
+        ("beyond_safe", &[("eyes.width", "0.34")]),
+        ("eyes_crowded", &[("eyes.width", "0.30"), ("eyes.spacing", "1.7")]),
+        ("feature_order", &[("brows.height", "-1.5"), ("brows.angle_deg", "-25.0"), ("eyes.aspect", "1.1")]),
+        ("bangs_cover_eyes", &[("hair.front.length", "0.72")]),
+        ("fringe_gap", &[("hair.front.preset", "\"blunt\""), ("hair.front.width", "0.07"), ("hair.front.count", "5"), ("hair.front.length", "0.46")]),
+        ("far_eye_lost", &[("eyes.spacing", "1.8"), ("eyes.width", "0.30")]),
+        ("shadow_islands", &[("shading.face_smoothing", "0.0")]),
+        ("eyes_washed_out", &[("eyes.iris.top_color", "\"#cfe8ff\"")]),
+        ("hair_blends_with_skin", &[("hair.color", "\"#f8ddcc\"")]),
+        ("strand_inside_head", &[("hair.strand", "[{ points = [[0.0, 0.5, 0.1, 0.05, 0.01], [0.0, 0.4, 0.1, 0.0, 0.0]] }]")]),
+        ("over_budget", &[("hair.back.count", "30"), ("hair.front.count", "24"), ("hair.side.count", "8"), ("hair.back.length", "2.6")]),
+        ("off_reference", &[("mouth.width", "1.4")]),
+    ];
+    assert_eq!(broken.len(), CODES.len());
+    let clean = judged(&with(BASE, &[]));
+    for (code, changes) in broken {
+        assert!(!clean.issues.iter().any(|i| i.code == *code), "the base already has {code}");
+        let c = with(BASE, changes);
+        let verdict = judged(&c);
+        let found = verdict.issues.iter().find(|i| i.code == *code);
+        let found = found.unwrap_or_else(|| panic!("{code} was not caught"));
+        if found.change.is_empty() {
+            continue;
+        }
+        // Follow the advice, a few times if need be.
+        let before = found.measured;
+        let mut fixed = c.clone();
+        let mut left = None;
+        for _ in 0..4 {
+            let verdict = judged(&fixed);
+            let Some(issue) = verdict.issues.iter().find(|i| i.code == *code) else {
+                left = None;
+                break;
+            };
+            left = Some((issue.measured, issue.limit));
+            for change in &issue.change {
+                fixed = fixed.with(&change.param, change.suggest);
+            }
+        }
+        if let (Some((Some(after), Some(limit))), Some(before)) = (left, before) {
+            assert!((after - limit).abs() < (before - limit).abs(), "{code}: advice did not help ({before} -> {after})");
+        }
+    }
+}
+
+#[test]
+fn the_glb_is_well_formed_and_the_build_repeats_exactly() {
+    let c = crate::load(&examples()[0]).unwrap();
+    let built = model::build(&c);
+    let glb = gltf::export(&built, &c.name).unwrap();
+    assert_eq!(glb, gltf::export(&model::build(&c), &c.name).unwrap(), "not deterministic");
+    let u32_at = |i: usize| u32::from_le_bytes(glb[i..i + 4].try_into().unwrap()) as usize;
+    assert_eq!(&glb[0..4], b"glTF");
+    assert_eq!((u32_at(4), u32_at(8)), (2, glb.len()));
+    let length = u32_at(12);
+    let json: Value = serde_json::from_slice(&glb[20..20 + length]).unwrap();
+    let binary = u32_at(20 + length);
+    assert_eq!(json["buffers"][0]["byteLength"].as_u64().unwrap() as usize, binary);
+    for view in json["bufferViews"].as_array().unwrap() {
+        let end = view["byteOffset"].as_u64().unwrap_or(0) + view["byteLength"].as_u64().unwrap();
+        assert!(end as usize <= binary);
+    }
+    let count = json["accessors"].as_array().unwrap().len() as u64;
+    let primitives = json["meshes"][0]["primitives"].as_array().unwrap();
+    assert!(!primitives.is_empty());
+    for p in primitives {
+        for key in ["POSITION", "NORMAL", "TEXCOORD_0"] {
+            assert!(p["attributes"][key].as_u64().unwrap() < count);
+        }
+        assert!(p["material"].as_u64().unwrap() < json["materials"].as_array().unwrap().len() as u64);
+    }
+    assert_eq!(json["materials"][0]["extensions"]["VRMC_materials_mtoon"]["specVersion"], "1.0");
+}
+
+#[test]
+fn reference_files_are_checked() {
+    let parse = |text: &str| Reference::parse(text, Path::new("."), "r").err().unwrap();
+    let points = "[points]\nchin = [50, 90]\neye_l_outer = [20, 40]\neye_l_inner = [35, 40]\neye_l_top = [28, 34]\neye_l_bottom = [28, 46]\n";
+    assert!(Reference::parse(&format!("image = \"a.png\"\nview = \"front\"\n{points}"), Path::new("."), "r").is_ok());
+    assert!(parse(&format!("view = \"front\"\n{points}")).contains("image"));
+    assert!(parse(&format!("image = \"a.png\"\nview = \"top\"\n{points}")).contains("view"));
+    assert!(parse(&format!("image = \"a.png\"\nview = \"quarter\"\n{points}")).contains("facing"));
+    assert!(parse(&format!("image = \"a.png\"\nview = \"front\"\n{points}nose_tip = [1, 1]")).contains("unknown landmark"));
+    assert!(parse(&format!("image = \"a.png\"\nview = \"side\"\nfacing = \"left\"\n{points}")).contains("side view"));
+    assert!(parse("image = \"a.png\"\nview = \"front\"\n[points]\nchin = [1, 1]").contains("mark at least"));
+}
+
+/// A reference file on disk for a render of `target`.
+fn write_reference(target: &Character, directory: &Path) -> PathBuf {
+    let (reference, art) = art_of(target, Kindview::Front);
+    std::fs::write(directory.join("art.png"), art.png().unwrap()).unwrap();
+    let mut text = String::from("image = \"art.png\"\nview = \"front\"\n[points]\n");
+    for (name, p) in &reference.points {
+        text += &format!("{name} = [{:.1}, {:.1}]\n", p.x, p.y);
+    }
+    text += "[lines]\n";
+    for (name, line) in &reference.lines {
+        let list: Vec<String> = line.iter().map(|p| format!("[{:.1}, {:.1}]", p.x, p.y)).collect();
+        text += &format!("{name} = [{}]\n", list.join(", "));
+    }
+    let path = directory.join("front.ref.toml");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn match_reports_fits_and_remembers_the_last_run() {
+    let directory = scratch("match");
+    let target = with(BASE, &[("eyes.width", "0.30"), ("mouth.width", "0.8"), ("face.jaw_width", "0.7")]);
+    let reference = write_reference(&target, &directory);
+    let character = directory.join("base.toml");
+    std::fs::write(&character, BASE).unwrap();
+    let out = directory.join("out");
+    let first = matching::run(&character, std::slice::from_ref(&reference), &out, true).unwrap().report;
+    assert!(first["since_last_run"].is_null());
+    assert!(first["fix_first"].as_array().unwrap().iter().any(|f| f["metric"] == "eye_width"), "{}", first["fix_first"]);
+    assert!(first.get("score").is_none(), "no single score");
+    let effect = &first["fit"]["effect"];
+    assert!(effect["better"].as_array().unwrap().len() > effect["worse"].as_array().unwrap().len(), "{effect}");
+    let fitted = crate::load(Path::new(first["fit"]["file"].as_str().unwrap())).unwrap();
+    assert!(fitted.num("eyes.width") > 0.28 && fitted.num("mouth.width") > 0.4, "{}", first["fit"]["changes"]);
+    for key in ["overlay", "side_by_side", "region_differences"] {
+        assert!(Path::new(first["views"][0][key].as_str().unwrap()).is_file());
+    }
+    // A second run with the eyes fixed says that eye width got better.
+    std::fs::write(&character, format!("{BASE}[eyes]\nwidth = 0.30\n")).unwrap();
+    let second = matching::run(&character, std::slice::from_ref(&reference), &out, false).unwrap().report;
+    let better = second["since_last_run"]["better"].to_string();
+    assert!(better.contains("eye_width"), "{better}");
+
+    let (image, legend) = matching::marks(&Reference::load(&reference).unwrap()).unwrap();
+    assert!(image.width == 900 && legend.iter().any(|l| l.ends_with(" chin")));
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_busy_background_is_refused_not_guessed() {
+    let mut noisy = Image::new(64, 64, [255; 3]);
+    for y in 0..64 {
+        for x in 0..64 {
+            noisy.put(x, y, [(x * 37 % 255) as u8, (y * 53 % 255) as u8, ((x + y) * 11 % 255) as u8]);
+        }
+    }
+    assert!(matching::foreground(&noisy).unwrap_err().contains("background"));
+}
+
+#[test]
+fn mcp_speaks_guide_build_marks_and_match() {
+    let directory = scratch("mcp");
+    let call = |name: &str, arguments: Value| {
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
+        mcp::handle(&message.to_string()).unwrap()["result"].clone()
+    };
+    let list = mcp::handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
+    let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["guide", "build", "marks", "match"]);
+    assert!(mcp::handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+    assert!(call("guide", json!({}))["content"][0]["text"].as_str().unwrap().contains("hair.front"));
+
+    let out = directory.display().to_string();
+    let built = call("build", json!({ "toml": BASE, "out": out, "views": [45] }));
+    assert!(built["isError"].is_null(), "{built}");
+    let content = built["content"].as_array().unwrap();
+    assert_eq!(content.iter().filter(|c| c["type"] == "image").count(), 2);
+    let report: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert!(report["ok"].as_bool().unwrap() && Path::new(report["model"].as_str().unwrap()).is_file());
+
+    let reference = write_reference(&with(BASE, &[]), &directory).display().to_string();
+    assert_eq!(call("marks", json!({ "reference": reference }))["content"][1]["type"], "image");
+    let path = directory.join("base.toml").display().to_string();
+    let matched = call("match", json!({ "path": path, "references": [reference], "out": out }));
+    assert!(matched["isError"].is_null(), "{matched}");
+    assert!(matched["content"][0]["text"].as_str().unwrap().contains("fix_first"));
+    assert_eq!(call("build", json!({ "toml": "nonsense" }))["isError"], true);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn the_run_log_is_versioned_linked_and_never_overwrites() {
+    // The standard test vector.
+    assert_eq!(crate::datalog::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    let directory = scratch("log");
+    let reference = write_reference(&with(BASE, &[]), &directory);
+    let character = directory.join("base.toml");
+    std::fs::write(&character, BASE).unwrap();
+    let log = directory.join("data");
+    let references = std::slice::from_ref(&reference);
+    let result = matching::run(&character, references, &directory.join("out"), false);
+    let first = crate::datalog::matched(&log, &character, references, &result).unwrap();
+    // A broken file is recorded too.
+    std::fs::write(&character, "name = \"base\"\n[eyes]\nwidth = 9.0\n").unwrap();
+    let second = crate::datalog::build(&log, &character, &crate::build(&character, &directory.join("out"))).unwrap();
+    std::fs::write(&character, BASE).unwrap();
+    let third = crate::datalog::matched(&log, &character, references, &result).unwrap();
+    assert!(first != second && second != third && first != third);
+    let run = |id: &str| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(log.join("runs").join(id).join("run.json")).unwrap()).unwrap()
+    };
+    let a = run(&first);
+    assert_eq!(a["schema"], crate::datalog::SCHEMA);
+    assert_eq!(a["parameters"].as_object().unwrap().len(), PARAMS.len());
+    assert!(a["commit"].is_string() && a["report"]["views"][0]["metrics"].is_array() && a["art"][0]["points"]["chin"].is_array());
+    assert!(a["report"]["views"][0]["camera"]["yaw_deg"].is_number());
+    assert!(log.join("runs").join(&first).join("render_front.png").is_file());
+    assert!(run(&second)["error"].as_str().unwrap().contains("out of range"));
+    assert!(run(&third)["previous"].is_string());
+    assert_eq!(std::fs::read_dir(log.join("refs")).unwrap().count(), 1, "the picture is copied once");
+    std::fs::remove_dir_all(directory).unwrap();
+}

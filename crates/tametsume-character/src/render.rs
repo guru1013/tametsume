@@ -133,7 +133,7 @@ fn raster(corners: &[Corner; 3], width: usize, height: usize, mut visit: impl Fn
 }
 
 /// World to camera.
-fn camera(yaw: f32, pitch: f32) -> Mat3 {
+pub(crate) fn camera(yaw: f32, pitch: f32) -> Mat3 {
     Mat3::from_rotation_x(pitch.to_radians()) * Mat3::from_rotation_y(-yaw.to_radians())
 }
 

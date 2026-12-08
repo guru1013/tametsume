@@ -1,4 +1,6 @@
 //! `tametsume-character <character.toml>... [--out dir]`
+//! `tametsume-character match <character.toml> <picture.ref.toml>... [--fit] [--out dir]`
+//! `tametsume-character marks <picture.ref.toml> <out.png>`
 //! `tametsume-character mcp | guide | params`
 //! `tametsume-character shot <character.toml> <out.png> --yaw deg --size px --chin x,y --eye-chin px`
 
@@ -7,7 +9,9 @@ use std::process::ExitCode;
 use tametsume_character::head::Head;
 use tametsume_character::render::{Renderer, View};
 
-const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir]\n       \
+const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir] [--log dir]\n       \
+    tametsume-character match <character.toml> <picture.ref.toml>... [--fit] [--out dir] [--log dir]\n       \
+    tametsume-character marks <picture.ref.toml> <out.png>\n       \
     tametsume-character mcp | guide | params\n       \
     tametsume-character shot <character.toml> <out.png> [--yaw deg] [--pitch deg] [--size px] [--chin x,y] [--eye-chin px]";
 
@@ -39,6 +43,36 @@ fn shot(args: &[String]) -> Result<(), String> {
     std::fs::write(out, png).map_err(|e| format!("{out}: {e}"))
 }
 
+fn matched(args: &[String]) -> Result<(), String> {
+    let (mut out, mut fit, mut files, mut log) = (PathBuf::from("out"), false, Vec::new(), None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--out" => out = rest.next().ok_or(USAGE)?.into(),
+            "--fit" => fit = true,
+            "--log" => log = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
+            _ => files.push(PathBuf::from(arg)),
+        }
+    }
+    let [character, references @ ..] = files.as_slice() else { return Err(USAGE.into()) };
+    let result = tametsume_character::matching::run(character, references, &out, fit);
+    if let Some(log) = log {
+        eprintln!("logged {}", tametsume_character::datalog::matched(&log, character, references, &result)?);
+    }
+    println!("{}", result?.report);
+    Ok(())
+}
+
+fn marks(args: &[String]) -> Result<(), String> {
+    let [reference, out] = args else { return Err(USAGE.into()) };
+    let reference = tametsume_character::matching::Reference::load(Path::new(reference))?;
+    let (image, legend) = tametsume_character::matching::marks(&reference)?;
+    std::fs::write(out, image.png()?).map_err(|e| format!("{out}: {e}"))?;
+    println!("{}", legend.join("\n"));
+    Ok(())
+}
+
 fn run() -> Result<bool, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -55,15 +89,19 @@ fn run() -> Result<bool, String> {
             print!("{}", tametsume_character::registry::document());
             return Ok(true);
         }
+        Some("match") => return matched(&args[1..]).map(|()| true),
+        Some("marks") => return marks(&args[1..]).map(|()| true),
         Some("shot") => return shot(&args[1..]).map(|()| true),
         _ => {}
     }
     let mut out = PathBuf::from("out");
     let mut files = Vec::new();
+    let mut log = None;
     let mut rest = args.into_iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--out" => out = rest.next().ok_or(USAGE)?.into(),
+            "--log" => log = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
             _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
             _ => files.push(arg),
         }
@@ -73,7 +111,11 @@ fn run() -> Result<bool, String> {
     }
     let mut ok = true;
     for file in &files {
-        let built = tametsume_character::build(Path::new(file), &out)?;
+        let built = tametsume_character::build(Path::new(file), &out);
+        if let Some(log) = &log {
+            eprintln!("logged {}", tametsume_character::datalog::build(log, Path::new(file), &built)?);
+        }
+        let built = built?;
         ok &= built.ok;
         println!("{}", built.report);
     }

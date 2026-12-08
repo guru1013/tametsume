@@ -158,7 +158,7 @@ fn layout_checks(c: &Character, layout: &Layout, out: &mut Vec<Issue>) {
 }
 
 /// CIE L*a*b*.
-fn lab(color: [u8; 3]) -> [f32; 3] {
+pub fn lab(color: [u8; 3]) -> [f32; 3] {
     let [r, g, b] = color.map(|v| {
         let x = v as f32 / 255.0;
         if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }

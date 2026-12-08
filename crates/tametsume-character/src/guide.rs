@@ -11,6 +11,9 @@ tametsume-character hero.toml [--out dir]
 
 Over MCP call `build` with `toml` (the text) or `path`; pass `views` to see chosen angles large.
 
+Nothing is collected unless you pass `--log <dir>` (MCP: `log`), which keeps the parameters, metrics,
+renders and a copy of the art there as training data; ask the user first.
+
 It writes `<name>.glb` (head, neck, collar and hair with the VRM 1.0 toon material; not a full
 VRM avatar: no body or skeleton), `<name>.sheet.png` and `<name>.report.json`.
 
@@ -66,5 +69,5 @@ looks like anyone in particular: open the sheet.
 "##;
 
 pub fn text() -> String {
-    format!("{WORK}{}", crate::registry::document())
+    format!("{WORK}{}{}", crate::matching::document(), crate::registry::document())
 }

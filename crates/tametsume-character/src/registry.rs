@@ -258,6 +258,21 @@ impl Character {
         out
     }
 
+    /// Every parameter with the value in effect, defaults included.
+    pub fn resolved(&self) -> serde_json::Map<String, serde_json::Value> {
+        self.values
+            .iter()
+            .map(|(key, value)| {
+                let value = match value {
+                    Value::Number(v) => ((*v as f64 * 100_000.0).round() / 100_000.0).into(),
+                    Value::Color([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}").into(),
+                    Value::Choice(c) => (*c).into(),
+                };
+                (key.to_string(), value)
+            })
+            .collect()
+    }
+
     pub fn beyond_safe(&self) -> Vec<Unsafe> {
         PARAMS
             .iter()

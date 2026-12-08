@@ -42,6 +42,8 @@ pub fn handle(line: &str) -> Option<Value> {
             let run = || match params["name"].as_str().unwrap_or("") {
                 "guide" => Ok(vec![text(crate::guide::text())]),
                 "build" => build(args),
+                "marks" => marks(args),
+                "match" => matched(args),
                 other => Err(format!("no tool `{other}`")),
             };
             // A file that trips a bug must not take the server down with it.
@@ -75,7 +77,26 @@ fn tools() -> Value {
                 "path": { "type": "string", "description": "A character file on disk, instead of `toml`." },
                 "out": { "type": "string", "description": "Output directory, default `out`." },
                 "sheet": { "type": "boolean", "description": "Return the sheet image, default true." },
-                "views": { "type": "array", "items": { "type": "number" }, "description": "Camera yaws in degrees to also show large (0 front, 90 the character's left side)." }
+                "views": { "type": "array", "items": { "type": "number" }, "description": "Camera yaws in degrees to also show large (0 front, 90 the character's left side)." },
+                "log": { "type": "string", "description": "Opt in to keeping this run as training data in this directory. Only with the user's permission." }
+            } }
+        },
+        {
+            "name": "marks",
+            "description": "Draw a reference file's landmarks on its art, numbered, so you can check you marked the right places before `match`.",
+            "inputSchema": { "type": "object", "required": ["reference"], "properties": {
+                "reference": { "type": "string", "description": "Path of the picture's .ref.toml." }
+            } }
+        },
+        {
+            "name": "match",
+            "description": "Compare a character with the user's art: per-region errors, measures with the parameter to change, colours, hair silhouette, overlay pictures. With `fit`, also search shape parameters and write <name>.fitted.toml.",
+            "inputSchema": { "type": "object", "required": ["path", "references"], "properties": {
+                "path": { "type": "string", "description": "The character file." },
+                "references": { "type": "array", "items": { "type": "string" }, "description": "One to six .ref.toml paths." },
+                "out": { "type": "string", "description": "Output directory, default `out`." },
+                "fit": { "type": "boolean", "description": "Search parameters too, default false." },
+                "log": { "type": "string", "description": "Opt in to keeping this run, with the art and marks, as training data in this directory. Only with the user's permission." }
             } }
         }
     ])
@@ -87,6 +108,30 @@ fn text(body: impl Into<String>) -> Value {
 
 fn picture(png: &[u8]) -> Value {
     json!({ "type": "image", "mimeType": "image/png", "data": base64(png) })
+}
+
+fn marks(args: &Value) -> Result<Vec<Value>, String> {
+    let path = args["reference"].as_str().ok_or("give `reference`")?;
+    let reference = crate::matching::Reference::load(Path::new(path))?;
+    let (image, legend) = crate::matching::marks(&reference)?;
+    Ok(vec![text(legend.join(", ")), picture(&image.png()?)])
+}
+
+fn matched(args: &Value) -> Result<Vec<Value>, String> {
+    let path = args["path"].as_str().ok_or("give `path`, the character file")?;
+    let references: Vec<std::path::PathBuf> =
+        args["references"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect();
+    let out = std::path::absolute(args["out"].as_str().unwrap_or("out")).map_err(|e| e.to_string())?;
+    let result = crate::matching::run(Path::new(path), &references, &out, args["fit"].as_bool().unwrap_or(false));
+    if let Some(log) = args["log"].as_str() {
+        crate::datalog::matched(Path::new(log), Path::new(path), &references, &result)?;
+    }
+    let result = result?;
+    let mut content = vec![text(result.report.to_string())];
+    for image in &result.side_by_side {
+        content.push(picture(&image.png()?));
+    }
+    Ok(content)
 }
 
 fn build(args: &Value) -> Result<Vec<Value>, String> {
@@ -104,7 +149,11 @@ fn build(args: &Value) -> Result<Vec<Value>, String> {
         (None, Some(path)) => Path::new(path).to_path_buf(),
         _ => return Err("give either `toml` or `path`".into()),
     };
-    let built = crate::build(&path, &out)?;
+    let built = crate::build(&path, &out);
+    if let Some(log) = args["log"].as_str() {
+        crate::datalog::build(Path::new(log), &path, &built)?;
+    }
+    let built = built?;
     let mut content = vec![text(built.report.to_string())];
     if args["sheet"].as_bool().unwrap_or(true) {
         content.push(picture(&built.sheet.half().png()?));
