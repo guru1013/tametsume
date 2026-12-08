@@ -71,7 +71,7 @@ fn metrics_point_back() {
         ("eyes.aspect", "0.45", "eye_height_over_width", -1),
         ("eyes.spacing", "1.45", "eye_gap_over_width", 1),
         ("eyes.tilt_deg", "13.0", "eye_tilt_deg", 1),
-        ("eyes.line", "0.38", "nose_below_eyes", -1),
+        ("eyes.line", "0.345", "nose_below_eyes", -1),
         ("mouth.height", "0.6", "mouth_below_eyes", 1),
         ("mouth.width", "0.9", "mouth_width", 1),
         ("brows.height", "0.9", "brow_above_eyes", 1),
@@ -124,8 +124,9 @@ fn scratch(name: &str) -> PathBuf {
     path
 }
 
+/// Judged as the command line judges: with the expressions, so the open mouths are checked too.
 fn judged(c: &Character) -> Verdict {
-    check::judge(c, &model::build(c))
+    check::judge(c, &model::build_expressive(c))
 }
 
 #[test]
@@ -221,6 +222,12 @@ fn every_check_catches_a_broken_file() {
         ("fringe_gap", &[("hair.front.preset", "\"blunt\""), ("hair.front.width", "0.07"), ("hair.front.count", "5"), ("hair.front.length", "0.46")]),
         ("far_eye_lost", &[("eyes.spacing", "1.8"), ("eyes.width", "0.30")]),
         ("shadow_islands", &[("shading.face_smoothing", "0.0")]),
+        ("half_face_shadow", &[("shading.shift", "-0.5")]),
+        ("floating_shadow", &[("shading.face_smoothing", "0.0")]),
+        ("straight_terminator", &[("shading.face_smoothing", "0.0")]),
+        ("faint_at_distance", &[("eyes.lash.color", "\"#f2d6c8\""), ("eyes.iris.top_color", "\"#efe4e4\""), ("eyes.iris.bottom_color", "\"#f7f2f2\"")]),
+        ("mouth_lost_at_distance", &[("mouth.width", "-1.0"), ("expressions.aa.mouth_open", "0.45")]),
+        ("face_proportions", &[("eyes.line", "0.42")]),
         ("eyes_washed_out", &[("eyes.iris.top_color", "\"#cfe8ff\"")]),
         ("hair_blends_with_skin", &[("hair.color", "\"#f8ddcc\"")]),
         ("strand_inside_head", &[("hair.strand", "[{ points = [[0.0, 0.5, 0.1, 0.05, 0.01], [0.0, 0.4, 0.1, 0.0, 0.0]] }]")]),
@@ -1179,4 +1186,92 @@ fn dump_proportions() {
             }
         }
     }
+}
+
+/// Connected groups of at least `least` set cells.
+fn pieces(mask: &[bool], width: usize, least: usize) -> usize {
+    let mut seen = vec![false; mask.len()];
+    let mut found = 0;
+    for start in 0..mask.len() {
+        if !mask[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let (mut stack, mut size) = (vec![start], 0);
+        while let Some(i) = stack.pop() {
+            size += 1;
+            let (x, y) = (i % width, i / width);
+            for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx < 0 || ny < 0 || nx >= width as i32 || ny >= (mask.len() / width) as i32 {
+                    continue;
+                }
+                let j = ny as usize * width + nx as usize;
+                if mask[j] && !seen[j] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        found += usize::from(size >= least);
+    }
+    found
+}
+
+/// The painted nose is one designed mark, not a few separate dots, and the mouth has a tinted
+/// lower lip under its line, on every example.
+#[test]
+fn the_nose_is_one_mark_and_the_mouth_has_a_lip() {
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        if c.base.is_some() {
+            continue;
+        }
+        let built = model::build(&c);
+        let face = &built.textures.iter().find(|(name, _)| *name == "face").unwrap().1;
+        let layout = crate::head::Head::new(&c).layout();
+        let texel = |x: f32, y: f32| {
+            let uv = crate::head::face_uv(x, y);
+            face.get((uv.x * face.width as f32) as usize, (uv.y * face.height as f32) as usize)
+        };
+        let skin = check::lab(texel(0.0, layout.nose_y - 0.045));
+        // The nose box, sampled at the texture's own resolution.
+        let step = (crate::head::FACE_MAX.x - crate::head::FACE_MIN.x) / face.width as f32;
+        let (w, h) = ((0.08 / step) as usize, (0.09 / step) as usize);
+        let mask: Vec<bool> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (-0.04 + (i % w) as f32 * step, layout.nose_y + 0.065 - (i / w) as f32 * step);
+                check::lab(texel(x, y))[0] < skin[0] - 6.0
+            })
+            .collect();
+        assert_eq!(pieces(&mask, w, 4), 1, "{}: the nose is drawn in {} pieces", c.name, pieces(&mask, w, 4));
+        // Drawn in the skin's shade, not in ink: an ink-black stroke under the tip reads as
+        // nostrils punched into the face.
+        let darkest = (0..w * h)
+            .map(|i| check::lab(texel(-0.04 + (i % w) as f32 * step, layout.nose_y + 0.065 - (i / w) as f32 * step))[0])
+            .fold(f32::MAX, f32::min);
+        assert!(darkest > 30.0, "{}: the nose is drawn in ink (lightness {darkest})", c.name);
+        let lip = (0..12).map(|k| check::lab(texel(0.0, layout.mouth_y - 0.006 - k as f32 * 0.0015))[1]).fold(f32::MIN, f32::max);
+        assert!(lip > skin[1] + 6.0, "{}: no lip tint under the mouth line ({lip} against {})", c.name, skin[1]);
+    }
+}
+
+/// The middle of the face is as short as on the VRoid sample avatars: the eyes low on the head,
+/// the nose close under them and a short philtrum. The head before this check had the eye line
+/// at 0.42 and the mouth lower down, and is caught on both.
+#[test]
+fn the_middle_of_the_face_is_anime_short() {
+    let fired = |c: &Character| -> Vec<String> {
+        judged(c).issues.into_iter().filter(|i| i.code == "face_proportions").map(|i| i.message).collect()
+    };
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        assert!(fired(&c).is_empty(), "{}: {:?}", path.display(), fired(&c));
+    }
+    let old = fired(&with(BASE, &[("eyes.line", "0.42")]));
+    assert!(old.iter().any(|m| m.starts_with("eye line")), "{old:?}");
+    let long = fired(&with(BASE, &[("mouth.height", "0.55")]));
+    assert!(long.iter().any(|m| m.starts_with("nose tip to mouth")), "{long:?}");
+    let m = check::landmarks(&with(BASE, &[]));
+    assert!(m.philtrum < 0.105 && m.eye < 0.39, "philtrum {} eye {}", m.philtrum, m.eye);
 }

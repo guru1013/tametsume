@@ -32,7 +32,7 @@ the character's own.
 
 | key | default | safe | limits | meaning |
 |---|---|---|---|---|
-| `line` | 0.42 | 0.36..0.46 | 0.33..0.49 | Eye centre height, chin to eye over head height. |
+| `line` | 0.385 | 0.36..0.46 | 0.33..0.49 | Eye centre height, chin to eye over head height. |
 | `width` | 0.265 | 0.21..0.3 | 0.16..0.36 | Eye width over face width. |
 | `aspect` | 0.68 | 0.36..0.85 | 0.32..1.15 | Open height over eye width. Low is narrow and sharp. |
 | `spacing` | 1.12 | 0.9..1.5 | 0.55..1.8 | Gap between inner corners over eye width. |
@@ -151,7 +151,7 @@ the character's own.
 |---|---|---|---|---|
 | `preset` | blunt | blunt, parted, swept |  | Fringe cut. |
 | `count` | 8 | 5..13 | 1..24 | Number of fringe locks. |
-| `length` | 0.46 | 0.2..0.55 | 0.05..0.9 | Fringe tips, head heights below the crown. About 0.46 is the brow. |
+| `length` | 0.48 | 0.2..0.55 | 0.05..0.9 | Fringe tips, head heights below the crown. About 0.48 is the brow. |
 | `width` | 0.29 | 0.14..0.36 | 0.05..0.5 | Lock width over face width. |
 | `thickness` | 0.22 | 0.1..0.4 | 0.02..0.6 | Lock thickness over its width. |
 | `taper` | 0.8 | 0.3..1 | 0..1 | Blunt to pointed tips. |

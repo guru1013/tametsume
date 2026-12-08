@@ -8,10 +8,10 @@ jaw_width = -0.45
 width = -0.4
 
 [eyes]
-line = 0.41
+line = 0.385
 width = 0.262
 aspect = 0.78
-spacing = 1.08
+spacing = 1.04
 tilt_deg = -3.0
 upper_curve = 0.35
 lower_curve = 0.2

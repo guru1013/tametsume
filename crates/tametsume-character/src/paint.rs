@@ -103,6 +103,10 @@ pub fn signed_distance(shape: &[Vec2], p: Vec2) -> f32 {
     if inside { -distance.sqrt() } else { distance.sqrt() }
 }
 
+fn canvas_texel(min: Vec2, max: Vec2, size: usize) -> f32 {
+    (max.x - min.x) / size as f32
+}
+
 fn coverage(distance: f32, texel: f32) -> f32 {
     (0.5 - distance / texel).clamp(0.0, 1.0)
 }
@@ -264,8 +268,10 @@ impl Eye {
         through(&self.lower, from, to, 32).into_iter().map(|p| self.at(p)).collect()
     }
 
+    /// Weight of the upper lash. It follows the eye's width as well as its height, so a long
+    /// narrow eye keeps a lash heavy enough to read at a distance.
     pub fn lash_width(&self, c: &Character) -> f32 {
-        self.height * (0.045 + 0.19 * c.num("eyes.lash.thickness"))
+        (self.height + self.width * 0.6) / 2.0 * (0.045 + 0.19 * c.num("eyes.lash.thickness"))
     }
 
     pub fn top(&self) -> f32 {
@@ -300,6 +306,17 @@ impl Eye {
             lid.map_or(0.0, |y| (y - p.y) / self.height)
         };
 
+        // A warm shade on the lid above the lash, deepest over the outer half, as drawn faces
+        // colour the lid instead of leaving it skin.
+        let shade_skin = rgb(c.color("skin.shade_color"));
+        let lid_color = mix(shade_skin, [0.80, 0.42, 0.42], 0.35);
+        for i in 0..=14 {
+            let t = lerp(0.12, 0.98, i as f32 / 14.0);
+            let lid = self.at(through(&self.upper, t, t, 1)[0] + vec2(0.0, 0.30));
+            let strength = 0.10 + 0.16 * smooth(0.2, 0.75, t);
+            canvas.glow(lid, vec2(self.width * 0.10, self.height * 0.30), lid_color, strength);
+        }
+
         // White, with the lid's shadow along its top as one hard-edged band.
         let white = dim([0.995, 0.98, 0.955]);
         let lid_shade = dim([0.77, 0.72, 0.72]);
@@ -309,7 +326,9 @@ impl Eye {
                 return (0.0, white);
             }
             let across = ((p.x - self.centre.x).abs() / (self.width / 2.0)).min(1.0);
-            let band = 0.19 * (1.0 - 0.75 * smooth(0.3, 0.95, across));
+            // Deeper on a narrow eye, whose white would otherwise read as a pale slit.
+            let narrow = (1.0 - self.height / self.width / 0.68).clamp(0.0, 0.5);
+            let band = (0.19 + 0.20 * narrow) * (1.0 - 0.75 * smooth(0.3, 0.95, across));
             (cover, mix(lid_shade, white, smooth(band - 0.01, band + 0.01, below_lid(p))))
         });
 
@@ -336,9 +355,11 @@ impl Eye {
             if cover == 0.0 {
                 return (0.0, top);
             }
-            let mut color = mix(scale(top, 0.92), top, smooth(0.5, 0.0, q.y));
+            // Dark under the lid, through the middle colour, to the light at the bottom: a
+            // smooth fall with two cel steps on it.
+            let mut color = mix(scale(top, 0.78), top, smooth(0.75, 0.15, q.y));
             let middle = mix(top, bottom, 0.68);
-            color = mix(color, middle, within(q, vec2(0.0, -0.66), vec2(0.96, 0.84)));
+            color = mix(color, middle, within(q, vec2(0.0, -0.66), vec2(0.96, 0.84)) * (0.55 + 0.45 * smooth(0.1, -0.5, q.y)));
             color = mix(color, bottom, within(q, vec2(0.0, -0.80), vec2(0.78, 0.66)) * smooth(0.0, -0.7, q.y));
             // Fine spokes in the lower half.
             let spoke = ((q.y.atan2(q.x) * 17.0).sin() * (q.y.atan2(q.x) * 7.0).cos()).max(0.0);
@@ -346,6 +367,9 @@ impl Eye {
             color = mix(color, scale(top, 0.28), within(q, vec2(0.0, 0.06), pupil));
             let glow = mix(bottom, [1.0, 1.0, 0.62], 0.78);
             color = mix(color, glow, within(q, vec2(0.02, -0.70), vec2(0.50, 0.30)));
+            // A thin line of reflected light inside the ring along the bottom.
+            let edge = smooth(0.74, 0.79, r) * (1.0 - smooth(0.79, 0.82, r)) * smooth(-0.2, -0.6, q.y);
+            color = mix(color, mix(bottom, [1.0, 1.0, 1.0], 0.45), 0.8 * edge);
             // The ring, heavier at the top.
             let inner = 0.83 - 0.07 * q.y.max(0.0);
             color = mix(color, rim, smooth(inner - 0.015, inner + 0.015, r));
@@ -386,7 +410,7 @@ impl Eye {
         let lash_color = if shaded { scale(lash, 0.85) } else { lash };
         let line = self.upper_line(0.0, 1.0);
         let n = line.len();
-        let thickness = |t: f32| weight * (0.18 + 0.72 * smooth(0.0, 0.42, t) + 0.30 * smooth(0.5, 0.82, t));
+        let thickness = |t: f32| weight * (0.22 + 0.80 * smooth(0.0, 0.42, t) + 0.38 * smooth(0.5, 0.82, t));
         let end = self.upper[5];
         let up = |t: f32| 2.0 * thickness(t) / self.height;
         let mut band: Vec<Vec2> =
@@ -406,6 +430,14 @@ impl Eye {
             line[i] - vec2(0.0, weight * 0.14 * smooth(0.0, 0.3, i as f32 / (n - 1) as f32))
         }));
         canvas.fill(&band, lash_color, 1.0);
+        // The top of the lash mass is not a clean line: short points rise out of it, leaning
+        // outward, the way drawn lashes are bunched.
+        for (t, lean, rise) in [(0.36, 0.06, 0.16), (0.48, 0.08, 0.20), (0.60, 0.10, 0.18)] {
+            let a = through(&self.upper, t - 0.05, t - 0.05, 1)[0] + vec2(0.0, up(t - 0.05) * 0.85);
+            let b = through(&self.upper, t + 0.04, t + 0.04, 1)[0] + vec2(0.0, up(t + 0.04) * 0.85);
+            let tip = a.lerp(b, 0.75) + vec2(lean, rise * (0.4 + 0.6 * c.num("eyes.lash.thickness")));
+            canvas.fill(&[self.at(a + vec2(0.0, -0.06)), self.at(b + vec2(0.0, -0.06)), self.at(tip)], lash_color, 1.0);
+        }
         // Single lashes: a few sweeping up and out, one at the inner end.
         if flick > 0.05 {
             let root = |t: f32| through(&self.upper, t, t, 1)[0] + vec2(0.0, up(t) * 0.75);
@@ -426,10 +458,14 @@ impl Eye {
         // Lower lash: a short firm line under the iris, two ticks outside it.
         let under = c.num("eyes.lash.lower");
         if under > 0.0 {
+            // A fine line along the outer two thirds that firms up toward the corner and joins
+            // the wedge of the upper lash, with a short heavier stroke under the iris.
+            let shape = stroke(&self.lower_line(0.30, 0.97), |t| self.height * 0.030 * under * (0.3 + 0.7 * smooth(0.2, 0.95, t)));
+            canvas.fill(&shape, mix(lash, skin, 0.35), 0.9);
             let shape = stroke(&self.lower_line(0.36, 0.66), |t| self.height * 0.09 * under * (0.2 + 0.8 * (t * PI).sin()));
             canvas.fill(&shape, mix(lash, skin, 0.08), 1.0);
-            let shape = stroke(&self.lower_line(0.66, 0.86), |t| self.height * 0.035 * under * (1.0 - 0.6 * t));
-            canvas.fill(&shape, mix(lash, skin, 0.4), 0.85);
+            let shape = stroke(&self.lower_line(0.66, 0.86), |t| self.height * 0.045 * under * (1.0 - 0.5 * t));
+            canvas.fill(&shape, mix(lash, skin, 0.3), 0.9);
             for t in [0.74, 0.81] {
                 let base = through(&self.lower, t, t, 1)[0];
                 let dash = stroke(&[self.at(base + vec2(0.0, -0.05)), self.at(base + vec2(0.07, -0.17))], |s| {
@@ -468,11 +504,21 @@ pub fn brow_line(c: &Character, layout: &Layout, side: f32) -> Vec<Vec2> {
     sample([a, b, e, end], 0.0, 1.0, 24)
 }
 
+/// Stroke weight of the brows, in head heights.
+pub fn brow_weight(c: &Character) -> f32 {
+    (0.0048 + 0.0175 * c.num("brows.thickness")) * (1.0 + c.channel("brow.weight")).max(0.2)
+}
+
 fn brow(canvas: &mut Canvas, c: &Character, layout: &Layout, side: f32) {
     let line = brow_line(c, layout, side);
-    let weight = (0.004 + 0.017 * c.num("brows.thickness")) * (1.0 + c.channel("brow.weight")).max(0.2);
-    let shape = stroke(&line, |t| weight * (0.75 + 0.25 * smooth(0.0, 0.2, t)) * (1.0 - 0.8 * smooth(0.55, 1.0, t)));
-    canvas.fill(&shape, rgb(c.color("brows.color")), 0.95);
+    let weight = brow_weight(c);
+    let color = rgb(c.color("brows.color"));
+    // Full from the inner end to past the middle, then tapering to a point.
+    let width = |t: f32| weight * (0.80 + 0.20 * smooth(0.0, 0.2, t)) * (1.0 - 0.85 * smooth(0.5, 1.0, t));
+    canvas.fill(&stroke(&line, width), color, 1.0);
+    // A darker upper edge along the full part gives the stroke a drawn, inked look.
+    let edge: Vec<Vec2> = line[..18].iter().enumerate().map(|(i, p)| *p + vec2(0.0, width(i as f32 / 24.0) * 0.28)).collect();
+    canvas.fill(&stroke(&edge, |t| weight * 0.38 * (1.0 - 0.7 * smooth(0.6, 1.0, t))), scale(color, 0.72), 0.9);
 }
 
 /// Half the drawn width of the mouth.
@@ -499,21 +545,28 @@ fn mouth(canvas: &mut Canvas, c: &Character, layout: &Layout, shaded: bool) {
     let y = layout.mouth_y;
     let curve = mouth_line(c, layout);
     let line: Vec<Vec2> = (0..=32).map(|i| half * (i as f32 / 16.0 - 1.0)).map(|x| vec2(x, curve(x))).collect();
-    // One pressed line, fine at the corners.
-    let ink = mix(lip, [0.12, 0.02, 0.04], 0.82);
-    let shape = stroke(&line, |t| 0.0030 + 0.0042 * (t * PI).sin().max(0.0).powf(0.8));
-    canvas.fill(&shape, ink, 1.0);
-    // A tint inside the lips, and under the lower one a flat cel shadow as drawings have.
     let full = 1.0 + c.channel("mouth.lip");
-    canvas.glow(vec2(0.0, y - 0.014), vec2(half * 0.62, 0.013 * full), lip, if shaded { 0.25 } else { 0.5 } * full);
-    let under = y - 0.030;
-    let shadow = [
-        vec2(-half * 0.38, under),
-        vec2(half * 0.38, under),
-        vec2(half * 0.14, under - 0.010),
-        vec2(-half * 0.14, under - 0.010),
-    ];
-    canvas.fill(&shadow, mix(skin, [0.72, 0.36, 0.34], 0.55), 0.95);
+    // A tint over both lips, fuller on the lower one.
+    canvas.glow(vec2(0.0, y + 0.004), vec2(half * 0.55, 0.008 * full), lip, if shaded { 0.15 } else { 0.30 } * full);
+    canvas.glow(vec2(0.0, y - 0.013), vec2(half * 0.62, 0.013 * full), lip, if shaded { 0.28 } else { 0.55 } * full);
+    // One pressed line, full in the middle and fading into the skin at the corners.
+    let ink = mix(lip, [0.12, 0.02, 0.04], 0.82);
+    let shape = stroke(&line, |t| 0.0024 + 0.0048 * (t * PI).sin().max(0.0).powf(0.7));
+    canvas.fill(&shape, ink, 1.0);
+    let lower = y - 0.021 * full.max(0.5);
+    // Under the lower lip a small crescent of shade, as drawings have.
+    let under = lower - 0.004;
+    let shadow: Vec<Vec2> = (0..=12)
+        .map(|i| {
+            let u = i as f32 / 6.0 - 1.0;
+            vec2(u * half * 0.40, under + 0.002 * u * u)
+        })
+        .chain((0..=12).rev().map(|i| {
+            let u = i as f32 / 6.0 - 1.0;
+            vec2(u * half * 0.40, under - 0.007 * (1.0 - u * u) + 0.002 * u * u)
+        }))
+        .collect();
+    canvas.fill(&shadow, mix(skin, [0.72, 0.36, 0.34], 0.5), 0.85);
 }
 
 /// Where the front hair would throw its shadow on the face, as a coverage mask.
@@ -574,24 +627,38 @@ pub fn face(c: &Character, head: &Head, fringe: &[&Mesh], shaded: bool) -> Image
     let shade = rgb(c.color("skin.shade_color"));
     let base = if shaded { shade } else { skin };
     let mut canvas = Canvas::new(1024, FACE_MIN, FACE_MAX, base);
-    let blush = c.num("skin.blush") * if shaded { 0.5 } else { 1.0 };
+    // Cheek colour: a soft wide oval under each eye, tinted toward the lips; strong blush
+    // also gets the short slanted strokes drawings put over it.
+    let blush = c.num("skin.blush");
+    let tint = mix(rgb(c.color("mouth.lip_color")), [1.0, 0.42, 0.45], 0.5);
     for side in [-1.0f32, 1.0] {
-        let at = vec2(side * (layout.eye_x + 0.025), layout.eye_y - layout.eye_h * 0.5 - 0.038);
-        canvas.glow(at, vec2(0.085, 0.040), [1.0, 0.45, 0.45], blush * 0.65);
+        let at = vec2(side * (layout.eye_x + 0.02), layout.eye_y - layout.eye_h * 0.5 - 0.040);
+        let strength = 0.55 * blush.sqrt() * if shaded { 0.6 } else { 1.0 };
+        canvas.glow(at, vec2(0.090, 0.036), tint, strength);
+        canvas.glow(at, vec2(0.050, 0.020), tint, strength * 0.5);
+        let lines = smooth(0.3, 0.6, blush);
+        if lines > 0.0 {
+            for k in [-1.0f32, 0.0, 1.0] {
+                let from = at + vec2(side * k * 0.018 - 0.004, 0.006);
+                let hatch = stroke(&[from, from + vec2(0.008, -0.014)], |t| 0.0032 * (1.0 - 0.6 * t));
+                canvas.fill(&hatch, mix(tint, [0.7, 0.2, 0.25], 0.4), 0.7 * lines);
+            }
+        }
     }
     if !shaded {
         fringe_shadow(&mut canvas, fringe, shade);
     }
     let cel = mix(shade, [0.55, 0.22, 0.18], 0.28);
     if !shaded {
-        // Down the side of the nose away from the key light, from between the brows to the tip.
+        // Down the side of the nose away from the key light, from the inner corner of the eye
+        // to the tip: narrow, so the nose stays short and small.
         let amount = c.num("shading.nose_shadow");
         if amount > 0.0 {
-            let (top, end) = (layout.eye_y + layout.eye_h * 0.30, layout.nose_y + 0.016);
+            let (top, end) = (layout.eye_y, layout.nose_y + 0.016);
             let wedge = [
-                vec2(0.014, top),
-                vec2(0.030, layout.eye_y - layout.eye_h * 0.1),
-                vec2(0.062, end + 0.022),
+                vec2(0.013, top),
+                vec2(0.024, lerp(top, end, 0.4)),
+                vec2(0.044, end + 0.018),
                 vec2(0.016, end - 0.004),
                 vec2(0.014, end + 0.045),
             ];
@@ -599,24 +666,39 @@ pub fn face(c: &Character, head: &Head, fringe: &[&Mesh], shaded: bool) -> Image
         }
         let amount = c.num("shading.brow_shadow");
         if amount > 0.0 {
+            // A soft fall of shade under the inner half of each brow, into the eye socket,
+            // fading out toward the middle of the brow.
             for side in [-1.0, 1.0] {
                 let line = brow_line(c, &layout, side);
-                let drop = vec2(0.0, -0.010 - 0.006 * amount);
-                let mut shape: Vec<Vec2> = line[..11].to_vec();
-                shape.push(line[10] + drop);
-                shape.push(line[3] + drop * 2.2);
-                shape.push(line[0] + drop * 1.9);
-                canvas.fill(&shape, cel, (amount * 1.8).min(1.0));
+                for (i, p) in line[..12].iter().enumerate() {
+                    let fade = 1.0 - i as f32 / 12.0;
+                    let at = *p + vec2(-side * 0.004, -0.014 - 0.004 * amount);
+                    canvas.glow(at, vec2(0.016, 0.011 + 0.004 * amount), cel, (0.22 * amount + 0.06) * fade);
+                }
             }
         }
     }
-    // The nose is a hint: a sliver of shadow on one side under the tip.
+    // The nose is one designed mark: a wedge of shade down the side of the tip that
+    // sharpens into a short line under it, and a touch of light on the tip opposite.
     let tip = layout.nose_y + 0.014;
-    let mark = [vec2(0.003, tip + 0.040), vec2(0.021, tip - 0.003), vec2(0.002, tip - 0.007), vec2(0.008, tip + 0.004)];
-    canvas.fill(&mark, mix(shade, [0.62, 0.28, 0.26], 0.45), 1.0);
-    let dash = stroke(&[vec2(0.0125, tip - 0.006), vec2(0.0045, tip - 0.016)], |t| 0.0085 * (1.0 - 0.55 * t));
-    canvas.fill(&dash, rgb(c.color("eyes.lash.color")), 0.95);
-    canvas.glow(vec2(-0.004, tip + 0.012), vec2(0.007, 0.007), [1.0, 0.98, 0.96], if shaded { 0.1 } else { 0.55 });
+    let nose_shade = mix(shade, [0.62, 0.28, 0.26], 0.45);
+    let wedge = [
+        vec2(0.0035, tip + 0.046),
+        vec2(0.0105, tip + 0.022),
+        vec2(0.0185, tip + 0.002),
+        vec2(0.0165, tip - 0.006),
+        vec2(0.0045, tip - 0.002),
+        vec2(0.0055, tip + 0.020),
+    ];
+    // Soft at the top, where the bridge meets the cheek, firm at the tip.
+    canvas.paint(vec2(0.0, tip - 0.01), vec2(0.022, tip + 0.05), |p| {
+        let inside = coverage(signed_distance(&wedge, p), canvas_texel(FACE_MIN, FACE_MAX, 1024));
+        (inside * (0.35 + 0.65 * smooth(tip + 0.040, tip + 0.006, p.y)), nose_shade)
+    });
+    let under = through(&[vec2(0.0175, tip - 0.004), vec2(0.010, tip - 0.0075), vec2(0.0020, tip - 0.0090)], 0.0, 1.0, 12);
+    let ink = mix(shade, rgb(c.color("eyes.lash.color")), 0.55);
+    canvas.fill(&stroke(&under, |t| 0.0050 * (1.0 - 0.75 * t)), ink, 0.95);
+    canvas.glow(vec2(-0.0045, tip + 0.010), vec2(0.0065, 0.0075), [1.0, 0.98, 0.96], if shaded { 0.1 } else { 0.6 });
     mouth(&mut canvas, c, &layout, shaded);
     for side in [-1.0, 1.0] {
         Eye::new(c, &layout, side).draw(&mut canvas, c, shaded);

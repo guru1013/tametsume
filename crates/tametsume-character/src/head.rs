@@ -52,7 +52,9 @@ pub struct Head<'a> {
 /// Where the skull stops widening and the dome starts.
 const DOME: f32 = 0.62;
 const APEX_Z: f32 = -0.045;
-const NOSE_H: f32 = 0.268;
+/// Nose tip height. Anime faces keep it close under the eyes, with a short philtrum: about a
+/// quarter of the head height on the VRoid samples (0.237..0.261).
+const NOSE_H: f32 = 0.245;
 const TEMPLATE_NOSE: f32 = 0.018;
 
 /// Shape parameters that do nothing to a templated face.
@@ -272,10 +274,20 @@ impl<'a> Head<'a> {
         if templated(self.c) {
             // The template has its own nose, lips and eye hollows; only the nose's depth moves.
             // Its tip is shallower than the measured drawings' by about this much.
+            // The added depth comes to a point at the tip, so the profile shows a small
+            // pointed nose instead of a round nub.
             let d = h - NOSE_H;
-            let shape = if d < 0.0 { 1.0 - smooth(0.0, 0.034, -d) } else { 1.0 - smooth(0.0, 0.12, d) };
+            let shape = if d < 0.0 { (1.0 + d / 0.032).max(0.0).powf(1.4) } else { (1.0 - d / 0.11).max(0.0).powf(1.6) };
             let narrow = lerp(0.022, 0.034, smooth(-0.01, 0.1, d));
-            return (TEMPLATE_NOSE + 0.030 * self.n("nose.height")) * shape * (-(x / narrow).powi(2)).exp();
+            let mut z = (TEMPLATE_NOSE + 0.030 * self.n("nose.height")) * shape * (-(x / narrow).powi(2)).exp();
+            // Lips the profile can read: the upper lip a little ahead of the lower, a crease
+            // between them and a hollow under the lower lip.
+            let (mouth, y) = (self.layout().mouth_y, self.y(h));
+            let lips = 0.0026 * bump(y, mouth + 0.012, 0.010) + 0.0024 * bump(y, mouth - 0.014, 0.010)
+                - 0.0055 * bump(y, mouth, 0.0045)
+                - 0.0045 * bump(y, mouth - 0.040, 0.014);
+            z += lips * (-(x / 0.06).powi(2)).exp();
+            return z;
         }
         let depth = 1.0 + 0.8 * self.n("face.profile_depth");
         let size = 1.0 + 0.45 * self.n("nose.size");
@@ -415,19 +427,28 @@ impl<'a> Head<'a> {
             // Behind the ears: an upright egg-shaped proxy.
             let rise = (p.y - 0.42) * if p.y > 0.42 { 0.9 } else { 0.35 };
             let behind = vec3(p.x * 1.9, rise, p.z + 0.2).normalize_or(Vec3::Z);
-            // In front: two broad planes meeting at the middle, turning away only near the
-            // edge, so a side light draws one crescent down the cheek and jaw, and a profile
-            // is not shaded down its whole front.
+            // In front: flat to the viewer in the middle and turning away ever faster toward
+            // the outline, so a light turning round the face draws one crescent that grows in
+            // from the far cheek and jaw and follows the outline, as drawn faces are shaded,
+            // and reaches the nose only when the light is beside the head.
             let ring = self.ring_of(p.y).min(DOME);
             let width = if templated(self.c) { self.base(PI / 2.0, ring).x } else { self.width(ring) }.max(0.05);
             let across = (p.x.abs() / width).min(1.0);
-            // Above the cheekbone the face stays flat to the light.
-            let low = 1.0 - 0.55 * smooth(layout.eye_y - 0.12, layout.eye_y + 0.02, p.y);
-            let turn = 0.5 * smooth(0.0, 0.06, across) + 0.97 * low * smooth(0.6, 1.0, across);
+            // Around the eye the edge of the shadow stands out toward the temple and comes
+            // back in under the cheekbone: the eye stays in light.
+            let eye = (-((p.y - layout.eye_y) / 0.075).powi(2)).exp();
+            let cheek = (-((p.y - (layout.eye_y - 0.13)) / 0.07).powi(2)).exp();
+            // Above the eye the forehead rounds back toward the temple, so the edge leaves the
+            // brow ridge and curves out to the hairline instead of running straight up.
+            let forehead = smooth(layout.eye_y + 0.02, layout.brow_y + 0.10, p.y);
+            let across = (across * (1.0 - 0.10 * eye + 0.03 * cheek - 0.16 * forehead)).min(1.0);
+            let turn = PI / 2.0 * across.powf(3.0);
             let forward = vec3(turn.sin() * p.x.signum(), 0.12 * rise.clamp(-1.0, 1.0), turn.cos()).normalize_or(Vec3::Z);
-            let proxy = behind.lerp(forward, smooth(0.02, 0.2, p.z)).normalize_or(Vec3::Z);
+            let proxy = behind.lerp(forward, smooth(-0.14, 0.04, p.z)).normalize_or(Vec3::Z);
             // The underside of the jaw keeps its own normals and falls into shadow.
-            let under = smooth(0.5, 0.7, -n.y) * (1.0 - smooth(layout.chin_y + 0.08, layout.chin_y + 0.16, p.y));
+            // Only what truly faces down: a slope half way round would smear a soft band
+            // across the lower cheek in a turned view.
+            let under = smooth(0.70, 0.78, -n.y) * (1.0 - smooth(layout.chin_y + 0.08, layout.chin_y + 0.16, p.y));
             *n = n.lerp(proxy, amount * (1.0 - under)).normalize_or(proxy);
         }
     }
