@@ -28,17 +28,21 @@ Lengths are head heights below the crown: 0.5 the top of the eyes, 1 the chin.
                   triangle_budget 2000..40000
 [hair.bangs]      style none|blunt|parted|swept; length 0.15..1.2; cover 0.1..1; volume 0..1; clumps 3..10;
                   curl -1..1 (+ turns in); tip pointed|sharp|round|blunt; part -1..1;
-                  stiffness 0..4; drag 0..1; gravity 0..2 (spring bones of each lock);
+                  stiffness 0..4; drag 0..1; gravity 0..2 (spring bones of each lock); falloff;
                   swing 5..90 (widest angle in degrees a joint leaves its rest direction, about
                   7 to 25 for bangs and sides); inertia 0..1 (share of the head's own acceleration
                   that reaches the chain, UniVRM and three-vrm `center` space)
 [hair.sides]      locks before the ears: length 0..2.6 (below 0.2 none); volume 0..1;
-                  clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1; gravity 0..2; swing; inertia
+                  clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1; gravity 0..2; swing; inertia;
+                  strands 1..4 (thin spring chains side by side in each lock); falloff 0..1
 [hair.back]       style hang|gathered (gathered needs tails); length 0.5..3.0; volume 0..1;
-                  clumps 3..12; curl -1..1; tip; flare 0..1; stiffness; drag; swing (38 to 60); inertia
+                  clumps 3..12; curl -1..1; tip; flare 0..1; stiffness; drag; swing (38 to 60); inertia;
+                  strands 1..6 (thin spring chains side by side in each large lock, so the lock's tip can
+                  fan out; 4 gives 20 chains on 5 clumps); falloff 0..1 (how much softer the tip joint is
+                  than the root joint: the root holds, the end curls)
 [hair.tails]      count 0..2 (2 needs angle >= 40); braid true|false; height 0..1 (nape to
                   top); angle 0..120 (from the back to the sides); length 0.3..3.5 (tie to
-                  tip); volume 0..1; clumps 3..9; curl -1..1; tip; stiffness; drag; swing; inertia
+                  tip); volume 0..1; clumps 3..9; curl -1..1; tip; stiffness; drag; swing; inertia; falloff
 [hair.spikes]     count 0..48; length 0.1..0.8; droop 0..1
 [hair.ahoge]      length 0..0.6 (0 none); curl -1..1
 
@@ -70,6 +74,9 @@ Issues (all errors unless marked):
                     bangs.swing or bangs.inertia, raise bangs.stiffness
   hair_gap          (warning) two neighbouring locks drift to more than 1.5 times their rest distance: the
                     hair tears open. Back hair that drapes over a shoulder in a head turn can be split by it
+  plate_motion      (warning) the back or the sides move as one stiff plate: six chains or more whose tips
+                    differ by under 15% of how far they move together. More `strands`, a softer tip
+                    (`falloff`), a lower `stiffness`
   hair_stiff        (warning) hanging hair hardly moves in a head turn
   smooth_helmet     (warning) hardly any lock shapes in the outline at game size: pointed
                     tips, fewer and deeper clumps, bangs, tails or spikes
@@ -245,6 +252,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
                 "gravity": c.gravity,
                 "angle_limit_deg": c.angle,
                 "inertia": c.inertia,
+                "falloff": c.falloff,
                 "hit_radius": round(c.radius * head.size),
             })
         })

@@ -367,9 +367,16 @@ pub struct Node {
 
 /// A closed lock: a rounded outer side and a flat inner one.
 pub fn lock(out: &mut Section, nodes: &[Node], soft: f32) {
-    // (across, outward), counter-clockwise seen from the tip.
-    const RING: [(f32, f32); 6] = [(0.5, 0.0), (0.27, 0.75), (-0.08, 1.0), (-0.34, 0.65), (-0.5, 0.0), (0.0, -0.4)];
-    ring_lock(out, nodes, soft, &RING, 4);
+    ring_lock(out, nodes, soft, &LOCK_RING, 4, None);
+}
+
+// (across, outward), counter-clockwise seen from the tip.
+const LOCK_RING: [(f32, f32); 6] = [(0.5, 0.0), (0.27, 0.75), (-0.08, 1.0), (-0.34, 0.65), (-0.5, 0.0), (0.0, -0.4)];
+
+/// A lock whose vertices follow several thin chains side by side: `splits[row]` holds one
+/// follow per chain, left to right across the lock, and each vertex takes the two nearest.
+pub fn lock_split(out: &mut Section, nodes: &[Node], splits: &[Vec<Follow>], soft: f32) {
+    ring_lock(out, nodes, soft, &LOCK_RING, 4, Some(splits));
 }
 
 /// A lock as thick as it is wide, like a cone: eight sides, the lower three in the shade tone.
@@ -378,10 +385,10 @@ pub fn cone(out: &mut Section, nodes: &[Node], soft: f32) {
         let a = std::f32::consts::TAU * k as f32 / 8.0;
         (0.5 * a.cos(), a.sin())
     }).collect();
-    ring_lock(out, nodes, soft, &ring, 5);
+    ring_lock(out, nodes, soft, &ring, 5, None);
 }
 
-fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], shade_from: usize) {
+fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], shade_from: usize, splits: Option<&[Vec<Follow>]>) {
     let sides = ring.len();
     let mut vertices = Vec::new();
     let mut across = Vec3::X;
@@ -390,7 +397,17 @@ fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], 
         let way = (n.out - along * n.out.dot(along)).normalize_or(across.cross(along).normalize_or(Vec3::Z));
         across = way.cross(along).normalize_or(across);
         for &(a, o) in ring {
-            vertices.push(Vertex { at: n.at + across * (a * n.width) + way * (o * n.thickness), follow: n.follow });
+            let follow = match splits.and_then(|s| s.get(i)) {
+                Some(row) if row.len() > 1 => {
+                    // Across the lock, 0 to 1; the chains stand at the middles of their strips.
+                    let t = (a + 0.5).clamp(0.0, 1.0) * row.len() as f32 - 0.5;
+                    let left = (t.floor().max(0.0) as usize).min(row.len() - 2);
+                    let mix = (t - left as f32).clamp(0.0, 1.0);
+                    [Some(Follow { weight: 1.0 - mix, ..row[left] }), Some(Follow { weight: mix, ..row[left + 1] })]
+                }
+                _ => n.follow,
+            };
+            vertices.push(Vertex { at: n.at + across * (a * n.width) + way * (o * n.thickness), follow });
         }
     }
     // Class of each face: 0 lit, 1 shade, 2 highlight band along the crest, 3 dark line along the flow.
