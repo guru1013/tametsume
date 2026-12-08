@@ -1,0 +1,6 @@
+kind = "weapon"
+name = "daggers"
+wearer = "standard"
+
+[weapon]
+type = "daggers"

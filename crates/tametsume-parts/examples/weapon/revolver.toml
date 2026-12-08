@@ -1,0 +1,17 @@
+kind = "weapon"
+name = "long_pistol"
+wearer = "standard"
+
+[weapon]
+type = "pistol"
+[weapon.gun]
+barrel = 0.12
+body_length = 0.17
+body_height = 0.042
+grip_angle = 24
+grip_height = 0.1
+magazine = 0.0
+[weapon.colors]
+head = "#d0b070"
+metal = "#2a2a36"
+grip = "#6a3a2a"

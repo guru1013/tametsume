@@ -1,0 +1,6 @@
+kind = "weapon"
+name = "pistol"
+wearer = "standard"
+
+[weapon]
+type = "pistol"

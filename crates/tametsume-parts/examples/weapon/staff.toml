@@ -1,0 +1,6 @@
+kind = "weapon"
+name = "staff"
+wearer = "standard"
+
+[weapon]
+type = "staff"

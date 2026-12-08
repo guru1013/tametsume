@@ -1,0 +1,21 @@
+kind = "weapon"
+name = "long_katana"
+wearer = "tall_model"
+
+[weapon]
+type = "katana"
+anime = 1.4
+[weapon.blade]
+length = 0.95
+curve = 0.08
+width = 0.034
+[weapon.grip]
+length = 0.34
+wraps = 12
+gap = 0.15
+[weapon.guard]
+style = "square"
+span = 0.085
+[weapon.colors]
+accent = "#2f5fb0"
+scabbard = "#1c2a4a"

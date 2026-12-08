@@ -1,0 +1,6 @@
+kind = "weapon"
+name = "rifle"
+wearer = "standard"
+
+[weapon]
+type = "rifle"
