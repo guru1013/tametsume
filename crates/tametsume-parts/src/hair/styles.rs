@@ -143,18 +143,18 @@ fn between(chains: &[(usize, Vec<Vec3>)], u: f32, at: Vec3) -> [Option<Follow>; 
     [tie(i, 1.0 - mix), if i + 1 < n { tie(i + 1, mix) } else { None }]
 }
 
+/// A lock is split into thin chains side by side only if this much of it (head heights) hangs.
+const SPLIT_HANGING: f32 = 0.9;
+
 impl Hair<'_> {
     fn lift(&self) -> f32 {
         0.035 + 0.02 * self.spec.num("volume")
     }
 
     fn chain(&mut self, name: String, joints: Vec<Vec3>, section: &str, radius: f32) -> (usize, Vec<Vec3>) {
-        // Locks of the back and the sides each differ a little, as hair does, so that the
-        // thin chains of one lock fan apart instead of turning as a board.
-        let spread = if matches!(section, "back" | "sides") { 1.0 } else { 0.0 };
-        let n = self.chains.len();
-        let stiffness = self.spec.num(&format!("{section}.stiffness")) * (1.0 + 0.16 * spread * vary(n, 61.0));
-        let drag = (self.spec.num(&format!("{section}.drag")) * (1.0 + 0.12 * spread * vary(n, 62.0))).min(0.95);
+        // Every chain of a section carries the section's own values: neighbours that differ drift apart.
+        let stiffness = self.spec.num(&format!("{section}.stiffness"));
+        let drag = self.spec.num(&format!("{section}.drag"));
         let gravity = self.spec.num(&format!("{section}.gravity"));
         let angle = self.spec.num(&format!("{section}.swing"));
         let inertia = self.spec.num(&format!("{section}.inertia"));
@@ -164,8 +164,10 @@ impl Hair<'_> {
     }
 
     /// A chain of 3 to `most` joints down the part of a lock that hangs below `top`, with the
-    /// first joint on the head side of it. `None` for a lock too short to swing.
-    fn lock_chain(&mut self, section: &'static str, line: &[Vec3], top: f32, least: f32, most: usize, thin: f32) -> Option<(usize, Vec<Vec3>)> {
+    /// first joint on the head side of it (exactly `fixed` joints if given, so that the chains
+    /// side by side in one lock have their joints at the same rows). `None` for a lock too short
+    /// to swing.
+    fn lock_chain(&mut self, section: &'static str, line: &[Vec3], top: f32, least: f32, most: usize, fixed: Option<usize>) -> Option<(usize, Vec<Vec3>)> {
         let first = line.iter().position(|p| p.y < top)?;
         let hanging = &line[first.saturating_sub(1)..];
         let lengths: Vec<f32> = std::iter::once(0.0)
@@ -178,7 +180,7 @@ impl Hair<'_> {
         if length < least {
             return None;
         }
-        let joints = ((length / 0.3).ceil() as usize + 1).clamp(3, most);
+        let joints = fixed.unwrap_or(((length / 0.3).ceil() as usize + 1).clamp(3, most));
         let path: Vec<(Vec3, Vec3)> = hanging.iter().map(|&p| (p, Vec3::Z)).collect();
         let points = (0..joints).map(|j| along(&path, &lengths, j as f32 / (joints - 1) as f32).0).collect();
         let n = self.chains.iter().filter(|c| c.name.starts_with(section)).count();
@@ -187,7 +189,7 @@ impl Hair<'_> {
             "sides" => 0.06,
             "bangs" => 0.03,
             _ => 0.1,
-        } * thin;
+        };
         Some(self.chain(format!("{section}_{n}"), points, section, radius))
     }
 
@@ -233,10 +235,11 @@ impl Hair<'_> {
         own: Option<(&'static str, f32, f32)>,
     ) -> Vec<(usize, Vec<Vec3>)> {
         let line = resample(&path(&self.head, fall), rows);
-        // Only a lock that hangs a good way is split; a short one is one board by design.
-        let drawn: f32 = line.windows(2).map(|w| w[0].0.distance(w[1].0)).sum();
+        // Only a lock that hangs well past the shoulders is split: a short one would get chains a
+        // few centimetres long beside the neck, which the neck pushes about.
+        let hanging: f32 = own.map_or(0.0, |(_, top, _)| line.windows(2).filter(|w| w[1].0.y < top).map(|w| w[0].0.distance(w[1].0)).sum());
         let strands = match own {
-            Some((section @ ("back" | "sides"), ..)) if drawn > 0.9 => self.spec.whole(&format!("{section}.strands")).max(1) as usize,
+            Some((section @ ("back" | "sides"), ..)) if hanging > SPLIT_HANGING => self.spec.whole(&format!("{section}.strands")).max(1) as usize,
             _ => 1,
         };
         // Its own chains of spring joints, if it hangs: the vertices of the lock follow them alone.
@@ -251,11 +254,18 @@ impl Hair<'_> {
                     way.cross(along).normalize_or(Vec3::X)
                 })
                 .collect();
+            // Every chain of the lock gets the centre line's joint count.
+            let centre: Vec<Vec3> = line.iter().map(|p| p.0).collect();
+            let count = {
+                let first = centre.iter().position(|p| p.y < top).unwrap_or(0).saturating_sub(1);
+                let length: f32 = centre[first..].windows(2).map(|w| w[0].distance(w[1])).sum();
+                ((length / 0.3).ceil() as usize + 1).clamp(3, 5)
+            };
             for k in 0..strands {
-                let from = if strands == 1 { 0.0 } else { ((k as f32 + 0.5) / strands as f32 - 0.5) * width * 0.9 };
+                // The chains stand inside the lock's middle three fifths, so its edges are carried.
+                let from = if strands == 1 { 0.0 } else { ((k as f32 + 0.5) / strands as f32 - 0.5) * width * 0.6 };
                 let points: Vec<Vec3> = line.iter().zip(&across).map(|(p, a)| p.0 + *a * from).collect();
-                let thin = 1.0;
-                if let Some(c) = self.lock_chain(section, &points, top, least, if strands == 1 { 5 } else { 7 }, thin) {
+                if let Some(c) = self.lock_chain(section, &points, top, least, 5, (strands > 1).then_some(count)) {
                     chains.push(c);
                     froms.push(from);
                 }
@@ -663,7 +673,7 @@ impl Hair<'_> {
             // Each lock of the tail swings on its own chain; the core stays on the tail's.
             if !core {
                 let points: Vec<Vec3> = nodes.iter().map(|n| n.at).collect();
-                if let Some((index, joints)) = self.lock_chain("tails", &points, f32::MAX, 0.3, 7, 1.0) {
+                if let Some((index, joints)) = self.lock_chain("tails", &points, f32::MAX, 0.3, 7, None) {
                     for n in &mut nodes {
                         let s = place(&joints, n.at);
                         n.follow = [(s > 1e-3).then_some(Follow { chain: index, at: s, weight: 1.0 }), None];

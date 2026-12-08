@@ -4,6 +4,7 @@
 
 mod check;
 mod geo;
+mod mass;
 mod ring;
 pub mod sim;
 mod spring;
@@ -34,12 +35,15 @@ Lengths are head heights below the crown: 0.5 the top of the eyes, 1 the chin.
                   that reaches the chain, UniVRM and three-vrm `center` space)
 [hair.sides]      locks before the ears: length 0..2.6 (below 0.2 none); volume 0..1;
                   clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1; gravity 0..2; swing; inertia;
-                  strands 1..4 (thin spring chains side by side in each lock); falloff 0..1
+                  strands 1..4 (thin spring chains side by side in each lock; 1, as a narrow lock split
+                  in two is parted by the arm); falloff 0..1
 [hair.back]       style hang|gathered (gathered needs tails); length 0.5..3.0; volume 0..1;
                   clumps 3..12; curl -1..1; tip; flare 0..1; stiffness; drag; swing (38 to 60); inertia;
-                  strands 1..6 (thin spring chains side by side in each large lock, so the lock's tip can
-                  fan out; 4 gives 20 chains on 5 clumps); falloff 0..1 (how much softer the tip joint is
-                  than the root joint: the root holds, the end curls)
+                  strands 1..6 (thin spring chains side by side in each large lock that hangs past the
+                  shoulders, so the lock's tip can curl and turn; 1 by default, as split locks flare
+                  into a jagged sheet in a fast head turn; more than 2 sit so close that their ties
+                  pull them out of their swing cones); falloff 0..1
+                  (how much softer the tip joint is than the root joint: the root holds, the end curls)
 [hair.tails]      count 0..2 (2 needs angle >= 40); braid true|false; height 0..1 (nape to
                   top); angle 0..120 (from the back to the sides); length 0.3..3.5 (tie to
                   tip); volume 0..1; clumps 3..9; curl -1..1; tip; stiffness; drag; swing; inertia; falloff
@@ -77,6 +81,10 @@ Issues (all errors unless marked):
   plate_motion      (warning) the back or the sides move as one stiff plate: six chains or more whose tips
                     differ by under 15% of how far they move together. More `strands`, a softer tip
                     (`falloff`), a lower `stiffness`
+  hair_fan          (warning) the ends of the hanging locks (back and sides) line up in one plane seen from
+                    above, like a folding fan: across under 15% of along in the worst frame of a swing
+  hair_volume       (warning) the hanging hair is not a mass: under 0.02 head heights deep round the back of
+                    the head below the ears at rest (thin ribbons), or thinning to under 40% of that in a swing
   hair_stiff        (warning) hanging hair hardly moves in a head turn
   smooth_helmet     (warning) hardly any lock shapes in the outline at game size: pointed
                     tips, fewer and deeper clumps, bangs, tails or spikes

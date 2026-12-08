@@ -285,12 +285,6 @@ impl Rig {
     }
 }
 
-/// Whether a body part lies between two points: the line from one to the other goes through
-/// a capsule's core. Hair parted by an arm or the neck is not torn.
-pub fn parted(capsules: &[(Vec3, Vec3, f32, &str)], a: Vec3, b: Vec3) -> bool {
-    capsules.iter().any(|&(c0, c1, r, _)| closest(a, b, c0, c1).1 < r + 0.008)
-}
-
 /// How much of a chain's pull a vertex gets at `at` joints below its first: none at the root,
 /// all of it 0.7 of a joint down, so the roots and the scalp stay rigid with the head.
 pub fn root_ramp(at: f32) -> f32 {
@@ -301,11 +295,7 @@ pub fn root_ramp(at: f32) -> f32 {
 /// Locks closer than this at rest (metres on the reference head) are neighbours.
 pub const NEIGHBOUR: f32 = 0.1;
 /// A tie lets the neighbours drift to this many times their rest distance, then pulls.
-pub const TIE_SLACK: f32 = 1.2;
-/// Passes of the ties over the chains in each step.
-pub const TIE_PASSES: usize = 4;
-/// The extra slack at a lock's tip, over the roots' `TIE_SLACK`.
-pub const TIE_FAN: f32 = 0.25;
+pub const TIE_SLACK: f32 = 1.3;
 /// The fastest a joint may move relative to the head, metres a second on the reference head.
 pub const SPEED_LIMIT: f32 = 3.5;
 
@@ -450,39 +440,24 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
             }
             // Soft ties between neighbours: a lock may not drift off its neighbour. Contact is
             // given the last word again afterwards, so a tie never drags hair into the body.
-            for _ in 0..TIE_PASSES {
-                for link in &rig.links {
-                    let (pa, pb) = (now[link.a][link.i], now[link.b][link.i]);
-                    let d = pa.distance(pb);
-                    // Slack grows toward the tips, so that the ends of the locks can fan apart while
-                    // the roots stay tied; and no tie holds across a body part between two locks.
-                    let frac = link.i as f32 / (rig.chains[link.a].joints.len() - 1).max(1) as f32;
-                    let limit = link.rest.max(0.02 * rig.scale) * (TIE_SLACK + TIE_FAN * frac);
-                    if d > limit && !parted(&capsules, pa, pb) {
-                        let pull = (pb - pa).normalize_or(Vec3::X) * ((d - limit) * 0.5);
-                        for (k, sign) in [(link.a, 1.0), (link.b, -1.0)] {
-                            let root = now[k][link.i - 1];
-                            let mut moved = now[k][link.i] + pull * sign;
-                            let length = rig.chains[k].joints[link.i].distance(rig.chains[k].joints[link.i - 1]);
-                            if moved.distance(root) > length * 1.3 {
-                                moved = limited(root, moved, length * 1.3);
-                            }
-                            now[k][link.i] = contact(moved, root, link.i, rig.chains[k].hit, &capsules);
-                        }
+            for link in &rig.links {
+                let (pa, pb) = (now[link.a][link.i], now[link.b][link.i]);
+                let d = pa.distance(pb);
+                let limit = link.rest.max(0.02 * rig.scale) * TIE_SLACK;
+                if d > limit {
+                    let pull = (pb - pa).normalize_or(Vec3::X) * ((d - limit) * 0.5);
+                    for (k, sign) in [(link.a, 1.0), (link.b, -1.0)] {
+                        let moved = now[k][link.i] + pull * sign;
+                        let root = now[k][link.i - 1];
+                        now[k][link.i] = contact(moved, root, link.i, rig.chains[k].hit, &capsules);
                     }
                 }
             }
-            // Last word on every joint: nothing is left inside a body part.
+            // Contact has the last word, root to tip: a tie that moved a joint may have swung the
+            // stretch below it into the body.
             for (k, chain) in rig.chains.iter().enumerate() {
-                for i in 1..chain.joints.len() {
-                    let length = chain.joints[i].distance(chain.joints[i - 1]);
-                    let root = now[k][i - 1];
-                    // Ties never stretch a bone by more than a third; contact has the last word.
-                    let mut here = now[k][i];
-                    if here.distance(root) > length * 1.3 {
-                        here = limited(root, here, length * 1.3);
-                    }
-                    now[k][i] = contact(here, root, i, chain.hit, &capsules);
+                for i in 2..chain.joints.len() {
+                    now[k][i] = contact(now[k][i], now[k][i - 1], i, chain.hit, &capsules);
                 }
             }
             previous = h;
@@ -523,6 +498,12 @@ pub struct Sway {
     /// at the busiest moment (as a share of how far they moved together). `None` when no group
     /// of six or more chains moved far enough to tell.
     pub plate: Option<(String, f32)>,
+    /// How flat the ends of the hanging locks lie seen from above, at worst (`mass::fan`): 0 all
+    /// in one plane, like a folding fan. `None` with fewer than five hanging locks.
+    pub fan: Option<f32>,
+    /// The depth of the hair mass round the back of the head (`mass::volume`), head heights: at
+    /// rest and in the frame where it is least.
+    pub volume: Option<(f32, f32)>,
 }
 
 /// How differently the chains of a group move: for each group of six or more hanging chains,
@@ -627,7 +608,7 @@ pub fn measure(rig: &Rig, _wearer: &Wearer, poses: &[Poses], run: &Run) -> Sway 
             let root = chain[0];
             let total: f32 = rig.chains[k].joints.windows(2).map(|w| w[0].distance(w[1])).sum();
             for (i, &p) in chain.iter().enumerate() {
-                if !p.is_finite() || p.distance(root) > total * 1.3 + 0.05 {
+                if !p.is_finite() || p.distance(root) > total * 1.3 + 0.02 {
                     sway.exploded = true;
                 }
                 if f > 0 {
@@ -669,13 +650,9 @@ pub fn measure(rig: &Rig, _wearer: &Wearer, poses: &[Poses], run: &Run) -> Sway 
     }
     for link in &rig.links {
         let rest = link.rest.max(0.02 * rig.scale);
-        for (f, frame) in run.frames.iter().enumerate() {
+        for frame in &run.frames {
             let (pa, pb) = (frame[link.a][link.i], frame[link.b][link.i]);
             let d = pa.distance(pb);
-            // Hair an arm or the neck parts is not torn.
-            if d > rest * 1.2 && parted(&posed(rig, &poses[f]), pa, pb) {
-                continue;
-            }
             if d - link.rest > 0.01 * rig.scale && d / rest > sway.gap {
                 sway.gap = d / rest;
                 sway.gap_at = format!("`{}` and `{}` at joint {} (rest {:.0} mm, now {:.0} mm)", rig.chains[link.a].name, rig.chains[link.b].name, link.i, link.rest * 1000.0, d * 1000.0);
@@ -717,6 +694,14 @@ pub const PLATE_CHAINS: usize = 6;
 pub const PLATE_MOVE: f32 = 0.06;
 /// A moving group whose chains differ by less than this share of the move is one board.
 pub const PLATE_LIMIT: f32 = 0.15;
+/// Hanging locks whose tips, seen from above, spread less than this across against along are
+/// one flat fan. The shipped presets keep 0.25 or more at their worst frame; tips in a row, 0.
+pub const FAN_LIMIT: f32 = 0.15;
+/// The least depth of hair round the back of the head at rest, head heights (a single layer of
+/// thin ribbons is under 0.01; the shipped presets 0.03 (back hair combed up into tails) to 0.083).
+pub const VOLUME_LEAST: f32 = 0.02;
+/// The share of that depth a frame of the swing must keep (the shipped presets keep 0.5 or more).
+pub const VOLUME_KEPT: f32 = 0.4;
 
 /// What the numbers say.
 pub fn issues(s: &Sway) -> Vec<Issue> {
@@ -745,6 +730,18 @@ pub fn issues(s: &Sway) -> Vec<Issue> {
     {
         out.push(Issue { level: "warning", code: "plate_motion", message: format!("the `{group}` locks move as one stiff plate: at their busiest their tips differ by only {:.0}% of the way they move together (want {:.0}%): use more chains (`{group}.strands`), a softer tip (`{group}.falloff`), or a lower `{group}.stiffness`", share * 100.0, PLATE_LIMIT * 100.0) });
     }
+    if let Some(f) = s.fan
+        && f < FAN_LIMIT
+    {
+        out.push(Issue { level: "warning", code: "hair_fan", message: format!("the ends of the hanging locks line up in one plane, seen from above, like a folding fan: their spread across is {:.0}% of their spread along (want {:.0}%): tie the locks closer (fewer `strands`), lower the swing, or layer the back so some locks hang further out", f * 100.0, FAN_LIMIT * 100.0) });
+    }
+    if let Some((rest, least)) = s.volume {
+        if rest < VOLUME_LEAST {
+            out.push(Issue { level: "warning", code: "hair_volume", message: format!("the hanging hair is {rest:.3} head heights deep round the back of the head (want {VOLUME_LEAST}): flat ribbons, not a mass; raise volume and back.volume, or add clumps that stand further out") });
+        } else if least < rest * VOLUME_KEPT {
+            out.push(Issue { level: "warning", code: "hair_volume", message: format!("in a swing the hair round the back of the head thins to {:.0}% of its depth at rest (want {:.0}%): the locks spread apart; tie them closer or raise stiffness", least / rest * 100.0, VOLUME_KEPT * 100.0) });
+        }
+    }
     if s.gap > GAP_LIMIT {
         out.push(Issue { level: "warning", code: "hair_gap", message: format!("neighbouring locks drift to {:.1} times their rest distance ({}): the hair tears open; give them the same stiffness and drag, or lower the swing", s.gap, s.gap_at) });
     }
@@ -768,6 +765,8 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
         let mut sway = measure(&rig, wearer, &poses, &run);
         sway.scalp_bare = scalp_bare(part, &rig, wearer, &poses, &run);
         sway.eye_frames = eye_frames(&rig, wearer, &poses, &run);
+        sway.fan = super::mass::fan(&rig, &poses, &run, &super::geo::Head::new(wearer));
+        sway.volume = super::mass::volume(part, &rig, wearer, &poses, &run);
         shown.insert(what.to_string(), serde_json::json!({
             "into_body_mm": (sway.into_body_mm * 10.0).round() / 10.0,
             "crossings": sway.crossings,
@@ -777,6 +776,8 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
             "bangs_cover_eyes": sway.eye_frames,
             "hair_gap": (sway.gap * 100.0).round() / 100.0,
             "plate_motion": sway.plate.as_ref().map(|p| (p.1 * 1000.0).round() / 1000.0),
+            "hair_fan": sway.fan.map(|f| (f * 1000.0).round() / 1000.0),
+            "hair_volume": sway.volume.map(|(rest, least)| [(rest * 1000.0).round() / 1000.0, (least * 1000.0).round() / 1000.0]),
         }));
         if what == "turn" {
             worst.motion = sway.motion;
@@ -797,6 +798,16 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
             && worst.plate.as_ref().is_none_or(|w| p.1 < w.1)
         {
             worst.plate = sway.plate.clone();
+        }
+        if let Some(f) = sway.fan
+            && worst.fan.is_none_or(|w| f < w)
+        {
+            worst.fan = Some(f);
+        }
+        if let Some((rest, least)) = sway.volume
+            && worst.volume.is_none_or(|w| least / rest < w.1 / w.0)
+        {
+            worst.volume = Some((rest, least));
         }
         if sway.gap > worst.gap {
             worst.gap = sway.gap;

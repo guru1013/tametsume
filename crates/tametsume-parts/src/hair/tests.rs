@@ -133,7 +133,7 @@ fn eyes_covered_fires_on_long_bangs_and_not_on_hair_behind_the_face() {
     fires(&part, "eyes_covered");
     // The same hair with the fringe at the brow leaves the eyes clear although all the rest is behind them.
     let part = built("preset = \"bob\"", "standard");
-    assert!(issues_but_gap(&part).is_empty(), "{:?}", codes(&part));
+    assert!(part.issues.is_empty(), "{:?}", codes(&part));
     assert!(part.metrics["eye_hidden"][0].as_f64().unwrap() < 0.05);
 }
 
@@ -421,7 +421,7 @@ fn swinging_the_chains_moves_the_hanging_hair_without_tearing_it() {
             }
         }
         // Neighbouring vertices differ by a few percent of the push, never by a whole lock.
-        assert!(stretch < 0.04, "{name}: an edge stretched by {stretch} m");
+        assert!(stretch < 0.03, "{name}: an edge stretched by {stretch} m");
         assert!(tips == 0 || tips_moved * 10 >= tips * 8, "{name}: only {tips_moved} of {tips} low vertices follow a spring");
     }
 }
@@ -463,7 +463,7 @@ fn the_spring_description_is_complete() {
     assert_eq!(part.meta["colors"]["shade"], "#b57a3c");
     // Stiffness and drag come from the data.
     let stiff = built("preset = \"long_straight\"\n[back]\nstiffness = 3.5\ndrag = 0.9", "standard");
-    assert!(stiff.meta["springs"]["chains"].as_array().unwrap().iter().any(|c| (c["stiffness"].as_f64().unwrap() / 3.5 - 1.0).abs() < 0.17 && (c["drag"].as_f64().unwrap() / 0.9 - 1.0).abs() < 0.13));
+    assert!(stiff.meta["springs"]["chains"].as_array().unwrap().iter().any(|c| (c["stiffness"].as_f64().unwrap() - 3.5).abs() < 1e-6 && (c["drag"].as_f64().unwrap() - 0.9).abs() < 1e-6));
 }
 
 #[test]
@@ -723,7 +723,7 @@ fn every_lock_has_its_own_chain_of_three_to_five_joints() {
         let (part, _, rig) = rig_of(name, "standard");
         let lock_chains: Vec<_> = rig.chains.iter().filter(|c| c.group != "tails").collect();
         assert!(lock_chains.len() >= 6, "{name}: {}", lock_chains.len());
-        assert!(lock_chains.iter().all(|c| (3..=7).contains(&c.joints.len())), "{name}");
+        assert!(lock_chains.iter().all(|c| (3..=5).contains(&c.joints.len())), "{name}");
         // Every hanging section moves vertices only through its own chains, and no two locks share one.
         let rows = part.meta["springs"]["vertices"].as_object().unwrap();
         for (piece, binds) in rows {
@@ -774,7 +774,7 @@ fn the_presets_sway_in_a_head_turn_and_in_the_slash_without_trouble() {
             assert!(sway.scalp_bare <= sim::SCALP_LIMIT, "{name} {what}: {sway:?}");
             assert!(sway.residual <= sim::RESIDUAL_LIMIT, "{name} {what}: {sway:?}");
             // Neighbouring locks stay together, but for the back hair that a shoulder splits.
-            let allowed = if name == "hime_cut" { 6.0 } else if name == "long_straight" { 3.5 } else { 2.0 };
+            let allowed = if ["long_straight", "hime_cut"].contains(&name) { 4.0 } else if name == "twin_tails" { 2.0 } else { sim::GAP_LIMIT };
             assert!(sway.gap <= allowed, "{name} {what}: {sway:?}");
         }
         assert!(issues_but_gap(&part).is_empty(), "{name}: {:?}", issues_but_gap(&part));
@@ -1066,7 +1066,7 @@ fn the_cone_holds_every_segment_near_its_rest_direction() {
                     let rest = (c.joints[i] - c.joints[i - 1]).normalize();
                     let now = (frame[k][i] - frame[k][i - 1]).normalize();
                     let turned = (h.rot * rest).angle_between(now);
-                    assert!(turned <= c.angle + 0.06, "{} joint {i} frame {f}: {:.0} degrees against {:.0}", c.name, turned.to_degrees(), c.angle.to_degrees());
+                    assert!(turned <= c.angle + 0.02, "{} joint {i} frame {f}: {:.0} degrees against {:.0}", c.name, turned.to_degrees(), c.angle.to_degrees());
                 }
             }
         }
@@ -1257,15 +1257,113 @@ fn plate_motion_fires_when_a_group_moves_as_one_board_and_not_when_the_locks_fan
 }
 
 #[test]
-fn the_shipped_back_hair_fans_instead_of_moving_as_a_board() {
+fn split_back_locks_turn_lock_by_lock_instead_of_moving_as_a_board() {
     for name in ["long_straight", "hime_cut"] {
-        let (part, _, rig) = rig_of(name, "standard");
+        let part = built(&format!("{}[back]\nstrands = 2", preset(name)), "standard");
+        let rig = sim::Rig::from_meta(&part.meta, &Wearer::new("standard").unwrap()).unwrap();
+        // Two chains side by side in each of the five large locks, each with the lock's own joint count.
         let back = rig.chains.iter().filter(|c| c.group == "back").count();
-        assert!(back >= 16, "{name}: {back} back chains");
+        assert!(back >= 10, "{name}: {back} back chains");
         for what in ["turn", "slash"] {
             let share = part.metrics["sway"][what]["plate_motion"].as_f64().expect("the group moved far enough to judge");
             assert!(share > f64::from(sim::PLATE_LIMIT) * 3.0, "{name} {what}: {share}");
         }
         assert!(part.issues.iter().all(|i| i.code != "plate_motion"));
+    }
+}
+
+// ---- the hair as a mass ----------------------------------------------------------------------
+
+#[test]
+fn hair_fan_fires_when_the_lock_ends_line_up_in_one_plane() {
+    let (part, wearer, rig) = rig_of("long_straight", "standard");
+    let head = geo::Head::new(&wearer);
+    let poses = still(4);
+    let hanging: Vec<usize> = (0..rig.chains.len()).filter(|&k| matches!(rig.chains[k].group.as_str(), "back" | "sides")).collect();
+    // Every hanging lock's end swung onto one line behind the head: a folding fan.
+    let frames: Vec<Vec<Vec<Vec3>>> = (0..4)
+        .map(|f| {
+            rig.chains
+                .iter()
+                .enumerate()
+                .map(|(k, c)| {
+                    let mut joints = c.joints.clone();
+                    if f > 1 && let Some(n) = hanging.iter().position(|&h| h == k) {
+                        let x = n as f32 / hanging.len() as f32 * 1.6 - 0.8;
+                        *joints.last_mut().unwrap() = head.world(vec3(x, -1.2, -0.6));
+                    }
+                    joints
+                })
+                .collect()
+        })
+        .collect();
+    let fan = mass::fan(&rig, &poses, &run_of(&rig, frames), &head).expect("long hair has hanging locks");
+    assert!(fan < 0.02, "{fan}");
+    let issue = sim::issues(&sim::Sway { fan: Some(fan), ..Default::default() }).into_iter().find(|i| i.code == "hair_fan").expect("a fan is reported");
+    assert_eq!(issue.level, "warning");
+    // The same hair at rest stands round the back in a U, and in its own swing it stays one.
+    let rest = mass::fan(&rig, &poses, &run_of(&rig, (0..4).map(|_| rig.chains.iter().map(|c| c.joints.clone()).collect()).collect()), &head).unwrap();
+    assert!(rest > 0.3, "{rest}");
+    assert!(part.metrics["sway"]["turn"]["hair_fan"].as_f64().unwrap() > f64::from(sim::FAN_LIMIT) * 1.5);
+    assert!(sim::issues(&sim::Sway { fan: Some(rest), ..Default::default() }).iter().all(|i| i.code != "hair_fan"));
+    // The arithmetic: points on a line are flat, points on a ring are not.
+    assert!(mass::flatness(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]) < 1e-3);
+    assert!(mass::flatness(&[(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)]) > 0.99);
+}
+
+#[test]
+fn hair_volume_fires_on_flat_ribbons_and_on_hair_that_thins_in_a_swing() {
+    let (part, wearer, rig) = rig_of("long_straight", "standard");
+    let head = geo::Head::new(&wearer);
+    let poses = still(4);
+    let resting = run_of(&rig, (0..4).map(|_| rig.chains.iter().map(|c| c.joints.clone()).collect()).collect());
+    let (rest, least) = mass::volume(&part, &rig, &wearer, &poses, &resting).expect("long hair to sound");
+    assert!(rest > sim::VOLUME_LEAST * 2.0 && (least - rest).abs() < 1e-4, "{rest} {least}");
+    assert!(sim::issues(&sim::Sway { volume: Some((rest, least)), ..Default::default() }).iter().all(|i| i.code != "hair_volume"));
+    // The same hair pressed into one thin shell round the head: ribbons with no depth.
+    let mut flat = Part { pieces: part.pieces.clone(), meta: part.meta.clone(), ..Part::default() };
+    for piece in flat.pieces.iter_mut().filter(|p| p.name.starts_with("back") || p.name.starts_with("sides") || p.name.starts_with("cap")) {
+        for p in piece.positions.iter_mut() {
+            let l = head.local(*p);
+            let r = vec3(l.x, 0.0, l.z).length().max(1e-4);
+            *p = head.world(vec3(l.x / r * 0.55, l.y, l.z / r * 0.55));
+        }
+    }
+    let (thin, _) = mass::volume(&flat, &rig, &wearer, &poses, &resting).expect("still hair to sound");
+    assert!(thin < sim::VOLUME_LEAST * 0.5, "{thin}");
+    let issue = sim::issues(&sim::Sway { volume: Some((thin, thin)), ..Default::default() }).into_iter().find(|i| i.code == "hair_volume").expect("ribbons are reported");
+    assert_eq!(issue.level, "warning");
+    // The real hair with every hanging chain flung far out to one side: the back of the head empties.
+    // (Frames are sounded every sixth; the seventh is flung.)
+    let poses = still(8);
+    let flung = run_of(
+        &rig,
+        (0..8)
+            .map(|f| rig.chains.iter().map(|c| c.joints.iter().enumerate().map(|(i, &p)| if f > 1 && i > 0 && c.group != "bangs" { p + vec3(0.5, 0.2, 0.0) } else { p }).collect()).collect())
+            .collect(),
+    );
+    let (rest, least) = mass::volume(&part, &rig, &wearer, &poses, &flung).unwrap();
+    assert!(least < rest * sim::VOLUME_KEPT, "{rest} {least}");
+    assert!(sim::issues(&sim::Sway { volume: Some((rest, least)), ..Default::default() }).iter().any(|i| i.code == "hair_volume"));
+    // The shipped presets keep their depth in both swings.
+    for what in ["turn", "slash"] {
+        let v = part.metrics["sway"][what]["hair_volume"].as_array().unwrap();
+        assert!(v[1].as_f64().unwrap() > v[0].as_f64().unwrap() * f64::from(sim::VOLUME_KEPT), "{what}: {v:?}");
+    }
+}
+
+#[test]
+#[ignore = "prints the mass numbers of every preset"]
+fn mass_numbers() {
+    for name in names() {
+        if std::env::var("NUM_ONLY").is_ok_and(|only| only != name) {
+            continue;
+        }
+        let (part, wearer, rig) = rig_of(name, "standard");
+        let head = geo::Head::new(&wearer);
+        for (what, poses) in [("turn", sim::head_turn(&wearer, 70.0)), ("slash", slash(&wearer))] {
+            let run = sim::simulate(&rig, &poses, 60.0);
+            println!("MASS {name} {what} volume {:?} fan {:?}", mass::volume(&part, &rig, &wearer, &poses, &run), mass::fan(&rig, &poses, &run, &head));
+        }
     }
 }
