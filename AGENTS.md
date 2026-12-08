@@ -64,7 +64,7 @@ it keeps creeping (`drift`).
 | `hand_jump` | a hand crosses most of an arm's length in one frame, which no professional clip does. Give the two keys more time or put the hand positions closer; changing the ease alone rarely cures it. Usually clears the `limb_snap` beside it |
 | `limb_snap` | a shoulder, elbow, hip, knee or the head jumps further in one frame than any professional clip does. Give the change more frames, move less between the two keys, or replace `snap`, which puts over half the motion into the first frame of a short move. If the message says the arm rolls over, start with the elbow hint or `blade`, not the timing |
 | `wrist_bent` | turn `blade` more across the forearm, or move the elbow |
-| `foot_slide` | keep planted feet at the same position, or lift them while they move |
+| `foot_slide` | keep planted feet at the same position, or lift them while they move. A pitched foot whose toes still touch the floor counts as planted |
 | `weak_impact` | ease into the hit with `in`; a fast wind-up should not outrun the strike |
 | `joint_limit` | a body cannot do this; change `blade`, the hand position or the foot turn named, and do not ship it |
 | `blade_hidden` | change `blade`: from above, "out to the side and up" points straight at the viewer |

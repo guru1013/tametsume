@@ -310,3 +310,25 @@ pose='a'"
     assert!(trunk.iter().any(|m| m.contains("left arm passes into the trunk")), "{trunk:?}");
     assert!(held("[-0.3, 1.0, 0.3]").is_empty());
 }
+
+#[test]
+fn a_raised_heel_leaves_the_toes_on_the_floor() {
+    let spec: crate::spec::MotionSpec = toml::from_str(
+        "name='s'
+[poses.a]
+right_foot_turn=[0.0, 40.0]
+[[keys]]
+t=0.0
+pose='a'
+[[keys]]
+t=0.2
+pose='a'",
+    )
+    .unwrap();
+    let skeleton = Skeleton::default();
+    let clip = crate::compile::compile(&spec, &skeleton, None).unwrap();
+    let (toe, foot) = (Bone::RToe as usize, Bone::RFoot as usize);
+    let at = &clip.frames[0].position;
+    assert!((at[toe].y - skeleton.rest[toe].y).abs() < 0.005, "{}", at[toe].y);
+    assert!(at[foot].y > skeleton.rest[foot].y + 0.04, "{}", at[foot].y);
+}

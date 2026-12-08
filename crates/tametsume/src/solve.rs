@@ -569,12 +569,16 @@ fn finish(
         let facing = turn(Vec3::new(yaw, 0.0, 0.0));
         let pole = (facing * Vec3::NEG_Z + hips * Vec3::NEG_Z * 0.4).normalize();
         let leg = limb(skeleton, &position, [up, low, foot], Vec3::NEG_Z);
-        let (upper, lower, knee, ankle, over) = two_bone(leg, pose.feet[s], pole);
+        let sole = turn(Vec3::new(yaw, pose.foot_turn[s].y, 0.0));
+        // A foot pitched onto its toes lifts the heel; it does not push them into the floor.
+        let toe_at = pose.feet[s].y + (sole * skeleton.offset(toe as usize)).y;
+        let target = pose.feet[s] + Vec3::Y * (skeleton.rest[toe as usize].y - toe_at).max(0.0);
+        let (upper, lower, knee, ankle, over) = two_bone(leg, target, pole);
         overreach[2 + s] = over;
-        miss[2 + s] = toward(ankle, pose.feet[s]);
+        miss[2 + s] = toward(ankle, target);
         rotation[up as usize] = upper;
         rotation[low as usize] = lower;
-        rotation[foot as usize] = turn(Vec3::new(yaw, pose.foot_turn[s].y, 0.0));
+        rotation[foot as usize] = sole;
         // Toes stay flat on the floor, and point with the foot once it leaves it.
         let tiptoe = 0.12 * pose.foot_turn[s].y.max(0.0).to_radians().sin();
         let height = pose.feet[s].y - skeleton.rest[foot as usize].y - tiptoe;

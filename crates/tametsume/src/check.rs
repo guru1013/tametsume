@@ -241,10 +241,13 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             if speed > peak.0 {
                 peak = (speed, t);
             }
-            for foot in [LFoot, RFoot] {
-                let (a, b) = (last.position[foot as usize], p(foot));
-                if a.y < clip.ankle + 0.007 && b.y < clip.ankle + 0.007 {
-                    let moved = Vec3::new(b.x - a.x, 0.0, b.z - a.z).length();
+            // A foot is planted while its toes are down, whether or not its heel is.
+            for (foot, toe) in [(LFoot, LToe), (RFoot, RToe)] {
+                let floor = clip.skeleton.rest[toe as usize].y + 0.007;
+                if last.position[toe as usize].y < floor && p(toe).y < floor {
+                    // Pivoting on the heel or the toes is not sliding: both ends must travel.
+                    let travel = |b: Bone| ((p(b) - last.position[b as usize]) * Vec3::new(1.0, 0.0, 1.0)).length();
+                    let moved = travel(foot).min(travel(toe));
                     if moved > 0.004 {
                         slide += moved;
                     }

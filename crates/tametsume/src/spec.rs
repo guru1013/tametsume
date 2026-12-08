@@ -49,7 +49,8 @@ pub struct PoseSpec {
     /// Ankle positions, measured from the character's origin (they do not follow the pelvis).
     pub left_foot: Option<V3>,
     pub right_foot: Option<V3>,
-    /// `[yaw, pitch]` degrees of each foot. Positive pitch raises the heel.
+    /// `[yaw, pitch]` degrees of each foot. Positive pitch raises the heel; the ankle rises
+    /// as far as needed to keep the toes out of the floor.
     pub left_foot_turn: Option<[f32; 2]>,
     pub right_foot_turn: Option<[f32; 2]>,
 }
