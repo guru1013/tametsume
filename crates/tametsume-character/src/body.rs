@@ -98,7 +98,7 @@ pub struct Band {
     open: String,
     /// Stiffness of the flesh, 0..1. The material's if not given.
     pub firmness: Option<f32>,
-    /// Times stiffer the covered side is for its fabric; 1 for a bare strap.
+    /// How hard the covering holds the covered side: stiffer, and pressed in next to the band. 1 for a bare strap.
     #[serde(default = "fabric")]
     fabric: f32,
     /// How much softer the limb's soft side is than the side opposite.
@@ -1282,6 +1282,9 @@ pub fn apply(glb: &mut Glb, body: &Body) -> Value {
             .collect::<Vec<_>>(),
         "preset": body.preset.as_ref().map(|name| json!({ "name": name, "applied": "radii, chest and material; the skeleton is not moved, so height, shoulder and hip spacing, leg length and joint balls are not" })),
         "point_fit": point_fit(&volumes),
+        // The outline of the figure these points make, as a plain mannequin: corners and ripples
+        // along the front, side and back, each with the body place named. Empty is quiet.
+        "outline_flaws": body.reshapes().then(|| crate::bodysheet::flaws(&crate::figure::Mannequin::new(body.build(), &points))),
         "continuity": continuity,
         "posed": posed,
         "test_clip_error": clip_error,
@@ -1374,7 +1377,7 @@ pub fn document() -> String {
          material apply; the skeleton is not moved.\n\n\
          `[[body.band]]` presses a strap or stocking top into a limb, solved as incompressible flesh under skin: what the band pushes in comes up \
          beside it. It takes `region`, `at` (0..1 along the bone), `width_mm`, and optionally `depth_mm` (5), `open` (`\"start\"` or `\"end\"`: \
-         which side is bare), `firmness` (stiffness, 0..1; soft material 0.7, firm 0.85), `fabric` (3, times stiffer under the fabric), `uneven` \
+         which side is bare), `firmness` (stiffness, 0..1; soft material 0.7, firm 0.85), `fabric` (3, how hard the covering holds: stiffer, and pressed in beside the band), `uneven` \
          (0.2) and `exaggerate` (1: the physics as it is).\n\n| preset | height | heads |\n|---|---|---|\n",
     );
     for (name, p) in figure::presets() {

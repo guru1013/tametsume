@@ -10,8 +10,10 @@
 //! - bending: it resists curvature (`B w''²`),
 //! - flow: moving tissue far costs (`flux²`), so what is displaced stays near.
 //!
-//! Firmness is stiffness: firm flesh passes the volume further and rises less. Fabric on the
-//! covered side holds the flesh harder. Nothing draws a lip, an overhang or a droop.
+//! Firmness is stiffness: firm flesh passes the volume further and rises less. The fabric on the
+//! covered side is one piece with the band: next to it the knit is pulled almost as tight, and it
+//! eases over a few centimetres to a light press. So flesh neither springs out into a rim below
+//! the band nor stands up under the fabric. Nothing draws a lip, an overhang or a droop.
 
 use glam::Vec3;
 use std::f32::consts::TAU;
@@ -19,6 +21,10 @@ use std::f32::consts::TAU;
 /// Metres of one cell along the limb.
 const CELL: f32 = 0.001;
 const MERIDIANS: usize = 48;
+/// How deep the covering presses far from its band, as a part of the band's depth, and the
+/// metres over which it eases to that.
+const FABRIC_PRESS: f64 = 0.25;
+const FABRIC_EASE: f64 = 0.018;
 
 /// What the solve needs to know of a band. Lengths in metres.
 pub struct Setting {
@@ -29,11 +35,11 @@ pub struct Setting {
     /// -1 bare skin toward the start of the bone, +1 toward its end.
     pub bare: f32,
     pub firmness: f32,
-    /// Times stiffer the covered side is for its fabric.
+    /// How hard the covering holds, 1 not at all (a bare strap).
     pub fabric: f32,
     /// How much softer the soft side is than the side opposite.
     pub uneven: f32,
-    /// Times the swell; 1 leaves the solve as it is.
+    /// Over 1 adds a round bulge beside the open edge; 1 leaves the solve as it is.
     pub exaggerate: f32,
 }
 
@@ -91,12 +97,23 @@ fn meridian(radius: &[f64], soft: f64, s: &Setting) -> Vec<f64> {
     let depth = s.depth as f64;
     // Distance past the open edge, positive on the bare side.
     let past = |i: f64| s.bare as f64 * ((i + 0.5) * h - s.centre as f64) - s.width as f64 / 2.0;
-    let covered = |i: f64| {
-        let u = past(i);
-        // The fabric takes hold within a few millimetres of the strap.
-        let t = ((-u - s.width as f64) / 0.004).clamp(0.0, 1.0);
-        1.0 + (s.fabric as f64 - 1.0) * t * t * (3.0 - 2.0 * t)
+    let step = |from: f64, to: f64, x: f64| {
+        let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
     };
+    // How near the band a covered cell is, 1 at its edge.
+    let near = |i: f64| (-(-past(i) - s.width as f64).max(0.0) / FABRIC_EASE).exp();
+    // How hard the covering holds a cell: hardest beside the band, fading toward the end of
+    // the limb, past which it goes on holding.
+    let covering = |i: f64| {
+        if past(i) >= -(s.width as f64) {
+            return 0.0;
+        }
+        let end = if s.bare < 0.0 { n as f64 - i } else { i } * h;
+        (s.fabric as f64 - 1.0) * (1.0 + 4.0 * near(i)) * step(0.0, 0.12, end)
+    };
+    // Where the covering would take the skin.
+    let squeeze = |i: f64| depth * (FABRIC_PRESS + (1.0 - FABRIC_PRESS) * near(i));
     let strap = |i: usize| (-(s.width as f64)..=0.0).contains(&past(i as f64));
     let stiff = 1.0 - s.uneven as f64 * soft;
     let mut w = vec![0.0f64; n];
@@ -143,13 +160,14 @@ fn meridian(radius: &[f64], soft: f64, s: &Setting) -> Vec<f64> {
         };
         for i in 0..n {
             let (terms, c) = mix(&[(i, 1.0)]);
-            add(&terms, c, h * stiff * covered(i as f64));
+            add(&terms, c, h * stiff);
+            add(&terms, c + squeeze(i as f64), h * stiff * covering(i as f64));
             if strap(i) {
                 add(&terms, c + depth, h * 1e5);
             }
             if i + 1 < n {
                 let (terms, c) = mix(&[(i, -1.0 / h), (i + 1, 1.0 / h)]);
-                add(&terms, c, h * stiff * covered(i as f64 + 0.5) * tension * tension);
+                add(&terms, c, h * stiff * (1.0 + covering(i as f64 + 0.5)) * tension * tension);
             }
             if i > 0 && i + 1 < n {
                 let k = 1.0 / (h * h);
@@ -170,6 +188,19 @@ fn meridian(radius: &[f64], soft: f64, s: &Setting) -> Vec<f64> {
     w
 }
 
+/// What exaggeration adds on the bare side, in the same unit as the swell's height `top`: a
+/// round bulge standing highest a little way from the edge and dying away beyond, so that the
+/// limb further on keeps its shape. Nothing under the band or its covering.
+fn bulge(top: f64, cell: usize, s: &Setting) -> f64 {
+    let past = s.bare as f64 * ((cell as f64 + 0.5) * CELL as f64 - s.centre as f64) - s.width as f64 / 2.0;
+    if past <= 0.0 {
+        return 0.0;
+    }
+    let v = past / 0.018;
+    let fade = ((past - 0.03) / 0.06).clamp(0.0, 1.0);
+    top * v * (1.0 - v).exp() * (1.0 - fade * fade * (3.0 - 2.0 * fade))
+}
+
 /// Solve a band on a limb `length` long whose resting radius at a distance and angle is
 /// `radius`; `soft` is the angle of its soft side.
 pub fn solve(length: f32, radius: impl Fn(f32, f32) -> f32, soft: f32, setting: &Setting) -> Solved {
@@ -181,8 +212,9 @@ pub fn solve(length: f32, radius: impl Fn(f32, f32) -> f32, soft: f32, setting: 
         let r: Vec<f64> = (0..n).map(|i| radius((i as f32 + 0.5) * CELL, angle).max(0.005) as f64).collect();
         let mut w = meridian(&r, (angle - soft).cos() as f64, setting);
         if setting.exaggerate != 1.0 {
-            for w in &mut w {
-                *w += (setting.exaggerate as f64 - 1.0) * w.max(0.0);
+            let top = w.iter().copied().fold(0.0, f64::max);
+            for (i, w) in w.iter_mut().enumerate() {
+                *w += (setting.exaggerate as f64 - 1.0) * bulge(top, i, setting);
             }
         }
         for (i, &w) in w.iter().enumerate() {

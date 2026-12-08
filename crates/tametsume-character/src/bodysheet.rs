@@ -497,8 +497,11 @@ fn whole(height: usize) -> View {
     look(vec3(-0.11, -0.195, -0.11), vec3(0.11, 0.195, 0.11), 0.0, height * 3 / 5, height)
 }
 
+/// Row B's `exaggerate` on the comparison sheet.
+const EXAGGERATED: f32 = 1.7;
+
 /// Band settings side by side: front, turned, outline, and as small as a game shows it.
-fn band_columns(cases: &[(&str, String)]) -> Result<Image, String> {
+fn band_columns(cases: &[(String, String)]) -> Result<Image, String> {
     const W: usize = 440;
     const H: usize = 440;
     let mut sheet = Image::new(cases.len() * (W + 2), 4 * (H + 2), [255; 3]);
@@ -524,7 +527,7 @@ fn band_columns(cases: &[(&str, String)]) -> Result<Image, String> {
                 small.put(160 + dx, 30 + y, game.get(dx / 3, y / 3));
             }
         }
-        crate::sheet::label(&mut small, 10, 10, "130 PX AND 3X");
+        crate::sheet::label(&mut small, 10, 10, &format!("{name} 130 PX AND 3X"));
         sheet.blit(&small, x, 3 * (H + 2));
     }
     Ok(sheet)
@@ -682,6 +685,16 @@ fn measured(name: &str, preset: &figure::Preset, points: &[figure::Point], volum
     })
 }
 
+/// A mannequin's outline flaws as the reports list them.
+pub fn flaws(mannequin: &Mannequin) -> Value {
+    mannequin
+        .flaws()
+        .iter()
+        .map(|f| json!({ "outline": f.edge, "place": f.place, "height_m": crate::thousandths(f.height_m), "kind": f.kind, "degrees": f.degrees }))
+        .collect::<Vec<_>>()
+        .into()
+}
+
 /// Every body type, front, side, back and small, all to one scale; and what each measures.
 fn body_presets() -> (Image, Vec<Value>) {
     const W: usize = 300;
@@ -694,7 +707,10 @@ fn body_presets() -> (Image, Vec<Value>) {
     for (column, (name, preset)) in all.iter().enumerate() {
         let points = figure::resolve(preset, &BTreeMap::new()).expect("a preset");
         let (triangles, volume) = Mannequin::new(preset, &points).mesh(0.005);
-        stats.push(measured(name, preset, &points, volume));
+        let mannequin = Mannequin::new(preset, &points);
+        let mut stat = measured(name, preset, &points, volume);
+        stat["outline_flaws"] = flaws(&mannequin);
+        stats.push(stat);
         let model = mesh_model(&triangles);
         let renderer = Renderer::new(&model);
         let x = column * (W + 2);
@@ -783,8 +799,19 @@ pub fn mannequins(out: &Path) -> Result<(Vec<PathBuf>, Value), String> {
     let (presets, stats) = body_presets();
     save("body_presets.png", presets)?;
     save("thigh_profile.png", thigh_profile()?)?;
-    let physics = [("A FIRM 03", "firmness = 0.3\n"), ("A FIRM 07", "firmness = 0.7\n"), ("A FIRM 10", "firmness = 1.0\n")];
-    save("band_compare.png", band_columns(&physics.map(|(n, s)| (n, s.to_string())))?)?;
+    // Row A the physics alone, row B its swell drawn larger.
+    let row = |name: &str, times: f32| {
+        let cases: Vec<(String, String)> = [(0.3, "03"), (0.7, "07"), (1.0, "10")]
+            .iter()
+            .map(|(f, text)| (format!("{name} FIRM {text}"), format!("firmness = {f:.1}\nexaggerate = {times:.1}\n")))
+            .collect();
+        band_columns(&cases)
+    };
+    let (a, b) = (row("A", 1.0)?, row("B", EXAGGERATED)?);
+    let mut both = Image::new(a.width, a.height + 24 + b.height, [60, 50, 70]);
+    both.blit(&a, 0, 0);
+    both.blit(&b, 0, a.height + 24);
+    save("band_compare.png", both)?;
     let mut bands = Vec::new();
     for firmness in [0.3, 0.7, 1.0] {
         let settings = demo_band(&format!("firmness = {firmness:.1}\n"))?;
