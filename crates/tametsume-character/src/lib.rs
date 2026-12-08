@@ -6,6 +6,7 @@ pub mod bust;
 pub mod check;
 pub mod curve;
 pub mod datalog;
+pub mod face_template;
 pub mod glb;
 pub mod gltf;
 pub mod guide;

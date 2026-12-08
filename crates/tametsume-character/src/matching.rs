@@ -8,7 +8,7 @@
 
 use crate::check::Change;
 use crate::metrics::{self, Metric, Shot};
-use crate::head::Head;
+use crate::head::{self, Head};
 use crate::mesh::Image;
 use crate::paint::{Eye, brow_line, mouth_half};
 use crate::registry::{Character, Kind, find, parse_color};
@@ -670,8 +670,11 @@ fn on_base(param: &str) -> Option<&'static str> {
     })
 }
 
-fn fitted_keys(c: &Character) -> &'static [&'static str] {
-    if c.base.is_some() { base::FITTED } else { FITTED }
+fn fitted_keys(c: &Character) -> Vec<&'static str> {
+    if c.base.is_some() {
+        return base::FITTED.to_vec();
+    }
+    FITTED.iter().copied().filter(|key| !head::fixed(c, key)).collect()
 }
 
 fn safe_of(param: &str) -> (f32, f32) {
@@ -1319,7 +1322,7 @@ pub fn fit(start: &Character, references: &[Reference]) -> Character {
             for key in fitted_keys(start) {
                 // The depth is read from the nose's offset from the midline, below, and the
                 // rest of the profile is chosen among distinct starts, not nudged.
-                if ["nose.height", "nose.ridge", "face.profile_depth"].contains(key) {
+                if ["nose.height", "nose.ridge", "face.profile_depth"].contains(&key) {
                     continue;
                 }
                 let (low, high) = safe_of(key);
@@ -1523,8 +1526,8 @@ pub fn run(path: &Path, references: &[PathBuf], out: &Path, search: bool) -> Res
         let (start, profile) = profile_start(&character, &references);
         let fitted = fit(&start, &references);
         let changes: Vec<Change> = fitted_keys(&character)
-            .iter()
-            .chain(character.base.is_some().then_some(&"base.nose_depth"))
+            .into_iter()
+            .chain(character.base.is_some().then_some("base.nose_depth"))
             .filter(|k| (fitted.num(k) - character.num(k)).abs() > 0.004)
             .map(|k| Change { param: k.to_string(), now: character.num(k), suggest: fitted.num(k) })
             .collect();

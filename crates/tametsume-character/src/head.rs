@@ -1,8 +1,12 @@
 //! The head: a fixed grid of rings from chin to crown. Each ring is a cross-section drawn
 //! through six points, and each point's position is a curve over height, so the front outline,
 //! the profile and the three-quarter cheek line are controlled separately.
+//!
+//! With the face template the front half of every ring comes from `face_template` instead: the
+//! surface of a modelled anime face. The back of the head and the shading stay generated.
 
 use crate::curve::{bump, catmull, lerp, smooth, spline};
+use crate::face_template as template;
 use crate::mesh::Mesh;
 use crate::registry::Character;
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -46,6 +50,55 @@ pub struct Head<'a> {
 const DOME: f32 = 0.62;
 const APEX_Z: f32 = -0.045;
 const NOSE_H: f32 = 0.268;
+const TEMPLATE_NOSE: f32 = 0.018;
+
+/// Shape parameters that do nothing to a templated face.
+const TEMPLATE_FIXED: &[&str] = &["face.cheek", "face.chin_point", "face.profile_depth", "nose.size", "nose.ridge"];
+
+/// Half width of the generated front outline before the shape parameters.
+fn outline(h: f32) -> f32 {
+    spline(
+        &[
+            (0.0, 0.020),
+            (0.02, 0.060),
+            (0.06, 0.133),
+            (0.11, 0.208),
+            (0.16, 0.262),
+            (0.23, 0.298),
+            (0.31, 0.314),
+            (0.40, 0.3181),
+            (0.50, 0.332),
+            (DOME, 0.345),
+        ],
+        h,
+    )
+}
+
+/// Whether the face surface comes from the template.
+pub fn templated(c: &Character) -> bool {
+    match c.choice("face.template") {
+        "female" => true,
+        "generated" => false,
+        _ => c.choice("style.reference") == "female",
+    }
+}
+
+/// Whether changing `key` would leave this character's face as it is.
+pub fn fixed(c: &Character, key: &str) -> bool {
+    templated(c) && TEMPLATE_FIXED.contains(&key)
+}
+
+/// The two neighbours of `x` in ascending positions, and the weight of the second.
+fn locate(at: &[f32], x: f32) -> (usize, usize, f32) {
+    let i = at.iter().rposition(|a| *a <= x).unwrap_or(0).min(at.len() - 2);
+    (i, i + 1, ((x - at[i]) / (at[i + 1] - at[i])).clamp(0.0, 1.0))
+}
+
+fn between(points: &[(f32, f32)], x: f32) -> f32 {
+    let i = points.iter().rposition(|p| p.0 <= x).unwrap_or(0).min(points.len() - 2);
+    let (a, b) = (points[i], points[i + 1]);
+    lerp(a.1, b.1, ((x - a.0) / (b.0 - a.0)).clamp(0.0, 1.0))
+}
 
 impl<'a> Head<'a> {
     pub fn new(c: &'a Character) -> Self {
@@ -74,21 +127,7 @@ impl<'a> Head<'a> {
 
     /// Half width of the front outline.
     pub fn width(&self, h: f32) -> f32 {
-        let base = spline(
-            &[
-                (0.0, 0.020),
-                (0.02, 0.060),
-                (0.06, 0.133),
-                (0.11, 0.208),
-                (0.16, 0.262),
-                (0.23, 0.298),
-                (0.31, 0.314),
-                (0.40, 0.3181),
-                (0.50, 0.332),
-                (DOME, 0.345),
-            ],
-            h,
-        );
+        let base = outline(h);
         let scale = 1.0
             + 0.09 * self.n("face.width")
             + 0.09 * self.n("face.cheek") * bump(h, 0.22, 0.11)
@@ -139,21 +178,61 @@ impl<'a> Head<'a> {
         spline(&[(0.0, 0.245), (0.04, 0.19), (0.10, 0.115), (0.18, 0.045), (0.28, -0.005), (0.45, -0.045), (DOME, -0.06)], h)
     }
 
-    /// The point of the smooth skull (no nose or lips) at angle `theta` (0 front, positive
-    /// toward +X) and ring `h`.
+    /// The template's height for ring `h`: its nose tip and eyes fall where this character's do.
+    fn template_height(&self, h: f32) -> f32 {
+        between(&[(0.0, 0.0), (NOSE_H, template::NOSE), (self.n("eyes.line"), template::EYE), (1.0, 1.0)], h)
+    }
+
+    /// Distance from the axis to the skin at `theta` (front half) and ring `h`.
+    fn sample(&self, theta: f32, h: f32) -> f32 {
+        let (i, j, t) = locate(&template::HEIGHTS, self.template_height(h));
+        let (k, l, u) = locate(&template::ANGLES, theta.abs().to_degrees());
+        let row = |i: usize| lerp(template::RADIUS[i][k], template::RADIUS[i][l], u);
+        lerp(row(i), row(j), t)
+    }
+
+    /// How much broader or narrower than the template ring `h` is. The sampled avatar is wider
+    /// at the eyes than the female reference drawings (its jaw agrees with them), so the width
+    /// narrows to theirs from the jaw up.
+    fn template_scale(&self, h: f32) -> f32 {
+        let eye = self.n("eyes.line");
+        let fit = lerp(1.0, outline(eye) / self.sample(PI / 2.0, eye), smooth(0.1, eye, h));
+        fit * (1.0 + 0.09 * self.n("face.width") + 0.28 * self.n("face.jaw_width") * bump(h, 0.10, 0.10))
+    }
+
+    fn axis(&self, h: f32) -> f32 {
+        between(&template::AXIS, self.template_height(h))
+    }
+
+    /// The point of the skull at angle `theta` (0 front, positive toward +X) and ring `h`.
+    /// The generated skull has no nose or lips; `surface` adds them.
     pub fn base(&self, theta: f32, h: f32) -> Vec3 {
         let theta = theta - (theta / (2.0 * PI)).round() * 2.0 * PI;
         let ring = h.min(DOME);
         let mut w = self.width(ring);
         let (mut zf, mut zb) = (self.front(ring), self.back(ring));
         let mut zs = self.side(ring);
+        let templated = templated(self.c);
+        if templated {
+            // The back half starts where the template's sides end.
+            w = self.sample(PI / 2.0, ring) * self.template_scale(ring);
+            zs = self.axis(ring);
+        }
+        let mut shrink = 1.0;
         if h > DOME {
             let t = ((h - DOME) / (1.0 - DOME)).clamp(0.0, 1.0);
             let s = (1.0 - t * t).max(0.0).sqrt();
+            shrink = s;
             w *= s;
             zf = APEX_Z + (zf - APEX_Z) * s;
             zb = APEX_Z + (zb - APEX_Z) * s;
             zs = APEX_Z + (zs - APEX_Z) * s;
+        }
+        if templated && theta.abs() <= PI / 2.0 {
+            let r = self.sample(theta, ring);
+            let z = self.axis(ring) + r * theta.cos();
+            let x = r * theta.sin() * self.template_scale(ring) * shrink;
+            return vec3(x, self.y(h), APEX_Z + (z - APEX_Z) * shrink);
         }
         let cheek = self.n("face.cheek");
         // How far the section has fallen back from the front at about half and 5/6 width.
@@ -187,6 +266,14 @@ impl<'a> Head<'a> {
 
     /// How much the nose, lips and eye hollows push the surface forward at `(x, ring h)`.
     fn relief(&self, x: f32, h: f32) -> f32 {
+        if templated(self.c) {
+            // The template has its own nose, lips and eye hollows; only the nose's depth moves.
+            // Its tip is shallower than the measured drawings' by about this much.
+            let d = h - NOSE_H;
+            let shape = if d < 0.0 { 1.0 - smooth(0.0, 0.034, -d) } else { 1.0 - smooth(0.0, 0.12, d) };
+            let narrow = lerp(0.022, 0.034, smooth(-0.01, 0.1, d));
+            return (TEMPLATE_NOSE + 0.030 * self.n("nose.height")) * shape * (-(x / narrow).powi(2)).exp();
+        }
         let depth = 1.0 + 0.8 * self.n("face.profile_depth");
         let size = 1.0 + 0.45 * self.n("nose.size");
         // Nose: a short steep underside and a long shallow bridge.
@@ -298,7 +385,8 @@ impl<'a> Head<'a> {
             // In front: two broad planes meeting at the middle, turning away only near the
             // edge, so a side light draws one crescent down the cheek and jaw, and a profile
             // is not shaded down its whole front.
-            let width = self.width(self.ring_of(p.y).min(DOME)).max(0.05);
+            let ring = self.ring_of(p.y).min(DOME);
+            let width = if templated(self.c) { self.base(PI / 2.0, ring).x } else { self.width(ring) }.max(0.05);
             let across = (p.x.abs() / width).min(1.0);
             // Above the cheekbone the face stays flat to the light.
             let low = 1.0 - 0.55 * smooth(layout.eye_y - 0.12, layout.eye_y + 0.02, p.y);

@@ -184,6 +184,32 @@ fn examples_have_no_errors_and_the_defaults_sit_inside_the_references() {
     }
 }
 
+/// The female reference takes the templated face and the male one keeps the generated face;
+/// on the template the parameters said to be fixed leave the front of the head alone, and the
+/// four that sit on top move it.
+#[test]
+fn the_face_template_takes_only_a_few_adjustments() {
+    let front = |c: &Character| -> Vec<glam::Vec3> {
+        let head = crate::head::Head::new(c);
+        let mut out = Vec::new();
+        for h in [0.02, 0.08, 0.15, 0.27, 0.42, 0.55] {
+            out.extend((-5..=5).map(|i| head.surface(i as f32 * 0.3, h)));
+        }
+        out
+    };
+    let plain = with(BASE, &[]);
+    assert!(crate::head::templated(&plain));
+    assert!(!crate::head::templated(&with(BASE, &[("style.reference", "\"male\"")])));
+    assert!(front(&plain) != front(&with(BASE, &[("face.template", "\"generated\"")])));
+    for key in ["face.cheek", "face.chin_point", "face.profile_depth", "nose.size", "nose.ridge"] {
+        assert!(crate::head::fixed(&plain, key), "{key}");
+        assert_eq!(front(&plain), front(&with(BASE, &[(key, "0.8")])), "{key} moved the face");
+    }
+    for key in ["face.width", "face.jaw_width", "face.chin_length", "nose.height"] {
+        assert!(front(&plain) != front(&with(BASE, &[(key, "0.8")])), "{key} did nothing");
+    }
+}
+
 /// Each check catches a file broken on purpose, and following its advice helps.
 #[test]
 fn every_check_catches_a_broken_file() {

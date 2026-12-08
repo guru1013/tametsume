@@ -3,7 +3,7 @@
 //! `error` is something nobody would ship, `warning` something that usually looks wrong, and
 //! `hint` a difference from the measured drawings that may well be intended.
 
-use crate::head::{Head, Layout};
+use crate::head::{self, Head, Layout};
 use crate::mesh::{Model, Part, Primitive};
 use crate::paint::{Eye, brow_line};
 use crate::proportions::{self, Proportion};
@@ -399,10 +399,11 @@ fn shadows(c: &Character, renderer: &Renderer, layout: &Layout, out: &mut Vec<Is
         let (message, change) = if smoothing < 0.97 {
             ("the face breaks into shadow patches; shade it with the smooth proxy", vec![set(c, "shading.face_smoothing", 1.0)])
         } else {
-            (
-                "the face breaks into shadow patches; light more of it",
-                vec![nudge(c, "shading.shift", 0.1), nudge(c, "face.profile_depth", -0.3)],
-            )
+            let mut change = vec![nudge(c, "shading.shift", 0.1)];
+            if !head::fixed(c, "face.profile_depth") {
+                change.push(nudge(c, "face.profile_depth", -0.3));
+            }
+            ("the face breaks into shadow patches; light more of it", change)
         };
         let message = format!("{message} (light {:.0} degrees from the front)", worst.1);
         out.push(measured(issue("warning", "shadow_islands", message, change), worst.0 as f32, 0.0));
@@ -421,12 +422,13 @@ fn budget(c: &Character, model: &Model, out: &mut Vec<Issue>) {
     }
 }
 
-fn reference(proportions: &[Proportion], out: &mut Vec<Issue>) {
+fn reference(c: &Character, proportions: &[Proportion], out: &mut Vec<Issue>) {
     for p in proportions.iter().filter(|p| p.verdict != "ok") {
         let Some(Kind::Number { .. }) = find(p.param).map(|x| &x.kind) else { continue };
         let way = match p.suggest {
             Some(v) if v > p.now => format!("raise `{}`", p.param),
             Some(_) => format!("lower `{}`", p.param),
+            None if head::fixed(c, p.param) => "the face template fixes this; `face.template` chooses it".into(),
             None => format!("`{}` cannot close the gap within its safe range", p.param),
         };
         let message = format!(
@@ -453,6 +455,6 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     fringe(c, &renderer, &layout, &mut issues);
     shadows(c, &renderer, &layout, &mut issues);
     let proportions = proportions::compare(c);
-    reference(&proportions, &mut issues);
+    reference(c, &proportions, &mut issues);
     Verdict { issues, proportions }
 }

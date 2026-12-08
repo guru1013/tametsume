@@ -43,6 +43,13 @@ pub const PARAMS: &[Param] = &[
     choice("style.reference", &["female", "male"], "Which set of measured drawing proportions the report compares against."),
     num("style.head_height_m", 0.232, (0.215, 0.25), (0.20, 0.27), "Chin to top of skull, in metres."),
 
+    choice(
+        "face.template",
+        &["auto", "female", "generated"],
+        "Face surface: a modelled anime face (auto: for the female reference) or the generated one. The template \
+         follows face width, jaw width, chin length, forehead and nose height; cheek, chin point, profile depth, nose \
+         size and ridge shape only the generated face.",
+    ),
     shape("face.width", "Slender to broad."),
     shape("face.cheek", "Hollow to full cheeks."),
     shape("face.jaw_width", "V-shaped to square jaw."),

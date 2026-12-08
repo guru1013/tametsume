@@ -18,6 +18,7 @@ the character's own.
 
 | key | default | safe | limits | meaning |
 |---|---|---|---|---|
+| `template` | auto | auto, female, generated |  | Face surface: a modelled anime face (auto: for the female reference) or the generated one. The template follows face width, jaw width, chin length, forehead and nose height; cheek, chin point, profile depth, nose size and ridge shape only the generated face. |
 | `width` | 0 | -1..1 | -1.5..1.5 | Slender to broad. |
 | `cheek` | 0 | -1..1 | -1.5..1.5 | Hollow to full cheeks. |
 | `jaw_width` | 0 | -1..1 | -1.5..1.5 | V-shaped to square jaw. |
