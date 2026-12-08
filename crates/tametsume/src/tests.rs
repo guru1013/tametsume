@@ -355,3 +355,33 @@ hit=true"
     };
     assert!(turn(80.0) > turn(10.0) + 50.0, "{} {}", turn(80.0), turn(10.0));
 }
+
+#[test]
+fn the_blade_has_arrived_on_the_frame_that_hits() {
+    // The hit falls between two frames on purpose.
+    let spec: crate::spec::MotionSpec = toml::from_str(
+        "name='s'
+[poses.up]
+right_hand=[0.1, 1.45, 0.15]
+blade=[0.0, 0.5, -0.85]
+[poses.cut]
+right_hand=[0.05, 1.05, 0.45]
+blade=[0.0, 0.1, 1.0]
+[[keys]]
+t=0.0
+pose='up'
+[[keys]]
+t=0.208
+pose='cut'
+ease='in'
+hit=true
+[[keys]]
+t=0.4
+pose='cut'",
+    )
+    .unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let at = &clip.poses[(clip.hits[0] * 60.0).round() as usize];
+    let off = at.blade.angle_between(glam::Vec3::new(0.0, 0.1, -1.0).normalize()).to_degrees();
+    assert!(off < 3.0, "{off} {}", at.blade);
+}

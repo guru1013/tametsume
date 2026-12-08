@@ -43,7 +43,7 @@ left_foot = [-0.17, 0.101, 0.5]
 right_foot_turn = [28, 20]
 right_hand = [0.03, 1.10, 0.38]
 right_elbow = [0.7, -0.7, -0.1]
-blade = [-0.2, 0.3, 0.93]
+blade = [-0.2, 0.5, 0.85]
 left_elbow = [-0.8, -0.6, -0.1]
 
 [poses.follow]

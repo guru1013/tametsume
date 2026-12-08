@@ -299,6 +299,17 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
                 over.0 * 100.0, over.3.x, over.3.y, over.3.z));
     }
     let (degrees, t, count, used) = gave[0];
+    // One frame is enough at a hit: the game freezes on it.
+    let at_hit = clip
+        .hits
+        .iter()
+        .map(|&t| (((t * FPS as f32).round() as usize).min(frames.len() - 1), t))
+        .find(|&(i, _)| frames[i].gave[1] > 20.0);
+    if let (true, Some((i, t))) = (count < 3, at_hit) {
+        issue("warning", "blade_adjusted", t, format!(
+            "no arm can hold `blade` as authored at the hit ({:.0} degrees); it was turned to [{:.2}, {:.2}, {:.2}]. Move `right_hand` lower or further out, or change `right_elbow`",
+            frames[i].gave[1], frames[i].blade_used.x, frames[i].blade_used.y, frames[i].blade_used.z));
+    }
     if count >= 3 {
         issue("warning", "blade_adjusted", t, format!(
             "no arm can hold `blade` as authored ({count} frames, {degrees:.0} degrees at worst); it was turned to [{:.2}, {:.2}, {:.2}] here. Author that, or move `right_hand` or `right_elbow`",

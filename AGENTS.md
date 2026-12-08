@@ -32,6 +32,9 @@ it keeps creeping (`drift`).
 - Twist the chest against the hips in the wind-up and let it pass through in the follow-through.
   The report's `swing_turn_deg` is [chest, hips]; professional full cuts turn about [180, 130].
   A cut that turns half that tends to read as arms only.
+- The hit is the picture the game freezes on: the blade should already be at the target there,
+  arm long. Check that frame on the sheet. If `blade_adjusted` names the hit, the hand is too
+  high or too close for that blade; lower it or reach further.
 - Heavier blows hold longer: `stop` about 0.05 light, 0.1 heavy, 0.2 finisher. Do not bake
   hit-stop into the poses if the game freezes at run time.
 - A guard reaches its pose in about 0.08 s and then barely moves. If the hands start far from it

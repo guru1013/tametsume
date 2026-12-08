@@ -48,6 +48,11 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     if !(0.0..=1.0).contains(&spec.feel.weight) {
         return Err(format!("`weight` = {} is outside 0..1", spec.feel.weight));
     }
+    // A hit lands on a frame: between two, the frame shown would be short of the blow.
+    let first = keys[0].t;
+    for key in keys.iter_mut().filter(|k| k.hit) {
+        key.t = first + ((key.t - first) * FPS as f32 - 0.01).ceil() / FPS as f32;
+    }
     crate::anime::drift(&mut keys, &spec.keys, spec.feel.drift);
     crate::anime::punch(&mut keys, &spec.keys, spec.feel.punch);
     let start = keys[0].t;

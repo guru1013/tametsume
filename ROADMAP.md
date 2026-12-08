@@ -31,6 +31,9 @@ Judging (the weakest part today):
   Open: games that mount a staff or pistol elsewhere in the hand than a fist does
 - Elbows: `raised_elbow` reports chicken wings (no professional clip tried has one). Elbows
   here still ride higher than professional ones on average; that comes mostly from the hints
+- The hit frame: a hit key now lands on a whole frame with the blade no longer trailing, and
+  `blade_adjusted` reports a blade the arm cannot hold on that one frame. Until then the shipped
+  examples froze with the blade still raised, 40 degrees or more short of the authored blow
 - Timing: `blink_swing` reports a weapon turning over 70 degrees in a frame (reference sword
   attacks stay under 68). Measured but not judged: their swings run about 300 degrees over 6 to
   16 frames, ours 150 to 220 over 4 to 6. Dead holds turned out not to be a problem

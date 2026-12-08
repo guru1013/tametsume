@@ -142,7 +142,9 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32) -> Pose {
         out.fingers[side].spread = from.spread + (to.spread - from.spread) * x;
         out.fingers[side].hook = from.hook + (to.hook - from.hook) * x;
     }
-    let (a, b, x) = at(t - f.blade_drag);
+    // The blade trails the hand, but not at a hit: there it has to be where it was authored.
+    let near = keys.iter().filter(|k| k.hit).map(|k| ((t - k.t).abs() / 0.1).min(1.0)).fold(1.0, f32::min);
+    let (a, b, x) = at(t - f.blade_drag * near);
     out.blade = dir(a.blade, b.blade, x);
     out.left_blade = dir(a.left_blade, b.left_blade, x);
     let (a, b, x) = at(t - f.head_drag);

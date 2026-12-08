@@ -41,7 +41,7 @@ chest_turn = [-14, 14, 0]
 head_turn = [0, 8, 0]
 left_foot = [-0.16, 0.101, 0.40]
 right_foot_turn = [30, 28]
-right_hand = [0.02, 1.08, 0.48]
+right_hand = [0.02, 0.92, 0.52]
 right_elbow = [0.8, -0.5, -0.2]
 blade = [-0.2, 0.25, 0.95]
 
@@ -67,13 +67,13 @@ t = 0.0
 pose = "stance"
 
 [[keys]]
-t = 0.17
+t = 0.14
 pose = "windup"
 ease = "out"
 follow = 0.06
 
 [[keys]]
-t = 0.21
+t = 0.19
 pose = "windup"
 
 [[keys]]
