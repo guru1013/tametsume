@@ -262,10 +262,12 @@ impl Face {
         let y = if p.y >= o.was_upper {
             // The lash line and the lid above it come down with the lid; the skin stretches
             // back up to rest before the brow, so the brow keeps its shape.
-            // A low brow (common on male faces) leaves little room: the stretch then ends
-            // under the brow rather than dragging it down into a smear.
+            // A low brow (common on male faces) leaves little room. The lash points and the lid
+            // crease then all come down with the lid, and only the bare skin just under the brow
+            // stretches: stretching them drew grey zig-zags over the closed eye.
             let brow = (height_at(&self.brows[i].2, p.x) - self.brow_weight * 0.8 - o.was_upper).max(0.008);
-            let band = (self.lash * 1.6 + 0.008).min(brow * 0.6);
+            let lid = self.lash * 1.6 + 0.008;
+            let band = if brow < 2.5 * lid { brow - (brow * 0.15).max(0.004) } else { lid };
             let reach = (brow - band).clamp(0.003, 0.07);
             q.y + (o.upper - o.was_upper) * (1.0 - smooth(band, band + reach, p.y - o.was_upper))
         } else if p.y <= o.was_lower {

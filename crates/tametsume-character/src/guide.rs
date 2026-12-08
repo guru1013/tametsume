@@ -128,6 +128,7 @@ read from anime drawings.
 | `floating_shadow` | a shadow patch sits out on the cheek with lit skin between it and the outline |
 | `faint_at_distance` | eyes, nose or mouth barely stand out of the skin in the game-distance thumbnails |
 | `mouth_lost_at_distance` | an open-mouth expression shows as a shut mouth in the smallest game-distance thumbnail |
+| `stray_lid_marks` | with the eyes shut, lash or crease paint is left above the closed lid and stretched into grey streaks |
 | `face_proportions` | eye line, nose tip or mouth sit too high up the head, or the philtrum is long, against the VRoid sample avatars: the middle of the face reads realistic |
 | `eyes_washed_out` | the iris is too pale to read at a distance |
 | `hair_blends_with_skin` | hair and skin are the same lightness |

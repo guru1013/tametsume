@@ -510,15 +510,25 @@ pub fn brow_weight(c: &Character) -> f32 {
 }
 
 fn brow(canvas: &mut Canvas, c: &Character, layout: &Layout, side: f32) {
-    let line = brow_line(c, layout, side);
+    let mut line = brow_line(c, layout, side);
     let weight = brow_weight(c);
     let color = rgb(c.color("brows.color"));
-    // Full from the inner end to past the middle, then tapering to a point.
-    let width = |t: f32| weight * (0.80 + 0.20 * smooth(0.0, 0.2, t)) * (1.0 - 0.85 * smooth(0.5, 1.0, t));
+    // Even a straight brow is drawn with a slight lift over its middle: a ruler-straight one
+    // reads as a bar.
+    let lift = 0.006 * (1.0 - c.num("brows.arch")).clamp(0.0, 1.0);
+    let last = (line.len() - 1).max(1) as f32;
+    for (i, p) in line.iter_mut().enumerate() {
+        let t = i as f32 / last;
+        p.y += lift * 4.0 * t * (1.0 - t * 0.8) * (1.0 - t);
+    }
+    // Thick through the inner third, rounded at the inner end, then thinning to a point.
+    let width = |t: f32| {
+        weight * (0.72 + 0.28 * smooth(0.0, 0.12, t)) * (1.0 - 0.94 * smooth(0.33, 1.0, t).powf(0.85))
+    };
     canvas.fill(&stroke(&line, width), color, 1.0);
     // A darker upper edge along the full part gives the stroke a drawn, inked look.
-    let edge: Vec<Vec2> = line[..18].iter().enumerate().map(|(i, p)| *p + vec2(0.0, width(i as f32 / 24.0) * 0.28)).collect();
-    canvas.fill(&stroke(&edge, |t| weight * 0.38 * (1.0 - 0.7 * smooth(0.6, 1.0, t))), scale(color, 0.72), 0.9);
+    let edge: Vec<Vec2> = line[..18].iter().enumerate().map(|(i, p)| *p + vec2(0.0, width(i as f32 / last) * 0.28)).collect();
+    canvas.fill(&stroke(&edge, |t| weight * 0.38 * (1.0 - 0.8 * smooth(0.4, 1.0, t))), scale(color, 0.72), 0.9);
 }
 
 /// Half the drawn width of the mouth.

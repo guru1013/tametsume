@@ -362,7 +362,9 @@ impl<'a> Head<'a> {
     /// Rings from chin to crown, dense where the profile has detail.
     fn rings() -> Vec<f32> {
         let mut out = Vec::new();
-        for (from, to, steps) in [(0.0, 0.05, 7), (0.05, 0.30, 36), (0.30, 0.50, 32), (0.50, DOME, 5)] {
+        // Densest from under the eyes to the brows, where closing lids move the painted lashes:
+        // a coarse row there stretches the lash ink into streaks.
+        for (from, to, steps) in [(0.0, 0.05, 7), (0.05, 0.30, 35), (0.30, 0.35, 5), (0.35, 0.47, 30), (0.47, 0.50, 3), (0.50, DOME, 5)] {
             out.extend((0..steps).map(|i| lerp(from, to, i as f32 / steps as f32)));
         }
         // Evenly around the dome, so the crown stays round.

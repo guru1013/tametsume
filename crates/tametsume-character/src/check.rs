@@ -29,6 +29,7 @@ pub const CODES: &[&str] = &[
     "straight_terminator",
     "faint_at_distance",
     "mouth_lost_at_distance",
+    "stray_lid_marks",
     "face_proportions",
     "eyes_washed_out",
     "hair_blends_with_skin",
@@ -764,6 +765,123 @@ fn mouths_at_distance(c: &Character, model: &Model, out: &mut Vec<Issue>) {
     out.push(measured(issue("warning", "mouth_lost_at_distance", message, change), worst.pixels, OPEN_MOUTH_PIXELS));
 }
 
+/// A closed eye: how much of the skin between the closed lid and the brow is marked dark, as
+/// when lash or crease texture is left behind and stretched as the lid comes down.
+pub struct ClosedLid {
+    pub name: String,
+    /// Share of the skin pixels there more than `STRAY_DARKER` L* below the skin around them.
+    pub stray: f32,
+}
+
+const STRAY_DARKER: f32 = 18.0;
+pub const STRAY_SHARE: f32 = 0.02;
+
+pub fn closed_lids(c: &Character, model: &Model) -> Vec<ClosedLid> {
+    let layout = Head::new(c).layout();
+    let view = View {
+        target: vec3(0.0, layout.eye_y + 0.015, 0.33),
+        half: 0.17,
+        ..View::face(0.0, 766, 218)
+    };
+    let weight = crate::paint::brow_weight(c);
+    let brows = [brow_line(c, &layout, -1.0), brow_line(c, &layout, 1.0)];
+    // The bottom edge of the brow over `x`, at rest.
+    let under_brow = |x: f32| -> Option<f32> {
+        let line = brows.iter().find(|l| l[0].x.signum() == x.signum())?;
+        let (low, high) = line.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+        if x < low || x > high {
+            return None;
+        }
+        let near = line.iter().min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))?;
+        Some(near.y - weight * 0.8)
+    };
+    let mut out = Vec::new();
+    for (name, parts) in crate::expressions::of(c) {
+        if parts.get("eye_close").copied().unwrap_or(0.0) < 0.9 {
+            continue;
+        }
+        let Some(worn) = sheet::wearing(model, &name) else { continue };
+        let frame = Renderer::new(&worn).draw(&view, |_| true, true);
+        let (w, h) = (view.width, view.height);
+        let at = |x: usize, y: usize| {
+            let [l, a, b] = lab(frame.image.get(x, y));
+            (&frame.pixels[y * w + x], l, a.hypot(b))
+        };
+        let skin = |p: &Pixel| p.part == Some(Part::Face) && p.group == "head";
+        // How far the texture moves down one pixel: small where the lid has stretched it.
+        let step = |x: usize, y: usize| -> Option<f32> {
+            let (a, b) = (&frame.pixels[y * w + x], &frame.pixels[(y + 1).min(h - 1) * w + x]);
+            (y + 1 < h && skin(a) && skin(b)).then(|| (a.uv.y - b.uv.y).abs())
+        };
+        let mut steps: Vec<f32> = (0..h).flat_map(|y| (0..w).filter_map(move |x| step(x, y))).collect();
+        if steps.is_empty() {
+            continue;
+        }
+        steps.sort_by(f32::total_cmp);
+        let usual = steps[steps.len() / 2];
+        // Skin between eye and brow, column by column, above the closed lash line by a few
+        // pixels: (lightness, stretched).
+        let mut region = Vec::new();
+        for x in 0..w {
+            let mut column = Vec::new();
+            let mut lash = None;
+            for y in 0..h {
+                let (p, l, chroma) = at(x, y);
+                if !skin(p) {
+                    continue;
+                }
+                let Some(top) = under_brow(p.at.x) else { continue };
+                if (p.at.x.abs() - layout.eye_x).abs() > layout.eye_w * 0.4 || p.at.y > top - 0.006 {
+                    continue;
+                }
+                if l < 35.0 {
+                    lash.get_or_insert(y);
+                } else if lash.is_none() {
+                    let stretched = step(x, y).is_some_and(|s| s < usual * 0.4);
+                    column.push((y, l, chroma, stretched));
+                }
+            }
+            let Some(lash) = lash else { continue };
+            region.extend(column.into_iter().filter(|(y, ..)| *y + 3 < lash).map(|(_, l, c, s)| (l, c, s)));
+        }
+        if region.len() < 20 {
+            continue;
+        }
+        let mut sorted: Vec<f32> = region.iter().map(|r| r.0).collect();
+        sorted.sort_by(f32::total_cmp);
+        let ground = sorted[sorted.len() * 3 / 4];
+        // The tint of the lit skin there.
+        let mut tints: Vec<f32> = region.iter().filter(|r| r.0 > ground - 4.0).map(|r| r.1).collect();
+        tints.sort_by(f32::total_cmp);
+        let tint = tints[tints.len() / 2];
+        // Dark marks the closing lid has stretched: smeared lash ink and crease. Marks drawn for
+        // the closed eye are not stretched; painted shade over the lid is far more saturated
+        // than the skin (twice, on the default face), lash ink mixed into skin is not.
+        let dark = region
+            .iter()
+            .filter(|(l, chroma, stretched)| *stretched && *l < ground - STRAY_DARKER && *chroma < tint * 1.5)
+            .count();
+        out.push(ClosedLid { name, stray: dark as f32 / region.len() as f32 });
+    }
+    out
+}
+
+fn stray_lid_marks(c: &Character, model: &Model, out: &mut Vec<Issue>) {
+    let found = closed_lids(c, model);
+    let Some(worst) = found.iter().max_by(|a, b| a.stray.total_cmp(&b.stray)) else { return };
+    if worst.stray <= STRAY_SHARE {
+        return;
+    }
+    let message = format!(
+        "with the eyes shut in {} {:.1}% of the skin between lid and brow is dark marks: lash or crease texture left          behind and stretched by the closing lid; raise the brows",
+        worst.name,
+        worst.stray * 100.0
+    );
+    // A higher brow leaves the closing lid room to move its marks down whole.
+    let change = vec![nudge(c, "brows.height", 0.4)];
+    out.push(measured(issue("warning", "stray_lid_marks", message, change), worst.stray, STRAY_SHARE));
+}
+
 /// Where the features sit up the front of the head, as fractions of its height from the chin to
 /// the crown of the skull, as measured on the VRoid sample avatars.
 pub struct Landmarks {
@@ -896,6 +1014,7 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     distance_reading(c, &renderer, &layout, &mut issues);
     if !model.expressions.is_empty() {
         mouths_at_distance(c, model, &mut issues);
+        stray_lid_marks(c, model, &mut issues);
     }
     let proportions = proportions::compare(c);
     reference(c, &proportions, &mut issues);

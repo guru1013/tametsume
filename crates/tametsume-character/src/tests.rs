@@ -227,6 +227,7 @@ fn every_check_catches_a_broken_file() {
         ("straight_terminator", &[("shading.face_smoothing", "0.0")]),
         ("faint_at_distance", &[("eyes.lash.color", "\"#f2d6c8\""), ("eyes.iris.top_color", "\"#efe4e4\""), ("eyes.iris.bottom_color", "\"#f7f2f2\"")]),
         ("mouth_lost_at_distance", &[("mouth.width", "-1.0"), ("expressions.aa.mouth_open", "0.45")]),
+        ("stray_lid_marks", &[("brows.height", "-1.0")]),
         ("face_proportions", &[("eyes.line", "0.42")]),
         ("eyes_washed_out", &[("eyes.iris.top_color", "\"#cfe8ff\"")]),
         ("hair_blends_with_skin", &[("hair.color", "\"#f8ddcc\"")]),
@@ -1195,4 +1196,19 @@ fn the_middle_of_the_face_is_anime_short() {
     assert!(long.iter().any(|m| m.starts_with("nose tip to mouth")), "{long:?}");
     let m = check::landmarks(&with(BASE, &[]));
     assert!(m.philtrum < 0.105 && m.eye < 0.39, "philtrum {} eye {}", m.philtrum, m.eye);
+}
+
+/// Closing the eyes leaves no lash or crease paint smeared above the lid. Ren's low brows and
+/// narrow eyes smeared it into a grey zig-zag while the face rows were coarse there; a low
+/// brow on the default face still does when its lid has no room.
+#[test]
+fn closed_eyes_leave_no_smear() {
+    let worst = |c: &Character| {
+        check::closed_lids(c, &model::build_expressive(c)).iter().map(|l| l.stray).fold(0.0f32, f32::max)
+    };
+    let ren = examples().into_iter().find(|p| p.ends_with("ren.toml")).unwrap();
+    let ren = crate::load(&ren).unwrap();
+    assert!(worst(&ren) < check::STRAY_SHARE, "ren: {}", worst(&ren));
+    let low = with(BASE, &[("brows.height", "-1.0")]);
+    assert!(worst(&low) > check::STRAY_SHARE, "a smear left unseen: {}", worst(&low));
 }

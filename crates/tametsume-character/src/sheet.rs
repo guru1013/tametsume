@@ -1,9 +1,10 @@
 //! The review sheet: the face from four sides, under five lights, and small and large.
 
-use crate::head::Head;
-use crate::mesh::{Image, Model, Primitive};
+use crate::head::{Head, Layout};
+use crate::mesh::{Image, Model, Part, Primitive};
 use crate::registry::Character;
 use crate::render::{Renderer, View};
+use crate::curve::smooth;
 use glam::vec3;
 
 /// 5x7 capitals and digits, one row per byte, five bits each.
@@ -132,6 +133,38 @@ pub fn expression_view(c: &Character, yaw: f32, width: usize, height: usize) -> 
     View { target: vec3(0.0, middle, 0.0), half: 0.36, ..View::face(yaw, width, height) }
 }
 
+/// The face seen through the hair: where a lock hangs in front of the face (the front of the
+/// head below the brows), the face shows through it at 70%, its outline included, so a profile
+/// behind a side lock can be judged. The skull behind stays covered.
+pub fn through_hair(renderer: &Renderer, view: &View, layout: &Layout) -> Image {
+    let big = View { width: view.width * 3, height: view.height * 3, ..*view };
+    let all = renderer.draw(&big, |_| true, true);
+    let face = renderer.draw(&big, |p| p.part != Part::Hair, true);
+    let mut out = Image::new(view.width, view.height, [0; 3]);
+    for y in 0..view.height {
+        for x in 0..view.width {
+            let mut sum = [0.0f32; 3];
+            for (dx, dy) in (0..9).map(|k| (k % 3, k / 3)) {
+                let (bx, by) = (x * 3 + dx, y * 3 + dy);
+                let i = by * big.width + bx;
+                let (a, f) = (all.image.get(bx, by), face.image.get(bx, by));
+                let under = &face.pixels[i];
+                // Faded out toward the skull and the brows, so no hard window shows.
+                let show = if all.pixels[i].part == Some(Part::Hair) && under.part == Some(Part::Face) {
+                    0.7 * smooth(0.0, 0.12, under.at.z) * smooth(layout.brow_y, layout.brow_y - 0.08, under.at.y)
+                } else {
+                    0.0
+                };
+                for k in 0..3 {
+                    sum[k] += (1.0 - show) * a[k] as f32 + show * f[k] as f32;
+                }
+            }
+            out.put(x, y, sum.map(|v| (v / 9.0 + 0.5) as u8));
+        }
+    }
+    out
+}
+
 pub fn render(c: &Character, model: &Model) -> Image {
     let head = Head::new(c);
     let layout = head.layout();
@@ -165,12 +198,13 @@ pub fn render(c: &Character, model: &Model) -> Image {
     cell(eyes, 768, y, "EYES");
     cell(View { yaw: 40.0, ..eyes }, 768, y + 220, "EYES 40");
     std::thread::scope(|scope| {
-        let renderer = &renderer;
+        let (renderer, layout) = (&renderer, &layout);
         let drawn: Vec<_> = cells
             .iter()
             .map(|&(view, x, y, text)| {
                 scope.spawn(move || {
-                    let mut picture = renderer.picture(&view);
+                    // In profile a side lock can hide the line of nose, lips and chin.
+                    let mut picture = if text == "SIDE 90" { through_hair(renderer, &view, layout) } else { renderer.picture(&view) };
                     label(&mut picture, 10, 10, text);
                     (picture, x, y)
                 })
