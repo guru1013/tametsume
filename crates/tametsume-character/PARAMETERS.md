@@ -109,6 +109,17 @@ the character's own.
 | `hair_length` | 1 | 0.55..1.35 | 0.3..1.8 | With `[base]`: hair below the eyes, shorter to longer. |
 | `hair_volume` | 1 | 0.9..1.15 | 0.8..1.35 | With `[base]`: hair closer to the head or fuller. |
 
+## [proportions]
+
+| key | default | safe | limits | meaning |
+|---|---|---|---|---|
+| `leg` | 1 | 0.85..1.15 | 0.7..1.3 | With `[base]`: thigh and shin length, times the avatar's. |
+| `torso` | 1 | 0.85..1.15 | 0.7..1.3 | With `[base]`: spine to neck length, times the avatar's. |
+| `arm` | 1 | 0.85..1.15 | 0.7..1.3 | With `[base]`: upper and lower arm length, times the avatar's. |
+| `shoulder` | 1 | 0.7..1.3 | 0.5..1.6 | With `[base]`: collarbone length (shoulder width), times the avatar's. |
+| `hip` | 1 | 0.85..1.15 | 0.7..1.3 | With `[base]`: spacing of the hip joints, times the avatar's. |
+| `head` | 1 | 0.9..1.1 | 0.8..1.2 | With `[base]`: the whole head, hair and face, times the avatar's. |
+
 ## [nose]
 
 | key | default | safe | limits | meaning |
@@ -424,7 +435,10 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 
 `model = "avatar.vrm"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are
 relative to the character file. `hair = "other.vrm"` takes the hair of another file with the
-same licence terms, and `drop_hair = [0, 1]` leaves strands out. Only the `base.*` values change
+same licence terms, and `drop_hair = [0, 1]` leaves strands out. `outfit = "other.vrm"` takes the
+clothes (meshes, materials, skin weights and their spring bones) of a file with the same licence
+terms that allows derivatives, fitted to this skeleton. `[proportions]` lengthens or shortens bones
+and moves the mesh with them; the feet stay on the floor. Only the `base.*` values change
 the shape then. Colours repaint the avatar only when written: `hair.color`, `hair.shade_color`,
 `eyes.iris.top_color`, `eyes.iris.bottom_color`, `skin.color`, `brows.color`, `eyes.lash.color`,
 `outfit.color`; `shading.*` likewise.

@@ -39,7 +39,7 @@ pub enum Version {
 }
 
 impl Version {
-    fn of(glb: &Glb) -> Option<Version> {
+    pub(crate) fn of(glb: &Glb) -> Option<Version> {
         if glb.json["extensions"]["VRM"].is_object() {
             Some(Version::Zero)
         } else if glb.json["extensions"]["VRMC_vrm"].is_object() {
@@ -105,6 +105,36 @@ pub fn licence(glb: &Glb, version: Version) -> (Value, Option<String>) {
     }
 }
 
+/// Whether the licence lets parts of the file be changed and passed on in a derived avatar.
+/// `Err` says why not. A licence that cannot be read as allowing it does not.
+pub fn derivatives(glb: &Glb, version: Version) -> Result<(), String> {
+    if let (_, Some(why)) = licence(glb, version) {
+        return Err(why);
+    }
+    match version {
+        Version::Zero => {
+            let meta = &glb.json["extensions"]["VRM"]["meta"];
+            let name = meta["licenseName"].as_str().unwrap_or("");
+            match name {
+                "CC0" | "CC_BY" | "CC_BY_SA" | "CC_BY_NC" | "CC_BY_NC_SA" => Ok(()),
+                "Redistribution_Prohibited" => Err("the licence `Redistribution_Prohibited` forbids passing it on".into()),
+                _ => {
+                    let urls = format!("{} {}", meta["otherLicenseUrl"].as_str().unwrap_or(""), meta["otherPermissionUrl"].as_str().unwrap_or(""));
+                    if urls.contains("modification=allow") && urls.contains("redistribution=allow") {
+                        Ok(())
+                    } else {
+                        Err(format!("the licence `{name}` does not say that modified copies may be passed on"))
+                    }
+                }
+            }
+        }
+        Version::One => match glb.json["extensions"]["VRMC_vrm"]["meta"]["modification"].as_str() {
+            Some("allowModificationRedistribution") => Ok(()),
+            other => Err(format!("the VRM 1.0 meta says `modification: {:?}`, not `allowModificationRedistribution`", other.unwrap_or("prohibited"))),
+        },
+    }
+}
+
 // ---- Nodes -----------------------------------------------------------------------------------
 
 fn parents(glb: &Glb) -> Vec<Option<usize>> {
@@ -140,7 +170,7 @@ fn local(node: &Value) -> Mat4 {
 }
 
 /// Every node's place in the file, with whatever rotations and scales it has.
-fn worlds(glb: &Glb) -> Vec<Mat4> {
+pub(crate) fn worlds(glb: &Glb) -> Vec<Mat4> {
     let parents = parents(glb);
     let nodes = glb.list("nodes");
     (0..nodes.len())
@@ -846,7 +876,7 @@ pub fn inventory(glb: &Glb, version: Version) -> Value {
 /// A character on `model` with nothing changed.
 fn on(model: &Path, hair: Option<&Path>) -> Character {
     let mut c = Character::parse("name = \"reverse\"").expect("a plain character");
-    c.base = Some(Files { model: model.to_path_buf(), hair: hair.map(Path::to_path_buf), drop_hair: Vec::new() });
+    c.base = Some(Files { model: model.to_path_buf(), hair: hair.map(Path::to_path_buf), drop_hair: Vec::new(), outfit: None });
     c
 }
 
@@ -873,7 +903,8 @@ fn knobs() -> Vec<Knob> {
         .collect();
     for (i, s) in crate::sliders::catalogue().iter().enumerate() {
         // Only what moves the face: the fit measures the face.
-        if s.todo.is_none() && s.deform.iter().any(|d| d.on.iter().any(|p| p == "face")) {
+        // The head's size is `proportions.head`, set from the skeleton.
+        if s.todo.is_none() && s.id != "headScaleMag" && s.deform.iter().any(|d| d.on.iter().any(|p| p == "face")) {
             out.push(Knob::Slider(i));
         }
     }
@@ -902,8 +933,9 @@ struct Face {
     fronts: Vec<f32>,
 }
 
-fn face(c: &Character) -> Face {
-    let height = base::source(c).map(|s| s.frame.height).unwrap_or(0.232) * 1000.0;
+/// `scale` is how much larger the head is drawn than the file has it (`proportions.head`).
+fn face(c: &Character, scale: f32) -> Face {
+    let height = base::source(c).map(|s| s.frame.height).unwrap_or(0.232) * 1000.0 * scale;
     let a = base::anchors(c, Kindview::Front, 0.0);
     let chin = a.point("chin").unwrap_or(Vec3::ZERO);
     let points = a.points.iter().map(|(n, p)| (*n, (*p - chin) * height)).collect();
@@ -929,64 +961,125 @@ fn interpolate(xs: &[f32], ys: &[f32], x: f32) -> f32 {
     *ys.last().expect("not empty")
 }
 
-/// Squared millimetres between two faces; the target's ring heights are the ones compared.
-fn misfit(target: &Face, model: &Face) -> f32 {
-    let mut sum = 0.0;
+/// Millimetres between two faces, one entry per landmark coordinate and per outline height;
+/// the target's ring heights are the ones compared.
+fn residuals(target: &Face, model: &Face) -> Vec<f32> {
+    let mut out = Vec::new();
     for (name, p) in &target.points {
-        if let Some(q) = model.points.get(name) {
-            sum += p.distance_squared(*q);
-        }
+        let q = model.points.get(name).copied().unwrap_or(*p);
+        out.extend((q - *p).to_array());
     }
+    let half = 0.5f32.sqrt();
     for (k, h) in target.heights.iter().enumerate() {
-        let w = interpolate(&model.heights, &model.widths, *h);
-        let f = interpolate(&model.heights, &model.fronts, *h);
-        sum += 0.5 * ((w - target.widths[k]).powi(2) + (f - target.fronts[k]).powi(2));
+        out.push(half * (interpolate(&model.heights, &model.widths, *h) - target.widths[k]));
+        out.push(half * (interpolate(&model.heights, &model.fronts, *h) - target.fronts[k]));
     }
-    sum
+    out
 }
 
 /// Keeps the sliders from trading against each other for a hair's breadth: mm² per unit².
 const RESTRAINT: f32 = 3.0;
 
-/// Coordinate search over the knobs, within -1..1, steps halving.
-fn fit(start: &Character, target: &Face) -> (Vec<Knob>, Vec<f32>, f32, f32) {
-    let knobs = knobs();
-    let mut values = vec![0.0f32; knobs.len()];
-    let cost = |v: &[f32]| misfit(target, &face(&with_values(start, &knobs, v))) + RESTRAINT * v.iter().map(|x| x * x).sum::<f32>();
-    let before = cost(&values);
-    let mut best = before;
-    for step in [0.5f32, 0.25, 0.12, 0.06] {
-        for _ in 0..2 {
-            let mut moved = false;
-            for k in 0..knobs.len() {
-                for direction in [1.0f32, -1.0] {
-                    loop {
-                        let mut trial = values.clone();
-                        trial[k] = (trial[k] + direction * step).clamp(-1.0, 1.0);
-                        if trial[k] == values[k] {
-                            break;
-                        }
-                        let c = cost(&trial);
-                        if c < best - 1e-3 {
-                            best = c;
-                            values = trial;
-                            moved = true;
-                        } else {
-                            break;
-                        }
-                    }
-                }
+/// `a x = b` by elimination with pivoting; `a` is square.
+fn solve(mut a: Vec<Vec<f32>>, mut b: Vec<f32>) -> Vec<f32> {
+    let n = b.len();
+    for col in 0..n {
+        let pivot = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs())).unwrap_or(col);
+        a.swap(col, pivot);
+        b.swap(col, pivot);
+        let d = a[col][col];
+        if d.abs() < 1e-9 {
+            continue;
+        }
+        for row in col + 1..n {
+            let f = a[row][col] / d;
+            for k in col..n {
+                a[row][k] -= f * a[col][k];
             }
-            if !moved {
+            b[row] -= f * b[col];
+        }
+    }
+    let mut x = vec![0.0; n];
+    for row in (0..n).rev() {
+        let sum: f32 = (row + 1..n).map(|k| a[row][k] * x[k]).sum();
+        x[row] = if a[row][row].abs() < 1e-9 { 0.0 } else { (b[row] - sum) / a[row][row] };
+    }
+    x
+}
+
+/// Regularised least squares over the knobs, within -1..1. The slider deformations are close to
+/// linear in their values, so a few Gauss-Newton steps reach the one minimum, and a second fit
+/// to the rebuilt face lands where the first did.
+fn fit(start: &Character, target: &Face, scale: f32) -> (Vec<Knob>, Vec<f32>, f32, f32) {
+    let knobs = knobs();
+    let n = knobs.len();
+    let residual = |v: &[f32]| residuals(target, &face(&with_values(start, &knobs, v), scale));
+    let cost = |r: &[f32], v: &[f32]| r.iter().map(|x| x * x).sum::<f32>() + RESTRAINT * v.iter().map(|x| x * x).sum::<f32>();
+    let mut values = vec![0.0f32; n];
+    let mut r = residual(&values);
+    let before = cost(&r, &values);
+    let mut best = before;
+    const H: f32 = 0.1;
+    for _ in 0..5 {
+        let columns: Vec<Vec<f32>> = (0..n)
+            .map(|k| {
+                let mut v = values.clone();
+                let h = if v[k] + H > 1.0 { -H } else { H };
+                v[k] += h;
+                residual(&v).iter().zip(&r).map(|(a, b)| (a - b) / h).collect()
+            })
+            .collect();
+        // Knobs held at a limit, and the step for the rest.
+        let mut held = vec![false; n];
+        let mut next = values.clone();
+        for _ in 0..n {
+            let free: Vec<usize> = (0..n).filter(|&k| !held[k]).collect();
+            let a: Vec<Vec<f32>> = free
+                .iter()
+                .map(|&i| {
+                    free.iter().map(|&j| columns[i].iter().zip(&columns[j]).map(|(x, y)| x * y).sum::<f32>() + if i == j { RESTRAINT } else { 0.0 }).collect()
+                })
+                .collect();
+            let b: Vec<f32> = free
+                .iter()
+                .map(|&i| {
+                    let held_pull: f32 = (0..n).filter(|&j| held[j]).map(|j| columns[i].iter().zip(&columns[j]).map(|(x, y)| x * y).sum::<f32>() * (next[j] - values[j])).sum();
+                    -(columns[i].iter().zip(&r).map(|(x, y)| x * y).sum::<f32>() + RESTRAINT * values[i] + held_pull)
+                })
+                .collect();
+            let step = solve(a, b);
+            for (k, &i) in free.iter().enumerate() {
+                next[i] = values[i] + step[k];
+            }
+            let over: Vec<usize> = free.iter().copied().filter(|&i| next[i].abs() > 1.0).collect();
+            if over.is_empty() {
                 break;
             }
+            for i in over {
+                held[i] = true;
+                next[i] = next[i].clamp(-1.0, 1.0);
+            }
+        }
+        // Take the step, or as much of it as lowers the misfit.
+        let mut taken = false;
+        for share in [1.0f32, 0.5, 0.25] {
+            let trial: Vec<f32> = values.iter().zip(&next).map(|(a, b)| (a + (b - a) * share).clamp(-1.0, 1.0)).collect();
+            let rt = residual(&trial);
+            let c = cost(&rt, &trial);
+            if c < best - 1e-3 {
+                (values, r, best, taken) = (trial, rt, c, true);
+                break;
+            }
+        }
+        if !taken {
+            break;
         }
     }
     (knobs, values, before, best)
 }
 
 /// Colours for the character file, from the input's materials, made to land on the base's.
-fn colours(input: &Glb, iv: Version, base_glb: &Glb, hair_grafted: bool) -> (Vec<(&'static str, String)>, Value) {
+fn colours(input: &Glb, iv: Version, base_glb: &Glb, hair_grafted: bool, dressed: bool) -> (Vec<(&'static str, String)>, Value) {
     let ours = materials(input, iv);
     let theirs = materials(base_glb, Version::Zero);
     let find = |list: &[Mat], pick: &dyn Fn(&str) -> bool| list.iter().position(|m| pick(&m.name));
@@ -1033,6 +1126,9 @@ fn colours(input: &Glb, iv: Version, base_glb: &Glb, hair_grafted: bool) -> (Vec
         });
         note(key, c, &ours[i].name, &mut out);
     }
+    if dressed {
+        return (out, Value::Object(how));
+    }
     if let Some(i) = find(&ours, &|n| n.contains("Tops") || n.contains("Onepice") || n.contains("Onepiece"))
         .or_else(|| find(&ours, &|n| n.contains("CLOTH")))
         && let Some(c) = seen(input, &ours[i]).lit
@@ -1042,8 +1138,23 @@ fn colours(input: &Glb, iv: Version, base_glb: &Glb, hair_grafted: bool) -> (Vec
     (out, Value::Object(how))
 }
 
-/// The character file. Paths are whole, so it builds from anywhere.
-fn character_text(name: &str, input: &Path, base_vrm: &Path, hair: bool, knobs: &[Knob], values: &[f32], colours: &[(&'static str, String)]) -> String {
+/// Everything the character file says.
+struct Estimate {
+    hair: bool,
+    outfit: bool,
+    knobs: Vec<Knob>,
+    values: Vec<f32>,
+    proportions: Vec<(&'static str, f32)>,
+    colours: Vec<(&'static str, String)>,
+}
+
+fn three(v: f32) -> f32 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// The character file. Paths are whole, so it builds from anywhere. Without `proportions`
+/// the body is left as the base has it.
+fn character_text(name: &str, input: &Path, base_vrm: &Path, e: &Estimate, proportions: bool) -> String {
     let path = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).display().to_string().replace('\\', "/");
     let file = input.file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
     let mut out = format!(
@@ -1051,32 +1162,42 @@ fn character_text(name: &str, input: &Path, base_vrm: &Path, hair: bool, knobs: 
          # The report beside this file says how close it came and what it could not express.\nname = \"{name}\"\n\n[base]\nmodel = \"{}\"\n",
         path(base_vrm)
     );
-    if hair {
+    if e.hair {
         out += &format!("hair = \"{}\"\n", path(input));
     }
-    for (k, v) in knobs.iter().zip(values) {
+    if e.outfit {
+        out += &format!("outfit = \"{}\"\n", path(input));
+    }
+    for (k, v) in e.knobs.iter().zip(&e.values) {
         if let Knob::Base(key) = k
             && v.abs() > 1e-4
         {
-            out += &format!("{} = {}\n", key.trim_start_matches("base."), (v * 1000.0).round() / 1000.0);
+            out += &format!("{} = {}\n", key.trim_start_matches("base."), three(*v));
         }
     }
-    let mut tables: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
-    for (key, value) in colours {
+    let mut tables: BTreeMap<&str, Vec<(&str, String)>> = BTreeMap::new();
+    for (key, value) in &e.colours {
         let (table, name) = key.rsplit_once('.').expect("dotted");
-        tables.entry(table).or_default().push((name, value));
+        tables.entry(table).or_default().push((name, format!("\"{value}\"")));
+    }
+    if proportions {
+        for (key, value) in &e.proportions {
+            let (table, name) = key.rsplit_once('.').expect("dotted");
+            tables.entry(table).or_default().push((name, three(*value).to_string()));
+        }
     }
     for (table, entries) in tables {
         out += &format!("\n[{table}]\n");
         for (name, value) in entries {
-            out += &format!("{name} = \"{value}\"\n");
+            out += &format!("{name} = {value}\n");
         }
     }
-    let sliders: Vec<String> = knobs
+    let sliders: Vec<String> = e
+        .knobs
         .iter()
-        .zip(values)
+        .zip(&e.values)
         .filter_map(|(k, v)| match k {
-            Knob::Slider(i) if v.abs() > 1e-4 => Some(format!("{} = {}\n", crate::sliders::catalogue()[*i].id, (v * 1000.0).round() / 1000.0)),
+            Knob::Slider(i) if v.abs() > 1e-4 => Some(format!("{} = {}\n", crate::sliders::catalogue()[*i].id, three(*v))),
             _ => None,
         })
         .collect();
@@ -1085,6 +1206,35 @@ fn character_text(name: &str, input: &Path, base_vrm: &Path, hair: bool, knobs: 
         out += &sliders.concat();
     }
     out
+}
+
+/// Bone-length ratios of the input to the base, as `[proportions]` values, kept inside their
+/// limits. Each entry: key, the ratio measured, the value written.
+fn fit_proportions(input: &Skeleton, base: &Skeleton, head: (f32, f32)) -> Vec<(&'static str, f32, f32)> {
+    let length = |s: &Skeleton, chain: &[&str]| chain.windows(2).map(|w| s.at(w[0]).distance(s.at(w[1]))).sum::<f32>();
+    let ratio = |chains: &[&[&str]]| {
+        let (a, b): (f32, f32) = chains.iter().map(|c| (length(input, c), length(base, c))).fold((0.0, 0.0), |s, x| (s.0 + x.0, s.1 + x.1));
+        a / b.max(1e-5)
+    };
+    let width = |s: &Skeleton| (s.at("J_Bip_L_UpperLeg").x - s.at("J_Bip_R_UpperLeg").x).abs();
+    let measured = [
+        ("proportions.leg", ratio(&[&["J_Bip_L_UpperLeg", "J_Bip_L_LowerLeg", "J_Bip_L_Foot"], &["J_Bip_R_UpperLeg", "J_Bip_R_LowerLeg", "J_Bip_R_Foot"]])),
+        ("proportions.torso", ratio(&[&["J_Bip_C_Spine", "J_Bip_C_Chest", "J_Bip_C_UpperChest", "J_Bip_C_Neck"]])),
+        ("proportions.arm", ratio(&[&["J_Bip_L_UpperArm", "J_Bip_L_LowerArm", "J_Bip_L_Hand"], &["J_Bip_R_UpperArm", "J_Bip_R_LowerArm", "J_Bip_R_Hand"]])),
+        ("proportions.shoulder", ratio(&[&["J_Bip_L_Shoulder", "J_Bip_L_UpperArm"], &["J_Bip_R_Shoulder", "J_Bip_R_UpperArm"]])),
+        ("proportions.hip", width(input) / width(base).max(1e-5)),
+        ("proportions.head", head.0 / head.1.max(1e-5)),
+    ];
+    measured
+        .into_iter()
+        .map(|(key, v)| {
+            let hard = match crate::registry::find(key).map(|p| &p.kind) {
+                Some(crate::registry::Kind::Number { hard, .. }) => *hard,
+                _ => (0.5, 2.0),
+            };
+            (key, v, three(v.clamp(hard.0, hard.1)))
+        })
+        .collect()
 }
 
 // ---- Round trip ------------------------------------------------------------------------------
@@ -1150,7 +1300,9 @@ struct Compared {
 
 /// Every shot of one model: the plain render with what each pixel shows, and the picture.
 /// One model at a time, as a renderer holds all its textures unpacked.
-fn shots(d: &Drawn, head_m: f32, height_m: f32) -> Vec<(View, Image, Vec<bool>, Image)> {
+type Shots = Vec<(View, Image, Vec<bool>, Image)>;
+
+fn shots(d: &Drawn, head_m: f32, height_m: f32) -> Shots {
     let renderer = Renderer::new(&d.model);
     SHOTS
         .iter()
@@ -1163,15 +1315,14 @@ fn shots(d: &Drawn, head_m: f32, height_m: f32) -> Vec<(View, Image, Vec<bool>, 
         .collect()
 }
 
-fn compare_views(input: &Drawn, rebuilt: &Drawn, input_face: &Character, head_m: f32, height_m: f32) -> Compared {
+fn compare_views(a: &Shots, b: &Shots, input_face: &Character, input_height: f32) -> Compared {
     let anchors = base::anchors(input_face, Kindview::Front, 0.0);
     let eye_y = anchors.eye_y;
     let chin = anchors.point("chin").unwrap_or(Vec3::ZERO);
     let gap = 6;
     let mut sheet = Image::new(SHOTS.len() * (CELL.0 + gap) - gap, 2 * CELL.1 + gap, [20, 20, 24]);
     let mut views = Vec::new();
-    let (a, b) = (shots(input, head_m, height_m), shots(rebuilt, head_m, height_m));
-    for (column, (&shot, ((va, ia, ma, pa), (_, ib, mb, pb)))) in SHOTS.iter().zip(a.iter().zip(&b)).enumerate() {
+    for (column, (&shot, ((va, ia, ma, pa), (_, ib, mb, pb)))) in SHOTS.iter().zip(a.iter().zip(b)).enumerate() {
         let (eye, chin_px) = (project(va, vec3(0.0, eye_y, chin.z)), project(va, chin));
         let frame = crate::metrics::Frame { eye, chin: chin_px, up: vec2(0.0, -1.0), e: eye.distance(chin_px).max(1.0) };
         let s = crate::metrics::silhouette(ma, mb, CELL.0, 0, CELL.1, &frame);
@@ -1184,7 +1335,7 @@ fn compare_views(input: &Drawn, rebuilt: &Drawn, input_face: &Character, head_m:
             }
         }
         // Pixels per metre, to give edge distances in millimetres too.
-        let per_metre = CELL.1 as f32 / (2.0 * va.half * input.frame.height);
+        let per_metre = CELL.1 as f32 / (2.0 * va.half * input_height);
         let e_mm = frame.e / per_metre * 1000.0;
         views.push(json!({
             "view": shot.name,
@@ -1353,7 +1504,7 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
     if base_version != Version::Zero {
         return Err(format!("{}: the base must be a VRM 0.x VRoid avatar", base_vrm.display()));
     }
-    // The input's own hair, if the base will take it.
+    // The input's own hair and clothes, if the licences let the base take them.
     let with_hair = on(base_vrm, Some(input));
     let (hair, hair_note) = match base::source(&with_hair) {
         Ok(_) => (true, "the input's own hair (mesh, bones and springs), moved with the head".to_string()),
@@ -1362,23 +1513,49 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
     if !hair {
         not_recovered.push(json!({ "what": "hair shape", "why": hair_note.clone() + "; the base's own hair is kept, recoloured" }));
     }
+    let outfit_check = if base::licence(&base_glb) != base::licence(&glb) {
+        Err("the two files carry different licence terms; the result could not state one honestly".to_string())
+    } else {
+        derivatives(&glb, version)
+    };
+    let outfit = outfit_check.is_ok() && skeleton.missing.is_empty();
+    let outfit_note = match &outfit_check {
+        Ok(()) => "the input's own clothes (meshes, materials, weights and their spring bones), carried onto the fitted skeleton".to_string(),
+        Err(e) => format!("not taken from the input: {e}"),
+    };
+    if !outfit {
+        not_recovered.push(json!({ "what": "outfit, shoes and accessories", "why": outfit_note.clone() + "; the base's own are kept and only the colour of the top is repainted" }));
+    }
     let start_character = if hair { with_hair } else { on(base_vrm, None) };
-    let target = face(&input_character);
-    let (knobs, values, before, after) = fit(&start_character, &target);
-    let (colour_list, colour_report) = colours(&glb, version, &base_glb, hair);
+    let base_skeleton = self::skeleton(&base_glb, Version::Zero);
+    let base_frame = base::source(&start_character)?.frame;
+    let fitted_proportions = fit_proportions(&skeleton, &base_skeleton, (input_frame.height, base_frame.height));
+    let head_scale = fitted_proportions.iter().find(|p| p.0 == "proportions.head").map_or(1.0, |p| p.2);
+    let target = face(&input_character, 1.0);
+    let (knobs, values, before, after) = fit(&start_character, &target, head_scale);
+    let (colour_list, colour_report) = colours(&glb, version, &base_glb, hair, outfit);
+    let estimate = Estimate {
+        hair,
+        outfit,
+        knobs,
+        values,
+        proportions: fitted_proportions.iter().map(|p| (p.0, p.2)).collect(),
+        colours: colour_list,
+    };
     let rebuilt_name = format!("{name}_rebuilt");
-    let text = character_text(&rebuilt_name, input, base_vrm, hair, &knobs, &values, &colour_list);
     let toml_path = out.join(format!("{rebuilt_name}.toml"));
-    write(&toml_path, text.as_bytes(), &mut written)?;
+    write(&toml_path, character_text(&rebuilt_name, input, base_vrm, &estimate, true).as_bytes(), &mut written)?;
     let fitted: Map<String, Value> =
-        knobs.iter().zip(&values).filter(|(_, v)| v.abs() > 1e-4).map(|(k, v)| (k.name(), json!(round(*v)))).collect();
-    let at_limit: Vec<String> = knobs.iter().zip(&values).filter(|(_, v)| v.abs() >= 0.999).map(|(k, _)| k.name()).collect();
+        estimate.knobs.iter().zip(&estimate.values).filter(|(_, v)| v.abs() > 1e-4).map(|(k, v)| (k.name(), json!(round(*v)))).collect();
+    let at_limit: Vec<String> = estimate.knobs.iter().zip(&estimate.values).filter(|(_, v)| v.abs() >= 0.999).map(|(k, _)| k.name()).collect();
     report["estimated"] = json!({
         "toml": toml_path.display().to_string(),
         "base": base_vrm.display().to_string(),
         "hair": hair_note,
+        "outfit": outfit_note,
+        "proportions": fitted_proportions.iter().map(|p| json!({ "key": p.0, "measured": round(p.1), "written": p.2 })).collect::<Vec<_>>(),
         "fit": {
-            "method": "coordinate search over the base.* face values and the sliders that move a base face, -1..1, against face landmarks and the face outline from the chin up",
+            "method": "regularised least squares (Gauss-Newton) over the base.* face values and the sliders that move a base face, -1..1, against face landmarks and the face outline from the chin up; the head scale comes from the skeleton",
             "misfit_mm2": [round(before), round(after)],
             "values": fitted,
             "at_limit": at_limit,
@@ -1386,54 +1563,67 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
         "colours": colour_report,
     });
 
-    // ---- Round trip, through the forward path from the written file.
-    let rebuilt_character = crate::load(&toml_path)?;
-    let rebuilt_glb = base::assemble(&rebuilt_character)?;
-    let rebuilt_frame = base::source(&rebuilt_character)?.frame;
-    let rebuilt = Drawn { model: base::model(&rebuilt_character, &rebuilt_glb)?, frame: rebuilt_frame };
-    let original = Drawn { model: base::model(&input_character, &glb)?, frame: input_frame };
+    // ---- Round trip: the written file through `build`, read back from what it wrote.
+    let built = crate::build(&toml_path, out)?;
+    let built_vrm = PathBuf::from(built.report["model"].as_str().ok_or("build wrote no model")?);
+    written.push(built_vrm.clone());
+    let built_glb = Glb::read(&built_vrm)?;
+    let built_character = on(&built_vrm, None);
+    let built_frame = base::source(&built_character)?.frame;
     let height_m = extent.map_or(1.6, |e| e.1.y - e.0.y.min(0.0));
-    let compared = compare_views(&original, &rebuilt, &input_character, input_frame.height, height_m);
+    let input_shots = shots(&Drawn { model: base::model(&input_character, &glb)?, frame: input_frame }, input_frame.height, height_m);
+    let after_shots = shots(&Drawn { model: base::model(&built_character, &built_glb)?, frame: built_frame }, input_frame.height, height_m);
+    let compared = compare_views(&input_shots, &after_shots, &input_character, input_frame.height);
+    drop(after_shots);
+    // The same file without `[proportions]`, to show what they bring.
+    let plain = Character::parse(&character_text(&rebuilt_name, input, base_vrm, &estimate, false))?;
+    let mut plain_glb = base::assemble(&plain)?;
+    crate::refit::apply(&mut plain_glb, &plain)?;
+    let plain_shots = shots(&Drawn { model: base::model(&plain, &plain_glb)?, frame: base_frame }, input_frame.height, height_m);
+    let plain_views = compare_views(&input_shots, &plain_shots, &input_character, input_frame.height).views;
+    drop((plain_shots, input_shots));
     let sheet_path = out.join("roundtrip.png");
     write(&sheet_path, &compared.sheet.png()?, &mut written)?;
-    let rebuilt_face = face(&rebuilt_character);
+    let rebuilt_face = face(&built_character, 1.0);
     let landmarks = landmark_report(&target, &rebuilt_face);
-    let rebuilt_skeleton = self::skeleton(&rebuilt_glb, Version::Zero);
+    let rebuilt_skeleton = self::skeleton(&built_glb, Version::Zero);
     let bones = bone_report(&skeleton, &rebuilt_skeleton);
+    let body_overlap = |views: &[Value]| -> Vec<Value> { views.iter().filter(|v| v["view"].as_str().is_some_and(|n| n.starts_with("body"))).map(|v| v["overlap_percent"].clone()).collect() };
     report["roundtrip"] = json!({
+        "built": built_vrm.display().to_string(),
         "sheet": sheet_path.display().to_string(),
         "sheet_layout": "top row the input, bottom row the rebuild; columns face front, 3/4, side, then the whole figure front, 3/4, side; one metric scale, faces aligned on the chin, figures on the floor",
         "views": compared.views,
         "landmarks": landmarks,
         "skeleton": bones,
-        "rebuilt_proportions": proportions(&rebuilt_skeleton, mesh_extent(&rebuilt_glb), Some((rebuilt_frame.chin_y, rebuilt_frame.chin_y + rebuilt_frame.height))),
+        "proportions_effect": {
+            "bone_mean_abs_mm": [bone_report(&skeleton, &base_skeleton)["mean_abs_mm"].clone(), bones["mean_abs_mm"].clone()],
+            "body_overlap_percent": [body_overlap(&plain_views), body_overlap(&compared.views)],
+            "order": "without [proportions], with them",
+        },
+        "rebuilt_proportions": proportions(&rebuilt_skeleton, mesh_extent(&built_glb), Some((built_frame.chin_y, built_frame.chin_y + built_frame.height))),
     });
 
-    // ---- What the sliders cannot say.
+    // ---- What the file cannot say.
     let bone_mm = report["roundtrip"]["skeleton"]["mean_abs_mm"].as_f64().unwrap_or(0.0);
     if bone_mm > 1.0 {
         not_recovered.push(json!({
             "what": "body proportions",
-            "why": format!("the forward path does not move body bones, so the rebuild keeps the base's skeleton: bone lengths differ by {bone_mm} mm on average"),
+            "why": format!("bone lengths still differ by {bone_mm} mm on average: [proportions] scales leg, torso, arm, collarbone, hip spacing and head, not the neck, hands, feet or each side apart"),
         }));
+    }
+    for p in fitted_proportions.iter().filter(|p| (p.1 - p.2).abs() > 0.002) {
+        not_recovered.push(json!({ "what": p.0, "why": format!("measured {:.3}, beyond what the value accepts; written as {}", p.1, p.2) }));
     }
     for (name, d) in landmarks["each_mm"].as_object().into_iter().flatten() {
         if d.as_f64().unwrap_or(0.0) > 2.0 {
             not_recovered.push(json!({ "what": format!("face landmark `{name}`"), "why": format!("still {d} mm off after the fit: no face value or slider moves it there without moving others further") }));
         }
     }
-    let (head_in, head_out) = (input_frame.height * 1000.0, rebuilt_frame.height * 1000.0);
-    if (head_in - head_out).abs() > 2.0 {
-        not_recovered.push(json!({
-            "what": "head size",
-            "why": format!("chin to crown is {head_in:.0} mm in the input and {head_out:.0} mm on the base; headScaleMag scales the face and hair, not the skull the body was built around"),
-        }));
-    }
     for what in [
         ("painted features", "eye, iris, brow, eyeline, mouth and cheek textures stay the base's; only their colours are carried over"),
-        ("outfit, shoes and accessories", "the meshes are the base's own; only the colour of the top is repainted, and bows, ribbons and accessories keep the base's colours"),
         ("expressions", "the rebuilt file keeps the base's expressions and morph targets; the input's are listed under `exact`"),
-        ("spring bones", "the base's own are kept, except those that come with grafted hair"),
+        ("spring bones", "the base's own are kept, except those that come with grafted hair and clothes"),
         ("shading", "MToon shade, rim and outline settings are not written by the forward path; the input's are listed under `exact.materials`"),
         ("body volumes", "bust, waist and limb shape could be set with `[body]`, but the fit does not estimate them"),
     ] {

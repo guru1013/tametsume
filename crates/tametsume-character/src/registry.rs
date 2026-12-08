@@ -98,6 +98,13 @@ pub const PARAMS: &[Param] = &[
     num("base.hair_length", 1.0, (0.55, 1.35), (0.3, 1.8), "With `[base]`: hair below the eyes, shorter to longer."),
     num("base.hair_volume", 1.0, (0.9, 1.15), (0.8, 1.35), "With `[base]`: hair closer to the head or fuller."),
 
+    num("proportions.leg", 1.0, (0.85, 1.15), (0.7, 1.3), "With `[base]`: thigh and shin length, times the avatar's."),
+    num("proportions.torso", 1.0, (0.85, 1.15), (0.7, 1.3), "With `[base]`: spine to neck length, times the avatar's."),
+    num("proportions.arm", 1.0, (0.85, 1.15), (0.7, 1.3), "With `[base]`: upper and lower arm length, times the avatar's."),
+    num("proportions.shoulder", 1.0, (0.7, 1.3), (0.5, 1.6), "With `[base]`: collarbone length (shoulder width), times the avatar's."),
+    num("proportions.hip", 1.0, (0.85, 1.15), (0.7, 1.3), "With `[base]`: spacing of the hip joints, times the avatar's."),
+    num("proportions.head", 1.0, (0.9, 1.1), (0.8, 1.2), "With `[base]`: the whole head, hair and face, times the avatar's."),
+
     shape("nose.height", "Low to high nose tip in profile."),
     shape("nose.size", "Fine to broad."),
     shape("nose.ridge", "Soft to defined bridge."),
@@ -263,11 +270,13 @@ impl Character {
             let key = if prefix.is_empty() { name.clone() } else { format!("{prefix}.{name}") };
             if key == "name" {
                 self.name = value.as_str().ok_or("`name` must be a string")?.to_string();
-            } else if key == "base.model" || key == "base.hair" {
+            } else if key == "base.model" || key == "base.hair" || key == "base.outfit" {
                 let path = value.as_str().ok_or_else(|| format!("`{key}` must be a file path"))?;
                 let files = self.base.get_or_insert_with(Default::default);
                 if key == "base.model" {
                     files.model = path.into();
+                } else if key == "base.outfit" {
+                    files.outfit = Some(path.into());
                 } else {
                     files.hair = Some(path.into());
                 }
@@ -456,7 +465,10 @@ pub fn document() -> String {
     out += "\n## [base]: correcting a finished VRM\n\n\
         `model = \"avatar.vrm\"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are\n\
         relative to the character file. `hair = \"other.vrm\"` takes the hair of another file with the\n\
-        same licence terms, and `drop_hair = [0, 1]` leaves strands out. Only the `base.*` values change\n\
+        same licence terms, and `drop_hair = [0, 1]` leaves strands out. `outfit = \"other.vrm\"` takes the\n\
+        clothes (meshes, materials, skin weights and their spring bones) of a file with the same licence\n\
+        terms that allows derivatives, fitted to this skeleton. `[proportions]` lengthens or shortens bones\n\
+        and moves the mesh with them; the feet stay on the floor. Only the `base.*` values change\n\
         the shape then. Colours repaint the avatar only when written: `hair.color`, `hair.shade_color`,\n\
         `eyes.iris.top_color`, `eyes.iris.bottom_color`, `skin.color`, `brows.color`, `eyes.lash.color`,\n\
         `outfit.color`; `shading.*` likewise.\n";

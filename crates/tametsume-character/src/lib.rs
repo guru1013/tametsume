@@ -26,6 +26,7 @@ pub mod model;
 pub mod nose;
 pub mod paint;
 pub mod proportions;
+pub mod refit;
 pub mod registry;
 pub mod render;
 pub mod reverse;
@@ -72,6 +73,7 @@ pub fn load(path: &Path) -> Result<registry::Character, String> {
         let directory = path.parent().unwrap_or(Path::new("."));
         files.model = directory.join(&files.model);
         files.hair = files.hair.take().map(|h| directory.join(h));
+        files.outfit = files.outfit.take().map(|h| directory.join(h));
         base::source(&character).map_err(fail)?;
     }
     Ok(character)
@@ -122,6 +124,7 @@ pub fn build(path: &Path, out: &Path) -> Result<Built, String> {
 /// The checks for generated heads do not apply and are not run.
 fn build_on_base(character: &registry::Character, out: &Path, start: std::time::Instant) -> Result<Built, String> {
     let mut glb = base::assemble(character)?;
+    let refit = refit::apply(&mut glb, character)?;
     let body = character.body.clone().unwrap_or_default();
     let shaped = character.body.as_ref().map(|b| body::apply(&mut glb, b));
     let model = base::model(character, &glb)?;
@@ -144,6 +147,7 @@ fn build_on_base(character: &registry::Character, out: &Path, start: std::time::
         "checks": "none: the geometry checks are for generated heads",
         "issues": base::ignored_sliders(character),
         "body": shaped,
+        "refit": refit,
         "volumes": file(".body.json").display().to_string(),
         "kept": base::inventory(&file(".vrm"))?,
         "model": file(".vrm").display().to_string(),

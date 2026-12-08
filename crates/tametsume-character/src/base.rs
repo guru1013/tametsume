@@ -30,6 +30,8 @@ pub struct Files {
     pub hair: Option<PathBuf>,
     /// Hair strands (primitive numbers of the hair mesh) to leave out.
     pub drop_hair: Vec<usize>,
+    /// Take the clothes from this file instead (`reverse` writes it; see `refit`).
+    pub outfit: Option<PathBuf>,
 }
 
 /// Parameters `fit` may move on a base character. Nose depth is set from the nose estimate.
@@ -91,7 +93,7 @@ fn worlds(glb: &Glb) -> Vec<Vec3> {
         .collect()
 }
 
-fn named(glb: &Glb, name: &str) -> Option<usize> {
+pub(crate) fn named(glb: &Glb, name: &str) -> Option<usize> {
     glb.list("nodes").iter().position(|n| n["name"] == name)
 }
 
@@ -188,7 +190,7 @@ pub(crate) fn licence(glb: &Glb) -> Vec<Value> {
         .collect()
 }
 
-fn copy_accessor(to: &mut Glb, from: &Glb, accessor: usize, done: &mut HashMap<usize, usize>) -> usize {
+pub(crate) fn copy_accessor(to: &mut Glb, from: &Glb, accessor: usize, done: &mut HashMap<usize, usize>) -> usize {
     if let Some(i) = done.get(&accessor) {
         return *i;
     }
@@ -231,7 +233,7 @@ fn remap_textures(to: &mut Glb, from: &Glb, value: &mut Value, done: &mut HashMa
     }
 }
 
-fn copy_material(to: &mut Glb, from: &Glb, material: usize, textures: &mut HashMap<usize, usize>) -> usize {
+pub(crate) fn copy_material(to: &mut Glb, from: &Glb, material: usize, textures: &mut HashMap<usize, usize>) -> usize {
     let mut m = from.json["materials"][material].clone();
     remap_textures(to, from, &mut m, textures);
     let mut props = from.json["extensions"]["VRM"]["materialProperties"][material].clone();
@@ -246,7 +248,7 @@ fn copy_material(to: &mut Glb, from: &Glb, material: usize, textures: &mut HashM
 }
 
 /// Copy `node` and what hangs below it, keeping already known nodes.
-fn copy_node(to: &mut Glb, from: &Glb, node: usize, map: &mut HashMap<usize, usize>) -> usize {
+pub(crate) fn copy_node(to: &mut Glb, from: &Glb, node: usize, map: &mut HashMap<usize, usize>) -> usize {
     let mut n = from.json["nodes"][node].clone();
     let children = indices_of(&n["children"]);
     n.as_object_mut().expect("node").remove("children");
@@ -262,7 +264,7 @@ fn copy_node(to: &mut Glb, from: &Glb, node: usize, map: &mut HashMap<usize, usi
     i
 }
 
-fn add_child(glb: &mut Glb, parent: usize, child: usize) {
+pub(crate) fn add_child(glb: &mut Glb, parent: usize, child: usize) {
     let list = &mut glb.json["nodes"][parent]["children"];
     if !list.is_array() {
         *list = json!([]);
@@ -271,7 +273,7 @@ fn add_child(glb: &mut Glb, parent: usize, child: usize) {
 }
 
 /// A mesh whose hair was all it had must go: glTF does not allow one without primitives.
-fn remove_empty_meshes(glb: &mut Glb) {
+pub(crate) fn remove_empty_meshes(glb: &mut Glb) {
     let keep: Vec<bool> = glb.list("meshes").iter().map(|m| m["primitives"].as_array().is_some_and(|p| !p.is_empty())).collect();
     let new: Vec<usize> = keep.iter().scan(0, |n, k| {
         let at = *n;
@@ -950,7 +952,7 @@ fn shifted(image: &Image, target: [u8; 3]) -> Image {
 }
 
 /// A new iris colour, from `top` to `bottom`, with the dark pupil and rim kept.
-fn iris_painted(image: &Image, top: [u8; 3], bottom: [u8; 3]) -> Image {
+pub(crate) fn iris_painted(image: &Image, top: [u8; 3], bottom: [u8; 3]) -> Image {
     let rows: Vec<usize> = (0..image.height).filter(|&y| (0..image.width).any(|x| image.pixels[(y * image.width + x) * 4 + 3] > 128)).collect();
     let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else { return image.clone() };
     let mut lights: Vec<f32> = image.pixels.chunks(4).filter(|p| p[3] > 128).map(light).collect();

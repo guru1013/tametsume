@@ -73,22 +73,28 @@ fn to_srgb(c: f32) -> u8 {
     (v * 255.0 + 0.5) as u8
 }
 
-struct Texture {
+/// A texture read in place from the model's own pixels: each texel turned linear as it is
+/// sampled, by table, so a renderer holds no unpacked copy (16 bytes a texel) of every texture.
+struct Texture<'a> {
     width: usize,
     height: usize,
-    linear: Vec<Vec4>,
+    pixels: &'a [u8],
 }
 
-impl Texture {
-    fn new(image: &Image) -> Self {
-        let linear = image
-            .pixels
-            .chunks(4)
-            .map(|p| Vec4::new(to_linear(p[0]), to_linear(p[1]), to_linear(p[2]), p[3] as f32 / 255.0))
-            .collect();
-        Texture { width: image.width, height: image.height, linear }
+fn linear_table() -> &'static [f32; 256] {
+    static TABLE: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| std::array::from_fn(|v| to_linear(v as u8)))
+}
+
+impl<'a> Texture<'a> {
+    fn new(image: &'a Image) -> Self {
+        Texture { width: image.width, height: image.height, pixels: &image.pixels }
     }
 
+    fn texel(&self, i: usize) -> Vec4 {
+        let (t, p) = (linear_table(), &self.pixels[i * 4..i * 4 + 4]);
+        Vec4::new(t[p[0] as usize], t[p[1] as usize], t[p[2] as usize], p[3] as f32 / 255.0)
+    }
     /// Bilinear; wraps around in u, clamps in v.
     fn sample(&self, uv: Vec2) -> Vec4 {
         let x = uv.x.rem_euclid(1.0) * self.width as f32 - 0.5;
@@ -97,7 +103,7 @@ impl Texture {
         let column = |i: isize| i.rem_euclid(self.width as isize) as usize;
         let (x0, x1) = (column(x.floor() as isize), column(x.floor() as isize + 1));
         let (y0, y1) = ((y as usize).min(self.height - 1), (y as usize + 1).min(self.height - 1));
-        let at = |x: usize, y: usize| self.linear[y * self.width + x];
+        let at = |x: usize, y: usize| self.texel(y * self.width + x);
         at(x0, y0).lerp(at(x1, y0), fx).lerp(at(x0, y1).lerp(at(x1, y1), fx), fy)
     }
 }
@@ -148,7 +154,7 @@ pub(crate) fn camera(yaw: f32, pitch: f32) -> Mat3 {
 
 pub struct Renderer<'a> {
     model: &'a Model,
-    textures: Vec<Texture>,
+    textures: Vec<Texture<'a>>,
 }
 
 impl<'a> Renderer<'a> {

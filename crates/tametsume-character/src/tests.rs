@@ -91,10 +91,16 @@ fn metrics_point_back() {
         ("nose.height", "1.3", "nose_depth_e", 1),
     ];
     let base = with(BASE, &[]);
+    // At most three renders at once: each `render_over` draws a 3x supersampled frame of about
+    // a gigabyte, and the other tests run beside this one.
+    let (slots, freed) = (std::sync::Mutex::new(3usize), std::sync::Condvar::new());
     let check = |&(param, value, name, direction): &(&str, &str, &str, i32)| {
+        *freed.wait_while(slots.lock().unwrap(), |free| *free == 0).unwrap() -= 1;
         let target = with(BASE, &[(param, value)]);
         let view = if name.starts_with("profile") || name.starts_with("nose_depth") { Kindview::Side } else { Kindview::Front };
         let found = metrics(&base, &target, view);
+        *slots.lock().unwrap() += 1;
+        freed.notify_one();
         let m = named(&found, name);
         let noticed = m.status == "off" || m.status == "far";
         let pointed = direction == 0
@@ -1511,5 +1517,194 @@ fn reverse_finds_a_known_reshaping_again() {
     let plain = crate::reverse::run(&base, &dir.join("plain"), Some(&base)).unwrap().report;
     assert_eq!(plain["roundtrip"]["landmarks"]["mean_mm"].as_f64(), Some(0.0));
     assert!(misfit[0].as_f64().unwrap() > 20.0, "the reshaping is visible to the measure: {fit}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+
+/// A figure as a node tree (VRM 0.x, translations relative to each parent), for the body refit.
+fn figure_tree() -> crate::glb::Glb {
+    let parent = |bone: &str| match bone {
+        "hips" => None,
+        "spine" | "leftUpperLeg" | "rightUpperLeg" => Some("hips"),
+        "chest" => Some("spine"),
+        "neck" | "leftUpperArm" | "rightUpperArm" => Some("chest"),
+        "head" => Some("neck"),
+        "leftLowerArm" => Some("leftUpperArm"),
+        "leftHand" => Some("leftLowerArm"),
+        "rightLowerArm" => Some("rightUpperArm"),
+        "rightHand" => Some("rightLowerArm"),
+        "leftLowerLeg" => Some("leftUpperLeg"),
+        "leftFoot" => Some("leftLowerLeg"),
+        "rightLowerLeg" => Some("rightUpperLeg"),
+        _ => Some("rightLowerLeg"),
+    };
+    let at = |bone: &str| FIGURE.iter().position(|(n, _)| *n == bone).unwrap();
+    let nodes: Vec<Value> = FIGURE
+        .iter()
+        .map(|(name, p)| {
+            let from = parent(name).map_or([0.0; 3], |q| FIGURE[at(q)].1);
+            let children: Vec<usize> = FIGURE.iter().enumerate().filter(|(_, (c, _))| parent(c) == Some(*name)).map(|(i, _)| i).collect();
+            json!({ "name": name, "translation": [p[0] - from[0], p[1] - from[1], p[2] - from[2]], "children": children })
+        })
+        .collect();
+    let human: Vec<Value> = FIGURE.iter().enumerate().map(|(i, (name, _))| json!({ "bone": name, "node": i })).collect();
+    let json = json!({
+        "asset": { "version": "2.0" },
+        "scenes": [{ "nodes": [0] }],
+        "nodes": nodes,
+        "bufferViews": [],
+        "extensions": { "VRM": { "meta": open_meta(), "humanoid": { "humanBones": human } } },
+    });
+    crate::glb::Glb { json, views: Vec::new() }
+}
+
+#[test]
+fn proportions_stretch_the_bones_and_keep_the_feet_on_the_floor() {
+    use crate::refit::{Factors, proportion};
+    let place = |glb: &crate::glb::Glb, bone: &str| crate::reverse::worlds(glb)[FIGURE.iter().position(|(n, _)| *n == bone).unwrap()].w_axis.truncate();
+    let plain = figure_tree();
+    let mut glb = plain.clone();
+    let report = proportion(&mut glb, &Factors { leg: 1.2, torso: 1.1, arm: 0.9, shoulder: 1.0, hip: 1.25, head: 1.0 });
+    assert_eq!(report["bones_stretched"], 10, "{report}");
+    let length = |g: &crate::glb::Glb, a: &str, b: &str| place(g, a).distance(place(g, b));
+    for (a, b, k) in [
+        ("leftUpperLeg", "leftLowerLeg", 1.2),
+        ("rightLowerLeg", "rightFoot", 1.2),
+        ("spine", "chest", 1.1),
+        ("chest", "neck", 1.1),
+        ("leftUpperArm", "leftLowerArm", 0.9),
+        ("rightLowerArm", "rightHand", 0.9),
+        ("neck", "head", 1.0),
+    ] {
+        let (was, now) = (length(&plain, a, b), length(&glb, a, b));
+        assert!((now / was - k).abs() < 1e-4, "{a}-{b}: {was} -> {now}");
+    }
+    // The feet stay where they stood; the body rises on the longer legs.
+    for foot in ["leftFoot", "rightFoot"] {
+        assert!((place(&glb, foot).y - place(&plain, foot).y).abs() < 1e-5, "{foot}");
+    }
+    assert!(place(&glb, "hips").y > place(&plain, "hips").y + 0.1);
+    // Hip spacing: the legs hang further apart.
+    assert!((place(&glb, "leftUpperLeg").x / place(&plain, "leftUpperLeg").x - 1.25).abs() < 1e-4);
+
+    // All at one: nothing moves, and the report says nothing was done.
+    let mut same = plain.clone();
+    assert!(proportion(&mut same, &Factors { leg: 1.0, torso: 1.0, arm: 1.0, shoulder: 1.0, hip: 1.0, head: 1.0 }).is_null());
+    assert_eq!(same.json, plain.json);
+}
+
+#[test]
+fn outfit_is_carried_only_when_both_licences_allow_derivatives() {
+    use crate::reverse::{Version, derivatives, open};
+    let dir = reverse_scratch("derivatives");
+    let zero = |licence: &str, url: &str| json!({ "title": "t", "licenseName": licence, "otherLicenseUrl": url });
+    let cases = [
+        ("cc0", Version::Zero, open_meta(), true),
+        ("by", Version::Zero, zero("CC_BY", ""), true),
+        ("nd", Version::Zero, zero("CC_BY_ND", ""), false),
+        ("closed", Version::Zero, zero("Redistribution_Prohibited", ""), false),
+        ("half", Version::Zero, zero("Other", "hub.vroid.com/license?modification=allow&redistribution=disallow"), false),
+        ("silent", Version::Zero, zero("Other", ""), false),
+        ("open", Version::Zero, zero("Other", "hub.vroid.com/license?modification=allow&redistribution=allow"), true),
+        ("one_own", Version::One, json!({ "modification": "allowModification" }), false),
+        ("one_open", Version::One, json!({ "modification": "allowModificationRedistribution" }), true),
+    ];
+    for (name, version, meta, allowed) in cases {
+        let (glb, v) = open(&synthetic_vrm(&dir, &format!("{name}.vrm"), version, meta, FIGURE)).unwrap();
+        assert_eq!(derivatives(&glb, v).is_ok(), allowed, "{name}: {:?}", derivatives(&glb, v));
+    }
+    // `dress` refuses before touching anything: licences that differ, one that forbids passing
+    // it on, and a file with no clothes.
+    let read = |name: &str, meta: Value| crate::glb::Glb::read(&synthetic_vrm(&dir, &format!("dress_{name}.vrm"), Version::Zero, meta, FIGURE)).unwrap();
+    let base = read("base", open_meta());
+    for (from, says) in [
+        (read("by", zero("CC_BY", "")), "different licence"),
+        (read("cc0", open_meta()), "no CLOTH material"),
+    ] {
+        let mut to = base.clone();
+        let error = crate::refit::dress(&mut to, &from).expect_err("refused");
+        assert!(error.contains(says), "{error}");
+        assert_eq!(to.json, base.json, "nothing changed before the refusal");
+    }
+    let closed = read("closed", zero("Redistribution_Prohibited", ""));
+    let error = crate::refit::dress(&mut closed.clone(), &closed).expect_err("refused");
+    assert!(error.contains("forbids"), "{error}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Needs `TAMETSUME_BASE_DIR`. The CC0 hair sample comes back in its own dress and shoes, the
+/// written character builds to the scores the report gives, and reversing that rebuild gives the
+/// same character again.
+#[test]
+fn reverse_rebuilds_in_the_inputs_clothes_and_reverses_to_the_same_character() {
+    let Ok(directory) = std::env::var("TAMETSUME_BASE_DIR") else { return };
+    let (base, input) = (Path::new(&directory).join("Base_Female.vrm"), Path::new(&directory).join("HairSample_Female.vrm"));
+    let dir = reverse_scratch("idempotent");
+    let first = crate::reverse::run(&input, &dir.join("one"), Some(&base)).unwrap().report;
+    let built = PathBuf::from(first["roundtrip"]["built"].as_str().unwrap());
+    let refit: Value = serde_json::from_str(&std::fs::read_to_string(built.with_extension("report.json")).unwrap()).unwrap();
+    let outfit = &refit["refit"]["outfit"];
+    assert!(outfit["primitives"].as_u64() >= Some(2) && outfit["body_paint_carried"] == true, "{outfit}");
+    assert!(outfit["sole_lift_m"].as_f64().unwrap() > 0.02 && outfit["foot_triangles_hidden"].as_u64() > Some(0), "{outfit}");
+    for view in first["roundtrip"]["views"].as_array().unwrap() {
+        assert!(view["overlap_percent"].as_f64().unwrap() > 99.0, "{view}");
+    }
+    assert!(first["roundtrip"]["landmarks"]["mean_mm"].as_f64().unwrap() < 2.0);
+
+    // The rebuild, reversed: the same character within the fit's own tolerance.
+    let second = crate::reverse::run(&built, &dir.join("two"), Some(&base)).unwrap().report;
+    let character = |r: &Value| -> toml::Table { r["estimated"]["toml"].as_str().and_then(|p| std::fs::read_to_string(p).ok()).unwrap().parse().unwrap() };
+    let (a, b) = (character(&first), character(&second));
+    let number = |t: &toml::Table, table: &str, key: &str| t[table][key].as_float().or_else(|| t[table][key].as_integer().map(|i| i as f64)).unwrap();
+    for key in ["eye_size", "eye_open", "eye_spacing", "eye_height", "chin_length", "jaw_width", "nose_depth"] {
+        let (x, y) = (number(&a, "base", key), number(&b, "base", key));
+        assert!((x - y).abs() < 0.03, "{key}: {x} then {y}");
+    }
+    for key in ["leg", "torso", "arm", "shoulder", "hip", "head"] {
+        let (x, y) = (number(&a, "proportions", key), number(&b, "proportions", key));
+        assert!((x - y).abs() < 0.01, "proportions.{key}: {x} then {y}");
+    }
+    let rgb = |s: &str| (0..3).map(|i| i64::from_str_radix(&s[1 + 2 * i..3 + 2 * i], 16).unwrap()).collect::<Vec<_>>();
+    for (table, key) in [("skin", "color"), ("brows", "color"), ("eyes.iris", "top_color"), ("eyes.iris", "bottom_color")] {
+        let get = |t: &toml::Table| {
+            let mut v = toml::Value::Table(t.clone());
+            for k in table.split('.') {
+                v = v[k].clone();
+            }
+            v[key].as_str().unwrap().to_string()
+        };
+        let (x, y) = (rgb(&get(&a)), rgb(&get(&b)));
+        assert!(x.iter().zip(&y).all(|(p, q)| (p - q).abs() <= 12), "{table}.{key}: {x:?} then {y:?}");
+    }
+    assert!(a["base"].get("outfit").is_some() && b["base"].get("outfit").is_some());
+    // Sliders reach the same face by other values (they are not each identifiable): the face
+    // they give is what has to agree.
+    let again = &second["roundtrip"]["landmarks"];
+    assert!(again["mean_mm"].as_f64().unwrap() < 0.3 && again["worst"]["mm"].as_f64().unwrap() < 0.6, "{again}");
+
+    // Broken inputs: a body painted on another layout keeps its own skin, and clothes without
+    // shoes leave the feet alone.
+    let to = crate::glb::Glb::read(&base).unwrap();
+    let mut from = crate::glb::Glb::read(&input).unwrap();
+    let body = from.list("materials").iter().position(|m| m["name"].as_str().is_some_and(|n| n.contains("Body"))).unwrap();
+    let uv: Vec<usize> = from
+        .list("meshes")
+        .iter()
+        .flat_map(|m| m["primitives"].as_array().unwrap().iter())
+        .filter(|p| p["material"] == body)
+        .map(|p| p["attributes"]["TEXCOORD_0"].as_u64().unwrap() as usize)
+        .collect();
+    for accessor in uv.into_iter().collect::<std::collections::BTreeSet<_>>() {
+        let moved: Vec<f32> = from.numbers(accessor).iter().map(|v| v * 0.5).collect();
+        from.set_floats(accessor, &moved);
+    }
+    for m in from.json["materials"].as_array_mut().unwrap() {
+        if let Some(name) = m["name"].as_str().map(|n| n.replace("Shoes", "Socks")) {
+            m["name"] = name.into();
+        }
+    }
+    let report = crate::refit::dress(&mut to.clone(), &from).unwrap();
+    assert_eq!(report["body_paint_carried"], false, "{report}");
+    assert_eq!(report["foot_triangles_hidden"], 0, "{report}");
     std::fs::remove_dir_all(dir).ok();
 }
