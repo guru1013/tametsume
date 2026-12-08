@@ -25,13 +25,13 @@ pub const SHAPE_LEAST: usize = 8;
 type Triangle = [Vec3; 3];
 
 /// Triangles in the head's frame, with the piece each came from.
-struct Mesh {
-    triangles: Vec<Triangle>,
+pub struct Mesh {
+    pub triangles: Vec<Triangle>,
     piece: Vec<usize>,
 }
 
 impl Mesh {
-    fn new(head: &Head, pieces: &[Piece]) -> Mesh {
+    pub fn new(head: &Head, pieces: &[Piece]) -> Mesh {
         let mut mesh = Mesh { triangles: Vec::new(), piece: Vec::new() };
         for (i, p) in pieces.iter().enumerate() {
             for t in p.indices.chunks_exact(3) {
@@ -46,16 +46,16 @@ impl Mesh {
 }
 
 /// An orthographic depth picture: the nearest (largest) depth in each cell.
-struct Raster {
-    low: (f32, f32),
-    cell: f32,
-    width: usize,
-    height: usize,
-    depth: Vec<f32>,
+pub struct Raster {
+    pub low: (f32, f32),
+    pub cell: f32,
+    pub width: usize,
+    pub height: usize,
+    pub depth: Vec<f32>,
 }
 
 impl Raster {
-    fn new(low: (f32, f32), high: (f32, f32), cell: f32) -> Raster {
+    pub fn new(low: (f32, f32), high: (f32, f32), cell: f32) -> Raster {
         let width = ((high.0 - low.0) / cell).ceil() as usize;
         let height = ((high.1 - low.1) / cell).ceil() as usize;
         Raster { low, cell, width, height, depth: vec![f32::NEG_INFINITY; width * height] }
@@ -66,7 +66,7 @@ impl Raster {
     }
 
     /// `t` is (across, up, toward the eye).
-    fn draw(&mut self, t: Triangle) {
+    pub fn draw(&mut self, t: Triangle) {
         let area = (t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[1].y - t[0].y) * (t[2].x - t[0].x);
         if area.abs() < 1e-12 {
             return;
@@ -327,6 +327,114 @@ fn back_gap(mesh: &Mesh, pieces: &[Piece]) -> f32 {
     holes as f32 / span.max(1) as f32
 }
 
+
+/// The lower edge of the hair as it crosses the forehead and, seen from behind, the hem: for
+/// each column the height where the hair stops. Columns are `(x, height)`.
+fn hem(columns: impl Iterator<Item = (f32, f32)>) -> Vec<(f32, f32)> {
+    columns.collect()
+}
+
+/// Teeth in a lower edge: how many, how even in spacing and in depth.
+pub struct Teeth {
+    pub count: usize,
+    pub spacing_cv: f32,
+    pub depth_cv: f32,
+}
+
+pub fn teeth(profile: &[(f32, f32)], least: f32) -> Teeth {
+    // A zigzag: a turn counts once the line has moved `least` away from its last extreme.
+    let mut lows: Vec<(f32, f32)> = Vec::new();
+    let mut highs: Vec<f32> = Vec::new();
+    let Some(&(x0, h0)) = profile.first() else { return Teeth { count: 0, spacing_cv: 1.0, depth_cv: 1.0 } };
+    let (mut at, mut value, mut going_down) = ((x0, h0), h0, true);
+    let mut last_high = h0;
+    for &(x, h) in &profile[1..] {
+        if going_down {
+            if h < value {
+                (at, value) = ((x, h), h);
+            } else if h > value + least {
+                lows.push((at.0, last_high - value));
+                (at, value, going_down) = ((x, h), h, false);
+            }
+        } else if h > value {
+            (at, value) = ((x, h), h);
+        } else if h < value - least {
+            last_high = value;
+            highs.push(value);
+            (at, value, going_down) = ((x, h), h, true);
+        }
+    }
+    // The ends are not teeth, and a first low has no high before it.
+    lows.retain(|l| l.1 >= least);
+    let _ = highs;
+    let cv = |v: &[f32]| {
+        if v.len() < 2 {
+            return 1.0;
+        }
+        let mean = v.iter().sum::<f32>() / v.len() as f32;
+        (v.iter().map(|a| (a - mean).powi(2)).sum::<f32>() / v.len() as f32).sqrt() / mean.max(1e-6)
+    };
+    let gaps: Vec<f32> = lows.windows(2).map(|w| w[1].0 - w[0].0).collect();
+    let depths: Vec<f32> = lows.iter().map(|l| l.1).collect();
+    Teeth { count: lows.len(), spacing_cv: cv(&gaps), depth_cv: cv(&depths) }
+}
+
+/// Many small teeth of one size, whatever they are called.
+pub fn sawtooth(t: &Teeth) -> bool {
+    t.count >= 3 && t.spacing_cv < 0.35 && t.depth_cv < 0.5
+}
+
+/// The forehead edge of the bangs seen from the front.
+pub fn bangs_hem(head: &Head, mesh: &Mesh) -> Vec<(f32, f32)> {
+    let mut hair = Raster::new((-0.4, -0.5), (0.4, 0.5), 0.008);
+    mesh.triangles.iter().for_each(|&t| hair.draw(t));
+    let hidden = |x: usize, y: usize| {
+        let z = hair.depth[y * hair.width + x];
+        if z == f32::NEG_INFINITY {
+            return true;
+        }
+        let (px, py) = hair.centre(x, y);
+        let (mut inside, mut outside) = (0.0f32, 0.75);
+        for _ in 0..14 {
+            let mid = (inside + outside) / 2.0;
+            if head.distance(vec3(px, py, mid)) < 0.0 { inside = mid } else { outside = mid }
+        }
+        z <= inside - 0.02
+    };
+    let top = ((0.36 + 0.5) / 0.008) as usize;
+    let low = ((-0.12 + 0.5) / 0.008) as usize;
+    hem((0..hair.width).filter_map(|x| {
+        let px = hair.centre(x, 0).0;
+        if px.abs() > 0.26 {
+            return None;
+        }
+        // Up from the brow to the first hair in front of the skin.
+        let y = (low..top).find(|&y| !hidden(x, y))?;
+        Some((px, hair.centre(x, y).1))
+    }))
+}
+
+/// The hem of the hanging back hair seen from behind.
+fn back_hem(mesh: &Mesh, pieces: &[Piece]) -> Vec<(f32, f32)> {
+    let mut back = Raster::new((-1.2, -3.2), (1.2, 0.5), 0.01);
+    let mut bottom = f32::MAX;
+    for (t, &i) in mesh.triangles.iter().zip(&mesh.piece) {
+        if pieces[i].name == "back" || pieces[i].name == "back_shade" {
+            back.draw(t.map(|p| vec3(-p.x, p.y, -p.z)));
+            bottom = t.iter().map(|p| p.y).fold(bottom, f32::min);
+        }
+    }
+    if bottom > -0.75 {
+        return Vec::new();
+    }
+    (0..back.width)
+        .filter_map(|x| {
+            let lowest = (0..back.height).find(|&y| back.depth[y * back.width + x] != f32::NEG_INFINITY)?;
+            Some((back.centre(x, 0).0, back.centre(0, lowest).1))
+        })
+        .collect()
+}
+
 /// Grow (`grow`) or shrink a mask by a disc of two pixels.
 fn spread(mask: &[bool], width: usize, grow: bool) -> Vec<bool> {
     let height = mask.len() / width;
@@ -463,6 +571,29 @@ fn bad_springs(head: &Head, pieces: &[Piece], springs: &Value) -> Vec<String> {
     faults
 }
 
+/// How far the hair stands off the skull: outline width over the skull's at three rows
+/// above the ears, outline depth behind the head over the skull's, and the rise at the crown
+/// (head heights). Measured from the mesh and the skin of the mannequin.
+pub fn stand_off(head: &Head, mesh: &Mesh) -> (f32, f32, f32) {
+    use std::f32::consts::FRAC_PI_2;
+    let rows = [0.1f32, 0.2, 0.3];
+    let (mut wide, mut deep) = (0.0, 0.0);
+    for y in rows {
+        let skull_x = [FRAC_PI_2, -FRAC_PI_2].iter().map(|&t| head.skin(t, head.phi_at(t, y)).x.abs()).fold(0.01f32, f32::max);
+        let skull_z = head.skin(std::f32::consts::PI, head.phi_at(std::f32::consts::PI, y)).z.abs().max(0.01);
+        let (mut hx, mut hz) = (0.0f32, 0.0f32);
+        for v in mesh.triangles.iter().flatten().filter(|v| (v.y - y).abs() < 0.04) {
+            hx = hx.max(v.x.abs());
+            if v.z < 0.0 { hz = hz.max(-v.z) }
+        }
+        wide += hx / skull_x / rows.len() as f32;
+        deep += hz / skull_z / rows.len() as f32;
+    }
+    let top = head.skin(0.0, FRAC_PI_2).y;
+    let rise = mesh.triangles.iter().flatten().filter(|v| v.x.abs() < 0.15 && v.z.abs() < 0.2).map(|v| v.y).fold(top, f32::max) - top;
+    (wide, deep, rise)
+}
+
 pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
     let head = Head::new(wearer);
     let mesh = Mesh::new(&head, &part.pieces);
@@ -503,10 +634,21 @@ pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
     if gap > GAP_LIMIT {
         fail("error", "back_gap", format!("slits take {:.0}% of the hanging back hair seen from behind: more back.volume or less flare", gap * 100.0));
     }
+    let fringe = teeth(&bangs_hem(&head, &mesh), 0.015);
+    let hemline = teeth(&back_hem(&mesh, &part.pieces), 0.03);
+    for (what, t) in [("bangs", &fringe), ("back hem", &hemline)] {
+        if sawtooth(t) {
+            fail("error", "sawtooth", format!("the {what} end in {} small teeth of one size (spacing varies {:.0}%, depth {:.0}%): build them from 5 to 9 clumps of different lengths and widths, each its own point, or for the back from 3 to 6 large locks", t.count, t.spacing_cv * 100.0, t.depth_cv * 100.0));
+        }
+    }
     let outline = shapes(&head, &mesh);
     let total: usize = outline.iter().sum();
     if total < SHAPE_LEAST {
         fail("warning", "smooth_helmet", format!("only {total} lock shapes show in the outline at game size (front, 3/4, side, back: {outline:?}; want {SHAPE_LEAST}): use pointed tips, fewer deeper clumps, bangs, tails or spikes"));
+    }
+    let (wide, deep, rise) = stand_off(&head, &mesh);
+    if wide < 1.2 || deep < 1.15 || rise < 0.04 {
+        fail("warning", "hugs_skull", format!("the hair hugs the skull like a wig: outline {wide:.2}x the skull's width (want 1.2), {deep:.2}x its depth behind (want 1.15), crown rise {rise:.3} (want 0.04): raise volume"));
     }
     let springs = part.meta["springs"].clone();
     let (still, hanging) = rigid(&head, &part.pieces, &springs);
@@ -529,6 +671,9 @@ pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
         "clumps_detached": loose,
         "back_slits": round(gap),
         "outline_shapes": outline,
+        "stand_off": [round(wide), round(deep), round(rise)],
+        "bangs_teeth": [fringe.count, round(fringe.spacing_cv), round(fringe.depth_cv)],
+        "hem_teeth": [hemline.count, round(hemline.spacing_cv), round(hemline.depth_cv)],
         "spring_chains": springs["chains"].as_array().map_or(0, Vec::len),
         "hanging_without_spring": still,
     });

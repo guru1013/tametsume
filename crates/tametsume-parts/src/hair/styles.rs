@@ -2,7 +2,7 @@
 //! and the one stray lock.
 
 use super::geo::{
-    Follow, Head, Node, Path, Section, Sheet, Tip, Vertex, add, along, direction, hairline, lock, path_length, sheet, taper, vary,
+    Follow, Head, Node, Path, Section, Sheet, Tip, Vertex, add, along, cone, direction, hairline, lock, path_length, resample, sheet, taper, vary,
 };
 use super::spec::Spec;
 use glam::{Vec3, vec3};
@@ -39,6 +39,10 @@ struct Fall {
     swell: f32,
     /// Which way it goes round the shoulders.
     toward: Vec3,
+    /// How far from the body the centre line must stay.
+    room: f32,
+    /// How far toward `toward` it leans as it falls, to get past the shoulders.
+    lean: f32,
 }
 
 fn flat(v: Vec3) -> Vec3 {
@@ -60,13 +64,16 @@ fn path(head: &Head, f: &Fall) -> Path {
         let (from, out) = dense[STEPS];
         let radial = flat(out);
         let drop = from.y - f.end_y;
+        let puffed = head.stand(f.theta, from.y);
         let steps = ((drop / 0.045).ceil() as usize).clamp(4, 40);
         for i in 1..=steps {
             let k = i as f32 / steps as f32;
             let long = smooth(0.1, 0.9, drop);
             let spread = f.flare * 0.24 * long * k * k + f.swell * 0.08 * (k * PI * 0.9).sin() * (drop * 2.5).min(1.0);
             let wave = Vec3::Y.cross(radial) * (0.018 * smooth(0.6, 1.4, drop) * (k * 5.0 + f.theta * 3.0).sin());
-            dense.push((from - Vec3::Y * (drop * k) + radial * spread + wave, radial));
+            let lean = f.toward * (f.lean * f.theta.sin().powi(2) * smooth(0.0, 0.9, drop * k));
+            let draw_in = radial * (puffed * smooth(0.0, 0.7, drop * k) * 0.85);
+            dense.push((from - Vec3::Y * (drop * k) + radial * spread + wave - draw_in + lean, radial));
         }
     }
     // Bend the end, keep out of the body, and take out the kinks that leaves.
@@ -82,7 +89,7 @@ fn path(head: &Head, f: &Fall) -> Path {
     }
     for pass in 0..3 {
         for (at, out) in dense.iter_mut().skip(1) {
-            *at = head.clear(*at, f.lift.min(0.035), f.toward);
+            *at = head.clear(*at, f.room, f.toward);
             if at.y < -0.5 {
                 *out = flat(head.out(*at)).lerp(*out, 0.5).normalize_or(*out);
             }
@@ -191,6 +198,40 @@ impl Hair<'_> {
         self.sections.push(section);
     }
 
+    /// One tapered lock along a falling path; its width and thickness are at their fullest.
+    #[allow(clippy::too_many_arguments)]
+    fn strand(
+        &self,
+        out: &mut Section,
+        fall: &Fall,
+        rows: usize,
+        width: f32,
+        thick: f32,
+        tip: Tip,
+        round: bool,
+        bind: &dyn Fn(Vec3) -> [Option<Follow>; 2],
+    ) {
+        let line = resample(&path(&self.head, fall), rows);
+        let nodes: Vec<Node> = line
+            .iter()
+            .enumerate()
+            .map(|(r, &(at, way))| {
+                let k = r as f32 / rows as f32;
+                let root = lerp(0.35, 1.0, smooth(0.0, 0.25, k));
+                let end = match tip {
+                    Tip::Pointed => (1.0 - smooth(0.5, 1.0, k)).max(0.0).powf(0.9),
+                    Tip::Round => (1.0 - smooth(0.7, 1.0, k).powi(2)).max(0.0).sqrt(),
+                    Tip::Blunt => if r == rows { 0.0 } else { 1.0 - 0.35 * smooth(0.8, 0.98, k) },
+                };
+                let f = root * end;
+                let (w, t) = (width * f, thick * (0.25 + 0.75 * f));
+                Node { at, out: way, width: w, thickness: if round { w * 0.5 } else { t }, follow: bind(at) }
+            })
+            .collect();
+        if round { cone(out, &nodes, 0.2) } else { lock(out, &nodes, 0.35) }
+    }
+
+    /// The fringe: a few tapered locks, each its own length, width and point, over one another.
     pub fn bangs(&mut self) {
         let s = self.spec;
         let style = s.text("bangs.style");
@@ -202,69 +243,50 @@ impl Hair<'_> {
         let tip = Tip::of(s.text("bangs.tip"));
         let end = 0.5 - length;
         let lift = self.lift() + 0.012;
-        let notch = match tip {
-            Tip::Pointed => 0.085,
-            Tip::Round => 0.055,
-            Tip::Blunt => 0.035,
-        };
-        let shape = |clumps: usize, notch: f32| Sheet { clumps, tip, notch, relief: 0.022, depth: 0.012 + 0.045 * volume, ring: false, soft: 0.55, under: false, toward: Vec3::Z };
-        let fall = |root: f32, theta: f32, end_y: f32, lift: f32| Fall {
-            root_theta: root,
-            theta,
-            root_phi: 1.2,
-            end_y,
-            leave_y: -0.42,
-            lift,
-            curl: curl * 0.5,
-            flare: 0.0,
-            swell: 0.0,
-            toward: Vec3::Z,
-        };
-        let head = &self.head;
+        let thick = 0.03 + 0.04 * volume;
         let mut section = Section { name: "bangs", ..Default::default() };
-        let still = |_: f32, _: Vec3, _: f32| [None; 2];
-        match style {
-            "parted" => {
-                let split = part * 0.55;
-                for away in [-1.0f32, 1.0] {
-                    let column = |u: f32, cut: f32| {
-                        // `u` runs with the angle, so on the right side it starts at the temple.
-                        let from = if away > 0.0 { u } else { 1.0 - u };
-                        let theta = lerp(split + away * 0.03, away * 1.12, from.powf(0.85));
-                        // Short at the parting, long toward the temple.
-                        let high = 0.5 - length * 0.72;
-                        let y = lerp(high, end - 0.03, smooth(0.05, 0.85, from));
-                        path(head, &fall(split + away * 0.02, theta, y + cut, lift + 0.012 * (1.0 - from)))
-                    };
-                    sheet(&mut section, head, &shape(clumps.div_ceil(2).max(1), notch), 14, column, still);
+        // (angle at the tip, how far down it reaches relative to the fringe, width).
+        let mut locks: Vec<(f32, f32, f32, f32)> = Vec::new();
+        let spacing = 2.1 / clumps as f32;
+        for i in 0..clumps {
+            let u = (i as f32 + 0.5) / clumps as f32;
+            let jitter = vary(i, 31.0) * spacing * 0.8;
+            let wide = 1.0 + 0.5 * vary(i, 32.0).abs() + 0.25 * (i % 3) as f32;
+            let theta = lerp(-1.05, 1.05, u) + jitter;
+            // Long and short locks alternate, the middle ones longest, so tips stand at different heights.
+            let reach = [0.6, 0.95, 0.5, 1.0, 0.75, 0.55, 0.9][(i * 3 + clumps) % 7] + 0.12 * vary(i, 33.0);
+            let (tip_theta, reach) = match style {
+                "parted" => {
+                    let away = if theta > part * 0.55 { 1.0 } else { -1.0 };
+                    let from_part = ((theta - part * 0.55).abs() / 1.1).min(1.0);
+                    (theta + away * 0.07, reach * (0.55 + 0.6 * from_part))
                 }
-            }
-            "swept" => {
-                let toward = if part >= 0.0 { 1.0 } else { -1.0 };
-                let column = |u: f32, cut: f32| {
-                    let from = if toward > 0.0 { u } else { 1.0 - u };
-                    let theta = toward * lerp(-0.85, 1.15, from);
-                    let root = -toward * (0.7 + 0.25 * part.abs()) + theta * 0.1;
-                    let y = lerp(0.5 - length * 0.55, end - 0.05, smooth(0.0, 1.0, from));
-                    path(head, &fall(root, theta, y + cut, lift + 0.006 + 0.014 * (1.0 - from)))
-                };
-                sheet(&mut section, head, &shape(clumps, notch * 1.15), 14, column, still);
-                // A short layer beneath, so no skin shows at the roots of the sweep.
-                let under = |u: f32, cut: f32| {
-                    let theta = lerp(-1.05, 1.05, u);
-                    path(head, &fall(theta * 0.5, theta, (0.5 - length * 0.5).max(0.16) + cut, lift - 0.014))
-                };
-                sheet(&mut section, head, &Sheet { depth: 0.012, relief: 0.012, ..shape(5, 0.05) }, 10, under, still);
-            }
-            _ => {
-                let column = |u: f32, cut: f32| {
-                    let theta = lerp(-1.08, 1.08, u);
-                    // Longer at the corners, round the eyes.
-                    let corner = (2.0 * u - 1.0).abs().powi(4);
-                    path(head, &fall(theta * 0.45, theta, end - 0.06 * corner + cut, lift))
-                };
-                sheet(&mut section, head, &shape(clumps, notch), 14, column, still);
-            }
+                "swept" => {
+                    let toward = if part >= 0.0 { 1.0 } else { -1.0 };
+                    (theta + toward * 0.3, reach * (0.6 + 0.5 * (0.5 + 0.5 * toward * u * 2.0 - 0.5 * toward)))
+                }
+                _ => (theta * 0.95, reach * (1.0 - 0.18 * (2.0 * u - 1.0).abs().powi(2))),
+            };
+            let width = 0.36 * spacing * 2.1 * wide;
+            locks.push((tip_theta, reach, width, theta));
+        }
+        for (i, &(tip_theta, reach, width, theta)) in locks.iter().enumerate() {
+            let low = 0.5 - (0.5 - end) * reach;
+            let fall = Fall {
+                root_theta: theta * 0.5,
+                theta: tip_theta,
+                root_phi: 1.2,
+                end_y: low,
+                leave_y: -0.42,
+                lift: lift + 0.014 * (i % 2) as f32 + 0.01 * vary(i, 34.0).abs(),
+                curl: (curl * 0.5 + 0.18) * if i % 2 == 0 { 1.0 } else { -0.7 },
+                flare: 0.0,
+                swell: 0.0,
+                toward: Vec3::Z,
+                room: 0.03,
+                lean: 0.0,
+            };
+            self.strand(&mut section, &fall, 14, width, thick, tip, false, &|_| [None; 2]);
         }
         self.sections.push(section);
     }
@@ -279,42 +301,36 @@ impl Hair<'_> {
         let tip = Tip::of(s.text("sides.tip"));
         let end = 0.5 - length;
         let lift = self.lift() + 0.008;
-        let notch = match tip {
-            Tip::Pointed => 0.07 + 0.08 * smooth(0.7, 1.6, length),
-            Tip::Round => 0.05,
-            Tip::Blunt => 0.03,
-        };
+        let thick = 0.04 + 0.06 * volume;
         let mut section = Section { name: "sides", ..Default::default() };
+        let rows = (10.0 + length * 7.0).clamp(12.0, 26.0) as usize;
         for side in [1.0f32, -1.0] {
             let name = if side > 0.0 { "side_left" } else { "side_right" };
-            let make = |head: &Head, u: f32, cut: f32| {
-                // `u` runs with the angle.
-                let from = if side > 0.0 { u } else { 1.0 - u };
-                let theta = side * lerp(0.99, 1.42, from);
-                path(
-                    head,
-                    &Fall {
-                        root_theta: theta * 0.8,
-                        theta,
-                        root_phi: 1.15,
-                        end_y: (end + 0.07 * from * smooth(0.6, 1.2, length) + cut).min(0.2),
-                        leave_y: -0.02,
-                        lift: lift - 0.006 * from,
-                        curl,
-                        flare: 0.15,
-                        swell: 0.2,
-                        toward: Vec3::Z,
-                    },
-                )
+            let make = |from: f32, cut: f32| Fall {
+                root_theta: side * lerp(0.9, 1.1, from),
+                theta: side * lerp(0.99, 1.42, from),
+                root_phi: 1.15,
+                end_y: (end + 0.07 * from * smooth(0.6, 1.2, length) + cut).min(0.2),
+                leave_y: -0.02,
+                lift: lift - 0.006 * from,
+                curl,
+                flare: 0.15,
+                swell: 0.2,
+                toward: Vec3::Z,
+                room: 0.4 * thick + 0.012,
+                lean: 0.3,
             };
-            let chains = {
-                let head = self.head;
-                self.curtain("sides", name, 1, -0.12, |u| make(&head, u, 0.0))
-            };
-            let head = &self.head;
-            let form = Sheet { clumps, tip, notch, relief: 0.016, depth: 0.012 + 0.05 * volume, ring: false, soft: 0.5, under: false, toward: Vec3::Z };
-            let rows = (10.0 + length * 7.0).clamp(12.0, 26.0) as usize;
-            sheet(&mut section, head, &form, rows, |u, cut| make(head, u, cut), |u, at, _| between(&chains, u, at));
+            let head = self.head;
+            let chains = self.curtain("sides", name, 1, -0.12, |_| path(&head, &make(0.5, 0.0)));
+            let spacing = 0.43 / clumps as f32;
+            for i in 0..clumps {
+                let from = (i as f32 + 0.5) / clumps as f32;
+                let cut = 0.05 * vary(i + (side > 0.0) as usize * 7, 41.0) - 0.04 * from;
+                let width = (spacing * 0.36 * 3.2).max(0.14);
+                let fall = make(from, cut);
+                let bind = |at: Vec3| between(&chains, 0.5, at);
+                self.strand(&mut section, &fall, rows, width, thick, tip, false, &bind);
+            }
         }
         self.sections.push(section);
     }
@@ -328,58 +344,51 @@ impl Hair<'_> {
         let clumps = s.whole("back.clumps");
         let tip = Tip::of(s.text("back.tip"));
         let lift = self.lift();
-        let notch = match tip {
-            Tip::Pointed => 0.07 + 0.11 * smooth(0.7, 1.7, length),
-            Tip::Round => 0.05 + 0.04 * smooth(0.7, 1.7, length),
-            Tip::Blunt => 0.035,
-        };
         // Short hair follows the head down; longer hair leaves it at its widest.
         let short = 1.0 - smooth(0.75, 1.0, length);
         let leave_y = lerp(-0.02, -0.32, short);
         let rows = (11.0 + length * 7.0).clamp(14.0, 28.0) as usize;
-        let make = |head: &Head, layer: usize, u: f32, cut: f32| {
-            let edge: f32 = 1.30 + 0.14 * layer as f32;
+        let thick = 0.07 + 0.09 * volume;
+        let edge: f32 = 1.30;
+        let make = |layer: usize, u: f32, cut: f32| {
             let theta = lerp(edge, TAU - edge, u);
             let root = lerp(theta, PI, 0.25) + (1.0 - edge) * (1.0 - 2.0 * u);
             // Short hair stops at the hairline over the ears.
             let floor = if length < 0.85 { hairline(theta) - 0.07 } else { -9.0 };
-            let end = (0.5 - length - 0.045 * layer as f32).max(floor - 0.03 * layer as f32);
-            path(
-                head,
-                &Fall {
-                    root_theta: root,
-                    theta,
-                    root_phi: 1.3,
-                    end_y: end + cut,
-                    leave_y,
-                    lift: if layer == 0 { lift } else { lift - 0.03 },
-                    curl: if layer == 0 { curl } else { curl * 0.7 },
-                    flare,
-                    swell: volume,
-                    toward: -Vec3::Z,
-                },
-            )
-        };
-        let hanging = (clumps / 2).clamp(3, 7);
-        let chains = {
-            let head = self.head;
-            self.curtain("back", "back", hanging, -0.2, |u| make(&head, 0, u, 0.0))
-        };
-        let mut section = Section { name: "back", ..Default::default() };
-        let head = &self.head;
-        for (layer, count) in [(0usize, clumps), (1, (clumps * 3 / 4).max(3))] {
-            let form = Sheet {
-                clumps: count,
-                tip,
-                notch,
-                relief: if layer == 0 { 0.02 + 0.018 * volume } else { 0.0 },
-                depth: if layer == 0 { 0.015 + 0.05 * volume } else { 0.012 },
-                ring: false,
-                soft: 0.55,
-                under: layer == 1,
+            let end = (0.5 - length - 0.12 * layer as f32 * 0.0).max(floor);
+            Fall {
+                root_theta: root,
+                theta,
+                root_phi: 1.3,
+                end_y: end + cut,
+                leave_y,
+                lift: if layer == 0 { lift } else { lift - 0.03 },
+                curl: if layer == 0 { curl } else { curl * 0.7 },
+                flare,
+                swell: volume,
                 toward: -Vec3::Z,
-            };
-            sheet(&mut section, head, &form, rows, |u, cut| make(head, layer, u, cut), |u, at, _| between(&chains, u, at));
+                room: if layer == 0 { 0.4 * thick + 0.012 } else { 0.03 },
+                lean: 0.4,
+            }
+        };
+        let hanging = clumps.clamp(3, 7);
+        let head = self.head;
+        let chains = self.curtain("back", "back", hanging, -0.2, |u| path(&head, &make(0, u, 0.0)));
+        let mut section = Section { name: "back", ..Default::default() };
+        // A shorter layer in the shade tone behind, so that no gap between the large locks shows the head.
+        let form = Sheet { clumps: 3, tip: Tip::Round, notch: 0.05, relief: 0.0, depth: 0.012, ring: false, soft: 0.5, under: true, toward: -Vec3::Z };
+        let head = &self.head;
+        sheet(&mut section, head, &form, rows, |u, cut| path(head, &make(1, u, cut + 0.18)), |u, at, _| between(&chains, u, at));
+        // The large locks. Every other one stands further out, overlapping its neighbours.
+        let spacing = (TAU - 2.0 * edge) / clumps as f32;
+        for i in 0..clumps {
+            let u = (i as f32 + 0.5) / clumps as f32;
+            let cut = 0.16 * vary(i, 51.0) + if i % 2 == 1 { 0.14 } else { 0.0 };
+            let mut fall = make(0, u, cut);
+            fall.lift += 0.05 * (i % 2) as f32;
+            let width = spacing * (0.46 + 0.4 * volume) * 2.3 * (0.92 + 0.16 * vary(i, 52.0).abs());
+            let bind = |at: Vec3| between(&chains, u, at);
+            self.strand(&mut section, &fall, rows, width, thick, tip, false, &bind);
         }
         self.sections.push(section);
     }
@@ -458,7 +467,7 @@ impl Hair<'_> {
             let (at, normal) = self.head.above(theta, phi, 0.045);
             let away = flat(normal);
             // A pair parts to the sides, a single tail keeps to its own side of the shoulders.
-            let toward = if ties.len() == 2 { vec3(side, 0.0, -0.45).normalize() } else { away.lerp(-Vec3::Z, 0.5).normalize_or(-Vec3::Z) };
+            let toward = if ties.len() == 2 { vec3(side * 0.25, 0.0, -1.0).normalize() } else { away.lerp(-Vec3::Z, 0.5).normalize_or(-Vec3::Z) };
             let mut dir = (normal * 0.45 + Vec3::Y * if braid { 0.0 } else { 0.15 }).normalize();
             let step = 0.035;
             let count = (length / step).ceil() as usize;
@@ -472,15 +481,18 @@ impl Hair<'_> {
                 let out = self.head.out(p);
                 line.push((p, flat(out).lerp(normal, 1.0 - smooth(0.0, 0.25, k)).normalize_or(away)));
             }
-            for _ in 0..2 {
-                let old: Vec<Vec3> = line.iter().map(|p| p.0).collect();
-                for i in 1..line.len() - 1 {
-                    line[i].0 = old[i] * 0.5 + (old[i - 1] + old[i + 1]) * 0.25;
+            // Relax the line and clear the body again, so that it bends once, smoothly, over the shoulder.
+            for _ in 0..4 {
+                for _ in 0..3 {
+                    let old: Vec<Vec3> = line.iter().map(|p| p.0).collect();
+                    for i in 1..line.len() - 1 {
+                        line[i].0 = old[i] * 0.4 + (old[i - 1] + old[i + 1]) * 0.3;
+                    }
                 }
-            }
-            for i in 1..line.len() {
-                let k = i as f32 / (line.len() - 1) as f32;
-                line[i].0 = self.head.clear(line[i].0, radius(k) * 1.05 + 0.012, toward);
+                for i in 1..line.len() {
+                    let k = i as f32 / (line.len() - 1) as f32;
+                    line[i].0 = self.head.clear(line[i].0, radius(k) * 1.05 + 0.012, toward);
+                }
             }
             let joints = ((length / 0.38).ceil() as usize + 1).clamp(3, 8);
             let lengths: Vec<f32> = std::iter::once(0.0)
@@ -677,17 +689,18 @@ impl Hair<'_> {
             let bend = root + (normal * 0.75 + dir * 0.25).normalize() * (size * 0.55);
             let end = root + dir * size + normal * (size * 0.12) - Vec3::Y * (size * 0.3 * droop);
             let side = vec3(vary(number, 22.0), 0.0, vary(number, 23.0)) * (size * 0.18);
-            let nodes: Vec<Node> = (0..=7)
+            let nodes: Vec<Node> = (0..=8)
                 .map(|r| {
-                    let k = r as f32 / 7.0;
+                    let k = r as f32 / 8.0;
                     let at = root.lerp(bend, k).lerp(bend.lerp(end + side, k), k);
-                    let w = (1.0 - k).powf(0.85);
-                    let wide = (size * 0.42).min(0.17);
+                    // A cone: as thick as it is wide, round to the point.
+                    let w = (1.0 - k).powf(0.9) * (0.7 + 0.3 * smooth(0.0, 0.15, k));
+                    let wide = (size * 0.5).min(0.2);
                     let at = if r > 0 { self.head.clear(at + normal * (lift * 0.5 * k), 0.03, -Vec3::Z) } else { at };
-                    Node { at, out: normal, width: wide * w, thickness: wide * 0.42 * w, follow: [None; 2] }
+                    Node { at, out: normal, width: wide * w, thickness: wide * w * 0.5, follow: [None; 2] }
                 })
                 .collect();
-            lock(&mut section, &nodes, 0.15);
+            cone(&mut section, &nodes, 0.4);
         }
         self.sections.push(section);
     }

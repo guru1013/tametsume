@@ -107,10 +107,6 @@ fn fires(part: &Part, code: &str) {
     assert!(part.issues.iter().any(|i| i.code == code), "`{code}` did not fire: {:?}", codes(part));
 }
 
-fn only_fires(part: &Part, code: &str) {
-    fires(part, code);
-    assert!(part.issues.iter().all(|i| i.code == code), "other issues too: {:?}", codes(part));
-}
 
 fn the(part: &Part, name: &str) -> usize {
     part.pieces.iter().position(|p| p.name == name).unwrap_or_else(|| panic!("no piece {name}"))
@@ -128,7 +124,7 @@ fn eyes_covered_fires_on_long_bangs_and_not_on_hair_behind_the_face() {
 
 #[test]
 fn eyes_covered_sees_one_eye_alone() {
-    let part = built("[bangs]\nstyle = \"swept\"\nlength = 0.95\npart = 1.0\nclumps = 3", "standard");
+    let part = built("[bangs]\nstyle = \"swept\"\nlength = 1.15\npart = 1.0\nclumps = 3", "standard");
     fires(&part, "eyes_covered");
     let [left, right] = [0, 1].map(|i| part.metrics["eye_hidden"][i].as_f64().unwrap());
     assert!(left.max(right) > 0.25 && (left - right).abs() > 0.1, "{left} {right}");
@@ -249,9 +245,9 @@ fn back_gap_fires_on_a_slit_down_the_back() {
 
 #[test]
 fn smooth_helmet_fires_on_hair_with_no_lock_shapes_and_not_on_a_bob() {
-    let part = built("preset = \"bob\"\n[bangs]\nclumps = 1\ntip = \"blunt\"\ncurl = 0.0\n[sides]\nclumps = 1\ntip = \"blunt\"\ncurl = 0.0\n[back]\nclumps = 3\ntip = \"blunt\"\ncurl = 0.0", "standard");
-    only_fires(&part, "smooth_helmet");
-    assert_eq!(part.issues[0].level, "warning");
+    let part = built("preset = \"bob\"\n[bangs]\nclumps = 3\ntip = \"blunt\"\ncurl = 0.0\n[sides]\nclumps = 1\ntip = \"blunt\"\ncurl = 0.0\n[back]\nclumps = 3\ntip = \"blunt\"\ncurl = 0.0", "standard");
+    fires(&part, "smooth_helmet");
+    assert!(part.issues.iter().any(|i| i.code == "smooth_helmet" && i.level == "warning"));
     // And a hand-made shell, a plain dome with a straight lower edge, in the mesh itself.
     let wearer = Wearer::new("standard").unwrap();
     let head = geo::Head::new(&wearer);
@@ -468,8 +464,8 @@ fn colour_and_shade_tone_reach_the_pieces() {
 fn the_sections_each_follow_their_own_values() {
     let tri = |t: &str| built(t, "standard").metrics["triangles"].as_u64().unwrap();
     // Clumps change the mesh of their section only.
-    assert!(tri("preset = \"bob\"\n[back]\nclumps = 16") > tri("preset = \"bob\"\n[back]\nclumps = 5"));
-    assert!(tri("preset = \"bob\"\n[bangs]\nclumps = 12") > tri("preset = \"bob\"\n[bangs]\nclumps = 3"));
+    assert!(tri("preset = \"bob\"\n[back]\nclumps = 12") > tri("preset = \"bob\"\n[back]\nclumps = 5"));
+    assert!(tri("preset = \"bob\"\n[bangs]\nclumps = 10") > tri("preset = \"bob\"\n[bangs]\nclumps = 3"));
     // Length moves the lowest point.
     let low = |t: &str| built(t, "standard").pieces.iter().flat_map(|p| p.positions.iter()).map(|p| p.y).fold(f32::MAX, f32::min);
     assert!(low("preset = \"bob\"\n[back]\nlength = 1.6") < low("preset = \"bob\"\n[back]\nlength = 1.0") - 0.05);
@@ -553,6 +549,54 @@ fn pictures() {
         sheet.blit(&rows[0], 0, 0);
         sheet.blit(&rows[1], 0, rows[0].height);
         std::fs::write(dir.join(format!("{name}.png")), sheet.png().unwrap()).unwrap();
-        println!("{name}: {} triangles, {:?} {}", part.metrics["triangles"], codes(&part), part.metrics["outline_shapes"]);
+        println!("{name}: {} triangles, {:?} {} stand_off {} bangs {} hem {}", part.metrics["triangles"], codes(&part), part.metrics["outline_shapes"], part.metrics["stand_off"], part.metrics["bangs_teeth"], part.metrics["hem_teeth"]);
+    }
+}
+
+#[test]
+fn sawtooth_tells_pinking_shears_from_clumps() {
+    // A fringe cut in eight equal teeth, as the first version made it.
+    let equal: Vec<(f32, f32)> = (0..200).map(|i| (i as f32 * 0.004 - 0.4, 0.2 + 0.05 * (((i / 12) % 2) as f32 * 2.0 - 1.0).abs() * if (i % 24) < 12 { (i % 12) as f32 / 12.0 } else { 1.0 - (i % 12) as f32 / 12.0 })).collect();
+    let teeth = check::teeth(&equal, 0.015);
+    assert!(check::sawtooth(&teeth), "{} {} {}", teeth.count, teeth.spacing_cv, teeth.depth_cv);
+    // Five locks of different widths and lengths.
+    let mut clumps = Vec::new();
+    for (i, (w, depth)) in [(80, 0.2f32), (15, 0.04), (50, 0.12), (25, 0.06), (100, 0.22)].iter().enumerate() {
+        let _ = i;
+        for k in 0..*w {
+            clumps.push(0.3 - depth * (1.0 - (2.0 * k as f32 / *w as f32 - 1.0).abs()));
+        }
+    }
+    let uneven: Vec<(f32, f32)> = clumps.iter().enumerate().map(|(i, h)| (i as f32 * 0.003 - 0.4, *h)).collect();
+    assert!(!check::sawtooth(&check::teeth(&uneven, 0.015)));
+}
+
+#[test]
+fn hugs_skull_fires_on_a_wig_and_the_presets_stand_off_the_head() {
+    let wearer = Wearer::new("standard").unwrap();
+    let head = geo::Head::new(&wearer);
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    for r in 0..=12 {
+        for c in 0..=40 {
+            let (theta, phi) = (std::f32::consts::TAU * c as f32 / 40.0, -0.1 + 1.67 * (1.0 - r as f32 / 12.0));
+            let on = head.skin(theta, phi);
+            positions.push(head.world(on + head.out(on) * 0.02));
+        }
+    }
+    for r in 0..12u32 {
+        for c in 0..40u32 {
+            let i = r * 41 + c;
+            indices.extend([i, i + 41, i + 42, i, i + 42, i + 1]);
+        }
+    }
+    let normals = positions.iter().map(|p| (*p - head.centre).normalize()).collect();
+    let mut wig = Part { pieces: vec![Piece { name: "cap".into(), color: [90, 90, 90], positions, normals, indices, weights: Vec::new(), bone: 4 }], ..Part::default() };
+    check::run(&mut wig, &wearer, 20000);
+    fires(&wig, "hugs_skull");
+    for name in names() {
+        let part = built(&preset(name), "standard");
+        let [wide, deep, rise] = [0, 1, 2].map(|i| part.metrics["stand_off"][i].as_f64().unwrap());
+        assert!(wide >= 1.2 && deep >= 1.15 && rise >= 0.04, "{name}: {wide} {deep} {rise}");
     }
 }

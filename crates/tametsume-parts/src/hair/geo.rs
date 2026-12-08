@@ -18,13 +18,15 @@ pub struct Head<'a> {
     pub size: f32,
     /// The middle of the skull in the world.
     pub centre: Vec3,
+    /// How far anime hair stands off the skull at the crown and above the ears, head heights.
+    pub puff: f32,
 }
 
 impl<'a> Head<'a> {
     pub fn new(wearer: &'a Wearer) -> Head<'a> {
         let size = wearer.preset.height / wearer.preset.heads;
         // The mannequin's skull is an ellipsoid round this point.
-        Head { wearer, size, centre: vec3(0.0, wearer.height() - size * 0.5, -0.004) }
+        Head { wearer, size, centre: vec3(0.0, wearer.height() - size * 0.5, -0.004), puff: 0.0 }
     }
 
     pub fn world(&self, p: Vec3) -> Vec3 {
@@ -69,11 +71,22 @@ impl<'a> Head<'a> {
         (low + high) / 2.0
     }
 
-    /// A point `lift` off the skin.
+    /// How much further out than the skin the body of the hair stands: nothing at the
+    /// hairline and on the forehead, most over the ears and round the back, and a rise at the
+    /// crown.
+    pub fn stand(&self, theta: f32, y: f32) -> f32 {
+        let hl = hairline(theta);
+        let base = smooth(hl, hl + 0.3, y);
+        let front = smooth(0.2, 1.2, theta.sin().abs().max(theta.cos().min(0.0).abs()));
+        let crown = smooth(0.15, 0.45, y);
+        self.puff * base * (0.3 + 0.7 * front) * (0.85 + 0.3 * crown)
+    }
+
+    /// A point `lift` off the skin, and further where the hair stands off the head.
     pub fn above(&self, theta: f32, phi: f32, lift: f32) -> (Vec3, Vec3) {
         let on = self.skin(theta, phi);
         let out = self.out(on);
-        (on + out * lift, out)
+        (on + out * (lift + self.stand(theta, on.y)), out)
     }
 
     /// Move `p` until it is `room` outside the body. Round the head it goes straight out;
@@ -350,14 +363,27 @@ pub struct Node {
 pub fn lock(out: &mut Section, nodes: &[Node], soft: f32) {
     // (across, outward), counter-clockwise seen from the tip.
     const RING: [(f32, f32); 6] = [(0.5, 0.0), (0.27, 0.75), (-0.08, 1.0), (-0.34, 0.65), (-0.5, 0.0), (0.0, -0.4)];
-    let sides = RING.len();
+    ring_lock(out, nodes, soft, &RING, 4);
+}
+
+/// A lock as thick as it is wide, like a cone: eight sides, the lower three in the shade tone.
+pub fn cone(out: &mut Section, nodes: &[Node], soft: f32) {
+    let ring: Vec<(f32, f32)> = (0..8).map(|k| {
+        let a = std::f32::consts::TAU * k as f32 / 8.0;
+        (0.5 * a.cos(), a.sin())
+    }).collect();
+    ring_lock(out, nodes, soft, &ring, 5);
+}
+
+fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], shade_from: usize) {
+    let sides = ring.len();
     let mut vertices = Vec::new();
     let mut across = Vec3::X;
     for (i, n) in nodes.iter().enumerate() {
         let along = (nodes[(i + 1).min(nodes.len() - 1)].at - nodes[i.saturating_sub(1)].at).normalize_or(-Vec3::Y);
         let way = (n.out - along * n.out.dot(along)).normalize_or(across.cross(along).normalize_or(Vec3::Z));
         across = way.cross(along).normalize_or(across);
-        for (a, o) in RING {
+        for &(a, o) in ring {
             vertices.push(Vertex { at: n.at + across * (a * n.width) + way * (o * n.thickness), follow: n.follow });
         }
     }
@@ -365,7 +391,7 @@ pub fn lock(out: &mut Section, nodes: &[Node], soft: f32) {
     for r in 0..nodes.len() - 1 {
         for k in 0..sides {
             let (a, b) = (r * sides + k, r * sides + (k + 1) % sides);
-            let inner = k >= 4;
+            let inner = k >= shade_from;
             faces.push(([a, a + sides, b + sides], inner));
             faces.push(([a, b + sides, b], inner));
         }

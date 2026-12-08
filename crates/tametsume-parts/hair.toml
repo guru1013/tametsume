@@ -6,16 +6,17 @@
 color = "#b8926b"
 shade = "#80573f"
 volume = 0.6
-bangs = { style = "parted", length = 0.53, clumps = 8, part = 0.2 }
+bangs = { style = "parted", length = 0.53, clumps = 7, part = 0.2 }
 sides = { length = 1.1, clumps = 2, curl = 0.6 }
-back = { length = 1.12, clumps = 9, curl = 0.7, volume = 0.65, flare = 0.4 }
+back = { length = 1.12, clumps = 5, curl = 0.7, volume = 0.65, flare = 0.4 }
 
 [long_straight]
 color = "#33406b"
 shade = "#1f2748"
-bangs = { style = "blunt", length = 0.48, clumps = 8, curl = 0.25 }
-sides = { length = 1.75, clumps = 2, curl = 0.1 }
-back = { length = 2.45, clumps = 11, curl = 0.1, volume = 0.45, flare = 0.45 }
+volume = 0.6
+bangs = { style = "blunt", length = 0.48, clumps = 6, curl = 0.25 }
+sides = { length = 1.75, clumps = 3, curl = 0.1 }
+back = { length = 2.45, clumps = 5, curl = 0.1, volume = 0.45, flare = 0.0 }
 
 [ponytail]
 color = "#8e3b32"
@@ -40,18 +41,18 @@ ahoge = { length = 0.28, curl = 0.7 }
 [short_male]
 color = "#3a3440"
 shade = "#221d28"
-volume = 0.45
-bangs = { style = "swept", length = 0.46, clumps = 6, part = 0.5, curl = 0.1 }
-sides = { length = 0.68, clumps = 1, curl = 0.0, volume = 0.25 }
-back = { length = 0.76, clumps = 11, curl = 0.1, volume = 0.3, flare = 0.0 }
+volume = 0.6
+bangs = { style = "swept", length = 0.46, clumps = 8, part = 0.5, curl = 0.1 }
+sides = { length = 0.68, clumps = 2, tip = "pointed", curl = 0.0, volume = 0.25 }
+back = { length = 0.78, clumps = 6, curl = 0.1, volume = 0.5, flare = 0.0 }
 
 [hime_cut]
 color = "#241c2e"
 shade = "#140f1c"
-volume = 0.5
-bangs = { style = "blunt", length = 0.49, clumps = 7, tip = "round", curl = 0.3 }
+volume = 0.6
+bangs = { style = "blunt", length = 0.49, clumps = 7, tip = "blunt", curl = 0.3 }
 sides = { length = 1.95, clumps = 3, tip = "pointed", curl = -0.15, volume = 0.9 }
-back = { length = 2.2, clumps = 7, tip = "pointed", curl = -0.15, volume = 0.5, flare = 0.5 }
+back = { length = 2.2, clumps = 5, tip = "pointed", curl = -0.15, volume = 0.6, flare = 0.0 }
 
 [spiky]
 color = "#d8dde8"
@@ -59,8 +60,8 @@ shade = "#929bb4"
 volume = 0.7
 bangs = { style = "parted", length = 0.52, clumps = 6, curl = -0.5, part = -0.15 }
 sides = { length = 0.85, clumps = 2, curl = -0.6 }
-back = { length = 0.92, clumps = 9, curl = -0.8, volume = 0.6 }
-spikes = { count = 24, length = 0.38, droop = 0.35 }
+back = { length = 0.95, clumps = 6, curl = -0.8, volume = 0.6 }
+spikes = { count = 18, length = 0.4, droop = 0.35 }
 
 [braid]
 color = "#6d4a2f"

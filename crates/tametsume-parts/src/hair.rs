@@ -22,12 +22,12 @@ Lengths are head heights below the crown: 0.5 the top of the eyes, 1 the chin.
 
 [hair]            color, shade, tie_color (\"#rrggbb\"); volume 0..1 (all hair off the head);
                   triangle_budget 2000..40000
-[hair.bangs]      style none|blunt|parted|swept; length 0.15..1.2; volume 0..1; clumps 1..14;
+[hair.bangs]      style none|blunt|parted|swept; length 0.15..1.2; volume 0..1; clumps 3..10;
                   curl -1..1 (+ turns in); tip pointed|round|blunt; part -1..1
 [hair.sides]      locks before the ears: length 0..2.6 (below 0.2 none); volume 0..1;
                   clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1
 [hair.back]       style hang|gathered (gathered needs tails); length 0.5..3.0; volume 0..1;
-                  clumps 3..20; curl -1..1; tip; flare 0..1; stiffness; drag
+                  clumps 3..12; curl -1..1; tip; flare 0..1; stiffness; drag
 [hair.tails]      count 0..2 (2 needs angle >= 40); braid true|false; height 0..1 (nape to
                   top); angle 0..120 (from the back to the sides); length 0.3..3.5 (tie to
                   tip); volume 0..1; clumps 3..9; curl -1..1; tip; stiffness; drag
@@ -47,6 +47,8 @@ Issues (all errors unless marked):
   scalp_shows       bare scalp above the hairline: the cap or a section is missing or torn
   detached          a clump is joined to nothing that is joined to the head
   back_gap          slits in the hanging back hair seen from behind: more back.volume
+  sawtooth          (error) bangs or back hem end in many small teeth of one size: use 5 to 9 clumps of different lengths, or 3 to 6 big locks at the back
+  hugs_skull        (warning) the hair lies on the skull like a wig: raise volume (outline wider than the skull by 1.2, crown rise 0.04)
   smooth_helmet     (warning) hardly any lock shapes in the outline at game size: pointed
                     tips, fewer and deeper clumps, bangs, tails or spikes
   too_many_triangles  over triangle_budget: fewer clumps, spikes or shorter hair
@@ -59,7 +61,9 @@ hit radius), the vertices that follow them, and head, neck and chest colliders.
 
 pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     let spec = spec::Spec::parse(spec)?;
-    let mut hair = styles::Hair { head: Head::new(wearer), spec: &spec, sections: Vec::new(), chains: Vec::new() };
+    let mut head = Head::new(wearer);
+    head.puff = 0.02 + 0.07 * spec.num("volume");
+    let mut hair = styles::Hair { head, spec: &spec, sections: Vec::new(), chains: Vec::new() };
     hair.cap();
     hair.bangs();
     hair.sides();
@@ -74,20 +78,25 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     // the jaw every vertex is cleared by itself, and then any triangle whose middle or edge
     // sinks pushes its corners out.
     for section in &mut hair.sections {
-        let front = if section.name == "sides" { 1.0 } else { -0.6 };
+        // Back hair slides behind the shoulders, side locks before them, tails out and back.
+        let (across, front) = match section.name {
+            "sides" => (0.15, 1.0),
+            "back" => (0.15, -1.0),
+            _ => (0.6, -0.6),
+        };
         // Tails hang round the skull as well as the shoulders.
         let all = section.name == "tails";
         for surface in [&mut section.lit, &mut section.shade] {
             for p in &mut surface.positions {
                 if p.y < -0.5 || all {
-                    *p = head.clear(*p, 0.03, vec3(p.x.signum() * 0.6, 0.0, front).normalize());
+                    *p = head.clear(*p, 0.03, vec3(p.x.signum() * across, 0.0, front).normalize());
                 }
             }
             for _ in 0..4 {
                 let mut push = vec![Vec3::ZERO; surface.positions.len()];
                 for t in surface.indices.chunks(3) {
                     let [a, b, c] = [0, 1, 2].map(|k| surface.positions[t[k] as usize]);
-                    if a.y.max(b.y).max(c.y) > -0.45 && !all {
+                    if !all && section.name != "back" {
                         continue;
                     }
                     for q in [(a + b) / 2.0, (b + c) / 2.0, (c + a) / 2.0, (a + b + c) / 3.0] {
