@@ -71,7 +71,7 @@ fn tools() -> Value {
         },
         {
             "name": "build",
-            "description": "Build a character and judge it. Writes <name>.glb, <name>.sheet.png and <name>.report.json into `out`; returns the report and the sheet.",
+            "description": "Build a character and judge it. Writes <name>.vrm (with its expressions), <name>.sheet.png and <name>.report.json into `out`; returns the report and the sheet.",
             "inputSchema": { "type": "object", "properties": {
                 "toml": { "type": "string", "description": "The character file's text. Saved as <out>/<name>.toml." },
                 "path": { "type": "string", "description": "A character file on disk, instead of `toml`." },

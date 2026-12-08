@@ -4,7 +4,17 @@ use crate::mesh::{Material, Mesh, Model, Part, Primitive};
 use crate::paint::{self, bytes, mix, rgb};
 use crate::registry::Character;
 use crate::sliders::Warp;
-use crate::{bust, hair, head::Head};
+use crate::{bust, expressions, hair, head::Head};
+
+/// The model with its expressions' morph targets, as it is exported. Working them out costs
+/// far more than the model, so the many builds that only look at the resting face skip it.
+pub fn build_expressive(c: &Character) -> Model {
+    let mut model = build(c);
+    if c.base.is_none() {
+        model.expressions = expressions::build(c, &Head::new(c), &model.primitives);
+    }
+    model
+}
 
 pub fn build(c: &Character) -> Model {
     if c.base.is_some() {
@@ -34,6 +44,8 @@ pub fn build(c: &Character) -> Model {
         ("outfit_shade", solid(mix(outfit, [0.05, 0.03, 0.12], 0.4))),
         ("face_outline", paint::face_outline(&head)),
         ("hair_outline", paint::hair_outline()),
+        ("mouth", expressions::mouth_texture(c, false)),
+        ("mouth_shade", expressions::mouth_texture(c, true)),
     ];
     let skin_line = darkened("skin.shade_color", [0.12, 0.03, 0.04], 0.80);
     let material = |name, lit, shade, outline_color, outline_width, double_sided, outline_mask| Material {
@@ -51,6 +63,7 @@ pub fn build(c: &Character) -> Model {
         material("hair", 2, 3, darkened("hair.shade_color", [0.03, 0.01, 0.03], 0.72), line * 1.1, true, Some(9)),
         material("skin", 4, 5, skin_line, line * 0.9, false, None),
         material("outfit", 6, 7, bytes(mix(outfit, [0.0; 3], 0.65)), line, true, None),
+        material("mouth", 10, 11, skin_line, 0.0, true, None),
     ];
 
     let warp = Warp::new(c);
@@ -68,9 +81,12 @@ pub fn build(c: &Character) -> Model {
     primitives.push(primitive(Part::Ear, "ears", ears, 2));
     primitives.push(primitive(Part::Outfit, "collar", bust::shoulders(c.num("face.neck_width")), 3));
     primitives.extend(groups.into_iter().map(|g| primitive(Part::Hair, g.name, g.mesh, 1)));
+    let mouth = materials.len() - 1;
+    primitives.push(primitive(Part::Face, "mouth", expressions::mouth_mesh(c, &head), mouth));
 
     Model {
         primitives,
+        expressions: Vec::new(),
         materials,
         textures,
         toony: c.num("shading.toony"),

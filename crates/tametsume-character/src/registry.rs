@@ -175,6 +175,8 @@ pub struct Character {
     /// Keys the file set itself.
     pub given: Vec<&'static str>,
     pub strands: Vec<Strand>,
+    /// The `[expressions]` table: part values by expression name.
+    pub expressions: BTreeMap<String, crate::expressions::Parts>,
     /// `(slider, value)` from the `[sliders]` table.
     pub sliders: Vec<(usize, f32)>,
 }
@@ -239,7 +241,7 @@ impl Character {
                 (p.key, value)
             })
             .collect();
-        let mut character = Character { base: None, name: String::new(), values, given: Vec::new(), strands: Vec::new(), sliders: Vec::new() };
+        let mut character = Character { base: None, name: String::new(), values, given: Vec::new(), strands: Vec::new(), sliders: Vec::new(), expressions: BTreeMap::new() };
         character.read("", &table)?;
         if character.base.as_ref().is_some_and(|b| b.model.as_os_str().is_empty()) {
             return Err("`[base]` needs `model = \"file.vrm\"`".into());
@@ -271,6 +273,8 @@ impl Character {
                 let list = value.as_array().and_then(|a| a.iter().map(|v| v.as_integer().and_then(|i| usize::try_from(i).ok())).collect());
                 self.base.get_or_insert_with(Default::default).drop_hair =
                     list.ok_or("`base.drop_hair` must be a list of strand numbers")?;
+            } else if key == "expressions" {
+                self.expressions = crate::expressions::parse(value)?;
             } else if key == "sliders" {
                 self.sliders = crate::sliders::parse(value)?;
             } else if key == "hair.strand" {
@@ -443,6 +447,7 @@ pub fn document() -> String {
     }
     out += "\n";
     out += &crate::sliders::document();
+    out += &crate::expressions::document();
     out += "\n## [base]: correcting a finished VRM\n\n\
         `model = \"avatar.vrm\"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are\n\
         relative to the character file. `hair = \"other.vrm\"` takes the hair of another file with the\n\

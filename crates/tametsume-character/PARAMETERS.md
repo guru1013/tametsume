@@ -290,6 +290,55 @@ Named as VRoid Studio's (the Hair group is this tool's own), each -1..1 with 0 l
 | `hairBackVolume` | `hairBackFlat` | Hair | Fuller / flatter back | 뒷머리 볼륨 | yes |
 | `hairCrownVolume` | `hairCrownFlat` | Hair | Higher / flatter crown | 정수리 볼륨 | yes |
 
+## [expressions]
+
+Each expression is amounts of the parts below and is exported as a VRM expression (one morph target). `[expressions.happy]` lays its values over the built-in ones; a new name (it needs an underscore) adds an expression. `_l` / `_r` after a sided part means the character's own left / right only.
+
+| part | range | sided | meaning |
+|---|---|---|---|
+| `brow_y` | -1..1 | yes | whole brow up (+) or down |
+| `brow_inner` | -1..1 | yes | inner end up (+, worried) or down (-, angry) |
+| `brow_outer` | -1..1 | yes | outer end up (+) or down |
+| `brow_arch` | -1..1 | yes | middle bowed up (+) or flattened |
+| `brow_pinch` | 0..1 | yes | inner ends drawn together |
+| `eye_close` | 0..1 | yes | upper lid down; 1 is shut |
+| `eye_curve` | 0..1 | yes | the shut line arches upward, as smiling eyes do |
+| `eye_wide` | 0..1 | yes | upper lid raised |
+| `eye_lower` | 0..1 | yes | lower lid raised |
+| `iris_size` | -1..1 | yes | iris larger or smaller (shock) |
+| `gaze_x` | -1..1 | yes | look toward the character's left (+) or right |
+| `gaze_y` | -1..1 | yes | look up (+) or down |
+| `mouth_open` | 0..1 |  | how far the mouth opens |
+| `mouth_wide` | -1..1 |  | wider (+) or pursed |
+| `mouth_round` | 0..1 |  | an O shape instead of a D shape |
+| `mouth_corner` | -1..1 |  | corners up (+) or down |
+| `mouth_y` | -1..1 |  | mouth up or down |
+| `mouth_teeth` | 0..1 |  | upper teeth showing in an open mouth |
+| `cheek_puff` | 0..1 | yes | cheeks blown out |
+| `cheek_press` | 0..1 | yes | cheek pushed in, bulging round the spot, as by a finger or hand |
+| `squash` | -1..1 |  | the whole head squashed (+) or stretched (-) |
+
+| built-in expression | parts |
+|---|---|
+| `happy` | brow_y 0.3, eye_close 1, eye_curve 1, mouth_corner 0.9, mouth_open 0.45, mouth_teeth 0.6, mouth_wide 0.35 |
+| `angry` | brow_inner -1, brow_outer 0.45, brow_pinch 0.7, brow_y -0.2, eye_close 0.16, eye_lower 0.25, iris_size -0.2, mouth_corner -0.75, mouth_open 0.28, mouth_teeth 1, mouth_wide 0.1 |
+| `sad` | brow_inner 0.9, brow_outer -0.55, eye_close 0.24, gaze_y -0.5, mouth_corner -0.8, mouth_wide -0.25 |
+| `relaxed` | brow_outer -0.15, brow_y -0.1, eye_close 1, eye_curve 0.25, mouth_corner 0.55 |
+| `surprised` | brow_arch 0.5, brow_y 0.9, eye_wide 1, iris_size -0.65, mouth_open 0.5, mouth_round 1, mouth_wide -0.15 |
+| `aa` | mouth_open 0.8, mouth_teeth 0.4 |
+| `ih` | mouth_open 0.24, mouth_teeth 1, mouth_wide 0.5 |
+| `ou` | mouth_open 0.3, mouth_round 1, mouth_wide -0.55 |
+| `ee` | mouth_open 0.45, mouth_teeth 0.7, mouth_wide 0.28 |
+| `oh` | mouth_open 0.65, mouth_round 0.9, mouth_wide -0.2 |
+| `blink` | eye_close 1 |
+| `blinkLeft` | eye_close_l 1 |
+| `blinkRight` | eye_close_r 1 |
+| `cheek_puff` | cheek_puff 1, mouth_wide -0.35 |
+| `cheek_press_l` | cheek_press_l 1, eye_lower_l 0.5 |
+| `cheek_press_r` | cheek_press_r 1, eye_lower_r 0.5 |
+| `squash_hit` | brow_inner -0.4, eye_close 1, mouth_open 0.3, mouth_wide 0.3, squash 0.8 |
+| `stretch_hit` | eye_wide 0.7, iris_size -0.4, mouth_open 0.5, mouth_round 0.7, squash -0.8 |
+
 ## [base]: correcting a finished VRM
 
 `model = "avatar.vrm"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are

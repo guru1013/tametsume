@@ -6,6 +6,7 @@ pub mod bust;
 pub mod check;
 pub mod curve;
 pub mod datalog;
+pub mod expressions;
 pub mod face_template;
 pub mod glb;
 pub mod gltf;
@@ -76,7 +77,7 @@ pub struct Built {
     pub ok: bool,
 }
 
-/// Build the character at `path`, judge it, and write `<name>.glb`, `<name>.sheet.png` and
+/// Build the character at `path`, judge it, and write `<name>.vrm`, `<name>.sheet.png` and
 /// `<name>.report.json` into `out`.
 pub fn build(path: &Path, out: &Path) -> Result<Built, String> {
     let start = std::time::Instant::now();
@@ -85,7 +86,7 @@ pub fn build(path: &Path, out: &Path) -> Result<Built, String> {
     if character.base.is_some() {
         return build_on_base(&character, out, start);
     }
-    let model = model::build(&character);
+    let model = model::build_expressive(&character);
     let glb = gltf::export(&model, &character.name)?;
     let sheet = sheet::render(&character, &model);
     let verdict = check::judge(&character, &model);
@@ -93,7 +94,7 @@ pub fn build(path: &Path, out: &Path) -> Result<Built, String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", character.name));
     let write = |path: &Path, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()));
-    write(&file(".glb"), &glb)?;
+    write(&file(".vrm"), &glb)?;
     write(&file(".sheet.png"), &sheet.png()?)?;
     let report = json!({
         "name": character.name,
@@ -101,7 +102,8 @@ pub fn build(path: &Path, out: &Path) -> Result<Built, String> {
         "triangles": model.triangles(),
         "issues": verdict.issues,
         "proportions": verdict.proportions,
-        "model": file(".glb").display().to_string(),
+        "model": file(".vrm").display().to_string(),
+        "expressions": model.expressions.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
         "sheet": file(".sheet.png").display().to_string(),
         "ms": start.elapsed().as_millis() as u64,
     });

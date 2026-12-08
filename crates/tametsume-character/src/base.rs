@@ -1226,7 +1226,7 @@ pub fn model(c: &Character, glb: &Glb) -> Result<Model, String> {
         };
         primitives_out.push(Primitive { part, group: "base", mesh, material: slot });
     }
-    Ok(Model { primitives: primitives_out, materials, textures, toony: 0.9, shift: 0.0, scale: frame.height })
+    Ok(Model { primitives: primitives_out, expressions: Vec::new(), materials, textures, toony: 0.9, shift: 0.0, scale: frame.height })
 }
 
 pub fn build(c: &Character) -> Result<Model, String> {

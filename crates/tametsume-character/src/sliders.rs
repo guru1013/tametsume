@@ -141,7 +141,7 @@ pub fn parse(table: &toml::Value) -> Result<Vec<(usize, f32)>, String> {
 }
 
 /// A named point on a character, and whether it exists once on each side.
-fn anchor(head: &Head, name: &str) -> Option<(Vec3, bool)> {
+pub(crate) fn anchor(head: &Head, name: &str) -> Option<(Vec3, bool)> {
     let layout = head.layout();
     // The skin at `x` and height `y`.
     let skin = |x: f32, y: f32| {

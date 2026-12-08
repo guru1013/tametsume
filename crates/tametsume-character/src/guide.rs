@@ -14,8 +14,10 @@ Over MCP call `build` with `toml` (the text) or `path`; pass `views` to see chos
 Nothing is collected unless you pass `--log <dir>` (MCP: `log`), which keeps the parameters, metrics,
 renders and a copy of the art there as training data; ask the user first.
 
-It writes `<name>.glb` (head, neck, collar and hair with the VRM 1.0 toon material; not a full
-VRM avatar: no body or skeleton), `<name>.sheet.png` and `<name>.report.json`.
+It writes `<name>.vrm` (head, neck, collar and hair with the VRM 1.0 toon material, and the
+expressions; not a full
+avatar: no body, and the humanoid bones VRM requires carry nothing but head and shoulders),
+`<name>.sheet.png` and `<name>.report.json`.
 
 ## Writing a character
 
@@ -58,6 +60,24 @@ Shape the character with the parameters first (they carry the checks and referen
 then use sliders for what the parameters cannot say. Several pushed to 1 at once can break
 the face; look at the sheet.
 
+## Expressions
+
+A generated head has the VRM presets happy angry sad relaxed surprised aa ih ou ee oh blink
+blinkLeft blinkRight, and the soft-face shapes cheek_puff cheek_press_l cheek_press_r
+squash_hit stretch_hit. Retune any of them, or add your own, with amounts of the parts listed
+at the end of this guide:
+
+```toml
+[expressions.happy]
+mouth_open = 0.2          # laid over the built-in values
+[expressions.smug_grin]   # new names need an underscore
+brow_inner_l = 0.8
+mouth_corner = 0.7
+eye_close = 0.35
+```
+
+`tametsume-character shot hero.toml face.png --expression smug_grin` shows one.
+
 ## Reading the report
 
 `issues` has `level` (`error`: do not ship; `warning`: usually looks wrong; `hint`: differs
@@ -77,7 +97,7 @@ read from anime drawings.
 | `eyes_washed_out` | the iris is too pale to read at a distance |
 | `hair_blends_with_skin` | hair and skin are the same lightness |
 | `strand_inside_head` | a hand-placed lock goes into the skull |
-| `over_budget` | more than 30000 triangles |
+| `over_budget` | more than 34000 triangles |
 | `off_reference` | a landmark ratio is outside the range of the reference drawings |
 | `slider_ignored` | a slider is set that does nothing on this model |
 

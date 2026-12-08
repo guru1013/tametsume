@@ -350,7 +350,7 @@ impl<'a> Head<'a> {
     /// Rings from chin to crown, dense where the profile has detail.
     fn rings() -> Vec<f32> {
         let mut out = Vec::new();
-        for (from, to, steps) in [(0.0, 0.05, 7), (0.05, 0.30, 36), (0.30, 0.50, 14), (0.50, DOME, 5)] {
+        for (from, to, steps) in [(0.0, 0.05, 7), (0.05, 0.30, 36), (0.30, 0.50, 32), (0.50, DOME, 5)] {
             out.extend((0..steps).map(|i| lerp(from, to, i as f32 / steps as f32)));
         }
         // Evenly around the dome, so the crown stays round.
@@ -358,7 +358,28 @@ impl<'a> Head<'a> {
         out
     }
 
+    /// Depth of the face surface where the painted texture puts `(x, y)`.
+    pub fn depth_at(&self, x: f32, y: f32) -> f32 {
+        let h = self.ring_of(y);
+        let (mut low, mut high) = (0.0f32, PI / 2.0);
+        for _ in 0..18 {
+            let mid = (low + high) / 2.0;
+            if self.surface(mid, h).x < x.abs() { low = mid } else { high = mid }
+        }
+        self.surface(low, h).z
+    }
+
     pub fn mesh(&self) -> Mesh {
+        let mut mesh = self.unposed_mesh();
+        // After the texture coordinates, so painted features go where the surface takes them.
+        Warp::new(self.c).mesh(Part::Face, &mut mesh);
+        mesh.smooth_normals();
+        self.face_normals(&mut mesh);
+        mesh
+    }
+
+    /// The face before the sliders move it, with its texture coordinates.
+    pub fn unposed_mesh(&self) -> Mesh {
         const COLUMNS: usize = 81;
         let mut mesh = Mesh::default();
         let rings = Self::rings();
@@ -381,10 +402,6 @@ impl<'a> Head<'a> {
         for c in 0..COLUMNS as u32 - 1 {
             mesh.tri(tip, c + 1, c);
         }
-        // After the texture coordinates, so painted features go where the surface takes them.
-        Warp::new(self.c).mesh(Part::Face, &mut mesh);
-        mesh.smooth_normals();
-        self.face_normals(&mut mesh);
         mesh
     }
 

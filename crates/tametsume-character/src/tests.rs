@@ -263,9 +263,9 @@ fn every_check_catches_a_broken_file() {
 #[test]
 fn the_glb_is_well_formed_and_the_build_repeats_exactly() {
     let c = crate::load(&examples()[0]).unwrap();
-    let built = model::build(&c);
+    let built = model::build_expressive(&c);
     let glb = gltf::export(&built, &c.name).unwrap();
-    assert_eq!(glb, gltf::export(&model::build(&c), &c.name).unwrap(), "not deterministic");
+    assert_eq!(glb, gltf::export(&model::build_expressive(&c), &c.name).unwrap(), "not deterministic");
     let u32_at = |i: usize| u32::from_le_bytes(glb[i..i + 4].try_into().unwrap()) as usize;
     assert_eq!(&glb[0..4], b"glTF");
     assert_eq!((u32_at(4), u32_at(8)), (2, glb.len()));
@@ -753,4 +753,113 @@ fn hair_volume_changes_the_silhouette_by_section() {
         let [less, rest, more] = ["-1.0", "0.0", "1.0"].map(|v| area(&[(key, v)], yaw));
         assert!(less < rest - 40.0 && more > rest + 40.0, "{key} at {yaw}: {less} {rest} {more}");
     }
+}
+
+/// Pixels of the face, seen from the front, that still show each eye's drawn opening, and
+/// pixels that show the inside of the mouth.
+fn showing(c: &Character, expression: Option<&str>) -> ([usize; 2], usize) {
+    use crate::head::{FACE_MAX, FACE_MIN};
+    use crate::render::{Renderer, View};
+    let mut model = model::build_expressive(c);
+    if let Some(name) = expression {
+        assert!(model.express(name, 1.0), "{name}");
+    }
+    let layout = crate::head::Head::new(c).layout();
+    let eyes = [1.0, -1.0].map(|side| crate::paint::Eye::new(c, &layout, side));
+    let frame = Renderer::new(&model).draw(&View::face(0.0, 500, 500), |p| p.part == crate::mesh::Part::Face, false);
+    let (mut seen, mut mouth) = ([0, 0], 0);
+    for p in &frame.pixels {
+        if p.group == "mouth" {
+            mouth += 1;
+        } else if p.group == "head" {
+            let size = FACE_MAX - FACE_MIN;
+            let at = vec2(FACE_MIN.x + p.uv.x * size.x, FACE_MAX.y - p.uv.y * size.y);
+            for (count, eye) in seen.iter_mut().zip(&eyes) {
+                *count += usize::from(eye.contains(at));
+            }
+        }
+    }
+    (seen, mouth)
+}
+
+#[test]
+fn expressions_shut_the_eyes_and_open_the_mouth() {
+    let c = with(BASE, &[]);
+    let (rest, mouth) = showing(&c, None);
+    assert!(rest[0] > 600 && rest[1] > 600, "{rest:?}");
+    assert_eq!(mouth, 0, "the mouth piece shows at rest");
+    let (blink, _) = showing(&c, Some("blink"));
+    assert!(blink[0] * 8 < rest[0] && blink[1] * 8 < rest[1], "{blink:?} of {rest:?}");
+    let (left, _) = showing(&c, Some("blinkLeft"));
+    assert!(left[0] * 8 < rest[0] && left[1] * 10 > rest[1] * 9, "{left:?}");
+    let (right, _) = showing(&c, Some("blinkRight"));
+    assert!(right[1] * 8 < rest[1] && right[0] * 10 > rest[0] * 9, "{right:?}");
+    for name in ["aa", "ih", "ou", "ee", "oh", "happy", "surprised"] {
+        assert!(showing(&c, Some(name)).1 > 60, "{name} does not open the mouth");
+    }
+    // Half shut hides part of each eye.
+    let half = with(BASE, &[("expressions.half_shut.eye_close", "0.5")]);
+    let (seen, _) = showing(&half, Some("half_shut"));
+    assert!(seen[0] < rest[0] * 4 / 5 && seen[0] > rest[0] / 5, "{seen:?} of {rest:?}");
+}
+
+#[test]
+fn every_expression_part_moves_something() {
+    let rest = model::build(&with(BASE, &[]));
+    for (part, low, high, _, _) in crate::expressions::PARTS {
+        // Some only shape what another has already moved.
+        let beside = match *part {
+            "eye_curve" => "eye_close = 1.0\n",
+            "mouth_round" | "mouth_teeth" => "mouth_open = 0.6\n",
+            _ => "",
+        };
+        for value in [*low, *high].into_iter().filter(|v| *v != 0.0) {
+            let text = format!("{BASE}[expressions.one_part]\n{beside}{part} = {value:.1}\n");
+            let c = Character::parse(&text).unwrap();
+            let model = model::build_expressive(&c);
+            let found = model.expressions.iter().find(|e| e.name == "one_part").unwrap();
+            let most = found.targets.iter().flat_map(|t| &t.1).fold(0.0f32, |a, d| a.max(d.length()));
+            assert!(most > 0.003, "{part} = {value}: moves at most {most}");
+        }
+    }
+    // Expressions are offsets kept apart: they leave the resting shape alone.
+    let other = model::build_expressive(&with(BASE, &[("expressions.happy.mouth_open", "1.0")]));
+    for (a, b) in rest.primitives.iter().zip(&other.primitives) {
+        assert_eq!(a.mesh.positions, b.mesh.positions, "{}", a.group);
+    }
+}
+
+#[test]
+fn expressions_are_read_and_exported_as_vrm() {
+    for bad in ["[expressions.smirk]\neye_close = 1.0", "[expressions.happy]\neye_shut = 1.0", "[expressions.happy]\nmouth_open_l = 1.0", "[expressions.happy]\nmouth_open = 2.0"] {
+        assert!(Character::parse(&format!("name = \"a\"\n{bad}\n")).is_err(), "{bad}");
+    }
+    let c = with(BASE, &[("expressions.happy.mouth_open", "0.1"), ("expressions.smug_grin.mouth_corner", "0.7")]);
+    let all = crate::expressions::of(&c);
+    let happy = &all.iter().find(|e| e.0 == "happy").unwrap().1;
+    assert_eq!((happy["mouth_open"], happy["eye_close"]), (0.1, 1.0), "laid over, not replaced");
+
+    let glb = gltf::export(&model::build_expressive(&c), &c.name).unwrap();
+    let length = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let json: Value = serde_json::from_slice(&glb[20..20 + length]).unwrap();
+    let vrm = &json["extensions"]["VRMC_vrm"];
+    let bones = vrm["humanoid"]["humanBones"].as_object().unwrap();
+    assert_eq!(bones.len(), 15, "the bones VRM requires");
+    let nodes = json["nodes"].as_array().unwrap();
+    let check = |name: &str, e: &Value| {
+        let binds = e["morphTargetBinds"].as_array().unwrap();
+        assert!(!binds.is_empty(), "{name}");
+        for bind in binds {
+            let mesh = nodes[bind["node"].as_u64().unwrap() as usize]["mesh"].as_u64().unwrap() as usize;
+            let targets = &json["meshes"][mesh]["primitives"][0]["targets"];
+            assert!((bind["index"].as_u64().unwrap() as usize) < targets.as_array().unwrap().len(), "{name}");
+        }
+    };
+    for name in crate::expressions::PRESETS {
+        check(name, &vrm["expressions"]["preset"][name]);
+    }
+    check("smug_grin", &vrm["expressions"]["custom"]["smug_grin"]);
+    check("cheek_puff", &vrm["expressions"]["custom"]["cheek_puff"]);
+    assert_eq!(vrm["expressions"]["preset"]["happy"]["overrideBlink"], "block");
+    assert_eq!(vrm["expressions"]["preset"]["blink"]["overrideBlink"], "none");
 }

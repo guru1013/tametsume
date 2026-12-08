@@ -14,14 +14,14 @@ const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir] 
     tametsume-character match <character.toml> <picture.ref.toml>... [--fit] [--out dir] [--log dir]\n       \
     tametsume-character marks <picture.ref.toml> <out.png>\n       \
     tametsume-character mcp | guide | params\n       \
-    tametsume-character shot <character.toml> <out.png> [--yaw deg] [--pitch deg] [--size px] [--chin x,y] [--eye-chin px] [--no-hair] [--still]";
+    tametsume-character shot <character.toml> <out.png> [--yaw deg] [--pitch deg] [--size px] [--chin x,y] [--eye-chin px] [--no-hair] [--still] [--expression name[=weight]]...";
 
 /// One view framed by landmarks, to lay beside a drawing: the chin lands on `chin` and the
 /// eye-to-chin height spans `eye-chin` pixels.
 fn shot(args: &[String]) -> Result<(), String> {
     let [file, out, options @ ..] = args else { return Err(USAGE.into()) };
     let (mut yaw, mut pitch, mut size, mut chin, mut span) = (0.0f32, 0.0f32, 1024usize, (512.0f32, 715.0f32), 256.0f32);
-    let (mut hair, mut still) = (true, false);
+    let (mut hair, mut still, mut worn) = (true, false, Vec::new());
     let mut rest = options.iter();
     while let Some(name) = rest.next() {
         match name.as_str() {
@@ -33,6 +33,11 @@ fn shot(args: &[String]) -> Result<(), String> {
             continue;
         }
         let value = rest.next().ok_or(USAGE)?;
+        if name == "--expression" {
+            let (name, weight) = value.split_once('=').unwrap_or((value, "1"));
+            worn.push((name.to_string(), weight.parse::<f32>().map_err(|e| format!("--expression {value}: {e}"))?));
+            continue;
+        }
         let number = || value.parse::<f32>().map_err(|e| format!("{name} {value}: {e}"));
         match name.as_str() {
             "--yaw" => yaw = number()?,
@@ -47,9 +52,17 @@ fn shot(args: &[String]) -> Result<(), String> {
         }
     }
     let character = tametsume_character::load(Path::new(file))?;
-    let mut model = tametsume_character::model::build(&character);
+    let mut model = match worn.is_empty() {
+        true => tametsume_character::model::build(&character),
+        false => tametsume_character::model::build_expressive(&character),
+    };
     if !hair {
         model.primitives.retain(|p| p.part != tametsume_character::mesh::Part::Hair);
+    }
+    for (name, weight) in worn {
+        if !model.express(&name, weight) {
+            return Err(format!("this character has no expression `{name}`"));
+        }
     }
     let view = if still {
         // The same camera whatever the character, to compare two of them.

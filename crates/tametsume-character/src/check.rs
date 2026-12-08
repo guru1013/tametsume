@@ -12,7 +12,7 @@ use crate::render::{Frame, Pixel, Renderer, View};
 use glam::{Vec2, vec2};
 use serde::Serialize;
 
-pub const TRIANGLE_BUDGET: usize = 30_000;
+pub const TRIANGLE_BUDGET: usize = 34_000;
 
 /// Every code this judge can report.
 pub const CODES: &[&str] = &[

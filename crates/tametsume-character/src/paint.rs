@@ -256,11 +256,11 @@ impl Eye {
         self.centre + self.tilt.rotate(p)
     }
 
-    fn upper_line(&self, from: f32, to: f32) -> Vec<Vec2> {
+    pub(crate) fn upper_line(&self, from: f32, to: f32) -> Vec<Vec2> {
         through(&self.upper, from, to, 32).into_iter().map(|p| self.at(p)).collect()
     }
 
-    fn lower_line(&self, from: f32, to: f32) -> Vec<Vec2> {
+    pub(crate) fn lower_line(&self, from: f32, to: f32) -> Vec<Vec2> {
         through(&self.lower, from, to, 32).into_iter().map(|p| self.at(p)).collect()
     }
 
@@ -480,17 +480,24 @@ pub fn mouth_half(c: &Character) -> f32 {
     0.054 * (1.0 + 0.45 * c.num("mouth.width")) * (1.0 + c.channel("mouth.width"))
 }
 
+/// The height of the drawn mouth line at `x`.
+pub fn mouth_line(c: &Character, layout: &Layout) -> impl Fn(f32) -> f32 + use<> {
+    let half = mouth_half(c);
+    let corner = c.num("mouth.corner") * 0.015 + c.channel("mouth.corner");
+    let y = layout.mouth_y;
+    move |x: f32| {
+        let u = x / half;
+        // Corners lift or drop; a very slight cupid's bow in the middle.
+        y + corner * u * u + 0.0022 * (-((u.abs() - 0.3) / 0.22).powi(2)).exp() - 0.001
+    }
+}
+
 fn mouth(canvas: &mut Canvas, c: &Character, layout: &Layout, shaded: bool) {
     let skin = rgb(c.color(if shaded { "skin.shade_color" } else { "skin.color" }));
     let lip = rgb(c.color("mouth.lip_color"));
     let half = mouth_half(c);
-    let corner = c.num("mouth.corner") * 0.015 + c.channel("mouth.corner");
     let y = layout.mouth_y;
-    let curve = |x: f32| {
-        let u = x / half;
-        // Corners lift or drop; a very slight cupid's bow in the middle.
-        y + corner * u * u + 0.0022 * (-((u.abs() - 0.3) / 0.22).powi(2)).exp() - 0.001
-    };
+    let curve = mouth_line(c, layout);
     let line: Vec<Vec2> = (0..=32).map(|i| half * (i as f32 / 16.0 - 1.0)).map(|x| vec2(x, curve(x))).collect();
     // One pressed line, fine at the corners.
     let ink = mix(lip, [0.12, 0.02, 0.04], 0.82);

@@ -1,0 +1,528 @@
+//! Expressions of a generated head. Named expressions are data (`expressions.toml`, and a
+//! character's `[expressions]` table): amounts of a few fine parts. Here the parts move the
+//! face surface, so the painted eyes, brows and mouth line go with it, and open the one thing
+//! the painting does not have: the inside of the mouth, a piece that is folded flat at rest.
+//! Each expression becomes one morph target.
+
+use crate::curve::{lerp, smooth};
+use crate::head::{Head, Layout};
+use crate::mesh::{Image, Mesh, Part, Primitive};
+use crate::paint::{Eye, brow_line, mouth_half, mouth_line};
+use crate::registry::Character;
+use crate::sliders::{self, Warp};
+use glam::{Vec2, Vec3, vec2, vec3};
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+/// The expression names every VRM 1.0 player knows.
+pub const PRESETS: &[&str] =
+    &["happy", "angry", "sad", "relaxed", "surprised", "aa", "ih", "ou", "ee", "oh", "blink", "blinkLeft", "blinkRight"];
+
+/// `(part, lowest, highest, sided, meaning)`. A sided part may be given `_l` or `_r` for the
+/// character's own left or right only.
+pub const PARTS: &[(&str, f32, f32, bool, &str)] = &[
+    ("brow_y", -1.0, 1.0, true, "whole brow up (+) or down"),
+    ("brow_inner", -1.0, 1.0, true, "inner end up (+, worried) or down (-, angry)"),
+    ("brow_outer", -1.0, 1.0, true, "outer end up (+) or down"),
+    ("brow_arch", -1.0, 1.0, true, "middle bowed up (+) or flattened"),
+    ("brow_pinch", 0.0, 1.0, true, "inner ends drawn together"),
+    ("eye_close", 0.0, 1.0, true, "upper lid down; 1 is shut"),
+    ("eye_curve", 0.0, 1.0, true, "the shut line arches upward, as smiling eyes do"),
+    ("eye_wide", 0.0, 1.0, true, "upper lid raised"),
+    ("eye_lower", 0.0, 1.0, true, "lower lid raised"),
+    ("iris_size", -1.0, 1.0, true, "iris larger or smaller (shock)"),
+    ("gaze_x", -1.0, 1.0, true, "look toward the character's left (+) or right"),
+    ("gaze_y", -1.0, 1.0, true, "look up (+) or down"),
+    ("mouth_open", 0.0, 1.0, false, "how far the mouth opens"),
+    ("mouth_wide", -1.0, 1.0, false, "wider (+) or pursed"),
+    ("mouth_round", 0.0, 1.0, false, "an O shape instead of a D shape"),
+    ("mouth_corner", -1.0, 1.0, false, "corners up (+) or down"),
+    ("mouth_y", -1.0, 1.0, false, "mouth up or down"),
+    ("mouth_teeth", 0.0, 1.0, false, "upper teeth showing in an open mouth"),
+    ("cheek_puff", 0.0, 1.0, true, "cheeks blown out"),
+    ("cheek_press", 0.0, 1.0, true, "cheek pushed in, bulging round the spot, as by a finger or hand"),
+    ("squash", -1.0, 1.0, false, "the whole head squashed (+) or stretched (-)"),
+];
+
+/// Values of the parts of one expression, with `[0]` the character's left and `[1]` the right.
+pub type Parts = BTreeMap<String, f32>;
+
+#[derive(serde::Deserialize)]
+struct File {
+    expression: Vec<Entry>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    name: String,
+    parts: Parts,
+}
+
+fn defaults() -> &'static [Entry] {
+    static ALL: LazyLock<Vec<Entry>> =
+        LazyLock::new(|| toml::from_str::<File>(include_str!("../expressions.toml")).expect("expressions.toml").expression);
+    &ALL
+}
+
+/// A part's name without its side.
+fn base_name(key: &str) -> (&str, Option<usize>) {
+    match key.rsplit_once('_') {
+        Some((name, "l")) => (name, Some(0)),
+        Some((name, "r")) => (name, Some(1)),
+        _ => (key, None),
+    }
+}
+
+fn check_part(key: &str, value: f32) -> Result<(), String> {
+    let (name, side) = base_name(key);
+    let Some(&(_, low, high, sided, _)) = PARTS.iter().find(|p| p.0 == name) else {
+        return Err(format!("unknown expression part `{key}`; `tametsume-character params` lists them"));
+    };
+    if side.is_some() && !sided {
+        return Err(format!("expression part `{name}` has no sides"));
+    }
+    if !(low..=high).contains(&value) {
+        return Err(format!("expression part `{key}` = {value} is out of range {low}..{high}"));
+    }
+    Ok(())
+}
+
+/// Read a character's `[expressions]` table.
+pub fn parse(table: &toml::Value) -> Result<BTreeMap<String, Parts>, String> {
+    let table = table.as_table().ok_or("`expressions` must be a table of tables")?;
+    let mut out = BTreeMap::new();
+    for (name, parts) in table {
+        // The motion side tells a made-up name from a preset by the underscore.
+        if !PRESETS.contains(&name.as_str()) && !name.contains('_') {
+            return Err(format!("`expressions.{name}` is not a VRM preset, so its name needs an underscore, as in `{name}_face`"));
+        }
+        let parts = parts.as_table().ok_or_else(|| format!("`expressions.{name}` must be a table of part = value"))?;
+        let mut values = Parts::new();
+        for (key, value) in parts {
+            let value = value
+                .as_float()
+                .or_else(|| value.as_integer().map(|i| i as f64))
+                .ok_or_else(|| format!("`expressions.{name}.{key}` must be a number"))? as f32;
+            check_part(key, value)?;
+            values.insert(key.clone(), value);
+        }
+        out.insert(name.clone(), values);
+    }
+    Ok(out)
+}
+
+/// Every expression of a character: the built-in ones with the character's values laid over
+/// them, then its own.
+pub fn of(c: &Character) -> Vec<(String, Parts)> {
+    let mut out: Vec<(String, Parts)> = defaults().iter().map(|e| (e.name.clone(), e.parts.clone())).collect();
+    for (name, parts) in &c.expressions {
+        match out.iter_mut().find(|e| &e.0 == name) {
+            Some(found) => found.1.extend(parts.clone()),
+            None => out.push((name.clone(), parts.clone())),
+        }
+    }
+    out
+}
+
+/// The part values for one side.
+struct Side<'a>(&'a Parts, usize);
+
+impl Side<'_> {
+    fn n(&self, name: &str) -> f32 {
+        let tag = ["l", "r"][self.1];
+        let sided = self.0.iter().find(|(key, _)| key.strip_prefix(name).and_then(|rest| rest.strip_prefix('_')) == Some(tag));
+        sided.map(|(_, v)| *v).or_else(|| self.0.get(name).copied()).unwrap_or(0.0)
+    }
+
+    /// Whether any part of this family is set, to skip work.
+    fn any(&self, families: &[&str]) -> bool {
+        self.0.iter().any(|(key, v)| *v != 0.0 && families.iter().any(|f| key.starts_with(f)))
+    }
+}
+
+/// An eye's lids as heights over x, sampled from its drawn lines.
+struct Lids {
+    upper: Vec<Vec2>,
+    lower: Vec<Vec2>,
+    from: f32,
+    to: f32,
+}
+
+fn height_at(line: &[Vec2], x: f32) -> f32 {
+    let i = line.partition_point(|p| p.x < x).clamp(1, line.len() - 1);
+    let (a, b) = (line[i - 1], line[i]);
+    lerp(a.y, b.y, ((x - a.x) / (b.x - a.x).max(1e-6)).clamp(0.0, 1.0))
+}
+
+impl Lids {
+    fn new(eye: &Eye) -> Lids {
+        let sorted = |mut line: Vec<Vec2>| {
+            line.sort_by(|a, b| a.x.total_cmp(&b.x));
+            line
+        };
+        let (upper, lower) = (sorted(eye.upper_line(0.0, 1.0)), sorted(eye.lower_line(0.0, 1.0)));
+        let (from, to) = (upper[0].x, upper[upper.len() - 1].x);
+        Lids { upper, lower, from, to }
+    }
+}
+
+/// Everything needed to move a point of one character's face.
+struct Face {
+    head_y: (f32, f32),
+    layout: Layout,
+    eyes: [Eye; 2],
+    lids: [Lids; 2],
+    lash: f32,
+    /// Each brow's line, from the inner end, and the same points ordered by x.
+    brows: [(Vec2, Vec2, Vec<Vec2>); 2],
+    line: Box<dyn Fn(f32) -> f32>,
+    half: f32,
+    cheek: Vec3,
+}
+
+/// Where the lids of one eye end up at `x`.
+#[derive(Clone, Copy)]
+struct Opening {
+    upper: f32,
+    lower: f32,
+    was_upper: f32,
+    was_lower: f32,
+}
+
+impl Face {
+    fn new(c: &Character, head: &Head) -> Face {
+        let layout = head.layout();
+        // The character's left is +x.
+        let eyes = [Eye::new(c, &layout, 1.0), Eye::new(c, &layout, -1.0)];
+        let lids = [Lids::new(&eyes[0]), Lids::new(&eyes[1])];
+        let lash = eyes[0].lash_width(c);
+        let brows = [1.0, -1.0].map(|side| {
+            let mut line = brow_line(c, &layout, side);
+            let (inner, outer) = (line[0], line[line.len() - 1]);
+            line.sort_by(|a, b| a.x.total_cmp(&b.x));
+            (inner, outer, line)
+        });
+        let line = Box::new(mouth_line(c, &layout));
+        let cheek = sliders::anchor(head, "cheek").expect("cheek anchor").0;
+        Face { head_y: (layout.chin_y, head.y(1.0)), layout, eyes, lids, lash, brows, line, half: mouth_half(c), cheek }
+    }
+
+    fn opening(&self, i: usize, x: f32, s: &Side) -> Opening {
+        let (lids, eye) = (&self.lids[i], &self.eyes[i]);
+        let x = x.clamp(lids.from, lids.to);
+        // A little outside the drawn lines, so closing leaves no white or lower lashes behind.
+        let (up, low) = (height_at(&lids.upper, x) + 0.002, height_at(&lids.lower, x) - 0.007);
+        let u = ((x - eye.centre.x) / (eye.width / 2.0)).clamp(-1.0, 1.0);
+        let bow = 1.0 - u * u;
+        // The shut line: low along the bottom lid, or arched upward for smiling eyes.
+        let shut = low + 0.22 * (up - low);
+        let arched = eye.centre.y + eye.height * (0.30 * bow - 0.20);
+        let line = lerp(shut, arched, s.n("eye_curve"));
+        let close = s.n("eye_close");
+        let upper = lerp(up + 0.17 * eye.height * s.n("eye_wide") * bow.sqrt(), line, close);
+        let lower = lerp(low + 0.36 * eye.height * s.n("eye_lower") * bow, line, close);
+        Opening { upper, lower: lower.min(upper), was_upper: up, was_lower: low }
+    }
+
+    /// The eye: first what it looks at, then what the lids leave of it.
+    fn eye(&self, i: usize, p: Vec2, s: &Side) -> Vec2 {
+        let (lids, eye) = (&self.lids[i], &self.eyes[i]);
+        let beyond = (lids.from - p.x).max(p.x - lids.to).max(0.0);
+        let beside = 1.0 - smooth(0.025, 0.055, beyond);
+        if beside <= 0.0 || !s.any(&["eye_", "iris_", "gaze_"]) {
+            return p;
+        }
+        let o = self.opening(i, p.x, s);
+        let mut q = p;
+        // Inside the opening the iris slides and resizes; the white around it takes up the
+        // difference unseen.
+        let inside = smooth(0.0, 0.006, (o.was_upper - p.y).min(p.y - o.was_lower - 0.006)) * (1.0 - smooth(0.0, 0.008, beyond));
+        if inside > 0.0 {
+            let from = p - eye.iris_centre;
+            let r = (from / eye.iris_radius).length();
+            let gaze = vec2(0.13 * eye.width * s.n("gaze_x"), 0.10 * eye.height * s.n("gaze_y"));
+            q += gaze * inside * (1.0 - smooth(1.05, 1.75, r));
+            // Resized about its lower part, which rests on the lid.
+            let from_rest = from + vec2(0.0, 0.45 * eye.iris_radius.y);
+            q += from_rest * vec2(0.34, 0.24) * s.n("iris_size") * inside * (1.0 - smooth(1.0, 1.7, r));
+        }
+        let y = if p.y >= o.was_upper {
+            // The lash line and the lid above it come down with the lid.
+            let band = self.lash * 1.6 + 0.008;
+            q.y + (o.upper - o.was_upper) * (1.0 - smooth(band, band + 0.07, p.y - o.was_upper))
+        } else if p.y <= o.was_lower {
+            q.y + (o.lower - o.was_lower) * (1.0 - smooth(0.012, 0.065, o.was_lower - p.y))
+        } else if o.upper - o.lower >= o.was_upper - o.was_lower {
+            o.lower + (q.y - o.was_lower) * (o.upper - o.lower) / (o.was_upper - o.was_lower).max(1e-4)
+        } else {
+            q.y.clamp(o.lower, o.upper)
+        };
+        p.lerp(vec2(q.x, y), beside)
+    }
+
+    fn brow(&self, i: usize, p: Vec2, s: &Side) -> Vec2 {
+        if !s.any(&["brow_"]) {
+            return Vec2::ZERO;
+        }
+        let (inner, outer, by_x) = &self.brows[i];
+        let t = ((p.x - inner.x) / (outer.x - inner.x)).clamp(0.0, 1.0);
+        let by_x = height_at(by_x, p.x);
+        let beyond = (inner.x.min(outer.x) - p.x).max(p.x - inner.x.max(outer.x)).max(0.0);
+        // Less reach downward, where the lashes are.
+        let away = p.y - by_x;
+        let reach = if away < 0.0 { 0.048 } else { 0.085 };
+        let weight = (1.0 - smooth(0.012, reach, away.abs())) * (1.0 - smooth(0.0, 0.055, beyond));
+        if weight <= 0.0 {
+            return Vec2::ZERO;
+        }
+        let up = 0.034 * s.n("brow_y")
+            + 0.040 * s.n("brow_inner") * (1.0 - t).powf(1.3)
+            + 0.032 * s.n("brow_outer") * t
+            + 0.022 * s.n("brow_arch") * 4.0 * t * (1.0 - t);
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        vec2(-side * 0.022 * s.n("brow_pinch") * (1.0 - t), up) * weight
+    }
+
+    /// Half the width of the mouth in this expression.
+    fn mouth_width(&self, parts: &Parts) -> f32 {
+        let s = Side(parts, 0);
+        self.half * (1.0 + 0.38 * s.n("mouth_wide")) * (1.0 - 0.28 * s.n("mouth_round"))
+    }
+
+    /// The mouth line at `u` (-1..1 across), as `(x, y)`.
+    fn mouth_at(&self, u: f32, parts: &Parts) -> Vec2 {
+        let s = Side(parts, 0);
+        let y = (self.line)(u * self.half) + 0.028 * s.n("mouth_corner") * (u * u - 0.25) + 0.022 * s.n("mouth_y");
+        vec2(u * self.mouth_width(parts), y)
+    }
+
+    /// The drawn mouth line and lips.
+    fn mouth(&self, p: Vec2, parts: &Parts) -> Vec2 {
+        let s = Side(parts, 0);
+        if !s.any(&["mouth_"]) {
+            return Vec2::ZERO;
+        }
+        let middle = self.layout.mouth_y;
+        let u = (p.x / self.half).clamp(-1.0, 1.0);
+        let wide = 1.0 - smooth(self.half * 1.15, self.half * 2.4, p.x.abs());
+        let near = wide * (1.0 - smooth(0.022, 0.075, (p.y - middle).abs()));
+        let mut out = Vec2::ZERO;
+        if near > 0.0 {
+            let was = (self.line)(u * self.half);
+            let now = self.mouth_at(u, parts);
+            out += vec2((now.x - u * self.half) * (p.x / self.half).abs().min(1.0), now.y - was) * near;
+        }
+        out
+    }
+
+    /// Where a point of the face surface goes.
+    fn point(&self, head: &Head, p: Vec3, parts: &Parts) -> Vec3 {
+        let mut out = p;
+        if p.z > 0.02 && p.y < 0.78 && p.x.abs() < 0.45 {
+            let at = vec2(p.x, p.y);
+            let i = usize::from(p.x < 0.0);
+            let s = Side(parts, i);
+            let mut to = self.eye(i, at, &s);
+            to += self.brow(i, at, &s);
+            to += self.mouth(at, parts);
+            let moved = to - at;
+            if moved.length_squared() > 1e-10 {
+                // Slide along the surface, so the features stay on the skin.
+                let depth = head.depth_at(to.x, to.y) - head.depth_at(at.x, at.y);
+                out += vec3(moved.x, moved.y, depth * smooth(0.02, 0.12, p.z));
+            }
+        }
+        // The jaw drops: lower lip and chin go straight down with it, the underside too.
+        let open = Side(parts, 0).n("mouth_open");
+        if open > 0.0 {
+            let below = smooth(0.0, 0.06, self.layout.mouth_y - p.y);
+            let chin = (1.0 - smooth(0.10, 0.34, p.x.abs())) * smooth(-0.08, 0.20, p.z);
+            out.y -= open * 0.022 * below * chin;
+        }
+        // Cheeks, from either side.
+        for i in 0..2 {
+            let s = Side(parts, i);
+            let (puff, press) = (s.n("cheek_puff"), s.n("cheek_press"));
+            if puff == 0.0 && press == 0.0 {
+                continue;
+            }
+            let spot = self.cheek * vec3(if i == 0 { 1.0 } else { -1.0 }, 1.0, 1.0);
+            let away = vec3(spot.x.signum() * 0.8, -0.1, 0.6).normalize();
+            let d = (p - spot).length();
+            out += away * (0.042 * puff * (1.0 - smooth(0.0, 0.18, d)));
+            // Pushed in at the spot and bulging in a ring round it.
+            let dent = 1.0 - smooth(0.0, 0.085, d);
+            let ring = (1.0 - smooth(0.0, 0.065, (d - 0.11).abs())) * smooth(0.04, 0.09, d);
+            out += away * (press * (0.015 * ring - 0.040 * dent));
+        }
+        out
+    }
+
+    /// Squash and stretch of everything on the head, about the chin, keeping the volume.
+    fn squash(&self, p: Vec3, parts: &Parts) -> Vec3 {
+        let s = Side(parts, 0).n("squash");
+        if s == 0.0 {
+            return p;
+        }
+        let tall = 1.0 - 0.13 * s;
+        let wide = 1.0 / tall.sqrt();
+        let (chin, top) = self.head_y;
+        // Long hair below the chin stays.
+        let weight = smooth(chin - 0.4, chin, p.y);
+        let middle = (chin + top) / 2.0;
+        let to = vec3(p.x * wide, middle + (p.y - middle) * tall, p.z * wide);
+        p.lerp(to, weight)
+    }
+}
+
+const COLUMNS: usize = 21;
+/// Rows of the mouth piece from the top: `(depth through the opening, texture v)`.
+const ROWS: usize = 8;
+
+/// The inside of the mouth for these parts, folded flat along the lips when shut.
+fn mouth_points(face: &Face, head: &Head, parts: &Parts) -> Vec<Vec3> {
+    let s = Side(parts, 0);
+    let (open, round, teeth) = (s.n("mouth_open"), s.n("mouth_round"), s.n("mouth_teeth"));
+    let mut out = Vec::with_capacity(COLUMNS * ROWS);
+    // Row by row from the bottom, as `Mesh::grid` wants.
+    for r in (0..ROWS).rev() {
+        for col in 0..COLUMNS {
+            let u = col as f32 / (COLUMNS - 1) as f32 * 2.0 - 1.0;
+            let line = face.mouth_at(u, parts);
+            let bow = (1.0 - u * u).max(0.0);
+            let shape = lerp(bow.powf(0.8), bow.sqrt(), round);
+            let top = line.y + open * (0.006 + 0.022 * round) * shape + 0.0045 * open.min(0.2) * 5.0 * bow.sqrt();
+            let bottom = line.y - open * 0.078 * shape - 0.0025 * open.min(0.2) * 5.0 * bow.sqrt();
+            let height = top - bottom;
+            let edge = (0.0042 * open.min(0.2) * 5.0).min(height / 2.0);
+            let bite = teeth * (0.26 * height).min(0.016);
+            let y = match r {
+                0 => top,
+                1 | 2 => top - edge,
+                3 => top - edge - bite,
+                4 => top - edge - bite,
+                5 => lerp(top - edge - bite, bottom + edge, 0.62),
+                6 => bottom + edge,
+                _ => bottom,
+            };
+            let y = if r == 7 { bottom } else { y };
+            out.push(vec3(line.x, y, head.depth_at(line.x, y).max(head.depth_at(line.x, y + 0.024 * open)) + 0.0065));
+        }
+    }
+    out
+}
+
+/// The picture the mouth piece shows: lip line, teeth, dark, tongue, lip line.
+pub fn mouth_texture(c: &Character, shaded: bool) -> Image {
+    let lip = crate::paint::rgb(c.color("mouth.lip_color"));
+    let ink = crate::paint::mix(lip, [0.12, 0.02, 0.04], 0.82);
+    let dark = crate::paint::mix(lip, [0.30, 0.04, 0.08], 0.70);
+    let tongue = crate::paint::mix(lip, [0.86, 0.40, 0.42], 0.60);
+    let tooth = [0.99, 0.97, 0.96];
+    let dim = |color: [f32; 3]| if shaded { crate::paint::mix(color, [0.35, 0.18, 0.22], 0.22) } else { color };
+    let mut image = Image::new(8, 64, [0; 3]);
+    for y in 0..64 {
+        let v = (y as f32 + 0.5) / 64.0;
+        let color = match v {
+            v if v < 0.125 => ink,
+            v if v < 0.375 => tooth,
+            v if v < 0.625 => dark,
+            v if v < 0.875 => crate::paint::mix(dark, tongue, smooth(0.66, 0.76, v)),
+            _ => ink,
+        };
+        for x in 0..8 {
+            image.put(x, y, crate::paint::bytes(dim(color)));
+        }
+    }
+    image
+}
+
+/// Texture v of each row, matching the bands of `mouth_texture`.
+const ROW_V: [f32; ROWS] = [0.02, 0.09, 0.15, 0.35, 0.42, 0.62, 0.86, 0.98];
+
+/// The mouth piece at rest: every triangle has no area, so nothing of it shows.
+pub fn mouth_mesh(c: &Character, head: &Head) -> Mesh {
+    let face = Face::new(c, head);
+    let warp = Warp::new(c);
+    let mut mesh = Mesh::default();
+    for (i, p) in mouth_points(&face, head, &Parts::new()).into_iter().enumerate() {
+        let r = ROWS - 1 - i / COLUMNS;
+        mesh.push(warp.point(Part::Face, p), vec2(0.5, ROW_V[r]), 0.0);
+    }
+    // `Mesh::grid` would drop the folded triangles.
+    for r in 0..ROWS - 1 {
+        for c in 0..COLUMNS - 1 {
+            let at = |r: usize, c: usize| (r * COLUMNS + c) as u32;
+            let [a, b, d, e] = [at(r, c), at(r, c + 1), at(r + 1, c + 1), at(r + 1, c)];
+            mesh.indices.extend([a, b, d, a, d, e]);
+        }
+    }
+    mesh
+}
+
+/// One expression as offsets of vertices, ready to be a morph target.
+pub struct Expression {
+    pub name: String,
+    /// `(primitive, offset of each of its vertices)`, only for primitives that move.
+    pub targets: Vec<(usize, Vec<Vec3>)>,
+    /// Whether the eyes are mostly shut, and whether the mouth opens: for VRM's overrides.
+    pub shuts_eyes: bool,
+    pub opens_mouth: bool,
+}
+
+/// The morph targets of every expression of `c` on its built primitives.
+pub fn build(c: &Character, head: &Head, primitives: &[Primitive]) -> Vec<Expression> {
+    let face = Face::new(c, head);
+    let warp = Warp::new(c);
+    let skin = head.unposed_mesh().positions;
+    let mouth_rest = mouth_points(&face, head, &Parts::new());
+    of(c)
+        .into_iter()
+        .map(|(name, parts)| {
+            let mut targets = Vec::new();
+            for (index, primitive) in primitives.iter().enumerate() {
+                let now = &primitive.mesh.positions;
+                let moved = |from: Vec3, to: Vec3| warp.point(Part::Face, to) - warp.point(Part::Face, from);
+                let offsets: Vec<Vec3> = match (primitive.part, primitive.group) {
+                    (Part::Face, "head") => skin
+                        .iter()
+                        .map(|&p| moved(p, face.squash(face.point(head, p, &parts), &parts)))
+                        .collect(),
+                    (Part::Face, "mouth") => mouth_points(&face, head, &parts)
+                        .into_iter()
+                        .zip(&mouth_rest)
+                        .map(|(to, &from)| moved(from, face.squash(to, &parts)))
+                        .collect(),
+                    (Part::Ear | Part::Hair, _) => now.iter().map(|&p| face.squash(p, &parts) - p).collect(),
+                    _ => continue,
+                };
+                if offsets.iter().any(|d| d.length_squared() > 1e-8) {
+                    targets.push((index, offsets));
+                }
+            }
+            let side = |i, name| Side(&parts, i).n(name);
+            let shuts_eyes = (0..2).any(|i| side(i, "eye_close") >= 0.5);
+            let opens_mouth = side(0, "mouth_open") > 0.1;
+            Expression { name, targets, shuts_eyes, opens_mouth }
+        })
+        .collect()
+}
+
+/// The parts and the built-in expressions, for `params` and the guide.
+pub fn document() -> String {
+    let mut out = String::from(
+        "\n## [expressions]\n\nEach expression is amounts of the parts below and is exported as a VRM expression (one morph target). \
+         `[expressions.happy]` lays its values over the built-in ones; a new name (it needs an underscore) adds an expression. \
+         `_l` / `_r` after a sided part means the character's own left / right only.\n\n| part | range | sided | meaning |\n|---|---|---|---|\n",
+    );
+    for (name, low, high, sided, doc) in PARTS {
+        out += &format!("| `{name}` | {low}..{high} | {} | {doc} |\n", if *sided { "yes" } else { "" });
+    }
+    out += "\n| built-in expression | parts |\n|---|---|\n";
+    for e in defaults() {
+        let parts: Vec<String> = e.parts.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        out += &format!("| `{}` | {} |\n", e.name, parts.join(", "));
+    }
+    out
+}

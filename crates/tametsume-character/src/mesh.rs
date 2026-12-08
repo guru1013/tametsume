@@ -206,6 +206,8 @@ pub struct Primitive {
 
 pub struct Model {
     pub primitives: Vec<Primitive>,
+    /// Morph targets by name. A `[base]` avatar keeps its own in the file instead.
+    pub expressions: Vec<crate::expressions::Expression>,
     pub materials: Vec<Material>,
     pub textures: Vec<(&'static str, Image)>,
     pub toony: f32,
@@ -217,5 +219,16 @@ pub struct Model {
 impl Model {
     pub fn triangles(&self) -> usize {
         self.primitives.iter().map(|p| p.mesh.triangles()).sum()
+    }
+
+    /// Add `weight` of a named expression to the vertices; false if there is none of that name.
+    pub fn express(&mut self, name: &str, weight: f32) -> bool {
+        let Some(e) = self.expressions.iter().find(|e| e.name == name) else { return false };
+        for (primitive, offsets) in &e.targets {
+            for (p, d) in self.primitives[*primitive].mesh.positions.iter_mut().zip(offsets) {
+                *p += *d * weight;
+            }
+        }
+        true
     }
 }
