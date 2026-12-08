@@ -1,0 +1,30 @@
+# A preset with changes: the knight's kit, bigger armour, a scarf instead of the clasp.
+kind = "accessory"
+name = "adventurer"
+wearer = "athletic"
+
+[accessory]
+preset = "knight"
+
+[[accessory.item]]
+type = "cape_clasp"
+remove = true          # an item of the same name replaces the preset's; this drops it
+
+[[accessory.item]]
+type = "shoulder_armour"
+side = "left"          # one pauldron only
+size = 1.15
+color = "#5c6b8a"
+
+[[accessory.item]]
+name = "scarf"
+type = "scarf"
+style = "front"
+length = 0.8
+color = "#2f8f6a"
+
+[[accessory.item]]
+type = "horns"
+style = "ram"
+anchor = "head_side"
+size = 0.8
