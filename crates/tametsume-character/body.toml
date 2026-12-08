@@ -16,14 +16,14 @@ damping = 0.12
 travel = 0.45
 press = 1.0
 # How taut flesh under a band is drawn: 1 taut, 0 loose.
-firmness = 0.8
+firmness = 0.7
 
 [materials.firm]
 stiffness = 0.9
 damping = 0.30
 travel = 0.22
 press = 0.5
-firmness = 1.0
+firmness = 0.85
 
 # Robots and armour: no springs, nothing gives.
 [materials.rigid]

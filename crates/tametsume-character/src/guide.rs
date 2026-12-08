@@ -89,7 +89,7 @@ region = "thigh"
 at = 0.35
 width_mm = 30
 depth_mm = 5
-firmness = 0.9      # 1 taut and elastic, 0 loose; left out, the material decides
+firmness = 0.7      # 1 taut and elastic, 0 loose; left out, the material decides
 ```
 
 `material = "rigid"` (on `[body]` or a region) is for robots and armour: no springs, and the

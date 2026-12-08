@@ -396,6 +396,7 @@ pub fn write(c: &Character, out: &Path) -> Result<Vec<PathBuf>, String> {
     }
     save("body_regions.png", grid(3, 440, 440, cells))?;
     save("band_profile.png", band_sheet()?)?;
+    save("band_exaggerate.png", exaggeration_sheet()?)?;
     Ok(written)
 }
 
@@ -546,6 +547,47 @@ pub fn band_sheet() -> Result<Image, String> {
         }
         crate::sheet::label(&mut cell, 10, 10, &format!("{name} SMALL"));
         sheet.blit(&cell, i * (W + 2), close.height + H + 2);
+    }
+    Ok(sheet)
+}
+
+/// How far to exaggerate: firmness 0.7 at 1, 1.5 and 2; front, turned, as small as a game shows
+/// it, and that 130 pixel picture again with its pixels doubled.
+pub fn exaggeration_sheet() -> Result<Image, String> {
+    const W: usize = 440;
+    const H: usize = 440;
+    let mut models = Vec::new();
+    for (name, value) in [("TIMES 10", 1.0), ("TIMES 15", 1.5), ("TIMES 20", 2.0)] {
+        let (_, pressed) = body::pressed_limb(&demo_band(&format!("firmness = 0.7\nexaggerate = {value:.1}\n"))?)?;
+        models.push((name, limb_model(&pressed, false)));
+    }
+    let mut sheet = Image::new(models.len() * (W + 2), 4 * (H + 2), [255; 3]);
+    for (column, (name, model)) in models.iter().enumerate() {
+        let renderer = Renderer::new(model);
+        let x = column * (W + 2);
+        let whole = |height: usize| look(vec3(-0.09, -0.165, -0.09), vec3(0.09, 0.165, 0.09), 0.0, height * 3 / 5, height);
+        for (row, (yaw, text)) in [(0.0, "FRONT"), (-60.0, "TURNED")].into_iter().enumerate() {
+            let mut picture = renderer.picture(&band_view(yaw, W, H));
+            crate::sheet::label(&mut picture, 10, 10, &format!("{name} {text}"));
+            sheet.blit(&picture, x, row * (H + 2));
+        }
+        let mut small = Image::new(W, H, [196, 199, 210]);
+        let mut at = 40;
+        for height in [240, 130, 70] {
+            small.blit(&renderer.picture(&whole(height)), at, 110);
+            at += height * 3 / 5 + 30;
+        }
+        crate::sheet::label(&mut small, 10, 10, &format!("{name} SMALL"));
+        sheet.blit(&small, x, 2 * (H + 2));
+        let game = renderer.picture(&whole(130));
+        let mut doubled = Image::new(W, H, [196, 199, 210]);
+        for y in 0..game.height * 2 {
+            for dx in 0..game.width * 2 {
+                doubled.put(140 + dx, 90 + y, game.get(dx / 2, y / 2));
+            }
+        }
+        crate::sheet::label(&mut doubled, 10, 10, &format!("{name} 130 DOUBLED"));
+        sheet.blit(&doubled, x, 3 * (H + 2));
     }
     Ok(sheet)
 }

@@ -973,31 +973,31 @@ fn stocking(extra: &str) -> crate::body::Body {
     body_of(&format!("[[band]]\nregion = \"thigh\"\nat = 0.52\nwidth_mm = 30\n{extra}")).unwrap()
 }
 
-/// The cross-section as a drawing wants taut flesh: flat under the strap, one tight shoulder
-/// leaving the edge outward with no droop, low and full, a long fade with no second ripple.
+/// The cross-section as a drawing wants taut flesh: flat under the strap, one round shoulder
+/// leaving the edge outward with no droop, a long fade with no second ripple.
 #[test]
 fn a_band_has_one_clean_lip() {
     let body = stocking("");
     let lip = body.lip_of(&body.test_band());
-    assert_eq!(lip.firmness, 0.8, "the soft material's");
+    assert_eq!(lip.firmness, 0.7, "the soft material's");
     let report = crate::bodycheck::profile(&body.test_band(), &lip);
     assert!(report["points_mm"].as_array().unwrap().len() > 15);
-    let curve: Vec<(f32, f32, f32)> = (-1500..=1200).map(|i| i as f32 / 10_000.0).map(|u| (u, lip.at(u, 1.0).0, lip.at(u, 1.0).1)).collect();
+    let curve: Vec<(f32, f32, f32)> = (-1500..=2000).map(|i| i as f32 / 10_000.0).map(|u| (u, lip.at(u, 1.0).0, lip.at(u, 1.0).1)).collect();
     let heights = |low: f32, high: f32| curve.iter().filter(|c| c.0 >= low && c.0 <= high).map(|c| c.2).collect::<Vec<_>>();
     // Under the strap: even.
     assert!(heights(-0.030, 0.0).iter().all(|h| (h + 0.005).abs() < 1e-6));
     // The bare side: up to one top, then down to nothing, never below.
-    let open = heights(0.0, 0.12);
+    let open = heights(0.0, 0.2);
     let top = open.iter().copied().fold(f32::MIN, f32::max);
     let at = open.iter().position(|h| *h == top).unwrap();
     assert!(open[..=at].windows(2).all(|w| w[1] >= w[0] - 1e-6), "a ripple on the way up");
     assert!(open[at..].windows(2).all(|w| w[1] <= w[0] + 1e-6), "a ripple on the way down");
     assert!(open[at..].iter().all(|h| *h >= -1e-7), "an undershoot");
-    assert!((0.003..=0.004).contains(&top), "{top}");
-    assert!((0.006..=0.009).contains(&(at as f32 / 10_000.0)), "highest {} mm from the edge", at as f32 / 10.0);
-    // A long fade, and no droop to speak of.
+    assert!((0.007..=0.008).contains(&top), "{top}");
+    assert!((0.013..=0.018).contains(&(at as f32 / 10_000.0)), "highest {} mm from the edge", at as f32 / 10.0);
+    // A long fade, and no droop to speak of, however much it is exaggerated.
     let end = curve.iter().filter(|c| c.0 > 0.01 && c.2 > 1e-5).map(|c| c.0).fold(0.0, f32::max);
-    assert!((0.05..=0.08).contains(&end), "{end}");
+    assert!((0.11..=0.15).contains(&end), "{end}");
     let back = curve.iter().filter(|c| c.0 > 0.0).map(|c| c.1).fold(0.0, f32::min);
     assert!(back > -0.0003, "{back}");
     // The covered side rises once, to very little.
@@ -1010,7 +1010,7 @@ fn a_band_has_one_clean_lip() {
     // Loose is higher and hangs over; the firm material is taut; rigid gives nothing.
     let loose = body.test_band().lip(1.0, 0.0);
     assert!((1..80).map(|i| loose.at(i as f32 / 10_000.0, 1.0).0).fold(0.0, f32::min) < -0.002);
-    assert_eq!(body_of("material = \"firm\"\n[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\n").map(|b| b.lip_of(&b.test_band()).firmness), Ok(1.0));
+    assert_eq!(body_of("material = \"firm\"\n[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\n").map(|b| b.lip_of(&b.test_band()).firmness), Ok(0.85));
     let rigid = body.test_band().lip(0.0, 1.0);
     assert!((-100..=100).all(|i| rigid.at(i as f32 / 2000.0, 1.0).1 == 0.0));
 }
@@ -1020,8 +1020,10 @@ fn a_band_has_one_clean_lip() {
 /// the covered side below pinch and widen again.
 #[test]
 fn a_taut_lip_leaves_no_waist_in_the_silhouette() {
-    for (firmness, depth) in [(0.7, 3), (0.7, 5), (0.7, 8), (0.85, 5), (1.0, 5), (1.0, 8)] {
-        let (rest, pressed) = crate::body::pressed_limb(&stocking(&format!("firmness = {firmness:.2}\ndepth_mm = {depth}\n"))).unwrap();
+    let cases = [(0.7, 3, 1.0), (0.7, 5, 1.5), (0.7, 5, 2.0), (0.7, 8, 1.5), (0.85, 5, 1.5), (1.0, 5, 2.0), (1.0, 8, 1.0)];
+    for (firmness, depth, times) in cases {
+        let settings = format!("firmness = {firmness:.2}\ndepth_mm = {depth}\nexaggerate = {times:.1}\n");
+        let (rest, pressed) = crate::body::pressed_limb(&stocking(&settings)).unwrap();
         // The open edge is at height u = 0; every column of skin, bottom to top above it.
         let edge = 0.16 - 0.32 * 0.52 + 0.015;
         let mut columns: std::collections::BTreeMap<(i64, bool), Vec<(f32, f32)>> = Default::default();
@@ -1039,7 +1041,7 @@ fn a_taut_lip_leaves_no_waist_in_the_silhouette() {
             let mut fallen = false;
             for pair in column.windows(2) {
                 fallen |= pair[1].1 < pair[0].1 - 2e-5;
-                assert!(!(fallen && pair[1].1 > pair[0].1 + 2e-5), "firmness {firmness}, {depth} mm, column {angle}: a dip at height {}", pair[0].0);
+                assert!(!(fallen && pair[1].1 > pair[0].1 + 2e-5), "{firmness} {depth} mm x{times}, column {angle}: a dip at height {}", pair[0].0);
             }
         }
     }

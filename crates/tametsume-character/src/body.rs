@@ -111,8 +111,9 @@ pub struct Band {
     /// Swell on the covered side as a part of the lip.
     #[serde(default = "covered")]
     covered_swell: f32,
-    /// Times the lip and overhang, to draw them larger than life.
-    #[serde(default = "one")]
+    /// Times the lip's height, to draw it larger than life; the shoulder widens and rounds
+    /// with it, and the overhang does not grow.
+    #[serde(default = "twice")]
     exaggerate: f32,
     /// Height of the line of shade drawn under the lip, whatever the light; 0 for none.
     contact_mm: Option<f32>,
@@ -130,8 +131,8 @@ fn covered() -> f32 {
     0.05
 }
 
-fn one() -> f32 {
-    1.0
+fn twice() -> f32 {
+    2.0
 }
 
 /// Metres over which the covered side's swell dies away.
@@ -155,6 +156,8 @@ pub struct Lip {
     contact: f32,
     /// 0 the loose shape .. 1 the taut one.
     taut: f32,
+    /// 0..1: how far the shoulder is toward a quarter circle, as a swollen lip's is.
+    round: f32,
     pub firmness: f32,
 }
 
@@ -204,7 +207,8 @@ impl Lip {
         // The shoulder: a cubic Bezier from the edge to the top, arriving level. Taut, it
         // leaves the edge straight out; loose, it leaves backward and hangs over.
         let mix = |loose: f32, taut: f32| loose + (taut - loose) * self.taut;
-        let (leave, arrive) = (mix(0.2, 0.6), mix(0.15, 0.3) * top);
+        let rounded = |v: f32, circle: f32| v + (circle - v) * self.round;
+        let (leave, arrive) = (rounded(mix(0.2, 0.6), 0.5), rounded(mix(0.15, 0.3), 0.45) * top);
         let back = self.back * full;
         let along = |k: f32, t: f32| 3.0 * (1.0 - t) * (1.0 - t) * t * -k + 3.0 * (1.0 - t) * t * t * arrive + t * t * t * top;
         let lowest = |k: f32| (0..=40).map(|i| along(k, i as f32 / 40.0)).fold(0.0, f32::min);
@@ -260,11 +264,13 @@ impl Band {
         let mix = |loose: f32, firm: f32| loose + (firm - loose) * taut;
         let deep = self.depth_mm / 5.0;
         let height = self.lip_mm.unwrap_or(mix(6.0, 3.5)) * deep * self.exaggerate * give / 1000.0;
-        let peak = self.lip_peak_mm.unwrap_or(mix(8.0, 7.0)) / 1000.0;
+        // A higher lip turns over a wider shoulder, so it grows rounder, not boxier.
+        let swell = (self.exaggerate - 1.0).max(0.0);
+        let peak = self.lip_peak_mm.unwrap_or(mix(8.0, 7.0) * (1.0 + 1.2 * swell)) / 1000.0;
         // The fade is as long as the lip is high, so its slope stays the same at any depth.
         let fade = match self.lip_width_mm {
-            Some(reach) => reach / 1000.0 - peak,
-            None => (height * mix(32.0 / 6.0, 18.5)).clamp(0.012, 0.11),
+            Some(reach) => (reach / 1000.0 - peak).max(0.012),
+            None => (height * mix(32.0 / 6.0, 18.5)).clamp(0.012, 0.15),
         };
         Lip {
             width: self.width_mm / 1000.0,
@@ -272,12 +278,13 @@ impl Band {
             height,
             peak,
             fade,
-            release: (19.0 * self.depth_mm / 1000.0 * give).clamp(0.02, 0.13),
-            back: self.overhang_mm.unwrap_or(mix(3.0, 0.0) * deep.min(1.4)) * self.exaggerate * give / 1000.0,
+            release: (18.0 * (self.depth_mm / 1000.0 * give + self.covered_swell * height)).clamp(0.02, 0.18),
+            back: self.overhang_mm.unwrap_or(mix(3.0, 0.0) * deep.min(1.4)) * give / 1000.0,
             covered: self.covered_swell,
             uneven: self.uneven.unwrap_or(mix(0.35, 0.2)),
             contact: self.contact_mm.unwrap_or(mix(2.0, 1.6)) / 1000.0,
             taut,
+            round: swell.min(1.0),
             firmness,
         }
     }
@@ -1268,8 +1275,8 @@ pub fn document() -> String {
          and `stiffness` / `damping` / `travel` to override the material. `[body] material` sets one for the whole figure. \
          `[[body.band]]` presses a strap or stocking top into a limb, drawn as anime draws it: flat under a crisp edge, one tight rounded shoulder on the bare side and a long fade into the limb. \
          It takes `region`, `at` (0..1 along the bone), `width_mm`, and optionally `depth_mm` (5), `open` (`\"start\"` or `\"end\"`: which side is bare) and \
-         `firmness` (0..1: 1 taut and elastic, 0 loose and hanging over; soft material 0.8, firm 1). Firmness sets `lip_mm`, `lip_peak_mm`, `lip_width_mm`, `overhang_mm` and `uneven` \
-         together; each can also be given. Further: `covered_swell` (0.05), `exaggerate` (1, times lip and overhang), `contact_mm` (the line of shade under the lip).\n\n\
+         `firmness` (0..1: 1 taut and elastic, 0 loose and hanging over; soft material 0.7, firm 0.85). Firmness sets `lip_mm`, `lip_peak_mm`, `lip_width_mm`, `overhang_mm` and `uneven` \
+         together; each can also be given. Further: `covered_swell` (0.05), `exaggerate` (2, times the lip height, rounder as it grows), `contact_mm` (the line of shade under the lip).\n\n\
          | region | volume | spring |\n|---|---|---|\n",
     );
     for v in c.volume.iter().filter(|v| v.region) {
