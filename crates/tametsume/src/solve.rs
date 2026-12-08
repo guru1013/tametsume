@@ -21,6 +21,8 @@ pub struct Solved {
     pub kind: Kind,
     /// Grip and tip of the second sword.
     pub off: Option<[Vec3; 2]>,
+    /// Wrist and palm of a left hand that holds nothing.
+    pub free_hand: Option<[Vec3; 2]>,
     /// How far (m) the requested hand or foot was beyond the limb's reach.
     pub overreach: [f32; 4],
     /// What to add to each requested position to bring it within reach, `[right, up, forward]`.
@@ -693,10 +695,13 @@ fn finish(
         }
     }
 
+    let free_hand = (pose.two_handed < 0.01 && weapon.kind != Kind::Dual)
+        .then(|| [left.wrist, left.wrist + left.hand * palm(skeleton, 0)]);
     let spin = turn(Vec3::new(pose.spin, 0.0, 0.0));
     let rotation = rotation.map(|q| spin * q);
     let position = position.map(|p| spin * p);
     let off = off.map(|o| o.map(|p| spin * p));
+    let free_hand = free_hand.map(|h| h.map(|p| spin * p));
     let (grip, tip, pommel) = (spin * grip, spin * tip, spin * pommel);
     let arms = [left.memory, right.memory];
     // A free hand has nothing authored to fall short of.
@@ -710,7 +715,7 @@ fn finish(
         0.0
     };
     Solved {
-        rotation, position, grip, tip, pommel, kind: weapon.kind, off, overreach, miss, wrist_bend,
+        rotation, position, grip, tip, pommel, kind: weapon.kind, off, free_hand, overreach, miss, wrist_bend,
         arms, gave, blade_used, haft_gap,
         air: pose.air,
         blade_off: pose.blade.angle_between(blade).to_degrees(),

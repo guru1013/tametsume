@@ -101,6 +101,8 @@ The sheet cannot show a face; check it on the character.
 | code | what to change |
 |---|---|
 | `blade_hits_body` | move the hand away from the body part named, or tilt `blade` away |
+| `handle_in_body` | the butt of the handle is buried in the trunk or a leg. Hold that hand further out, or swing `blade` round so the handle passes beside the body |
+| `blade_through_hand` | the blade goes through the free hand. Move `left_hand` off the path, or set `two_handed = true` if it is meant to hold on |
 | `out_of_reach` | add the printed vector to that hand or foot, or move the hips |
 | `blade_off` | the blade is held a few degrees off what you wrote. Matters when the point must touch something; otherwise leave it |
 | `loop_seam` | the ends of a loop differ. Key the same pose at both ends |

@@ -242,6 +242,9 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     let mut slid = [(0.0f32, 0.0f32, 0.0f32); 2];
     let mut over = (0.0f32, 0.0, 0, Vec3::ZERO);
     let mut wrist = (0.0f32, 0.0);
+    // Deepest the handle end goes into the body, and nearest the blade comes to a free hand.
+    let mut butt = (0.0f32, 0.0, "");
+    let mut caught = (f32::MAX, 0.0);
     // Worst gap between the second hand and the haft, its time, and frames over 3 cm.
     let mut haft = (0.0f32, 0.0, 0);
     // Degrees given, time, frames, direction used; the weapon hand then the other.
@@ -286,6 +289,22 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
                 if gap < clearance.0 {
                     clearance = (gap, t, what);
                 }
+            }
+        }
+        // The handle sticks out behind the fist. It rests against clothes in many guards, so
+        // only a clear burial counts.
+        if matches!(f.kind, Kind::Sword | Kind::Dual | Kind::Hammer) && f.grip.distance(f.pommel) > 0.08 {
+            for (what, a, b, radius) in body {
+                let depth = radius + 0.012 - segment_distance(f.pommel, f.grip.lerp(f.pommel, 0.6), a, b);
+                if depth > butt.0 {
+                    butt = (depth, t, what);
+                }
+            }
+        }
+        if let (Kind::Sword, Some([wrist_at, palm_at])) = (f.kind, f.free_hand) {
+            let gap = segment_distance(wrist_at, palm_at, f.grip.lerp(f.tip, 0.12), f.tip);
+            if gap < caught.0 {
+                caught = (gap, t);
             }
         }
         // Only at key poses: a limb straightening while it travels between them is normal.
@@ -345,6 +364,14 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     };
     if clearance.0 == f32::MAX {
         clearance.0 = 1.0;
+    }
+    if butt.0 > 0.03 {
+        issue("warning", "handle_in_body", butt.1, format!(
+            "the handle end sinks {:.0} cm into the {}; hold `right_hand` further out or point `blade` less away from it", butt.0 * 100.0, butt.2));
+    }
+    if caught.0 < 0.015 {
+        issue("warning", "blade_through_hand", caught.1,
+            "the blade passes through the free left hand; move `left_hand` off the blade's path".to_string());
     }
     if clearance.0 < 0.0 {
         issue("error", "blade_hits_body", clearance.1, format!(

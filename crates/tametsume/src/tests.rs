@@ -886,3 +886,34 @@ fn a_body_file_sets_how_thick_and_heavy_the_character_is() {
     let room = |clip: &crate::compile::Clip| check(clip, None).blade_clearance_cm;
     assert!(room(&build(Some(fat))) < room(&usual) - 1.0);
 }
+
+#[test]
+fn the_handle_end_and_a_free_hand_are_kept_clear() {
+    let codes = |right: &str, blade: &str, left: &str| {
+        let text = format!(
+            "name = \"hold\"
+[weapon]
+length = 0.9
+handle = 0.28
+[poses.hold]
+right_hand = {right}
+blade = {blade}
+left_hand = {left}
+[[keys]]
+t = 0.0
+pose = \"hold\"
+[[keys]]
+t = 0.5
+pose = \"hold\"
+"
+        );
+        let spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        check(&clip, None).issues.iter().map(|i| i.code).collect::<Vec<_>>()
+    };
+    let aside = "[-0.45, 0.9, 0.0]";
+    assert!(codes("[0.0, 1.05, 0.2]", "[0.0, 0.0, 1.0]", aside).contains(&"handle_in_body"));
+    assert!(!codes("[0.2, 1.05, 0.45]", "[0.0, 0.0, 1.0]", aside).contains(&"handle_in_body"));
+    assert!(codes("[0.2, 1.1, 0.35]", "[-1.0, 0.0, 0.0]", "[-0.2, 1.1, 0.35]").contains(&"blade_through_hand"));
+    assert!(!codes("[0.2, 1.1, 0.35]", "[-1.0, 0.0, 0.0]", aside).contains(&"blade_through_hand"));
+}
