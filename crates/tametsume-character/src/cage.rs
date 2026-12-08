@@ -1186,6 +1186,38 @@ impl MeshField {
         crossings % 2 == 1
     }
 
+    /// Signed distance, negative inside, searched out to `reach` metres; `None` past that.
+    pub fn distance_within(&self, p: Vec3, reach: f32) -> Option<f32> {
+        let c = ((p - self.low) / self.cell).floor();
+        let (cx, cy, cz) = (c.x as i64, c.y as i64, c.z as i64);
+        let mut best = f32::MAX;
+        let rings = (reach / self.cell).ceil() as i64 + 1;
+        for r in 0..=rings {
+            for dz in -r..=r {
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        if dx.abs().max(dy.abs()).max(dz.abs()) != r {
+                            continue;
+                        }
+                        let (x, y, z) = (cx + dx, cy + dy, cz + dz);
+                        if x < 0 || y < 0 || z < 0 || x as usize >= self.dims[0] || y as usize >= self.dims[1] || z as usize >= self.dims[2] {
+                            continue;
+                        }
+                        for &i in &self.cells[(z as usize * self.dims[1] + y as usize) * self.dims[0] + x as usize] {
+                            best = best.min(closest(p, self.tris[i as usize]).distance_squared(p));
+                        }
+                    }
+                }
+            }
+            // Every cell not yet searched is at least `r` cells away.
+            if best < f32::MAX && best.sqrt() <= r as f32 * self.cell {
+                let d = best.sqrt().max(1e-7);
+                return Some(if self.inside(p) { -d } else { d });
+            }
+        }
+        None
+    }
+
     /// Signed distance, negative inside; past one cell away it says only "a cell or more".
     pub fn distance(&self, p: Vec3) -> f32 {
         let c = ((p - self.low) / self.cell).floor();

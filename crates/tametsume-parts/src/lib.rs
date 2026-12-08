@@ -25,21 +25,54 @@ pub struct Wearer {
     pub preset: &'static figure::Preset,
     pub points: Vec<figure::Point>,
     pub body: Mannequin,
+    /// With `TAMETSUME_BODY=cage` (an experiment, off by default): the skin is the quad-cage
+    /// surface of that preset (tametsume_character::cage), and `body` is the cage's own skeleton.
+    pub cage: Option<std::sync::Arc<tametsume_character::cage::MeshField>>,
+}
+
+/// The cage surfaces made so far, one per preset: making one takes seconds.
+fn cage_body(name: &str) -> Option<(&'static figure::Preset, std::sync::Arc<tametsume_character::cage::MeshField>)> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    use tametsume_character::cage;
+    type Made = (&'static figure::Preset, Arc<cage::MeshField>);
+    static MADE: OnceLock<Mutex<BTreeMap<String, Made>>> = OnceLock::new();
+    if std::env::var("TAMETSUME_BODY").ok().as_deref() != Some("cage") {
+        return None;
+    }
+    let spec = cage::spec(name)?;
+    let mut all = MADE.get_or_init(|| Mutex::new(BTreeMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = all.get(name) {
+        return Some(m.clone());
+    }
+    let made = cage::make(spec, 3);
+    let field = Arc::new(cage::MeshField::new(made.drawn.iter().map(|t| t.0).collect()));
+    let preset: &'static figure::Preset = Box::leak(Box::new(spec.figure_preset()));
+    all.insert(name.to_string(), (preset, field.clone()));
+    Some((preset, field))
 }
 
 impl Wearer {
     pub fn new(preset: &str) -> Result<Wearer, String> {
+        let name = preset;
         let preset = figure::preset(preset).ok_or_else(|| {
             let known: Vec<&str> = figure::presets().iter().map(|p| p.0.as_str()).collect();
             format!("no body preset `{preset}`; one of {}", known.join(", "))
         })?;
+        if let Some((cage_preset, field)) = cage_body(name) {
+            let points = figure::resolve(cage_preset, &BTreeMap::new())?;
+            return Ok(Wearer { preset: cage_preset, body: Mannequin::new(cage_preset, &points), points, cage: Some(field) });
+        }
         let points = figure::resolve(preset, &BTreeMap::new())?;
-        Ok(Wearer { preset, body: Mannequin::new(preset, &points), points })
+        Ok(Wearer { preset, body: Mannequin::new(preset, &points), points, cage: None })
     }
 
-    /// Distance to the skin, negative inside.
+    /// Distance to the skin, negative inside. On the cage, exact within 6 cm and the figure's
+    /// own distance further out.
     pub fn distance(&self, p: Vec3) -> f32 {
-        self.body.distance(p)
+        match &self.cage {
+            Some(field) => field.distance_within(p, 0.06).unwrap_or_else(|| self.body.distance(p)),
+            None => self.body.distance(p),
+        }
     }
 
     /// The way out of the skin at `p`.
