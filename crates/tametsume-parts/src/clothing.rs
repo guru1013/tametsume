@@ -8,6 +8,7 @@ mod form;
 mod garments;
 mod motion;
 mod shell;
+mod springfit;
 mod spec;
 #[cfg(test)]
 mod tests;
@@ -148,17 +149,19 @@ pub fn finish(outfit: &garments::Outfit, wearer: &Wearer) -> Result<Part, String
             })
         })
         .collect();
+    let colliders = vec![
+        collider(wearer, "leftUpperLeg", "leftLowerLeg"), collider(wearer, "leftLowerLeg", "leftFoot"),
+        collider(wearer, "rightUpperLeg", "rightLowerLeg"), collider(wearer, "rightLowerLeg", "rightFoot"),
+        collider(wearer, "hips", "spine"),
+    ];
     part.meta = json!({
+        "spring_bones": springfit::export(outfit, wearer, &colliders),
         "kind": "clothing",
         "wearer": wearer.preset.height,
         "layers": "worn in the order listed, the first next to the skin",
         "detail": (outfit.detail * 1000.0).round() / 1000.0,
         "garments": garments,
-        "colliders": [
-            collider(wearer, "leftUpperLeg", "leftLowerLeg"), collider(wearer, "leftLowerLeg", "leftFoot"),
-            collider(wearer, "rightUpperLeg", "rightLowerLeg"), collider(wearer, "rightLowerLeg", "rightFoot"),
-            collider(wearer, "hips", "spine"),
-        ],
+        "colliders": colliders,
         "bones": BONES.iter().map(|b| b.0).collect::<Vec<_>>(),
     });
     Ok(part)

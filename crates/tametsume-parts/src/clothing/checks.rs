@@ -790,7 +790,7 @@ pub fn waist_gaps(outfit: &Outfit, g: usize) -> Option<(f32, f32, f32)> {
     let waist = gap(form.spine.y)?;
     // What is worn beneath stands off the body too, and holds this one out by as much.
     let under = (0..g).filter_map(|h| band_gap(outfit, h, form.spine.y)).fold(0.0, f32::max);
-    Some((chest, waist, base + spec.looseness * 0.016 + 0.012 + under))
+    Some((chest, waist, base + spec.looseness * 0.016 + 0.016 + under))
 }
 
 /// The 80th percentile of the distance from the body of one garment's trunk cloth in a thin band.

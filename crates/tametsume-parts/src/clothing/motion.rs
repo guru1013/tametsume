@@ -10,7 +10,7 @@ use super::garments::{Outfit, Role, weld_pieces};
 use crate::{BONES, Wearer};
 use glam::{Mat4, Vec3};
 
-#[allow(dead_code)] // frames, at and pieces feed the swing filmstrip
+#[allow(dead_code)] // `pieces` is for drawing
 pub struct Swing {
     pub garment: usize,
     /// Edges stretched past the fabric's limit at the end of the stride, and the worst strain.
@@ -22,12 +22,17 @@ pub struct Swing {
     pub finite: bool,
     /// Frames kept for a filmstrip: corners of each welded piece, per frame.
     pub frames: Vec<Vec<Vec3>>,
+    /// The rest corners and the hips matrix at each kept frame.
+    pub rest: Vec<Vec3>,
+    pub hips: Vec<Mat4>,
+    /// Every bone's matrix at each kept frame.
+    pub bones: Vec<Vec<Mat4>>,
     /// Which welded corner each piece corner is (for drawing).
     pub at: Vec<u32>,
     pub pieces: Vec<usize>,
 }
 
-fn bone(name: &str) -> usize {
+pub fn bone(name: &str) -> usize {
     BONES.iter().position(|b| b.0 == name).unwrap_or(0)
 }
 
@@ -74,7 +79,7 @@ pub fn simulate(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold
                 cloth.pin(i);
             }
         }
-        let (mut peak, mut frames, total) = (0.0f32, Vec::new(), ramp + hold);
+        let (mut peak, mut frames, mut hips, mut bones, total) = (0.0f32, Vec::new(), Vec::new(), Vec::new(), ramp + hold);
         let mut travelled = 0.0f32;
         for f in 0..total {
             let t = ((f + 1) as f32 / ramp as f32).min(1.0);
@@ -94,6 +99,8 @@ pub fn simulate(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold
             peak = peak.max(cloth.energy());
             if f % (total / kept.max(1)).max(1) == 0 || f + 1 == total {
                 frames.push(cloth.pos.clone());
+                hips.push(m[bone("hips")]);
+                bones.push(m.clone());
             }
         }
         let rest_end = {
@@ -107,7 +114,7 @@ pub fn simulate(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold
         }
         let _ = rest_end;
         let (over, worst) = cloth.overstretched(fab.limit);
-        out.push(Swing { garment: g, overstretched: over, worst_strain: worst, peak_energy: peak, travelled, finite: cloth.pos.iter().all(|p| p.is_finite()), frames, at, pieces });
+        out.push(Swing { garment: g, overstretched: over, worst_strain: worst, peak_energy: peak, travelled, finite: cloth.pos.iter().all(|p| p.is_finite()), frames, rest, hips, bones, at, pieces });
     }
     out
 }

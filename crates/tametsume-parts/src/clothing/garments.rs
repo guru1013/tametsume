@@ -629,8 +629,8 @@ impl Tailor<'_> {
         // Ease in cm round the chest, waist and hips: a fitted shirt 2-4 at the chest and 3-6 at the
         // waist, a tailored jacket 6-10 at the chest and a shaped waist (circumference is 2 pi times this).
         let waist_cut = match spec.kind {
-            Kind::Jacket => 0.45,
-            Kind::Shirt => 0.3,
+            Kind::Jacket => 0.85,
+            Kind::Shirt => 0.6,
             _ => 0.0,
         };
         let waist_y = form.spine.y;
@@ -648,7 +648,7 @@ impl Tailor<'_> {
         let fitted = hanging.clone();
         hanging.taut_around();
         hanging.taut_down();
-        let drape = if coat { (spec.looseness * 1.25).min(0.92) } else { (spec.looseness * 0.6).min(0.6) };
+        let drape = if coat { (spec.looseness * 1.25).min(0.92) } else { (spec.looseness * 0.3).min(0.3) };
         let hips = form.leg_line[0].y + 0.02;
         let field: Field = Arc::new(move |p| {
             let d = close(p);

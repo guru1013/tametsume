@@ -19,10 +19,27 @@ pub fn outfit_of(text: &str, name: &str) -> (garments::Outfit, Wearer) {
 }
 
 fn render(outfit: &garments::Outfit, wearer: &Wearer, pose: &str, views: &[(f32, f32, f32)]) -> Image {
+    let pose = checks::poses().into_iter().find(|p| p.name == pose).unwrap_or(checks::Pose { name: "rest", turns: vec![] });
+    render_with(outfit, wearer, &pose, None, views, (480, 720))
+}
+
+/// The outfit on the mannequin in `pose`; with `swung`, the hanging cloth at that frame of the simulation.
+fn render_with(outfit: &garments::Outfit, wearer: &Wearer, pose: &checks::Pose, swung: Option<(&[motion::Swing], usize)>, views: &[(f32, f32, f32)], size: (usize, usize)) -> Image {
     const SCALE: f32 = 2.5;
     let rig = checks::Rig::new(wearer).unwrap();
-    let pose = checks::poses().into_iter().find(|p| p.name == pose).unwrap_or(checks::Pose { name: "rest", turns: vec![] });
-    let m = rig.matrices(&pose);
+    let m = rig.matrices(pose);
+    // Where each welded sim corner of each hanging sheet is, at this frame.
+    let mut moved: std::collections::HashMap<usize, Vec<Vec3>> = Default::default();
+    if let Some((swings, frame)) = swung {
+        for sw in swings {
+            let mut offset = 0usize;
+            for &i in &sw.pieces {
+                let n = outfit.sheets[i].mesh.positions.len();
+                moved.insert(i, (0..n).map(|k| sw.frames[frame][sw.at[offset + k] as usize]).collect());
+                offset += n;
+            }
+        }
+    }
     let turn = |v: Vec3| vec3(-v.x, v.y, -v.z);
     let mut model = Model { primitives: Vec::new(), expressions: Vec::new(), materials: Vec::new(), textures: Vec::new(), toony: 0.95, shift: -0.05, scale: 1.0 / SCALE };
     let mut add = |color: [u8; 3], mesh: Mesh| {
@@ -43,10 +60,13 @@ fn render(outfit: &garments::Outfit, wearer: &Wearer, pose: &str, views: &[(f32,
         }
     }
     add([214, 204, 196], body);
-    for s in &outfit.sheets {
+    for (si, s) in outfit.sheets.iter().enumerate() {
         let mut mesh = Mesh::default();
-        for ((&p, &n), w) in s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights) {
-            let (p, n) = checks::skin(&m, w, p, n);
+        for (k, ((&p, &n), w)) in s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights).enumerate() {
+            let (p, n) = match moved.get(&si) {
+                Some(pos) => (pos[k], n),
+                None => checks::skin(&m, w, p, n),
+            };
             let v = mesh.push(turn(p) * SCALE, glam::Vec2::ZERO, 1.0);
             mesh.normals[v as usize] = turn(n);
         }
@@ -54,7 +74,7 @@ fn render(outfit: &garments::Outfit, wearer: &Wearer, pose: &str, views: &[(f32,
         add(s.color, mesh);
     }
     let renderer = Renderer::new(&model);
-    let (w, h) = (480usize, 720usize);
+    let (w, h) = size;
     let mut sheet = Image::new(views.len() * (w + 2), h, [196, 199, 210]);
     for (i, &(yaw, y, half)) in views.iter().enumerate() {
         let target = vec3(0.0, y, 0.0) * SCALE;
@@ -80,6 +100,57 @@ fn look() {
         })
         .collect();
     let image = render(&outfit, &w, &pose, &views);
+    std::fs::write(std::env::var("PART_OUT").unwrap(), image.png().unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "writes a picture to look at"]
+fn film() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let (outfit, w) = outfit_of(&text, &body);
+    let walk = checks::poses().into_iter().find(|p| p.name == "walk").unwrap();
+    let (ramp, hold) = (30usize, 15usize);
+    let swings = motion::simulate(&outfit, &w, &walk, ramp, hold, ramp + hold);
+    let frames = [0usize, 9, 18, 27, 36, 44];
+    let rows = [(35.0f32, 0.82f32, 0.92f32), (90.0, 0.82, 0.92)];
+    let (cw, ch) = (300usize, 420usize);
+    let mut sheet = Image::new(frames.len() * (cw + 2), rows.len() * (ch + 2), [196, 199, 210]);
+    for (c, &f) in frames.iter().enumerate() {
+        let t = ((f + 1) as f32 / ramp as f32).min(1.0);
+        let pose = checks::Pose { name: "walk", turns: walk.turns.iter().map(|&(b, a, d)| (b, a, d * t)).collect() };
+        for (r, &view) in rows.iter().enumerate() {
+            let one = render_with(&outfit, &w, &pose, Some((&swings, f)), &[view], (cw, ch));
+            sheet.blit(&one, c * (cw + 2), r * (ch + 2));
+        }
+    }
+    std::fs::write(std::env::var("PART_OUT").unwrap(), sheet.png().unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "writes a picture to look at"]
+fn outline() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let (outfit, w) = outfit_of(&text, &body);
+    let views = [(0.0f32, 0.85f32, 0.95f32), (90.0, 0.85, 0.95)];
+    let mut image = render(&outfit, &w, "rest", &views);
+    let (mut bare, _) = outfit_of(&text, &body);
+    bare.sheets.clear();
+    let naked = render(&bare, &w, "rest", &views);
+    let inside = |x: usize, y: usize| {
+        let (a, b) = (naked.get(x, y), naked.get(0, y));
+        (0..3).map(|k| (a[k] as i32 - b[k] as i32).abs()).sum::<i32>() > 10
+    };
+    for y in 1..naked.height - 1 {
+        for x in 1..naked.width - 1 {
+            if inside(x, y) && !(inside(x - 1, y) && inside(x + 1, y) && inside(x, y - 1) && inside(x, y + 1)) {
+                for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1)] {
+                    image.put((x as i32 + dx) as usize, (y as i32 + dy) as usize, [235, 40, 70]);
+                }
+            }
+        }
+    }
     std::fs::write(std::env::var("PART_OUT").unwrap(), image.png().unwrap()).unwrap();
 }
 
@@ -440,4 +511,30 @@ fn body_hidden_fires_when_a_fitted_jacket_bridges_chest_to_hip() {
     }
     let v = verdict(&outfit, &w, &[]);
     assert!(v.issues.iter().any(|i| i.code == "body_hidden" && i.level == "error"));
+}
+
+#[test]
+fn skirt_springs_are_fitted_to_the_simulation_and_listed_as_nodes() {
+    let (outfit, w) = outfit_from("[[garment]]\ntype = \"skirt\"\nflare = 0.5\n", "standard");
+    let part = finish(&outfit, &w).unwrap();
+    let sb = &part.meta["spring_bones"];
+    let g = &sb["groups"][0];
+    assert_eq!(g["type"], "skirt");
+    assert!(g["fit_rms_mm"].as_f64().unwrap() <= g["default_rms_mm"].as_f64().unwrap(), "the fit is no worse than the fixed defaults");
+    let groups = sb["secondaryAnimation"]["boneGroups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert!(groups[0]["stiffiness"].is_number() && groups[0]["dragForce"].is_number());
+    let nodes = sb["nodes"].as_array().unwrap();
+    // Every chain root hangs from the hips and every named bone is a node.
+    for b in groups[0]["bones"].as_array().unwrap() {
+        assert!(nodes.iter().any(|n| n["node"] == *b && n["parent"] == "hips"));
+    }
+    assert!(!sb["secondaryAnimation"]["colliderGroups"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn tight_garments_have_no_spring_chains() {
+    let (outfit, w) = outfit_from("[[garment]]\ntype = \"bodysuit\"\n", "standard");
+    let part = finish(&outfit, &w).unwrap();
+    assert!(part.meta["spring_bones"]["secondaryAnimation"]["boneGroups"].as_array().unwrap().is_empty());
 }
