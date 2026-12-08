@@ -77,7 +77,7 @@ height = 1.60
 heads = 6.6
 shoulders = 0.97
 knee_joint = 0.315
-hip_joint = 0.545
+hip_joint = 0.55
 hips = 1.08
 chest = [1.15, 1.1, 1.18]
 exponent = 2.0
@@ -85,11 +85,13 @@ form = [
   { name = "belly", on = "waist", at = 0.0, toward = [1.0, 0.0], size = [169, 156, 112], out = 23 },
   { name = "upper arm", on = "upper_arm", at = 0.42, toward = [-0.7, 0.6], size = [131, 50, 51], out = 9 },
 ]
-scale = { neck = 1.12, ribcage = [1.18, 1.14, 1.12, 1.12], waist = [1.5, 1.3, 1.28, 1.28], pelvis = [1.2, 1.18, 1.14, 1.14], shoulder = 1.18, upper_arm = 1.32, elbow = 1.18, forearm = 1.18, wrist = 1.1, hand = 1.08, thigh = 1.14, knee = 1.16, calf = 1.16, ankle = 1.14, foot = 1.06 }
+scale = { neck = 1.12, ribcage = [1.18, 1.14, 1.12, 1.12], waist = [1.5, 1.3, 1.28, 1.28], pelvis = [1.2, 1.18, 1.14, 1.14], shoulder = 1.18, upper_arm = 1.32, elbow = 1.18, forearm = 1.18, wrist = 1.1, hand = 1.08, thigh = [1.14, 1.14, 1.06, 1.14], knee = 1.16, calf = 1.16, ankle = 1.14, foot = 1.06 }
 
 [preset.point]
 waistline = { front = 108, back = 86, outer = 150, inner = 150 }
-thigh_root = { front = 94 }
+thigh_root = { front = 94, inner = 105 }
+buttock_crease = { front = 56, inner = 80, outer = 80 }
+buttock_under = { front = 88 }
 
 [[preset]]
 name = "muscular_male"
@@ -141,7 +143,7 @@ shoulders = 1.25
 hips = 0.88
 chest = [1.05, 0.85, 0.35]
 exponent = 2.4
-scale = { neck = 1.18, ribcage = [0.98, 1.0, 1.07, 1.07], waist = [0.96, 0.98, 0.97, 0.97], pelvis = [0.88, 0.74, 0.83, 0.83], shoulder = 1.06, upper_arm = 1.0, elbow = 1.04, forearm = 1.04, wrist = 1.12, hand = 1.12, thigh = [0.88, 0.84, 0.92, 0.78], knee = 0.98, calf = 0.92, ankle = 1.02, foot = 1.06 }
+scale = { neck = 1.18, ribcage = [0.98, 1.0, 1.07, 1.07], waist = [0.96, 0.98, 0.97, 0.97], pelvis = [0.88, 0.74, 0.83, 0.83], shoulder = 1.06, upper_arm = 1.0, elbow = 1.04, forearm = 1.04, wrist = 1.12, hand = 1.12, thigh = [0.88, 0.855, 0.92, 0.78], knee = 0.98, calf = 0.92, ankle = 1.02, foot = 1.06 }
 
 [preset.point]
 waistline = { outer = 126, inner = 126 }
@@ -159,6 +161,9 @@ hips = 0.96
 neck = 1.0
 chest = [0.9, 0.9, 0.85]
 scale = { neck = [0.84, 0.84, 0.84, 0.84], ribcage = [0.88, 0.88, 0.93, 0.93], waist = [0.9, 0.9, 0.98, 0.98], pelvis = [0.9, 0.92, 0.89, 0.89], shoulder = 0.86, upper_arm = 0.8, elbow = 0.86, forearm = 0.82, wrist = 0.86, thigh = [0.86, 0.9, 0.96, 0.88], knee = 0.86, calf = 0.84, ankle = 0.82 }
+
+[preset.point]
+buttock_under = { front = 72 }
 
 [[preset]]
 name = "robot"

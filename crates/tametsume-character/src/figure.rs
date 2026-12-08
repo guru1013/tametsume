@@ -515,7 +515,7 @@ impl Loft {
             // The trunk's underside is flat between the legs.
             let flat = match (self.chain, i) {
                 (1, 0) => 1.1,
-                (0, 0) => 0.3,
+                (0, 0) => 0.5,
                 _ => 0.55,
             };
             let dome = if end { flat * self.profile.at(s).iter().sum::<f32>() / 4.0 } else { 0.008 };
@@ -740,8 +740,8 @@ impl Mannequin {
 
     /// Distance to the head, trunk and limbs of `part`, with the swells on them; hands and toes
     /// are made apart.
-    fn field(&self, p: Vec3, part: u8) -> f32 {
-        let q = if part == 1 || part == 2 { p } else { vec3(-p.x.abs(), p.y, p.z) };
+    pub fn field(&self, p: Vec3, part: u8) -> f32 {
+        let q = if part == 1 || part == 2 { p } else { vec3(-(p.x * p.x + 2.5e-4).sqrt(), p.y, p.z) };
         let d = self.bare(p, part);
         // Swells move the surface wherever it is, so they never end in an edge on one volume.
         if d > 0.08 { d } else { self.forms.iter().fold(d, |d, f| d - f.swell(q)) }
@@ -775,7 +775,7 @@ impl Mannequin {
             // A broad flat chest sits wider and further in.
             let out = 0.058 * scale * (0.5 + 0.5 * self.chest[0]);
             let front = scale * (0.040 + 0.020 * self.chest[2].min(1.4));
-            body = smin(body, ellipsoid(q, vec3(-out, y, -front), radii), blend(0.045));
+            body = smin(body, ellipsoid(vec3(-(p.x * p.x + 7.0e-4).sqrt(), q.y, q.z), vec3(-out, y, -front), radii), blend(0.12));
         }
                 if self.ball_joints {
             body = body.max(0.007 - (p.y - j["spine"].y - 0.03).abs());
@@ -1339,6 +1339,13 @@ impl Mannequin {
             .collect()
     }
 
+    /// `flat_underside`: the area in mm^2 of surface between the thighs, from the closing point up
+    /// 0.1 m, whose normal points down more than `limit` (as the y of a unit normal, -0.9 is flat
+    /// and facing straight down), and the height of its middle. Seen from the front, on a 2 mm grid.
+    pub fn flat_underside(&self, limit: f32) -> (f32, f32, f32) {
+        flat_underside_of(&|p| self.field(p, 3), self.crotch_ratio() * self.skeleton.height, limit)
+    }
+
     /// The crotch closes in an arch between the thighs: at most one corner (its top), and not
     /// a shelf, where the gap is wide right up to where it ends.
     fn crotch_flaws(&self) -> Vec<Flaw> {
@@ -1348,6 +1355,10 @@ impl Mannequin {
         let corners: Vec<_> = judge(&gaps).into_iter().filter(|f| f.1 == "corner").collect();
         if corners.len() > 1 {
             out.push(Flaw { edge: "crotch", place: "crotch", height_m: (top * 1000.0).round() / 1000.0, kind: "corners", degrees: corners.len() as f32 });
+        }
+        let (area, share, height) = self.flat_underside(-0.9);
+        if area > 400.0 && share > 0.6 {
+            out.push(Flaw { edge: "crotch", place: "crotch", height_m: (height * 1000.0).round() / 1000.0, kind: "flat_underside", degrees: area.round() });
         }
         let n = gaps.len();
         if gaps[n - 3] > 24.0 {
@@ -1532,4 +1543,39 @@ pub fn girth(r: [f32; 4], exponent: f32) -> f32 {
         glam::vec2(a.cos(), a.sin()) * reach(r, a.cos(), a.sin(), exponent)
     };
     (0..180).map(|i| at(i).distance(at(i + 1))).sum()
+}
+
+/// The surface above the gap between the thighs, found up each vertical line (2 mm grid) from
+/// 0.08 m under `top`: the area in mm^2 whose unit normal has y below `limit` (-0.9 is flat and
+/// facing down), the share of the surface facing down at all (y below -0.3) that is that flat,
+/// and the height of its middle. A shelf is mostly flat; an arch or a dome is not.
+pub fn flat_underside_of(field: &dyn Fn(Vec3) -> f32, top: f32, limit: f32) -> (f32, f32, f32) {
+    let (mut count, mut down, mut height) = (0usize, 0usize, 0.0f32);
+    let step = 0.002;
+    for ix in -30..=30 {
+        for iz in -60..=60 {
+            let (x, z) = (ix as f32 * step, iz as f32 * step);
+            let mut y = top - 0.08;
+            if field(vec3(x, y, z)) < 0.0 {
+                continue;
+            }
+            while y < top + 0.08 && field(vec3(x, y, z)) > 0.0 {
+                y += 0.002;
+            }
+            if y >= top + 0.08 {
+                continue;
+            }
+            let p = vec3(x, y, z);
+            let e = 0.001;
+            let n = vec3(field(p + Vec3::X * e) - field(p - Vec3::X * e), field(p + Vec3::Y * e) - field(p - Vec3::Y * e), field(p + Vec3::Z * e) - field(p - Vec3::Z * e)).normalize_or(Vec3::Y);
+            if n.y < -0.3 {
+                down += 1;
+            }
+            if n.y < limit {
+                count += 1;
+                height += y;
+            }
+        }
+    }
+    (count as f32 * step * step * 1e6, if down > 0 { count as f32 / down as f32 } else { 0.0 }, if count > 0 { height / count as f32 } else { 0.0 })
 }

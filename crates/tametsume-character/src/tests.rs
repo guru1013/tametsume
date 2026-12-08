@@ -1177,6 +1177,27 @@ fn dump_proportions() {
         for f in crate::figure::check_proportions(name, &m.proportions()) {
             println!("prop {name} {} {:.3} {:?} {} {}", f.name, f.value, f.range, if f.ok() { "ok" } else { "OUT" }, if f.gated { "gate" } else { "guide" });
         }
+        if std::env::var("CHESTZ").is_ok_and(|v| v == *name) {
+            for iy in 0..12 {
+                let y = 1.10 + iy as f32 * 0.01;
+                let row: Vec<String> = (-12..=12)
+                    .map(|ix| {
+                        let x = ix as f32 * 0.005;
+                        let mut z = -0.2f32;
+                        while z < 0.1 && m.field(glam::vec3(x, y, z), 3) > 0.0 {
+                            z += 0.001;
+                        }
+                        format!("{:.0}", z * 1000.0)
+                    })
+                    .collect();
+                println!("chestz {y:.2} {}", row.join(" "));
+            }
+        }
+        if std::env::var("UNDER").is_ok() {
+            for limit in [-0.9f32, -0.6, -0.3] {
+                println!("under {name} {limit} {:?}", m.flat_underside(limit));
+            }
+        }
         let outlines = m.outlines();
         for (edge, from, to, _) in m.smooth_spans() {
             let (_, low, values) = outlines.iter().find(|o| o.0 == edge).unwrap();
@@ -1211,4 +1232,69 @@ fn outline_wobble_sees_ripples_and_kinks_and_leaves_a_smooth_line_alone() {
     let kinked: Vec<f32> = smooth.iter().enumerate().map(|(i, v)| if i > 50 { v + 0.012 } else { *v }).collect();
     let (_, spike) = wobble(&outline_curvature(0.0, &kinked, 0.02, 0.33));
     assert!(spike > 30.0, "{spike}");
+}
+
+#[test]
+fn a_flat_underside_between_the_thighs_is_found() {
+    use crate::figure::{flat_underside_of, preset, resolve, Mannequin};
+    use glam::vec3;
+    // Two legs, and between them a belly that ends in a flat shelf, or in a dome.
+    let legs = |p: glam::Vec3| {
+        let d = |cx: f32| ((p.x - cx).powi(2) + (p.z).powi(2)).sqrt() - 0.07;
+        d(-0.075).min(d(0.075)).max(p.y - 1.2)
+    };
+    let shelf = |p: glam::Vec3| {
+        let belly = (p.x.abs() - 0.06).max((p.z.abs()) - 0.08).max(0.85 - p.y).max(p.y - 1.0);
+        legs(p).min(belly)
+    };
+    let dome = |p: glam::Vec3| {
+        let belly = (vec3(p.x / 0.06, (p.y - 1.1) / 0.25, p.z / 0.08)).length() - 1.0;
+        legs(p).min(belly * 0.05)
+    };
+    let (flat, flat_share, _) = flat_underside_of(&shelf, 0.85, -0.9);
+    let (round, round_share, _) = flat_underside_of(&dome, 0.85, -0.9);
+    assert!(flat > 400.0 && flat_share > 0.6, "{flat} {flat_share}");
+    assert!(!(round > 400.0 && round_share > 0.6), "{round} {round_share}");
+    // And the built presets stay under the limit.
+    for name in ["standard", "glamorous"] {
+        let p = preset(name).unwrap();
+        let m = Mannequin::new(p, &resolve(p, &Default::default()).unwrap());
+        assert!(!m.flaws().iter().any(|f| f.kind == "flat_underside"), "{name}");
+    }
+}
+
+#[test]
+fn shade_islands_are_small_patches_of_shade_alone_in_the_light() {
+    use crate::bodysheet::shade_islands;
+    let lit = [214u8, 203, 193];
+    let shade = [145u8, 138, 131];
+    let mut picture = crate::mesh::Image::new(120, 120, [196, 199, 210]);
+    for y in 10..110 {
+        for x in 10..110 {
+            picture.put(x, y, lit);
+        }
+    }
+    assert!(shade_islands(&picture).is_empty());
+    // A smudge in the middle of the lit body is an island; a band of shade down one side is a form.
+    for y in 50..58 {
+        for x in 50..60 {
+            picture.put(x, y, shade);
+        }
+    }
+    for y in 10..110 {
+        for x in 90..110 {
+            picture.put(x, y, shade);
+        }
+    }
+    let islands = shade_islands(&picture);
+    assert_eq!(islands.len(), 1, "{islands:?}");
+    assert!(islands[0].0 >= 50 && islands[0].0 < 60);
+}
+
+#[test]
+fn the_presets_have_no_shade_islands_in_front() {
+    for name in ["standard", "slender", "glamorous", "athletic", "soft", "muscular_male", "slim_male", "tall_model"] {
+        let islands = crate::bodysheet::front_islands(name);
+        assert!(islands.is_empty(), "{name}: {islands:?}");
+    }
 }

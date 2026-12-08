@@ -699,6 +699,76 @@ pub fn proportions(name: &str, mannequin: &Mannequin) -> Value {
     })
 }
 
+/// Small patches of shade standing alone inside the body in a front view under the sheet's
+/// light: not a shape anyone drew but a groove or dent where two volumes meet. `(x, y, area)`
+/// in pixels. Shade touching the silhouette, or large enough to be a form, is left alone.
+pub fn shade_islands(picture: &Image) -> Vec<(usize, usize, usize)> {
+    let (w, h) = (picture.width, picture.height);
+    let kind = |x: usize, y: usize| {
+        let [r, g, b] = picture.get(x, y).map(|v| v as i32);
+        let lum = (r * 3 + g * 6 + b) / 10;
+        // 0 not body (background and outline), 1 lit, 2 shade
+        if r < b + 3 || lum < 95 {
+            0
+        } else if lum > 172 {
+            1
+        } else {
+            2
+        }
+    };
+    let grid: Vec<u8> = (0..w * h).map(|i| kind(i % w, i / w)).collect();
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    for start in 0..w * h {
+        if grid[start] != 2 || seen[start] {
+            continue;
+        }
+        let (mut stack, mut cells, mut touches) = (vec![start], Vec::new(), false);
+        seen[start] = true;
+        while let Some(i) = stack.pop() {
+            cells.push(i);
+            let (x, y) = (i % w, i / w);
+            for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                    let j = ny as usize * w + nx as usize;
+                    if grid[j] == 2 && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+            if !touches {
+                'near: for dy in -3i32..=3 {
+                    for dx in -3i32..=3 {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx < 0 || ny < 0 || nx as usize >= w || ny as usize >= h || grid[ny as usize * w + nx as usize] == 0 {
+                            touches = true;
+                            break 'near;
+                        }
+                    }
+                }
+            }
+        }
+        if !touches && (10..500).contains(&cells.len()) {
+            let n = cells.len();
+            out.push((cells.iter().map(|i| i % w).sum::<usize>() / n, cells.iter().map(|i| i / w).sum::<usize>() / n, n));
+        }
+    }
+    out
+}
+
+/// The islands of shade in the front view of a preset, as the sheet draws it at a game's size.
+pub fn front_islands(name: &str) -> Vec<(usize, usize, usize)> {
+    let (_, preset) = figure::presets().into_iter().find(|p| p.0 == name).expect("a preset");
+    let points = figure::resolve(preset, &BTreeMap::new()).expect("a preset");
+    let (triangles, _) = Mannequin::new(preset, &points).mesh(0.005);
+    let model = mesh_model(&triangles);
+    let renderer = Renderer::new(&model);
+    let picture = renderer.picture(&look(vec3(-0.34, 0.0, -0.2), vec3(0.34, 1.86, 0.2), 0.0, 300, 820));
+    shade_islands(&picture).into_iter().filter(|i| i.1 < 740).collect()
+}
+
 /// A mannequin's outline flaws as the reports list them.
 pub fn flaws(mannequin: &Mannequin) -> Value {
     mannequin
@@ -724,6 +794,7 @@ fn body_presets() -> (Image, Vec<Value>) {
         let mannequin = Mannequin::new(preset, &points);
         let mut stat = measured(name, preset, &points, volume);
         stat["outline_flaws"] = flaws(&mannequin);
+        stat["shade_islands"] = json!(front_islands(name).len());
         stat["crotch_over_height"] = json!(crate::thousandths(mannequin.crotch_ratio()));
         stat["proportions"] = proportions(name, &mannequin);
         stats.push(stat);
@@ -772,8 +843,8 @@ fn torso_closeups() -> Image {
     let (triangles, _) = Mannequin::new(preset, &points).mesh(0.003);
     let model = mesh_model(&triangles);
     let renderer = Renderer::new(&model);
-    let mut sheet = Image::new(3 * (W + 2), 2 * (H + 2), [196, 199, 210]);
-    for (row, (low, high, text)) in [(0.62, 1.12, "HIPS"), (1.0, 1.42, "CHEST")].into_iter().enumerate() {
+    let mut sheet = Image::new(3 * (W + 2), 3 * (H + 2), [196, 199, 210]);
+    for (row, (low, high, text)) in [(0.62, 1.12, "HIPS"), (1.0, 1.42, "CHEST"), (0.68, 0.98, "CROTCH")].into_iter().enumerate() {
         for (i, yaw) in [0.0, 40.0, 90.0].into_iter().enumerate() {
             let centre = (low + high) / 2.0;
             let half = (high - low) / 2.0;
@@ -852,6 +923,11 @@ pub fn mannequins(out: &Path) -> Result<(Vec<PathBuf>, Value), String> {
         written.push(path);
         Ok(())
     };
+    if std::env::var("TAMETSUME_ONLY").is_ok_and(|v| v == "torso") {
+        save("torso.png", torso_closeups())?;
+        save("feet.png", foot_closeup())?;
+        return Ok((written, json!({})));
+    }
     save("volume_points.png", volume_points())?;
     let (presets, stats) = body_presets();
     save("body_presets.png", presets)?;
