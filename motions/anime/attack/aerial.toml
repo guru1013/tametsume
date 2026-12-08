@@ -8,6 +8,9 @@ then = "idle.toml"
 [weapon]
 lean = 15
 
+[feel]
+tsume = 1
+
 [poses.stance]
 hips = [0.0, -0.09, 0.0]
 hips_turn = [22, 4, 0]
@@ -51,37 +54,41 @@ hips_turn = [0, 30, 0]
 chest_turn = [0, 30, 0]
 left_foot = [-0.12, 0.50, 0.34]
 right_foot = [0.12, 0.50, 0.28]
-right_hand = [0.20, 1.20, 0.30]
+right_hand = [0.24, 1.16, 0.38]
 right_elbow = [0.9, -0.4, -0.1]
 blade = [0.1, 0.6, -0.8]
 left_hand = [-0.20, 1.10, 0.36]
 
-# Out of the flip, opened up: blade raised high behind the head, back arched, legs trailing.
+# 溜め, out of the flip: blade raised high behind the head, the whole body bowed back like a
+# drawn bow (pelvis, waist and chest arched), knees folded back behind it. Held a few frames.
 [poses.top]
 from = "handover"
 flip = 360
-hips_turn = [0, -10, 0]
-chest_turn = [0, -18, 0]
-head_turn = [0, 6, 0]
-left_foot = [-0.14, 0.30, -0.10]
-right_foot = [0.14, 0.40, -0.30]
-right_hand = [0.10, 1.62, -0.02]
+hips_turn = [0, -14, 0]
+chest_turn = [0, -34, 0]
+waist_turn = [0, -16, 0]
+head_turn = [0, -8, 0]
+left_foot = [-0.14, 0.50, -0.34]
+right_foot = [0.14, 0.66, -0.30]
+right_hand = [0.08, 1.56, -0.04]
 right_elbow = [0.8, 0.2, 0.5]
-blade = [0.0, 0.2, -0.98]
+blade = [0.1, 0.35, -0.93]
 two_handed = true
 left_elbow = [-0.8, -0.2, 0.5]
 
-# The blow lands on the way down: arms driven long in front, body jack-knifed forward.
+# 詰め: the blow lands on the way down, the bow released: arms driven long in front, the
+# curve reversed into a forward jack-knife, front knee drawn up toward the chest.
 [poses.impact]
 from = "top"
-hips_turn = [0, 26, 0]
+hips_turn = [0, 38, 0]
 chest_turn = [0, 26, 0]
-head_turn = [0, 16, 0]
-left_foot = [-0.16, 0.30, 0.30]
-right_foot = [0.24, 0.26, -0.24]
-right_hand = [0.02, 0.98, 0.52]
+waist_turn = [0, 12, 0]
+head_turn = [0, 24, 0]
+left_foot = [-0.16, 0.55, 0.45]
+right_foot = [0.24, 0.30, -0.24]
+right_hand = [0.04, 0.88, 0.52]
 right_elbow = [0.5, -0.85, -0.1]
-blade = [0.0, -0.15, 0.99]
+blade = [0.0, 0.0, 1.0]
 left_elbow = [-0.7, -0.6, 0.2]
 
 # Hard landing: the knees buckle deep, the free hand thrown out for balance, the blade
@@ -116,7 +123,7 @@ hips = [0.0, -0.20, 0.06]
 right_foot = [0.21, 0.16, -0.22]
 right_hand = [0.14, 0.90, 0.34]
 right_elbow = [0.8, -0.6, -0.3]
-blade = [0.2, 0.15, 0.97]
+blade = [0.25, 0.45, 0.86]
 two_handed = false
 left_hand = [0.0, 0.88, 0.30]
 left_fingers = "relax"
@@ -136,9 +143,7 @@ ease = "out"
 t = 0.30
 pose = "top"
 ease = "smooth"
-[[keys]]
-t = 0.36
-pose = "top"
+hold = 0.06
 [[keys]]
 t = 0.46
 pose = "impact"
