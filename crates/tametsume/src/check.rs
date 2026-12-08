@@ -3,6 +3,7 @@
 use crate::compile::{Clip, FPS};
 use crate::skeleton::Bone;
 use crate::solve::Solved;
+use crate::pose::Pose;
 use crate::spec::Kind;
 use glam::{Quat, Vec2, Vec3};
 use serde::Serialize;
@@ -619,7 +620,12 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             // A foot is planted while its toes are down, whether or not its heel is.
             for (side, (foot, toe)) in [(LFoot, LToe), (RFoot, RToe)].into_iter().enumerate() {
                 let floor = clip.skeleton.rest[toe as usize].y + 0.007;
-                if f.air < 0.5 && last.position[toe as usize].y < floor && p(toe).y < floor {
+                // Or written on the floor in both frames: a foot a few millimetres up because the
+                // leg is short is still meant to stand, and a spin must not drag it round.
+                let ankle = clip.skeleton.rest[foot as usize].y + 0.003;
+                let written = |j: usize| clip.poses.get(j).is_some_and(|q| q.feet[side].y < ankle && q.foot_turn[side].y.abs() < 1.0);
+                let down = (last.position[toe as usize].y < floor && p(toe).y < floor) || (written(i - 1) && written(i));
+                if f.air < 0.5 && down {
                     // Pivoting on the heel or the toes is not sliding: both ends must travel.
                     let travel = |b: Bone| ((p(b) - last.position[b as usize]) * Vec3::new(1.0, 0.0, 1.0)).length();
                     let moved = travel(foot).min(travel(toe));
@@ -736,6 +742,17 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         issue("hint", "blade_off", i as f32 * dt, format!(
             "the blade is held {degrees:.0} degrees off `blade`, at [{:.2}, {:.2}, {:.2}]; author that, or move `right_hand` or `right_elbow` if the point must be exact",
             used.x, used.y, used.z));
+    }
+
+    // A turn keyed to 360 and then left out of the next pose is wound back the whole way round.
+    for (name, turn) in [("flip", (|p: &Pose| p.flip) as fn(&Pose) -> f32), ("tumble", |p: &Pose| p.tumble), ("spin", |p: &Pose| p.spin)] {
+        let values: Vec<f32> = clip.poses.iter().map(turn).collect();
+        let Some(top) = values.iter().copied().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())) else { continue };
+        if let Some((back, v)) = values.iter().copied().enumerate().skip(top.0).find(|&(_, v)| (top.1 - v).abs() >= 270.0) {
+            issue("warning", "turn_unwinds", back as f32 * dt, format!(
+                "`{name}` goes from {:.0} back to {v:.0}, so the body turns the whole way back round; write `{name} = {:.0}` in the later poses too",
+                top.1, top.1));
+        }
     }
 
     // Drawings held on twos jump by design.

@@ -12,6 +12,8 @@ pub struct Key {
     pub ease: Ease,
     pub follow: f32,
     pub hit: bool,
+    /// The end of a `hold`: nothing may start moving before it.
+    pub held: bool,
 }
 
 pub fn keys(spec: &MotionSpec) -> Result<Vec<Key>, String> {
@@ -29,6 +31,7 @@ pub fn keys(spec: &MotionSpec) -> Result<Vec<Key>, String> {
             ease: k.ease,
             follow: k.follow,
             hit: k.hit,
+            held: k.held,
         });
     }
     Ok(out)
@@ -150,6 +153,52 @@ fn chain_offset(keys: &[Key], t: f32, lead: f32, brake: f32) -> f32 {
     lead
 }
 
+/// A whole-body turn (spin, flip, tumble) carried through its keys at an even rate: each key
+/// passed on the way keeps the speed it had, and only a key where the turn stops or reverses
+/// brings it to rest. Eased per key, a somersault nearly stopped at every key on the way round.
+fn turning(keys: &[Key], t: f32, value: impl Fn(&Pose) -> f32) -> f32 {
+    let (i, _) = locate(keys, t);
+    let (k0, k1) = (&keys[i], &keys[i + 1]);
+    let span = (k1.t - k0.t).max(1e-4);
+    let u = ((t - k0.t) / span).clamp(0.0, 1.0);
+    let (v0, v1) = (value(&k0.pose), value(&k1.pose));
+    if v0 == v1 {
+        return v0;
+    }
+    // The rate through key j, from its neighbours; zero where the turn stops or turns back.
+    let rate = |j: usize| -> f32 {
+        if j == 0 || j + 1 >= keys.len() {
+            return 0.0;
+        }
+        let (before, after) = (value(&keys[j].pose) - value(&keys[j - 1].pose), value(&keys[j + 1].pose) - value(&keys[j].pose));
+        if before * after <= 0.0 {
+            return 0.0;
+        }
+        (value(&keys[j + 1].pose) - value(&keys[j - 1].pose)) / (keys[j + 1].t - keys[j - 1].t)
+    };
+    let (m0, m1) = (rate(i) * span, rate(i + 1) * span);
+    // Cubic Hermite; with both ends at rest this is the smooth ease the other parts use.
+    let (u2, u3) = (u * u, u * u * u);
+    (2.0 * u3 - 3.0 * u2 + 1.0) * v0 + (u3 - 2.0 * u2 + u) * m0 + (-2.0 * u3 + 3.0 * u2) * v1 + (u3 - u2) * m1
+}
+
+/// A part running ahead must not start the next move inside a `hold`: it waits for the hold's
+/// end and then gathers its lead over twice as long, so it never jumps.
+fn after_holds(keys: &[Key], t: f32, offset: f32) -> f32 {
+    if offset <= 0.0 {
+        return offset;
+    }
+    let mut offset = offset;
+    for end in keys.iter().filter(|k| k.held).map(|k| k.t) {
+        if t <= end {
+            offset = offset.min(end - t);
+        } else {
+            offset = offset.min((t - end) * 0.5);
+        }
+    }
+    offset.max(0.0)
+}
+
 /// Shoulder height used as the pivot for hand arcs.
 const PIVOT: Vec3 = Vec3::new(0.0, 1.22, 0.0);
 
@@ -171,7 +220,7 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     let ramp = ((t - keys[0].t) / 0.1).clamp(0.0, 1.0);
     // Around a hit the lead of each part follows the kinetic chain; `chain = 0` keeps it fixed.
     let brake = 0.7 * f.chain.clamp(0.0, 1.0);
-    let part = |lead: f32| at(t + chain_offset(keys, t, lead * ramp, brake));
+    let part = |lead: f32| at(t + after_holds(keys, t, chain_offset(keys, t, lead * ramp, brake)));
     let (a, b, x) = part(f.hips_lead);
     let mut out = Pose {
         hips: v(a.hips, b.hips, x),
@@ -184,9 +233,9 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     let (a, b, x) = part(f.chest_lead * 0.6);
     out.chest_turn = v(a.chest_turn, b.chest_turn, x);
     let (a, b, x) = at(t);
-    out.spin = a.spin + (b.spin - a.spin) * x;
-    out.flip = a.flip + (b.flip - a.flip) * x;
-    out.tumble = a.tumble + (b.tumble - a.tumble) * x;
+    out.spin = turning(keys, t, |p| p.spin);
+    out.flip = turning(keys, t, |p| p.flip);
+    out.tumble = turning(keys, t, |p| p.tumble);
     out.right_hand = arc(a.right_hand, b.right_hand, PIVOT, x);
     out.left_hand = arc(a.left_hand, b.left_hand, PIVOT, x);
     out.right_elbow = dir(a.right_elbow, b.right_elbow, x);

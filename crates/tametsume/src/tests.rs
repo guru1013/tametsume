@@ -1491,3 +1491,109 @@ ease = \"smooth\"
     }
 }
 
+
+#[test]
+fn nothing_starts_moving_before_a_hold_ends() {
+    // The pelvis runs ahead of the keys; inside a long still hold it used to set off for the dash
+    // early and jump 0.3 m in two frames.
+    let motion = r#"
+name = "dash"
+[weapon]
+kind = "empty"
+[poses.ready]
+hips = [0.0, -0.12, 0.0]
+[poses.dash]
+from = "ready"
+hips = [0.0, -0.18, 0.7]
+[[keys]]
+t = 0.0
+pose = "ready"
+[[keys]]
+t = 0.3
+pose = "ready"
+hold = 0.7
+[[keys]]
+t = 1.1
+pose = "dash"
+ease = "snap"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let hips = |t: f32| clip.frames[(t * 60.0).round() as usize].position[Bone::Hips as usize];
+    assert!(hips(0.35).distance(hips(1.0)) < 0.01, "{}", hips(0.35).distance(hips(1.0)));
+    let report = crate::check::check(&clip, None);
+    // The dash itself may be as violent as written, but not before its time.
+    let early: Vec<_> = report.issues.iter().filter(|i| i.code == "limb_snap" && i.t < 0.99).map(|i| (i.t, i.message.clone())).collect();
+    assert!(early.is_empty(), "{early:?}");
+}
+
+#[test]
+fn a_somersault_keeps_turning_through_its_keys() {
+    let motion = r#"
+name = "stall"
+[weapon]
+kind = "empty"
+[poses.a]
+air = true
+[poses.b]
+from = "a"
+flip = 120
+[poses.c]
+from = "a"
+flip = 240
+[poses.d]
+from = "a"
+flip = 360
+[[keys]]
+t = 0
+pose = "a"
+[[keys]]
+t = 0.15
+pose = "b"
+[[keys]]
+t = 0.30
+pose = "c"
+[[keys]]
+t = 0.45
+pose = "d"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+    let keys = crate::timeline::keys(&spec).unwrap();
+    let flip = |t: f32| crate::timeline::sample(&keys, &spec, t, None).flip;
+    // Degrees a second, through a key and between two.
+    let rate = |t: f32| (flip(t + 0.005) - flip(t - 0.005)) / 0.01;
+    let (at_key, between) = (rate(0.15), rate(0.225));
+    assert!(at_key > between * 0.7, "slows to {at_key} at the key from {between}");
+    // It still starts and ends at rest, and lands exactly on the keys.
+    assert!(rate(0.005) < between * 0.3 && (flip(0.30) - 240.0).abs() < 0.01);
+}
+
+#[test]
+fn a_spin_turns_where_the_body_stands_and_a_dragged_foot_is_reported() {
+    let spin = |hips: &str| format!(
+        "name = \"s\"\n[weapon]\nkind = \"empty\"\n[poses.a]\nhips = {hips}\nleft_foot = [-0.14, 0.101, 0.24]\nright_foot = [0.18, 0.4, -0.2]\n\
+         [poses.b]\nfrom = \"a\"\nspin = 90\n[[keys]]\nt = 0.0\npose = \"a\"\n[[keys]]\nt = 0.6\npose = \"b\"\n");
+    let spec: crate::spec::MotionSpec = toml::from_str(&spin("[1.0, 0.0, 0.0]")).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let hips = |i: usize| clip.frames[i].position[Bone::Hips as usize] * glam::Vec3::new(1.0, 0.0, 1.0);
+    assert!(hips(0).distance(hips(clip.frames.len() - 1)) < 0.02);
+    // The planted left foot is carried round the pelvis: that is a slide, though the toes sit a
+    // few millimetres up on this leg.
+    let spec: crate::spec::MotionSpec = toml::from_str(&spin("[0.0, 0.0, 0.0]")).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    assert!(crate::check::check(&clip, None).foot_slide_cm > 20.0);
+}
+
+#[test]
+fn a_somersault_left_out_of_the_landing_is_said_to_unwind() {
+    let motion = |landing: &str| format!(
+        "name = \"f\"\n[weapon]\nkind = \"empty\"\n[poses.up]\nair = true\n[poses.over]\nfrom = \"up\"\nflip = 360\n\
+         [poses.land]\n{landing}\n[[keys]]\nt = 0\npose = \"up\"\n[[keys]]\nt = 0.4\npose = \"over\"\nease = \"linear\"\n[[keys]]\nt = 0.7\npose = \"land\"\n");
+    let codes = |landing: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&motion(landing)).unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        crate::check::check(&clip, None).issues.into_iter().map(|i| i.code).collect::<Vec<_>>()
+    };
+    assert!(codes("hips = [0.0, -0.1, 0.0]").iter().any(|c| *c == "turn_unwinds"));
+    assert!(!codes("flip = 360").iter().any(|c| *c == "turn_unwinds"));
+}

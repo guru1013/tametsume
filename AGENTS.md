@@ -58,7 +58,7 @@ it keeps creeping (`drift`).
   frame the hands let go with `release = true`; clip.json's `events` then say where the hands are and
   how fast they move, for the game to launch from.
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
-- Spins use `spin`, counting past 360. Lift the feet while turning.
+- Spins use `spin`, counting past 360, about the pelvis. Lift the feet while turning: a foot left on the floor is dragged round and reported as `foot_slide`. Keep the final value (`flip = 360`) on every later pose, or the body turns back (`turn_unwinds`).
 - Flips use `flip` (head over heels, negative for a back flip) and cartwheels `tumble`, both
   about the pelvis and counting past 360. Tuck the feet toward the hips while upside down and
   key `air = true` from take-off to landing; the pelvis stays put and the game carries the body.
@@ -150,6 +150,7 @@ The sheet cannot show a face; check it on the character.
 | `whole_body` | the trunk carries too much or too little of the blow, or turns after the weapon. The tool tried changes on a copy and prints the values that worked (`pose`: field [now] -> [try]); write those, compile and look. If nothing worked it says what to move by hand: usually the wind-up hand further back against the chest and the follow-through's chest turn carried on less |
 | `wrist_edge` | the edge leads only because the wrist is cranked round (`chain.edge_deg` second number large). Turn `blade` toward where the forearm already faces, or aim `right_elbow` so the forearm faces the travel |
 | `muzzle_off` | at a pistol's hit the barrel points away from where the shot goes: where `blade` aims, or `[weapon] fires` for a game that fires along a fixed direction. Move the hand or elbow until the aim can be held, or make `blade` that direction; the report's `shots` gives the muzzle and barrel for the game to fire from |
+| `turn_unwinds` | a `spin`, `flip` or `tumble` keyed past 270 is missing from a later pose, so the body winds back. Write the final value in every later pose |
 | `end_gap` | the last frame is not where the motion named in `then` begins. Key that motion's first pose last; if it already is, the arm or blade still differs: check the elbow hint and `blade` of that key |
 
 ## Finishing

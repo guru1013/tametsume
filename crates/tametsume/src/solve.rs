@@ -743,12 +743,15 @@ fn finish(
 
     let free_hand = (pose.two_handed < 0.01 && weapon.kind != Kind::Dual)
         .then(|| [left.wrist, left.wrist + left.hand * palm(skeleton, 0)]);
-    // Spins turn the whole character about the floor under it; flips and tumbles turn it
+    // Spins turn the whole character about the floor under the pelvis; flips and tumbles turn it
     // about the pelvis, which stays where it is (the game carries the body through the air).
     let spin = turn(Vec3::new(pose.spin, 0.0, 0.0));
     let over = turn(Vec3::new(0.0, pose.flip, pose.tumble));
     let pivot = position[Hips as usize];
-    let whole = |p: Vec3| spin * (pivot + over * (p - pivot));
+    // A spin turns about the floor under the pelvis, so a body that has travelled turns where it
+    // stands instead of swinging round the origin.
+    let ground = Vec3::new(pivot.x, 0.0, pivot.z);
+    let whole = |p: Vec3| ground + spin * (pivot - ground + over * (p - pivot));
     let spin = spin * over;
     let rotation = rotation.map(|q| spin * q);
     let position = position.map(whole);
