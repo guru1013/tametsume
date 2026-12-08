@@ -107,6 +107,9 @@ left_fingers = "spread"
 from = "impact"
 spin = -370
 hips = [-0.06, -0.38, 0.22]
+# The feet stay where they landed: written turned back by the extra 10 degrees.
+left_foot = [-0.186, 0.101, 0.425]
+right_foot = [0.165, 0.101, -0.348]
 hips_turn = [-28, 14, 0]
 chest_turn = [-26, 14, 0]
 right_hand = [-0.22, 1.00, 0.36]
