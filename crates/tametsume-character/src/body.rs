@@ -1284,6 +1284,7 @@ pub fn apply(glb: &mut Glb, body: &Body) -> Value {
         "point_fit": point_fit(&volumes),
         // The outline of the figure these points make, as a plain mannequin: corners and ripples
         // along the front, side and back, each with the body place named. Empty is quiet.
+        "proportions": body.reshapes().then(|| crate::bodysheet::proportions(body.preset.as_deref().unwrap_or("standard"), &crate::figure::Mannequin::new(body.build(), &points))),
         "outline_flaws": body.reshapes().then(|| crate::bodysheet::flaws(&crate::figure::Mannequin::new(body.build(), &points))),
         "continuity": continuity,
         "posed": posed,

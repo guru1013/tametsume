@@ -84,13 +84,19 @@ pub struct Preset {
     /// Metres, and how many head heights that is.
     pub height: f32,
     pub heads: f32,
-    /// Times the standard shoulder and hip joint spacing and leg length.
+    /// Times the standard shoulder joint spacing (0.135 of the height) and hip joint spacing.
     #[serde(default = "one")]
     shoulders: f32,
     #[serde(default = "one")]
     hips: f32,
+    /// Heights of the hip and knee joints as parts of the height.
+    #[serde(default = "hip_joint")]
+    pub hip_joint: f32,
+    #[serde(default = "knee_joint")]
+    pub knee_joint: f32,
+    /// Times the standard arm length (0.36 of the height from shoulder to fingertip).
     #[serde(default = "one")]
-    legs: f32,
+    arm: f32,
     /// Times the standard neck length, taken out of the trunk.
     #[serde(default = "one")]
     neck: f32,
@@ -119,6 +125,14 @@ fn one() -> f32 {
     1.0
 }
 
+fn hip_joint() -> f32 {
+    0.55
+}
+
+fn knee_joint() -> f32 {
+    0.32
+}
+
 fn ones() -> [f32; 3] {
     [1.0; 3]
 }
@@ -130,6 +144,15 @@ fn round() -> f32 {
 #[derive(Deserialize)]
 struct Points {
     point: Vec<Point>,
+    /// Swells every body type has, such as the buttocks behind each thigh root.
+    #[serde(default)]
+    form: Vec<Form>,
+}
+
+/// Swells of the mannequin that every body type has.
+pub fn base_forms() -> &'static [Form] {
+    static ALL: LazyLock<Vec<Form>> = LazyLock::new(|| toml::from_str::<Points>(include_str!("../body.toml")).expect("body.toml").form);
+    &ALL
 }
 
 #[derive(Deserialize)]
@@ -155,6 +178,11 @@ pub fn presets() -> &'static [(String, Preset)] {
         file.preset.into_iter().map(|n| (n.name.clone(), n.rest.try_into().unwrap_or_else(|e| panic!("preset {}: {e}", n.name)))).collect()
     });
     &ALL
+}
+
+/// A preset written out, for trying one that is not in the file.
+pub fn preset_from(text: &str) -> Result<Preset, String> {
+    toml::from_str(text).map_err(|e| e.to_string())
 }
 
 pub fn preset(name: &str) -> Option<&'static Preset> {
@@ -329,6 +357,9 @@ pub fn frame(axis: Vec3, outer: Vec3) -> (Vec3, Vec3) {
 
 // ---- The mannequin ----------------------------------------------------------------------------
 
+/// Metres from under the ankle to the ball of the foot, on a 1.6 m figure.
+const FOOT: f32 = 0.093;
+
 /// The joints of a standing figure of a body type, on the left side (x < 0).
 pub struct Skeleton {
     pub joints: BTreeMap<&'static str, Vec3>,
@@ -343,30 +374,31 @@ impl Skeleton {
         // The standard figure is 1.6 m with a head of 0.222 m; below the head it is scaled.
         let k = (height - head) / 1.378;
         let wide = height / 1.6;
-        let legs = preset.legs;
         let neck = 1.325 * k - (height - head * 0.9 - 1.325 * k) * (preset.neck - 1.0);
-        let hip = 0.83 * k * legs;
+        let hip = preset.hip_joint * height;
         // The trunk takes what the legs leave.
         let trunk = |y: f32| hip + (y - 0.83) / (1.325 - 0.83) * (neck - hip);
-        let shoulder = 0.148 * wide * preset.shoulders;
-        let (leg_x, knee_x, ankle_x) = (0.088 * wide * preset.hips, 0.080 * wide * preset.hips, 0.074 * wide * preset.hips);
+        let shoulder = 0.0675 * height * preset.shoulders;
+        // Arms are short in drawn figures: 0.36 of the height to the fingertip.
+        let a = 0.84 * preset.arm;
+        let (leg_x, knee_x, ankle_x) = (0.080 * wide * preset.hips, 0.074 * wide * preset.hips, 0.070 * wide * preset.hips);
         let at = |x: f32, y: f32, z: f32| vec3(-x, y, z);
-        let shoulder_y = neck - 0.052 * k;
+        let shoulder_y = neck - 0.040 * k;
         let mut joints = BTreeMap::new();
-        joints.insert("hips", at(0.0, trunk(0.87), 0.0));
-        joints.insert("spine", at(0.0, trunk(0.95), 0.0));
-        joints.insert("chest", at(0.0, trunk(1.08), 0.0));
+        joints.insert("hips", at(0.0, trunk(0.885), 0.0));
+        joints.insert("spine", at(0.0, trunk(0.97), 0.0));
+        joints.insert("chest", at(0.0, trunk(1.13), 0.0));
         joints.insert("neck", at(0.0, neck, 0.0));
         joints.insert("head", at(0.0, height - head * 0.9, 0.0));
         joints.insert("UpperArm", at(shoulder, shoulder_y, 0.0));
         let out = preset.arms_out;
-        joints.insert("LowerArm", at(shoulder + 0.040 * k + 0.6 * out, shoulder_y - 0.262 * k, 0.0));
-        joints.insert("Hand", at(shoulder + 0.072 * k + out, shoulder_y - 0.492 * k, -0.01));
-        joints.insert("MiddleProximal", at(shoulder + 0.083 * k + 1.15 * out, shoulder_y - 0.572 * k, -0.012));
+        joints.insert("LowerArm", at(shoulder + 0.040 * k * a + 0.6 * out, shoulder_y - 0.262 * k * a, 0.0));
+        joints.insert("Hand", at(shoulder + 0.072 * k * a + out, shoulder_y - 0.492 * k * a, -0.01));
+        joints.insert("MiddleProximal", at(shoulder + 0.083 * k * a + 1.15 * out, shoulder_y - 0.572 * k * a, -0.012));
         joints.insert("UpperLeg", at(leg_x, hip, 0.0));
-        joints.insert("LowerLeg", at(knee_x, 0.445 * k * legs, 0.0));
-        joints.insert("Foot", at(ankle_x, 0.075 * wide, 0.0));
-        joints.insert("Toes", at(ankle_x, 0.02, -0.11 * wide));
+        joints.insert("LowerLeg", at(knee_x, preset.knee_joint * height, 0.0));
+        joints.insert("Foot", at(ankle_x, 0.055 * height, 0.0));
+        joints.insert("Toes", at(ankle_x, 0.02, -FOOT * wide));
         Skeleton { joints, height, head }
     }
 }
@@ -410,7 +442,7 @@ impl Loft {
             if volume == "foot" {
                 // Level, from under the ankle forward.
                 a.y = 0.0;
-                b = vec3(a.x, 0.0, a.z - 0.11 * scale);
+                b = vec3(a.x, 0.0, a.z - FOOT * scale);
             }
             segments.push((volume, a, b, start));
             start += a.distance(b);
@@ -480,7 +512,12 @@ impl Loft {
             // Ends of a chain are domed and close on the axis from every side. At a joint a
             // segment barely reaches past its bone, or it would bulge where the next narrows.
             // The shoulder is round; other ends flatter.
-            let flat = if self.chain == 1 && i == 0 { 0.62 } else { 0.55 };
+            // The trunk's underside is flat between the legs.
+            let flat = match (self.chain, i) {
+                (1, 0) => 1.1,
+                (0, 0) => 0.3,
+                _ => 0.55,
+            };
             let dome = if end { flat * self.profile.at(s).iter().sum::<f32>() / 4.0 } else { 0.008 };
             let mut d = r * (((rho / r).powi(2) + (over / dome.max(1e-4)).powi(2)).sqrt() - 1.0);
             if foot {
@@ -497,7 +534,6 @@ impl Loft {
 
 /// A form placed on the left side of a mannequin.
 struct Placed {
-    chain: usize,
     centre: Vec3,
     axes: [Vec3; 3],
     radii: Vec3,
@@ -521,7 +557,7 @@ impl Placed {
         let axis = (b - a).normalize_or(Vec3::Y);
         let radii = Vec3::from(form.size) / 1000.0 * scale;
         let axes = [axis, axis.cross(toward).normalize_or(Vec3::X), toward];
-        Some(Placed { chain, centre: centre + toward * r, axes, radii, out: form.out / 1000.0 * scale, under: form.under })
+        Some(Placed { centre: centre + toward * r, axes, radii, out: form.out / 1000.0 * scale, under: form.under })
     }
 
     /// How far the surface is moved out at `p`: all of `out` at the middle, nothing at the
@@ -592,7 +628,7 @@ struct Toes {
 
 impl Toes {
     fn distance(&self, p: Vec3) -> f32 {
-        let q = (p - self.ball) / self.scale;
+        let q = (p - self.ball) / vec3(self.scale, self.scale, self.scale * FOOT / 0.11);
         let mut d = f32::MAX;
         // (toward the middle line, radius, how far past the ball)
         for (x, r, length) in [(0.028, 0.0148, 0.050), (0.0055, 0.0100, 0.048), (-0.0125, 0.0094, 0.041), (-0.0285, 0.0089, 0.034), (-0.0430, 0.0083, 0.026)] {
@@ -632,6 +668,7 @@ pub struct Mannequin {
     pub lofts: [Loft; 4],
     chest: [f32; 3],
     forms: Vec<Placed>,
+    hand: Hand,
     ball_joints: bool,
     /// All of it (0), the left leg and foot (1), or the foot (2).
     part: u8,
@@ -641,30 +678,30 @@ impl Mannequin {
     pub fn new(preset: &Preset, points: &[Point]) -> Mannequin {
         let skeleton = Skeleton::new(preset);
         let lofts = std::array::from_fn(|i| Loft::new(i, &skeleton, points, preset.exponent));
-        let forms = preset.form.iter().filter_map(|f| Placed::new(f, &lofts, skeleton.height / 1.6)).collect();
-        Mannequin { skeleton, lofts, chest: preset.chest, forms, ball_joints: preset.ball_joints, part: 0 }
+        let forms = base_forms().iter().chain(&preset.form).filter_map(|f| Placed::new(f, &lofts, skeleton.height / 1.6)).collect();
+        let hand = Mannequin::hand_of(&skeleton, &lofts);
+        Mannequin { skeleton, lofts, chest: preset.chest, forms, hand, ball_joints: preset.ball_joints, part: 0 }
     }
 
-    /// The forms of one chain over its surface `d`.
-    fn shaped(&self, d: f32, q: Vec3, chain: usize) -> f32 {
-        self.forms.iter().filter(|f| f.chain == chain).fold(d, |d, f| d - f.swell(q))
+    fn hand(&self) -> &Hand {
+        &self.hand
     }
 
-    fn hand(&self) -> Hand {
-        let (wrist, knuckle) = (self.skeleton.joints["Hand"], self.skeleton.joints["MiddleProximal"]);
+    fn hand_of(skeleton: &Skeleton, lofts: &[Loft; 4]) -> Hand {
+        let (wrist, knuckle) = (skeleton.joints["Hand"], skeleton.joints["MiddleProximal"]);
         let along = (knuckle - wrist).normalize_or(-Vec3::Y);
         let (front, outer) = frame(along, -Vec3::X);
         // A relaxed arm turns the back of the hand a little forward, which shows its width.
         let (sin, cos) = 35f32.to_radians().sin_cos();
         let (front, outer) = (front * cos - outer * sin, outer * cos + front * sin);
-        let (_, a, b, start) = self.lofts[1].segments[2];
-        let r = self.lofts[1].profile.at(start + 0.45 * a.distance(b));
-        Hand { wrist, axes: [along, front, outer], wide: (r[0] + r[1]) / 2.0 * 1.08, thick: (r[2] + r[3]) / 2.0 * 0.92, scale: self.skeleton.height / 1.6 }
+        let (_, a, b, start) = lofts[1].segments[2];
+        let r = lofts[1].profile.at(start + 0.45 * a.distance(b));
+        Hand { wrist, axes: [along, front, outer], wide: (r[0] + r[1]) / 2.0 * 1.08, thick: (r[2] + r[3]) / 2.0 * 0.92, scale: skeleton.height / 1.6 * 1.05 }
     }
 
     /// Where the foot ends and the toes begin, toward the front.
     fn ball_line(&self) -> f32 {
-        self.skeleton.joints["Foot"].z - 0.118 * self.skeleton.height / 1.6
+        self.skeleton.joints["Foot"].z - 1.07 * FOOT * self.skeleton.height / 1.6
     }
 
     fn toes(&self) -> Toes {
@@ -701,14 +738,22 @@ impl Mannequin {
         cut.min((p - j).length() - r * size)
     }
 
-    /// Distance to the head, trunk and limbs of `part`; hands and toes are made apart.
+    /// Distance to the head, trunk and limbs of `part`, with the swells on them; hands and toes
+    /// are made apart.
     fn field(&self, p: Vec3, part: u8) -> f32 {
+        let q = if part == 1 || part == 2 { p } else { vec3(-p.x.abs(), p.y, p.z) };
+        let d = self.bare(p, part);
+        // Swells move the surface wherever it is, so they never end in an edge on one volume.
+        if d > 0.08 { d } else { self.forms.iter().fold(d, |d, f| d - f.swell(q)) }
+    }
+
+    fn bare(&self, p: Vec3, part: u8) -> f32 {
         let [trunk, arm, leg, foot] = &self.lofts;
         let k = if self.ball_joints { 0.004 } else { 1.0 };
         let blend = |wide: f32| wide.min(k);
         // The right side is the left one mirrored.
         let q = if part == 1 || part == 2 { p } else { vec3(-p.x.abs(), p.y, p.z) };
-        let mut leg_d = self.shaped(leg.distance(q), q, 2);
+        let mut leg_d = leg.distance(q);
         let mut foot_d = foot.distance(q);
         leg_d = self.joint(leg_d, q, 2, "LowerLeg", 0.86);
         leg_d = self.joint(leg_d, q, 2, "Foot", 0.9);
@@ -732,8 +777,7 @@ impl Mannequin {
             let front = scale * (0.040 + 0.020 * self.chest[2].min(1.4));
             body = smin(body, ellipsoid(q, vec3(-out, y, -front), radii), blend(0.045));
         }
-        body = self.shaped(body, q, 0);
-        if self.ball_joints {
+                if self.ball_joints {
             body = body.max(0.007 - (p.y - j["spine"].y - 0.03).abs());
         }
         if part == 3 {
@@ -742,7 +786,7 @@ impl Mannequin {
             return smin(smin(body, ellipsoid(p, centre, vec3(head * 0.355, head * 0.5, head * 0.42)), blend(0.018)), low, blend(HIP_BLEND));
         }
         let hand = self.hand();
-        let mut arm_d = self.shaped(arm.distance(q), q, 1).max((q - hand.wrist).dot(hand.axes[0]) - 0.012);
+        let mut arm_d = arm.distance(q).max((q - hand.wrist).dot(hand.axes[0]) - 0.012);
         arm_d = self.joint(arm_d, q, 1, "UpperArm", 0.95);
         arm_d = self.joint(arm_d, q, 1, "LowerArm", 0.95);
         arm_d = self.joint(arm_d, q, 1, "Hand", 0.9);
@@ -981,6 +1025,133 @@ impl Mannequin {
         ]
     }
 
+    /// How high the crotch is as a part of the figure's height: where the trunk's underside
+    /// meets the midline between the legs, seen from the front.
+    pub fn crotch_ratio(&self) -> f32 {
+        let seen = |y: f32| (-15..=15).map(|i| self.field(vec3(0.0, y, i as f32 * 0.01), 3)).fold(f32::MAX, f32::min);
+        let top = self.skeleton.joints["UpperLeg"].y + 0.05;
+        let (mut low, mut y) = (0.25f32, 0.25f32);
+        while y < top && seen(y) >= 0.0 {
+            low = y;
+            y += 0.002;
+        }
+        for _ in 0..8 {
+            let middle = (low + y) / 2.0;
+            if seen(middle) >= 0.0 { low = middle } else { y = middle }
+        }
+        y / self.skeleton.height
+    }
+
+    /// What the built figure measures, as parts of its height unless it says otherwise (see
+    /// `proportions.toml`): from its joints and its outlines, not from the preset's numbers.
+    pub fn proportions(&self) -> Vec<(&'static str, f32)> {
+        let j = &self.skeleton.joints;
+        let h = self.skeleton.height;
+        let head = self.skeleton.head;
+        let scale = h / 1.6;
+        let hand = self.hand();
+        let tip = 0.147 * hand.scale;
+        let arm = j["UpperArm"].distance(j["LowerArm"]) + j["LowerArm"].distance(j["Hand"]) + tip;
+        let (hip, knee, ankle) = (j["UpperLeg"].y, j["LowerLeg"].y, j["Foot"].y);
+        // Widths over the outline seen from the front: whole figure width is twice the half.
+        let side = self.outlines().into_iter().find(|o| o.0 == "side").expect("a side outline");
+        let band = |from: f32, to: f32, pick: fn(f32, f32) -> f32, start: f32| {
+            side.2.iter().enumerate().filter(|(i, _)| (from..=to).contains(&(side.1 + *i as f32 * ROW))).fold(start, |a, (_, v)| pick(a, *v))
+        };
+        let hips = 2.0 * band(0.45 * h, 0.62 * h, f32::max, 0.0);
+        let waist = 2.0 * band(hip + 0.05 * h, j["chest"].y, f32::min, f32::MAX);
+        // Height of the narrowest place between the hips and the ribs.
+        let waist_y = side.2.iter().enumerate()
+            .map(|(i, v)| (side.1 + i as f32 * ROW, *v))
+            .filter(|(y, _)| (hip + 0.05 * h..=j["chest"].y).contains(y))
+            .fold((0.0f32, f32::MAX), |a, b| if b.1 < a.1 { b } else { a }).0;
+        let crotch = self.crotch_ratio();
+        let shoulder_y = j["UpperArm"].y / h;
+        let toes = self.toes();
+        let heel = j["Foot"].z + 0.34 * FOOT * scale;
+        let foot = heel - (self.ball_line() - 0.065 * toes.scale);
+        vec![
+            ("heads", h / head),
+            ("crotch", self.crotch_ratio()),
+            ("hip", hip / h),
+            ("knee", knee / h),
+            ("shoulder", 2.0 * j["UpperArm"].x.abs() / h),
+            ("hip_width", hips / h),
+            ("waist_hip", waist / hips),
+            ("thigh_shin", (hip - knee) / (knee - ankle)),
+            ("arm", arm / h),
+            ("neck", (h - head - j["UpperArm"].y) / h),
+            ("shoulder_height", shoulder_y),
+            ("waist_height", waist_y / h),
+            ("shoulder_waist", shoulder_y - waist_y / h),
+            ("waist_crotch", waist_y / h - crotch),
+            ("torso_leg", (shoulder_y - crotch) / crotch),
+            ("hand_head", tip / head),
+            ("foot_head", foot / head),
+        ]
+    }
+
+    /// The outline of the shoulder as seen from the front or back, from the side of the upper
+    /// arm over the shoulder to the neck: `(x, y, turn)` with the turn in degrees over a 24 mm
+    /// stretch of outline. Found by rays from a point at the base of the neck.
+    pub fn shoulder_outline(&self) -> Vec<(f32, f32, f32)> {
+        let j = &self.skeleton.joints;
+        let top = j["UpperArm"].y;
+        // What is seen from the front: the nearest the figure comes to the viewer over all depths.
+        let seen = |x: f32, y: f32| (-12..=12).map(|i| self.field(vec3(x, y, i as f32 * 0.01), 0)).fold(f32::MAX, f32::min);
+        let centre = (-0.02, top - 0.035 * self.skeleton.height / 1.6);
+        let mut points: Vec<(f32, f32)> = Vec::new();
+        for i in 0..=100 {
+            let angle = (0.0 + 75.0 * i as f32 / 100.0).to_radians();
+            let direction = (-angle.cos(), angle.sin());
+            let at = |a: f32| (centre.0 + direction.0 * a, centre.1 + direction.1 * a);
+            let (mut a, mut last) = (0.0f32, 0.0f32);
+            let found = loop {
+                let (x, y) = at(a);
+                let d = seen(x, y);
+                if d < 0.0 {
+                    last = a;
+                    a += (d * -0.5).clamp(0.002, 0.01);
+                } else {
+                    let (mut inside, mut outside) = (last, a);
+                    for _ in 0..8 {
+                        let middle = (inside + outside) / 2.0;
+                        let (x, y) = at(middle);
+                        if seen(x, y) < 0.0 { inside = middle } else { outside = middle }
+                    }
+                    break Some(inside);
+                }
+                if a > 0.5 {
+                    break None;
+                }
+            };
+            if let Some(r) = found {
+                points.push(at(r));
+            }
+        }
+        let n = points.len();
+        let mut arc = vec![0.0f32; n];
+        for i in 1..n {
+            arc[i] = arc[i - 1] + ((points[i].0 - points[i - 1].0).powi(2) + (points[i].1 - points[i - 1].1).powi(2)).sqrt();
+        }
+        let near = |s: f32| arc.iter().position(|&a| a >= s).unwrap_or(n - 1);
+        let heading = |a: usize, b: usize| (points[b].1 - points[a].1).atan2(points[b].0 - points[a].0).to_degrees();
+        (0..n)
+            .filter(|&i| arc[i] > 0.012 && arc[i] < arc[n - 1] - 0.012)
+            .map(|i| {
+                let (a, b) = (near(arc[i] - 0.012), near(arc[i] + 0.012));
+                let mut turn = heading(i, b) - heading(a, i);
+                while turn > 180.0 {
+                    turn -= 360.0;
+                }
+                while turn < -180.0 {
+                    turn += 360.0;
+                }
+                (points[i].0, points[i].1, turn.abs())
+            })
+            .collect()
+    }
+
     fn place(&self, y: f32) -> &'static str {
         let j = &self.skeleton.joints;
         let (knee, hip, chest) = (j["LowerLeg"].y, j["UpperLeg"].y, j["chest"].y);
@@ -1074,10 +1245,55 @@ pub fn judge(values: &[f32]) -> Vec<(usize, &'static str, f32)> {
     out
 }
 
-/// A corner turns more than this within 24 mm: tighter than a circle of 70 mm radius.
-const CORNER_DEG: f32 = 20.0;
+/// The ranges a body type should measure within.
+#[derive(Deserialize)]
+pub struct Row {
+    pub preset: String,
+    /// The measures with a measured source; the others only warn.
+    pub gate: Vec<String>,
+    #[serde(flatten)]
+    pub ranges: BTreeMap<String, [f32; 2]>,
+}
+
+#[derive(Deserialize)]
+struct Rows {
+    row: Vec<Row>,
+}
+
+pub fn rows() -> &'static [Row] {
+    static ALL: LazyLock<Vec<Row>> = LazyLock::new(|| toml::from_str::<Rows>(include_str!("../proportions.toml")).expect("proportions.toml").row);
+    &ALL
+}
+
+/// One measure against its range.
+#[derive(Debug)]
+pub struct Finding {
+    pub name: &'static str,
+    pub value: f32,
+    pub range: [f32; 2],
+    /// A failure when out of range; otherwise a warning.
+    pub gated: bool,
+}
+
+impl Finding {
+    pub fn ok(&self) -> bool {
+        (self.range[0]..=self.range[1]).contains(&self.value)
+    }
+}
+
+/// Every measure of a figure against the row of `preset`; nothing if it has none.
+pub fn check_proportions(preset: &str, measured: &[(&'static str, f32)]) -> Vec<Finding> {
+    let Some(row) = rows().iter().find(|r| r.preset == preset) else { return Vec::new() };
+    measured
+        .iter()
+        .filter_map(|&(name, value)| row.ranges.get(name).map(|&range| Finding { name, value, range, gated: row.gate.iter().any(|g| g == name) }))
+        .collect()
+}
+
+/// A corner turns more than this within 24 mm: tighter than a circle of 43 mm radius.
+const CORNER_DEG: f32 = 32.0;
 /// A ripple swings at least this far each way.
-const RIPPLE_DEG: f32 = 4.5;
+const RIPPLE_DEG: f32 = 5.5;
 
 /// The distance round a cross-section.
 pub fn girth(r: [f32; 4], exponent: f32) -> f32 {

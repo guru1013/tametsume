@@ -685,6 +685,20 @@ fn measured(name: &str, preset: &figure::Preset, points: &[figure::Point], volum
     })
 }
 
+/// What a body type measures against its row of `proportions.toml`: every measure with its
+/// range, and `failed` and `warned` for those outside it (a gated measure fails, the others warn).
+pub fn proportions(name: &str, mannequin: &Mannequin) -> Value {
+    let found = figure::check_proportions(name, &mannequin.proportions());
+    let list = |keep: &dyn Fn(&figure::Finding) -> bool| -> Vec<Value> {
+        found.iter().filter(|f| keep(f)).map(|f| json!({ "measure": f.name, "value": crate::thousandths(f.value), "range": f.range })).collect()
+    };
+    json!({
+        "measures": found.iter().map(|f| json!({ "measure": f.name, "value": crate::thousandths(f.value), "range": f.range, "ok": f.ok(), "gated": f.gated })).collect::<Vec<_>>(),
+        "failed": list(&|f| !f.ok() && f.gated),
+        "warned": list(&|f| !f.ok() && !f.gated),
+    })
+}
+
 /// A mannequin's outline flaws as the reports list them.
 pub fn flaws(mannequin: &Mannequin) -> Value {
     mannequin
@@ -710,6 +724,8 @@ fn body_presets() -> (Image, Vec<Value>) {
         let mannequin = Mannequin::new(preset, &points);
         let mut stat = measured(name, preset, &points, volume);
         stat["outline_flaws"] = flaws(&mannequin);
+        stat["crotch_over_height"] = json!(crate::thousandths(mannequin.crotch_ratio()));
+        stat["proportions"] = proportions(name, &mannequin);
         stats.push(stat);
         let model = mesh_model(&triangles);
         let renderer = Renderer::new(&model);
@@ -726,6 +742,24 @@ fn body_presets() -> (Image, Vec<Value>) {
         sheet.blit(&far, x + (W - 90) / 2, 3 * (H + 2) + 15);
     }
     (sheet, stats)
+}
+
+/// The bare left foot of the standard body: inner side, front three-quarter, outer side.
+fn foot_closeup() -> Image {
+    const W: usize = 360;
+    const H: usize = 360;
+    let (_, preset) = figure::presets().into_iter().find(|p| p.0 == "standard").expect("the standard preset");
+    let points = figure::resolve(preset, &BTreeMap::new()).expect("a preset");
+    let (triangles, _) = Mannequin::new(preset, &points).mesh(0.0025);
+    let model = mesh_model(&triangles);
+    let renderer = Renderer::new(&model);
+    let mut sheet = Image::new(3 * (W + 2), H, [196, 199, 210]);
+    for (i, (yaw, text)) in [(270.0, "INNER SIDE"), (315.0, "THREE QUARTER"), (90.0, "OUTER SIDE")].into_iter().enumerate() {
+        let mut picture = renderer.picture(&look(vec3(-0.17, 0.0, -0.17), vec3(0.0, 0.2, 0.17), yaw, W, H));
+        crate::sheet::label(&mut picture, 10, 10, text);
+        sheet.blit(&picture, i * (W + 2), 0);
+    }
+    sheet
 }
 
 /// The test limb's skin, old and new: front, outer side, and sections down it.
@@ -799,6 +833,7 @@ pub fn mannequins(out: &Path) -> Result<(Vec<PathBuf>, Value), String> {
     let (presets, stats) = body_presets();
     save("body_presets.png", presets)?;
     save("thigh_profile.png", thigh_profile()?)?;
+    save("feet.png", foot_closeup())?;
     // Row A the physics alone, row B its swell drawn larger.
     let row = |name: &str, times: f32| {
         let cases: Vec<(String, String)> = [(0.3, "03"), (0.7, "07"), (1.0, "10")]

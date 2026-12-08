@@ -349,23 +349,23 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 
 | preset | height | heads |
 |---|---|---|
-| `standard` | 1.62 | 7.2 |
+| `standard` | 1.62 | 6.9 |
 | `slender` | 1.57 | 7.2 |
-| `glamorous` | 1.66 | 7.4 |
-| `athletic` | 1.69 | 7.5 |
-| `soft` | 1.6 | 7 |
-| `muscular_male` | 1.83 | 7.9 |
+| `glamorous` | 1.66 | 7 |
+| `athletic` | 1.69 | 6.9 |
+| `soft` | 1.6 | 6.6 |
+| `muscular_male` | 1.83 | 8 |
 | `slim_male` | 1.77 | 7.7 |
-| `tall_model` | 1.8 | 8 |
+| `tall_model` | 1.8 | 7.8 |
 | `robot` | 1.72 | 7.6 |
 
 | volume point | on | at | front | back | inner | outer |
 |---|---|---|---|---|---|---|
-| `buttock_crease` | pelvis | -1.9 | 70 | 80 | 84 | 84 |
-| `buttock_under` | pelvis | -1.1 | 79 | 99 | 159 | 159 |
-| `buttock_apex` | pelvis | -0.55 | 80 | 107 | 168 | 168 |
-| `hip_widest` | pelvis | 0.05 | 79 | 101 | 159 | 159 |
-| `waistline` | pelvis | 0.95 | 74 | 70 | 124 | 124 |
+| `buttock_crease` | pelvis | -1.2 | 40 | 50 | 92 | 92 |
+| `buttock_under` | pelvis | -1 | 78 | 90 | 138 | 138 |
+| `buttock_apex` | pelvis | -0.55 | 80 | 100 | 155 | 155 |
+| `hip_widest` | pelvis | 0.05 | 79 | 97 | 146 | 146 |
+| `waistline` | pelvis | 0.9 | 74 | 70 | 124 | 124 |
 | `waist_narrow` | waist | 0.45 | 66 | 60 | 104 | 104 |
 | `waist_upper` | waist | 0.85 | 70 | 66 | 108 | 108 |
 | `rib_lower` | ribcage | 0.12 | 78 | 74 | 116 | 116 |
@@ -385,19 +385,19 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 | `wrist` | forearm | 0.99 | 24 | 24 | 16 | 16 |
 | `palm` | hand | 0.45 | 36 | 33 | 15 | 16 |
 | `fingers` | hand | 1.5 | 24 | 22 | 9 | 10 |
-| `thigh_root` | thigh | 0 | 76 | 88 | 68 | 74 |
-| `thigh_fullest` | thigh | 0.27 | 82 | 85 | 78 | 88 |
+| `thigh_root` | thigh | 0 | 76 | 88 | 60 | 72 |
+| `thigh_fullest` | thigh | 0.27 | 82 | 85 | 70 | 74 |
 | `thigh_middle` | thigh | 0.55 | 70 | 65 | 62 | 70 |
 | `above_knee` | thigh | 0.86 | 50 | 45 | 49 | 46 |
 | `knee` | calf | 0 | 50 | 41 | 48 | 45 |
 | `calf_upper` | calf | 0.16 | 43 | 53 | 47 | 45 |
 | `calf_belly` | calf | 0.31 | 39 | 66 | 52 | 50 |
 | `above_achilles` | calf | 0.74 | 28 | 31 | 29 | 28 |
-| `ankle` | calf | 0.96 | 29 | 28 | 36 | 34 |
-| `ankle_base` | calf | 1.09 | 30 | 30 | 28 | 27 |
-| `heel` | foot | -0.34 | 38 | 27 | 28 | 28 |
+| `ankle` | calf | 0.96 | 29 | 22 | 36 | 34 |
+| `ankle_base` | calf | 1.09 | 30 | 26 | 28 | 27 |
+| `heel` | foot | -0.31 | 22 | 26 | 27 | 27 |
 | `foot_arch` | foot | 0.1 | 48 | 25 | 33 | 36 |
-| `instep` | foot | 0.52 | 32 | 20 | 37 | 40 |
+| `instep` | foot | 0.5 | 37 | 20 | 37 | 40 |
 | `ball` | foot | 1.02 | 17 | 15 | 46 | 45 |
 | `big_toe` | foot | 1.34 | 13 | 12 | 42 | 34 |
 | `toe_tip` | foot | 1.6 | 9 | 8 | 28 | 14 |
