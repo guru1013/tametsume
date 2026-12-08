@@ -58,7 +58,18 @@ pub fn neck(width: f32) -> Mesh {
     mesh
 }
 
+/// The shoulders where the neck is thicker than the collar was cut for.
+fn around_neck(y: f32, thick: f32) -> (f32, f32, f32) {
+    let (a, b, z) = shoulder_section(y);
+    if y < -0.42 {
+        return (a, b, z);
+    }
+    let (na, nb, nz) = neck_section(y);
+    (a.max(na * thick + 0.02), b.max(nb * thick + 0.02 + (nz - z).abs()), z)
+}
+
 pub fn shoulders(neck: f32) -> Mesh {
+    let thick = 1.07 + 0.2 * neck;
     const ROWS: usize = 26;
     const COLUMNS: usize = 49;
     let mut mesh = Mesh::default();
@@ -68,12 +79,10 @@ pub fn shoulders(neck: f32) -> Mesh {
             // The neckline dips toward the front.
             let top = -0.265 - 0.035 * t.cos().max(0.0).powi(3);
             let y = lerp(-0.80, top, k);
-            let (a, b, z) = shoulder_section(y);
+            let (a, b, z) = around_neck(y, thick);
             // Squarer than an ellipse, so the shoulders have a shape.
             let squared = |v: f32| v.signum() * v.abs().powf(0.8);
-            // The collar opens as far as the neck needs.
-            let wider = 0.032 * neck.max(0.0) * k * k;
-            let lift = if k > 0.999 { 0.012 } else { 0.0 } + wider;
+            let lift = if k > 0.999 { 0.012 } else { 0.0 };
             let p = vec3((a + lift) * squared(t.sin()), y, z + (b + lift) * squared(t.cos()));
             (p, vec2((t + PI) / TAU, k))
         });

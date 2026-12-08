@@ -222,14 +222,14 @@ impl Eye {
         };
 
         // White, with the lid's shadow along its top.
-        let white = dim([0.975, 0.955, 0.965]);
-        let lid_shade = dim([0.78, 0.73, 0.82]);
+        let white = dim([0.99, 0.985, 0.98]);
+        let lid_shade = dim([0.76, 0.78, 0.86]);
         canvas.paint(low, high, |p| {
             let cover = coverage(signed_distance(&self.opening, p), texel);
             if cover == 0.0 {
                 return (0.0, white);
             }
-            (cover, mix(lid_shade, white, smooth(0.17, 0.24, below_lid(p))))
+            (cover, mix(lid_shade, white, smooth(0.12, 0.17, below_lid(p))))
         });
 
         // Iris: dark under the lid, bright below, with a rim, a pupil and a glow at the bottom.
@@ -336,7 +336,7 @@ impl Eye {
         let under = c.num("eyes.lash.lower");
         if under > 0.0 {
             let line = self.lower_line(0.42, 0.95);
-            let shape = stroke(&line, |t| self.height * 0.085 * under * (0.15 + 0.85 * (t * PI * 0.85).sin()));
+            let shape = stroke(&line, |t| self.height * 0.105 * under * (0.15 + 0.85 * (t * PI * 0.85).sin()));
             canvas.fill(&shape, mix(lash, skin, 0.15), 0.95);
             let inner = self.lower_line(0.12, 0.42);
             let shape = stroke(&inner, |t| self.height * 0.035 * under * t);
@@ -402,7 +402,7 @@ fn mouth(canvas: &mut Canvas, c: &Character, layout: &Layout, shaded: bool) {
     // Pressed lips drawn as two strokes with a break in the middle.
     let ink = mix(lip, [0.12, 0.02, 0.04], 0.82);
     for (from, to) in [(0, 15), (18, 32)] {
-        let shape = stroke(&line[from..=to], |t| 0.0030 + 0.0026 * (t * PI).sin().powf(0.6));
+        let shape = stroke(&line[from..=to], |t| 0.0058 + 0.0038 * (t * PI).sin().powf(0.6));
         canvas.fill(&shape, ink, 1.0);
     }
     // A tint inside the lips and a short shadow under the lower one.
@@ -478,11 +478,39 @@ pub fn face(c: &Character, head: &Head, fringe: &[&Mesh], shaded: bool) -> Image
     if !shaded {
         fringe_shadow(&mut canvas, fringe, shade);
     }
+    let cel = mix(shade, [0.55, 0.22, 0.18], 0.28);
+    if !shaded {
+        // Down the side of the nose away from the key light, from between the brows to the tip.
+        let amount = c.num("shading.nose_shadow");
+        if amount > 0.0 {
+            let (top, end) = (layout.eye_y + layout.eye_h * 0.30, layout.nose_y + 0.016);
+            let wedge = [
+                vec2(0.014, top),
+                vec2(0.030, layout.eye_y - layout.eye_h * 0.1),
+                vec2(0.062, end + 0.022),
+                vec2(0.016, end - 0.004),
+                vec2(0.014, end + 0.045),
+            ];
+            canvas.fill(&wedge, cel, amount);
+        }
+        let amount = c.num("shading.brow_shadow");
+        if amount > 0.0 {
+            for side in [-1.0, 1.0] {
+                let line = brow_line(c, &layout, side);
+                let drop = vec2(0.0, -0.010 - 0.006 * amount);
+                let mut shape: Vec<Vec2> = line[..11].to_vec();
+                shape.push(line[10] + drop);
+                shape.push(line[3] + drop * 2.2);
+                shape.push(line[0] + drop * 1.9);
+                canvas.fill(&shape, cel, (amount * 1.8).min(1.0));
+            }
+        }
+    }
     // The nose is a hint: a sliver of shadow on one side under the tip.
     let tip = layout.nose_y + 0.014;
     let mark = [vec2(0.006, tip + 0.026), vec2(0.0185, tip - 0.002), vec2(0.002, tip - 0.005), vec2(0.009, tip + 0.002)];
     canvas.fill(&mark, mix(shade, [0.62, 0.30, 0.30], 0.35), 0.9);
-    let dash = stroke(&[vec2(0.0115, tip - 0.006), vec2(0.0135, tip - 0.021)], |t| 0.0048 * (1.0 - 0.6 * t));
+    let dash = stroke(&[vec2(0.0115, tip - 0.006), vec2(0.0135, tip - 0.021)], |t| 0.0062 * (1.0 - 0.5 * t));
     canvas.fill(&dash, rgb(c.color("eyes.lash.color")), 0.8);
     canvas.glow(vec2(-0.004, tip + 0.012), vec2(0.007, 0.007), [1.0, 0.98, 0.96], if shaded { 0.1 } else { 0.55 });
     mouth(&mut canvas, c, &layout, shaded);
@@ -571,12 +599,10 @@ pub fn hair(c: &Character, head: &Head, shaded: bool) -> Image {
         let (u, y) = (p.x, p.y);
         let fade = smooth(0.62, -0.05, y);
         let mut out = if shaded { mix(shade, shade_tip, fade) } else { mix(color, tip, fade) };
-        // A little weight toward the ends.
         if !shaded {
-            out = mix(out, mix(shade, shade_tip, fade), 0.32 * smooth(0.48, 0.05, y));
-            // Painted shadow behind the jaw, with a torn upper edge.
-            let edge = -0.02 + 0.20 * triangle(u * 13.0).powi(3) + 0.09 * triangle(u * 29.0 + 0.4).powi(2);
-            out = mix(out, mix(shade, shade_tip, fade), 0.5 * smooth(-0.004, 0.004, edge - y));
+            // Painted shadow under the mass of the hair, with a torn upper edge.
+            let edge = 0.07 + 0.24 * triangle(u * 13.0).powi(3) + 0.12 * triangle(u * 29.0 + 0.4).powi(2);
+            out = mix(out, mix(shade, shade_tip, fade), 0.75 * smooth(-0.003, 0.003, edge - y));
         }
         // A few darker partings so large locks are not flat plates.
         let streak = ((u * TAU * 41.0).sin() + (u * TAU * 23.0 + 1.7).sin()) * 0.5;
@@ -594,7 +620,7 @@ pub fn hair(c: &Character, head: &Head, shaded: bool) -> Image {
                     let middle = ring + rise - 0.012 * (along - 0.5).powi(2) * 4.0;
                     // Square at one end, sharpened at the other.
                     let half = tall * (1.0 - 0.7 * smooth(0.6, 1.0, along));
-                    let inside = smooth(-0.002, 0.002, half - (y - middle).abs());
+                    let inside = smooth(-0.002, 0.002, half * 1.2 - (y - middle).abs());
                     out = mix(out, light, inside * strength);
                 }
             }

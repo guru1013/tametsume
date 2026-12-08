@@ -91,7 +91,7 @@ fn path(head: &Head, lock: &Lock) -> Vec<(Vec3, Vec3)> {
         let theta = angle((progress + k * 0.35) / 1.35);
         let out = head.outward(theta, ring);
         // Always above the cap, so the two do not cut through each other on the crown.
-        let lift = lerp(lock.lift * 0.86, lock.lift, smooth(0.0, 0.3, k));
+        let lift = lerp(lock.lift * 0.76, lock.lift, smooth(0.0, 0.25, k));
         dense.push((head.base(theta, ring) + out * lift, out));
     }
     // Then straight down.
@@ -104,7 +104,7 @@ fn path(head: &Head, lock: &Lock) -> Vec<(Vec3, Vec3)> {
             let mut p = from - Vec3::Y * (drop * k);
             // Hair narrows toward the nape, then spreads again below.
             // Curled-in hair swells before it turns under.
-            p += radial * (0.035 * lock.curl * (k * PI).sin() * smooth(0.0, 0.6, drop));
+            p += radial * (0.085 * lock.curl.max(0.0) * (k * PI * 0.9).sin() * smooth(0.0, 0.45, drop));
             // Cut hair stands away from the face as it falls.
             p += radial * (0.075 * smooth(0.1, 0.55, drop) * k * (1.6 - k) * (1.0 - radial.z.max(0.0) * 0.4));
             let long = smooth(0.45, 1.2, drop);
@@ -134,6 +134,10 @@ fn path(head: &Head, lock: &Lock) -> Vec<(Vec3, Vec3)> {
             let bend = ((s - 0.5) / 0.5).max(0.0).powi(2);
             let radial = vec3(out.x, 0.0, out.z).normalize_or(Vec3::Z);
             at -= radial * (lock.curl * (0.07 + 0.10 * smooth(0.5, 1.0, total)) * bend);
+            // And hook at the very end.
+            let hook = ((s - 0.8) / 0.2).max(0.0).powi(2);
+            at -= radial * (lock.curl * 0.065 * hook);
+            at.y += lock.curl.abs() * 0.045 * hook;
             if lock.curl < 0.0 {
                 at.y += -lock.curl * 0.04 * bend;
             }
@@ -201,7 +205,12 @@ fn sweep(mesh: &mut Mesh, nodes: &[Node], around: f32) {
     }
     own.smooth_normals();
     // Shade the whole head of hair as one rounded mass, with the locks only suggested.
-    for (n, p) in own.normals.iter_mut().zip(&own.positions) {
+    for (i, (n, p)) in own.normals.iter_mut().zip(&own.positions).enumerate() {
+        // The side toward the head is in the hair's own shadow.
+        if SECTION[i % SECTION.len()].1 < 0.0 {
+            *n = vec3(n.x * 0.3, -0.95, n.z * 0.3).normalize();
+            continue;
+        }
         let mut mass = *p - centre();
         mass.y *= if p.y > 0.55 { 0.8 } else { 0.15 };
         let mass = mass.normalize_or(Vec3::Z);
@@ -264,7 +273,7 @@ fn front(head: &Head, s: &Style, lift: f32) -> Mesh {
             // Tips lean a little toward the middle, as combed hair does.
             tip: theta * 0.94 + vary(i, 7.0) * 0.05,
             turn: 0.9,
-            root_ring: 0.975,
+            root_ring: 0.95,
             end_y: crown + vary(i, 2.0) * 0.03 + if i % 2 == 0 { -0.012 } else { 0.016 } - 0.06 * u.powi(4),
             width: s.width * (1.0 + 0.18 * vary(i, 3.0)),
             thickness: s.thickness,
@@ -279,12 +288,14 @@ fn front(head: &Head, s: &Style, lift: f32) -> Mesh {
                 let part = s.part * 0.55;
                 let away = if theta >= part { 1.0 } else { -1.0 };
                 let distance = ((theta - part).abs() / spread).min(1.2);
-                lock_spec.root = part + (theta - part) * 0.08;
-                lock_spec.tip = theta + away * 0.24;
-                lock_spec.turn = 1.25;
-                // Short at the parting, which leaves the forehead open, long at the temples.
-                let y = lerp(head.y(0.625), crown - 0.09, smooth(0.0, 0.95, distance));
-                lock_spec.end_y = y + vary(i, 2.0) * 0.018;
+                lock_spec.root = part + (theta - part) * 0.06;
+                // Every tip ends beyond the outer corner of the eye.
+                lock_spec.tip = away * (0.98 + 0.26 * distance) + vary(i, 7.0) * 0.05;
+                // Out to the side early, over the forehead and past the eyes.
+                lock_spec.turn = 0.62;
+                // Short beside the parting, which leaves the forehead open, long at the temples.
+                lock_spec.end_y = lerp(head.y(0.66), crown - 0.03, smooth(0.0, 1.0, distance)) + vary(i, 2.0) * 0.022;
+                lock_spec.root_ring = 0.97;
             }
             "swept" => {
                 let toward = if s.part > 0.0 { 1.0 } else { -1.0 };
@@ -302,19 +313,19 @@ fn front(head: &Head, s: &Style, lift: f32) -> Mesh {
     mesh
 }
 
-fn sides(head: &Head, s: &Style, lift: f32) -> Mesh {
+fn sides(head: &Head, s: &Style, lift: f32, tuck: f32) -> Mesh {
     let mut mesh = Mesh::default();
     for (index, side) in [1.0f32, -1.0].into_iter().enumerate() {
         for i in 0..s.count {
             let u = if s.count == 1 { 0.5 } else { i as f32 / (s.count - 1) as f32 };
             // From just beside the fringe to just in front of the ear.
-            let theta = side * lerp(73f32, 95f32, u).to_radians();
+            let theta = side * lerp(lerp(73.0, 68.0, tuck), lerp(95.0, 76.0, tuck), u).to_radians();
             let seed = i * 2 + index;
             let spec = Lock {
                 root: theta * 0.8,
                 tip: theta + side * 0.03,
                 turn: 1.0,
-                root_ring: 0.96,
+                root_ring: 0.94,
                 end_y: 1.0 - s.length * (1.0 - 0.16 * u + 0.04 * vary(seed, 4.0)),
                 width: s.width * (0.8 + 0.25 * u),
                 thickness: s.thickness,
@@ -329,17 +340,18 @@ fn sides(head: &Head, s: &Style, lift: f32) -> Mesh {
     mesh
 }
 
-fn back(head: &Head, s: &Style, lift: f32) -> Mesh {
+fn back(head: &Head, s: &Style, lift: f32, tuck: f32) -> Mesh {
     let mut mesh = Mesh::default();
     for i in 0..s.count {
         let u = if s.count == 1 { 0.5 } else { i as f32 / (s.count - 1) as f32 };
-        let theta = lerp(82f32, 278f32, u).to_radians();
+        let from = lerp(82.0, 112.0, tuck);
+        let theta = lerp(from, 360.0 - from, u).to_radians();
         let layer = (i % 2) as f32;
         let spec = Lock {
             root: lerp(theta, PI, 0.25),
             tip: theta,
             turn: 1.0,
-            root_ring: 0.985,
+            root_ring: 0.955,
             end_y: 1.0 - s.length - 0.05 * layer + 0.03 * vary(i, 5.0) + 0.14 * vary(i, 8.0) * smooth(1.1, 1.8, s.length),
             width: s.width * (1.0 + 0.12 * vary(i, 6.0)),
             thickness: s.thickness,
@@ -362,7 +374,7 @@ pub fn hairline(theta: f32) -> f32 {
 }
 
 /// The mass under the back locks, so long hair is solid rather than a row of ribbons.
-fn curtain(head: &Head, s: &Style, lift: f32) -> Mesh {
+fn curtain(head: &Head, s: &Style, lift: f32, tuck: f32) -> Mesh {
     const ROWS: usize = 14;
     const COLUMNS: usize = 33;
     let mut mesh = Mesh::default();
@@ -370,7 +382,8 @@ fn curtain(head: &Head, s: &Style, lift: f32) -> Mesh {
     for r in 0..ROWS {
         let k = r as f32 / (ROWS - 1) as f32;
         for c in 0..COLUMNS {
-            let theta = lerp(92f32, 268f32, c as f32 / (COLUMNS - 1) as f32).to_radians();
+            let from = lerp(92.0, 117.0, tuck);
+            let theta = lerp(from, 360.0 - from, c as f32 / (COLUMNS - 1) as f32).to_radians();
             let anchor = head.base(theta, 0.5);
             let radial = vec3(anchor.x, 0.0, anchor.z - centre().z).normalize_or(-Vec3::Z);
             // Rows run upward, so the winding faces out.
@@ -453,12 +466,13 @@ pub fn build(c: &Character, head: &Head) -> Vec<Group> {
     let lift = 0.058 + 0.030 * volume;
     let mut groups = vec![Group { name: "cap", mesh: cap(head, lift) }];
     let behind = style(c, "back", face_w);
-    let mut rear = back(head, &behind, lift + 0.008);
+    let tuck = c.num("hair.side.tuck");
+    let mut rear = back(head, &behind, lift + 0.008, tuck);
     if behind.count > 0 {
-        rear.append(&curtain(head, &behind, lift));
+        rear.append(&curtain(head, &behind, lift, tuck));
     }
     groups.push(Group { name: "back", mesh: rear });
-    groups.push(Group { name: "side", mesh: sides(head, &style(c, "side", face_w), lift) });
+    groups.push(Group { name: "side", mesh: sides(head, &style(c, "side", face_w), lift, tuck) });
     groups.push(Group { name: "front", mesh: front(head, &style(c, "front", face_w), lift + 0.004) });
     let mut extra = Mesh::default();
     for strand in &c.strands {

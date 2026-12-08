@@ -53,7 +53,7 @@ pub const PARAMS: &[Param] = &[
     shape("face.neck_width", "Slender to thick neck."),
 
     num("eyes.line", 0.42, (0.36, 0.46), (0.33, 0.49), "Eye centre height, chin to eye over head height."),
-    num("eyes.width", 0.258, (0.21, 0.30), (0.16, 0.36), "Eye width over face width."),
+    num("eyes.width", 0.265, (0.21, 0.30), (0.16, 0.36), "Eye width over face width."),
     num("eyes.aspect", 0.68, (0.36, 0.85), (0.32, 1.15), "Open height over eye width. Low is narrow and sharp."),
     num("eyes.spacing", 1.12, (0.9, 1.5), (0.55, 1.8), "Gap between inner corners over eye width."),
     num("eyes.tilt_deg", 4.0, (-10.0, 15.0), (-18.0, 22.0), "Outer corner raised, degrees."),
@@ -67,7 +67,7 @@ pub const PARAMS: &[Param] = &[
     choice("eyes.pupil.shape", &["oval", "round", "slit"], "Pupil shape."),
     num("eyes.highlight.size", 0.55, (0.2, 0.8), (0.0, 1.0), "Size of the main catch light."),
     whole("eyes.highlight.count", 2.0, (1.0, 3.0), (0.0, 3.0), "Number of catch lights."),
-    num("eyes.lash.thickness", 0.68, (0.2, 1.0), (0.0, 1.2), "Upper lash line weight."),
+    num("eyes.lash.thickness", 0.8, (0.2, 1.1), (0.0, 1.2), "Upper lash line weight."),
     num("eyes.lash.flick", 0.55, (0.0, 0.9), (0.0, 1.2), "Lash tail past the outer corner."),
     num("eyes.lash.lower", 0.4, (0.0, 0.9), (0.0, 1.2), "Lower lash line weight."),
     num("eyes.double_lid", 0.5, (0.0, 1.0), (0.0, 1.0), "Strength of the crease line above the eye."),
@@ -92,7 +92,7 @@ pub const PARAMS: &[Param] = &[
 
     color("skin.color", "#fde6d6", "Skin in light."),
     color("skin.shade_color", "#db9c8e", "Skin in shadow."),
-    num("skin.blush", 0.15, (0.0, 0.7), (0.0, 1.0), "Cheek colour."),
+    num("skin.blush", 0.08, (0.0, 0.7), (0.0, 1.0), "Cheek colour."),
 
     color("hair.color", "#4a3550", "Hair in light."),
     color("hair.tip_color", "#4a3550", "Hair colour toward the tips; defaults to hair.color."),
@@ -116,6 +116,7 @@ pub const PARAMS: &[Param] = &[
     num("hair.side.thickness", 0.3, (0.1, 0.5), (0.02, 0.7), "Lock thickness over its width."),
     num("hair.side.taper", 0.85, (0.3, 1.0), (0.0, 1.0), "Blunt to pointed tips."),
     num("hair.side.curl", 0.3, (-1.0, 1.0), (-1.5, 1.5), "Tips bent out (negative) or in."),
+    num("hair.side.tuck", 0.0, (0.0, 1.0), (0.0, 1.0), "Hair tucked behind the ears: 0 covers them, 1 shows them."),
 
     whole("hair.back.count", 11.0, (7.0, 17.0), (0.0, 30.0), "Locks around the back."),
     num("hair.back.length", 1.0, (0.65, 1.8), (0.4, 2.6), "Tips, head heights below the crown. 1 is the chin."),
@@ -128,7 +129,9 @@ pub const PARAMS: &[Param] = &[
 
     num("shading.toony", 0.94, (0.8, 1.0), (0.0, 1.0), "MToon shadingToonyFactor: soft to hard shadow edge."),
     num("shading.shift", 0.1, (-0.2, 0.3), (-0.6, 0.6), "MToon shadingShiftFactor: more or less of the surface lit."),
-    num("shading.outline_mm", 1.4, (0.8, 2.0), (0.0, 3.0), "Outline width in millimetres."),
+    num("shading.outline_mm", 2.0, (1.0, 2.6), (0.0, 3.0), "Outline width in millimetres."),
+    num("shading.nose_shadow", 0.0, (0.0, 1.0), (0.0, 1.0), "Painted shadow down one side of the nose; strong in male and dramatic faces."),
+    num("shading.brow_shadow", 0.35, (0.0, 1.0), (0.0, 1.0), "Painted shadow under the inner brows."),
     num("shading.face_smoothing", 1.0, (0.8, 1.0), (0.0, 1.0), "How far face normals are replaced by a smooth proxy. 0 shades the raw mesh."),
 ];
 

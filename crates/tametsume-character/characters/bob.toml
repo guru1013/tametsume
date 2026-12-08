@@ -6,8 +6,9 @@ top_color = "#17463c"
 bottom_color = "#6fd08e"
 
 [brows]
-color = "#7a5540"
+color = "#6b4632"
 angle_deg = 6.0
+thickness = 0.35
 
 [hair]
 color = "#b8926b"
@@ -19,16 +20,20 @@ volume = 0.3
 preset = "parted"
 count = 8
 length = 0.55
-width = 0.30
-part = 0.25
+width = 0.28
+part = 0.2
 
 [hair.side]
-count = 2
+count = 1
 length = 1.02
+curl = 0.8
+width = 0.16
+tuck = 1.0
 
 [hair.back]
 count = 13
-length = 1.08
+length = 1.05
+curl = 1.0
 
 [outfit]
 color = "#eef0ee"

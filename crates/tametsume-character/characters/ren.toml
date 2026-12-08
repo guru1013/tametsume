@@ -12,7 +12,7 @@ chin_length = 0.6
 chin_point = -0.35
 forehead = -0.1
 profile_depth = 0.4
-neck_width = 0.9
+neck_width = 1.2
 
 [eyes]
 line = 0.445
@@ -39,18 +39,18 @@ size = 0.34
 count = 1
 
 [eyes.lash]
-thickness = 0.28
-flick = 0.15
-lower = 0.2
-color = "#26222a"
+thickness = 0.55
+flick = 0.05
+lower = 0.25
+color = "#121014"
 
 [brows]
 height = -0.85
-angle_deg = 10.0
-arch = 0.15
-thickness = 0.72
-length = 0.4
-color = "#6b6a74"
+angle_deg = 14.0
+arch = 0.1
+thickness = 0.95
+length = 0.5
+color = "#14161c"
 
 [nose]
 height = 0.35
@@ -98,4 +98,6 @@ curl = 0.3
 color = "#2b2d36"
 
 [shading]
-outline_mm = 1.0
+outline_mm = 2.1
+nose_shadow = 0.9
+brow_shadow = 0.9
