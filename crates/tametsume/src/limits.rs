@@ -393,9 +393,13 @@ pub fn buried<'a>(skeleton: &Skeleton, frames: impl Iterator<Item = (&'a [Vec3],
             let knuckle = at(hand) + r[hand as usize] * (rest[finger(side, 2, 0)] - rest[hand as usize]);
             let arm = [(at(elbow), at(hand)), (at(hand), knuckle)];
             // The core of each part: an arm line this close to its middle is well inside.
+            // A thicker or thinner body than the usual one moves the core with it.
+            let [wide_head, wide_trunk] = skeleton.volumes.map_or([1.0, 1.0], |v| {
+                [v.head / (0.095 * size), v.trunk / (0.115 * size)].map(|x| x.clamp(0.8, 1.25))
+            });
             let cores: [(&[(Vec3, Vec3)], f32); 2] = [
-                (&[(head, head)], 0.08),
-                (&[(at(Hips), at(UpperChest)), (at(UpperChest), at(Neck))], 0.085),
+                (&[(head, head)], 0.08 * wide_head),
+                (&[(at(Hips), at(UpperChest)), (at(UpperChest), at(Neck))], 0.085 * wide_trunk),
             ];
             for ((part, allowed), (core, radius)) in BURIED.into_iter().zip(cores) {
                 let near = arm

@@ -104,7 +104,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     let load = spec.physics.map(|physics| {
         let struck: Vec<usize> =
             keys.iter().filter(|k| k.hit && k.t >= from).map(|k| ((k.t - from) * FPS as f32).round() as usize).collect();
-        crate::physics::apply(&mut poses, &physics, &spec.weapon, &struck, FPS)
+        crate::physics::apply(&mut poses, &physics, skeleton.volumes.as_ref(), &spec.weapon, &struck, FPS)
     });
     crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
     // A combo's arms carry on from the frame it cancelled out of.

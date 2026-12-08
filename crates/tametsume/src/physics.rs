@@ -8,6 +8,7 @@
 
 use crate::pose::Pose;
 use crate::spec::{Kind, Physics, Weapon};
+use crate::volumes::Volumes;
 use glam::Vec3;
 use serde::Serialize;
 use std::f32::consts::TAU;
@@ -99,7 +100,14 @@ impl Body {
 }
 
 /// Drive `poses` (one per frame) with the body's strength. `hits` are frames.
-pub fn apply(poses: &mut [Pose], physics: &Physics, weapon: &Weapon, hits: &[usize], fps: u32) -> Load {
+pub fn apply(
+    poses: &mut [Pose],
+    physics: &Physics,
+    volumes: Option<&Volumes>,
+    weapon: &Weapon,
+    hits: &[usize],
+    fps: u32,
+) -> Load {
     let mut load = Load::default();
     if poses.len() < 2 {
         return load;
@@ -112,9 +120,10 @@ pub fn apply(poses: &mut [Pose], physics: &Physics, weapon: &Weapon, hits: &[usi
     let held = weapon_mass(weapon);
     let dual = weapon.kind == Kind::Dual;
 
+    let body_mass = if physics.body_mass > 0.0 { physics.body_mass } else { volumes.map_or(55.0, |v| v.mass_kg) };
     // Hand, forearm and the nearer half of the upper arm.
-    let arm = physics.body_mass * 0.03;
-    let torso = physics.body_mass + physics.torso + held;
+    let arm = volumes.map_or(body_mass * 0.03, |v| v.arm_kg);
+    let torso = body_mass + physics.torso + held;
     // Where the weapon's mass sits from the grip, and its inertia about the grip.
     let reach = match weapon.kind {
         Kind::Hammer => weapon.length * 0.85,
@@ -124,7 +133,7 @@ pub fn apply(poses: &mut [Pose], physics: &Physics, weapon: &Weapon, hits: &[usi
     let spread = if weapon.kind == Kind::Hammer { 0.2 } else { weapon.length + weapon.handle };
     let inertia = held * (reach * reach + spread * spread / 12.0) + 0.01;
     // Torso, arms and whatever is carried, turning about the spine.
-    let twist = physics.body_mass * 0.025 + physics.torso * 0.03;
+    let twist = body_mass * 0.025 + physics.torso * 0.03;
 
     let frame = |i: isize| -> &Pose { &target[i.clamp(0, target.len() as isize - 1) as usize] };
     // The target between frames, so that its speed and acceleration can be read off.
@@ -160,7 +169,7 @@ pub fn apply(poses: &mut [Pose], physics: &Physics, weapon: &Weapon, hits: &[usi
             let s = (sub + 1) as f32 / SUBSTEPS as f32;
             let e = 1.0 / SUBSTEPS as f32;
             let sample = |get: &dyn Fn(&Pose) -> Vec3| [at(i, s - e, get), at(i, s, get), at(i, s + e, get)];
-            let legs = bodies[0].step(sample(&hips), gravity, LEGS * physics.body_mass * G * strength / torso, h);
+            let legs = bodies[0].step(sample(&hips), gravity, LEGS * body_mass * G * strength / torso, h);
             let waist = bodies[1].step(sample(&chest), Vec3::ZERO, WAIST * strength / twist, h);
             let r = bodies[2].step(sample(&right), gravity, ARM * strength / right_mass, h);
             let l = bodies[3].step(sample(&left), gravity, ARM * strength / left_mass, h);

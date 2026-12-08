@@ -149,7 +149,7 @@ plays them as written; one that is not starts late, sags and overshoots.
 ```toml
 [physics]
 strength = 1.0      # 1 is an action hero; 0.5 struggles with a quick full cut
-body_mass = 55      # kg
+body_mass = 55      # kg; left out, the body file's, or 55
 gravity = 1.0       # 0.4 for a floating, low-gravity feel
 amount = 1.0        # blend between the drawn motion (0) and the simulated one (1)
 snap = 1.0          # hits and held poses arrive as drawn (0 = plain simulation)
@@ -161,6 +161,12 @@ Anime shows weight on the way and lands on the drawing. With `snap`, the hit and
 the ones you wrote, and the lag, sag and overshoot happen between them. A body more than a little
 short at the hit (10 cm or 15 degrees) loses the correction by degrees, and by twice that has none:
 a blow meant to labour still does.
+
+If a `<name>.body.json` sits beside the `--skeleton` file (`character.vrm` and
+`character.body.json`), its volumes give the body's mass, the weight of an arm and how thick the
+head, trunk, thighs and shins are for the clearance checks; the report shows what was used as
+`body`. The format is `tametsume-body-1`: `total_mass_kg` and `volumes`, each with `name`,
+`mass_kg` and a `shape` holding `radius` or `radii`.
 
 The report's `load` gives what the motion asked of the arms, wrists, waist and legs, as a multiple
 of what they have, and how far the hand and weapon fell short. Anime timing asks for more than a

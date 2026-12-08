@@ -84,6 +84,8 @@ pub fn finger(side: usize, finger: usize, joint: usize) -> usize {
 #[derive(Clone)]
 pub struct Skeleton {
     pub rest: [Vec3; COUNT],
+    /// Thickness and mass, when the character came with a body file.
+    pub volumes: Option<crate::volumes::Volumes>,
 }
 
 impl Default for Skeleton {
@@ -92,7 +94,7 @@ impl Default for Skeleton {
         for (out, p) in rest.iter_mut().zip(REST) {
             *out = Vec3::from_array(*p);
         }
-        Self { rest }
+        Self { rest, volumes: None }
     }
 }
 
@@ -105,7 +107,15 @@ impl Skeleton {
         } else {
             std::str::from_utf8(&bytes).map_err(|e| e.to_string()).and_then(Self::load)
         };
-        loaded.map_err(|e| format!("{}: {e}", path.display()))
+        let mut loaded = loaded.map_err(|e| format!("{}: {e}", path.display()))?;
+        // A character tool's body file sits beside the model, under the same name.
+        let body = path.with_extension("body.json");
+        if body.exists() {
+            let fail = |e: String| format!("{}: {e}", body.display());
+            let text = std::fs::read_to_string(&body).map_err(|e| fail(e.to_string()))?;
+            loaded.volumes = Some(crate::volumes::Volumes::parse(&text).map_err(fail)?);
+        }
+        Ok(loaded)
     }
 
     /// `{"J_Bip_C_Hips": [x, y, z], ...}`.

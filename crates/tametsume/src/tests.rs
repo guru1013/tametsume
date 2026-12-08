@@ -850,3 +850,35 @@ pose = \"dive\"
     assert!(codes(false).contains(&"weapon_in_floor"));
     assert!(!codes(true).contains(&"weapon_in_floor"));
 }
+
+#[test]
+fn a_body_file_sets_how_thick_and_heavy_the_character_is() {
+    let part = |name: &str, mass: f32, radius: f32| {
+        format!(r#"{{"name":"{name}","mass_kg":{mass},"shape":{{"radius":{radius}}}}}"#)
+    };
+    let file = |thigh: f32| {
+        let parts = [
+            part("hand", 1.0, 0.03), part("forearm", 3.0, 0.04), part("upper_arm", 4.0, 0.05),
+            part("head", 4.0, 0.1), part("waist", 9.0, 0.12), part("ribcage", 9.0, 0.12),
+            part("thigh", 6.0, thigh), part("calf", 3.0, 0.045),
+        ];
+        format!(r#"{{"format":"tametsume-body-1","total_mass_kg":90,"volumes":[{}]}}"#, parts.join(","))
+    };
+    let heavy = crate::volumes::Volumes::parse(&file(0.065)).unwrap();
+    assert!((heavy.arm_kg - 6.0).abs() < 1e-3 && (heavy.mass_kg - 90.0).abs() < 1e-3);
+    let build = |volumes| {
+        let mut skeleton = Skeleton::default();
+        skeleton.volumes = volumes;
+        let text = std::fs::read_to_string(path("slash_a")).unwrap();
+        let mut spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+        spec.physics = Some(toml::from_str("strength = 0.6\nsnap = 0.0").unwrap());
+        crate::compile::compile(&spec, &skeleton, None).unwrap()
+    };
+    let (usual, big) = (build(None), build(Some(heavy)));
+    let arm = |clip: &crate::compile::Clip| clip.load.as_ref().unwrap().arm;
+    assert!(arm(&big) > arm(&usual) * 1.1, "{} and {}", arm(&big), arm(&usual));
+    // Thicker thighs leave the blade less room.
+    let fat = crate::volumes::Volumes::parse(&file(0.3)).unwrap();
+    let room = |clip: &crate::compile::Clip| check(clip, None).blade_clearance_cm;
+    assert!(room(&build(Some(fat))) < room(&usual) - 1.0);
+}

@@ -212,7 +212,7 @@ pub struct MotionSpec {
 pub struct Physics {
     /// All motors at once. 1 is an action hero who manages a katana with ease.
     pub strength: f32,
-    /// Kilograms.
+    /// Kilograms. Left out: the body file's, or 55.
     pub body_mass: f32,
     /// 1 is the Earth's; less hangs in the air.
     pub gravity: f32,
@@ -229,7 +229,7 @@ pub struct Physics {
 
 impl Default for Physics {
     fn default() -> Self {
-        Self { strength: 1.0, body_mass: 55.0, gravity: 1.0, amount: 1.0, snap: 1.0, right_hand: 0.0, left_hand: 0.0, torso: 0.0 }
+        Self { strength: 1.0, body_mass: 0.0, gravity: 1.0, amount: 1.0, snap: 1.0, right_hand: 0.0, left_hand: 0.0, torso: 0.0 }
     }
 }
 

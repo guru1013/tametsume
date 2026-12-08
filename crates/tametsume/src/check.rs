@@ -24,6 +24,9 @@ pub struct Stance {
 
 #[derive(Serialize)]
 pub struct Report {
+    /// The body file used for thickness and mass, if the character had one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<crate::volumes::Volumes>,
     pub name: String,
     pub seconds: f32,
     pub hit_at: Vec<f32>,
@@ -249,13 +252,16 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         let t = i as f32 * dt;
         let p = |b: Bone| f.position[b as usize];
         let head = p(Head) + f.rotation[Head as usize] * Vec3::new(0.0, 0.08, 0.0);
+        // The character's own thickness when it is known, else a slim figure's.
+        let [round_head, trunk, thigh, shin] =
+            clip.skeleton.volumes.map_or([0.095, 0.115, 0.065, 0.045], |v| [v.head, v.trunk, v.thigh, v.shin]);
         let body: [(&str, Vec3, Vec3, f32); 6] = [
-            ("head", head, head, 0.095),
-            ("torso", p(Hips), p(UpperChest), 0.115),
-            ("left thigh", p(LUpperLeg), p(LLowerLeg), 0.065),
-            ("right thigh", p(RUpperLeg), p(RLowerLeg), 0.065),
-            ("left shin", p(LLowerLeg), p(LFoot), 0.045),
-            ("right shin", p(RLowerLeg), p(RFoot), 0.045),
+            ("head", head, head, round_head),
+            ("torso", p(Hips), p(UpperChest), trunk),
+            ("left thigh", p(LUpperLeg), p(LLowerLeg), thigh),
+            ("right thigh", p(RUpperLeg), p(RLowerLeg), thigh),
+            ("left shin", p(LLowerLeg), p(LFoot), shin),
+            ("right shin", p(RLowerLeg), p(RFoot), shin),
         ];
         // The blade starts just above the guard, so the fist itself is not counted.
         let mut parts = Vec::new();
@@ -605,6 +611,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         });
     }
     Report {
+        body: clip.skeleton.volumes,
         load: clip.load.clone(),
         name: clip.name.clone(),
         seconds: (frames.len() - 1) as f32 * dt,
