@@ -72,10 +72,15 @@ struct Parts {
 }
 
 fn parts(c: &Character, view: Kindview, facing: f32, names: &[&'static str]) -> Parts {
-    let layout = Head::new(c).layout();
     let found = anchors(c, view, facing);
+    let e = if c.base.is_some() {
+        found.eye_y - found.point("chin").map_or(0.0, |p| p.y)
+    } else {
+        let layout = Head::new(c).layout();
+        layout.eye_y - layout.chin_y
+    };
     let base = names.iter().filter_map(|n| Some((*n, found.point(n)?))).collect();
-    Parts { tip: found.point("nose").unwrap_or(Vec3::ZERO), base, e: layout.eye_y - layout.chin_y }
+    Parts { tip: found.point("nose").unwrap_or(Vec3::ZERO), base, e }
 }
 
 /// The depth of the nose in one picture, given the camera solved without it.
@@ -187,18 +192,24 @@ pub fn combine(list: &[Estimate]) -> Combined {
     Combined { depth, disagree }
 }
 
+/// The parameter that sets how far the nose stands out.
+pub fn key(c: &Character) -> &'static str {
+    if c.base.is_some() { "base.nose_depth" } else { "nose.height" }
+}
+
 /// The value of `nose.height` that gives the model the depth `wanted` (in E), within its safe
 /// range, and how far the depth moves per unit of it.
 pub fn height_for(c: &Character, view: Kindview, facing: f32, wanted: f32) -> Option<(f32, f32)> {
-    let Some(Kind::Number { safe, .. }) = find("nose.height").map(|p| &p.kind) else { return None };
+    let key = key(c);
+    let Some(Kind::Number { safe, .. }) = find(key).map(|p| &p.kind) else { return None };
     let names = ["nose_root", "mouth", "chin"];
     let depth = |c: &Character| {
         let p = parts(c, view, facing, &names);
         model_depth(p.tip, &p.base.iter().map(|b| b.1).collect::<Vec<_>>()) / p.e
     };
-    let now = c.num("nose.height");
+    let now = c.num(key);
     let step = if now + 0.2 > safe.1 { -0.2 } else { 0.2 };
-    let slope = (depth(&c.with("nose.height", now + step)) - depth(c)) / step;
+    let slope = (depth(&c.with(key, now + step)) - depth(c)) / step;
     (slope.abs() > 1e-4).then(|| ((now + (wanted - depth(c)) / slope).clamp(safe.0.min(now), safe.1.max(now)), slope))
 }
 
@@ -213,7 +224,7 @@ pub fn metric(c: &Character, reference: &Reference, placed: &Projected) -> Metri
     if m.status != "ok"
         && let Some((value, _)) = height_for(c, reference.view, reference.facing, depth)
     {
-        m.change = vec![json!({ "param": "nose.height", "now": metrics::round(c.num("nose.height")), "try": metrics::round(value) })];
+        m.change = vec![json!({ "param": key(c), "now": metrics::round(c.num(key(c))), "try": metrics::round(value) })];
     }
     m.note = Some(format!("from {}, turned {:.0} degrees; error about {error:.3} E", found.how, found.yaw_deg.abs()));
     m

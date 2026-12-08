@@ -13,7 +13,7 @@ use crate::mesh::Image;
 use crate::paint::{Eye, brow_line, mouth_half};
 use crate::registry::{Character, Kind, find, parse_color};
 use crate::render::{Renderer, View, camera};
-use crate::{hair, model, nose, sheet};
+use crate::{base, hair, model, nose, sheet};
 use glam::{Vec2, Vec3, vec2, vec3};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -314,13 +314,13 @@ fn eye_centre(get: impl Fn(&str) -> Option<Vec2>) -> Option<Vec2> {
 
 /// Where the landmarks are on the model, before any camera.
 pub struct Anchors {
-    points: Vec<(&'static str, Vec3)>,
+    pub(crate) points: Vec<(&'static str, Vec3)>,
     /// Cross-sections of the head from chin to forehead, for outlines.
-    rings: Vec<Vec<Vec3>>,
-    ring_h: Vec<f32>,
-    eye_y: f32,
-    mouth_y: f32,
-    hair: Vec<Vec3>,
+    pub(crate) rings: Vec<Vec<Vec3>>,
+    pub(crate) ring_h: Vec<f32>,
+    pub(crate) eye_y: f32,
+    pub(crate) mouth_y: f32,
+    pub(crate) hair: Vec<Vec3>,
 }
 
 impl Anchors {
@@ -342,6 +342,9 @@ fn on_face(head: &Head, p: Vec2) -> Vec3 {
 }
 
 pub fn anchors(c: &Character, view: Kindview, facing: f32) -> Anchors {
+    if c.base.is_some() {
+        return base::anchors(c, view, facing);
+    }
     let head = Head::new(c);
     let layout = head.layout();
     let mut points = Vec::new();
@@ -651,6 +654,26 @@ fn measures(points: &BTreeMap<&'static str, Vec2>) -> Vec<Measure> {
     out
 }
 
+/// The parameter of a base character that does what `param` does for a generated one.
+fn on_base(param: &str) -> Option<&'static str> {
+    Some(match param {
+        "face.jaw_width" => "base.jaw_width",
+        "eyes.width" => "base.eye_size",
+        "eyes.aspect" => "base.eye_open",
+        "eyes.spacing" => "base.eye_spacing",
+        "eyes.line" => "base.eye_height",
+        "face.chin_length" => "base.chin_length",
+        "hair.volume" => "base.hair_volume",
+        "hair.back.length" => "base.hair_length",
+        "nose.height" => "base.nose_depth",
+        _ => return None,
+    })
+}
+
+fn fitted_keys(c: &Character) -> &'static [&'static str] {
+    if c.base.is_some() { base::FITTED } else { FITTED }
+}
+
 fn safe_of(param: &str) -> (f32, f32) {
     match find(param).map(|p| &p.kind) {
         Some(Kind::Number { safe, .. }) => *safe,
@@ -702,20 +725,25 @@ fn from_marks(c: &Character, reference: &Reference, placed: &Projected) -> Vec<M
             let mut metric =
                 metrics::judged(region_of(a.name), a.name, "geometry", (a.value, m.value), -gap, tolerance, "medium");
             if metric.status != "ok" {
+                let param = if c.base.is_some() { on_base(a.param) } else { Some(a.param) };
+                let Some(param) = param else {
+                    metric.note = Some("the base model has no control for this".into());
+                    return Some(metric);
+                };
                 // Try the parameter a little and see how far the measure moves.
-                let (low, high) = safe_of(a.param);
-                let now = c.num(a.param);
+                let (low, high) = safe_of(param);
+                let now = c.num(param);
                 let step = (high - low) * 0.1;
                 let step = if now + step > high { -step } else { step };
-                let moved = anchors(&c.with(a.param, now + step), reference.view, reference.facing);
+                let moved = anchors(&c.with(param, now + step), reference.view, reference.facing);
                 let after = place(&moved, reference, placed.camera.yaw, placed.camera.pitch);
                 let after = measures(&after.points).into_iter().find(|m| m.name == a.name)?.value;
                 let slope = (after - m.value) / step;
                 let value = (now + gap / slope).clamp(low.min(now), high.max(now));
                 if slope.abs() > 1e-4 && (value - now).abs() > 0.005 {
-                    metric.change = vec![json!({ "param": a.param, "now": metrics::round(now), "try": metrics::round(value) })];
+                    metric.change = vec![json!({ "param": param, "now": metrics::round(now), "try": metrics::round(value) })];
                 } else {
-                    metric.note = Some(format!("`{}` cannot close this gap within its safe range", a.param));
+                    metric.note = Some(format!("`{param}` cannot close this gap within its safe range"));
                 }
             }
             Some(metric)
@@ -779,8 +807,13 @@ fn regions(reference: &Reference, placed: &Projected) -> Vec<Region> {
 /// Read a PNG as RGBA.
 pub fn read_png(path: &Path) -> Result<Image, String> {
     let fail = |e: String| format!("{}: {e}", path.display());
-    let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
-    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let bytes = std::fs::read(path).map_err(|e| fail(e.to_string()))?;
+    decode_png(&bytes).map_err(fail)
+}
+
+pub(crate) fn decode_png(bytes: &[u8]) -> Result<Image, String> {
+    let fail = |e: String| e;
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().map_err(|e| fail(format!("not a readable PNG ({e}); only PNG art is supported")))?;
     let (width, height) = (reader.info().width as usize, reader.info().height as usize);
@@ -1022,6 +1055,16 @@ fn pictures(c: &Character, reference: &Reference, art: &Image, placed: &Projecte
     }
     found.push(nose::metric(c, reference, placed));
     found.extend(metrics::from_pictures(c, &on_art, &on_model, side_view, fore.as_ref().err().map(String::as_str)));
+    if c.base.is_some() {
+        // Suggestions made in the generated model's terms mean nothing here; a colour can only
+        // be corrected from one the file already gives.
+        for m in &mut found {
+            m.change.retain(|change| {
+                let key = change["param"].as_str().unwrap_or("");
+                key.starts_with("base.") || (change["try"].is_string() && c.given.contains(&key))
+            });
+        }
+    }
     let crops = region_crops(reference, placed, on_art.image, &ours.picture);
     let mut overlay = faded(art);
     // The model's silhouette.
@@ -1201,7 +1244,7 @@ fn total(c: &Character, start: &Character, references: &[Reference]) -> f32 {
         sum += misfit(&placed, reference, true);
     }
     // Stay near where the author put things unless the marks say otherwise.
-    for key in FITTED {
+    for key in fitted_keys(c) {
         let (low, high) = safe_of(key);
         sum += 0.02 * ((c.num(key) - start.num(key)) / (high - low).max(1e-3)).powi(2);
     }
@@ -1243,6 +1286,10 @@ fn profile_error(c: &Character, references: &[Reference]) -> f32 {
 /// Where the search should begin, and what to say about it. Without a picture that can judge
 /// the profile the character keeps its own, which is then a default and not a measurement.
 pub fn profile_start(c: &Character, references: &[Reference]) -> (Character, Value) {
+    if c.base.is_some() {
+        let note = "the profile is the base model's own; only the nose depth can be changed";
+        return (c.clone(), json!({ "measured": false, "note": note }));
+    }
     let judges: Vec<&str> = references.iter().filter(|r| judges_profile(r)).map(|r| r.name.as_str()).collect();
     if judges.is_empty() {
         let note = "no picture here can judge a profile: it is the character's default, not a measurement";
@@ -1269,7 +1316,7 @@ pub fn fit(start: &Character, references: &[Reference]) -> Character {
     for fraction in [0.2, 0.1, 0.05, 0.025] {
         for _ in 0..3 {
             let mut moved = false;
-            for key in FITTED {
+            for key in fitted_keys(start) {
                 // The depth is read from the nose's offset from the midline, below, and the
                 // rest of the profile is chosen among distinct starts, not nudged.
                 if ["nose.height", "nose.ridge", "face.profile_depth"].contains(key) {
@@ -1302,7 +1349,7 @@ pub fn fit(start: &Character, references: &[Reference]) -> Character {
     if let Some((depth, _)) = nose::combine(&nose_estimates(&best, references)).depth
         && let Some((value, _)) = nose::height_for(&best, references[0].view, references[0].facing, depth)
     {
-        best = best.with("nose.height", (value * 1000.0).round() / 1000.0);
+        best = best.with(nose::key(start), (value * 1000.0).round() / 1000.0);
     }
     best
 }
@@ -1475,14 +1522,24 @@ pub fn run(path: &Path, references: &[PathBuf], out: &Path, search: bool) -> Res
     if search {
         let (start, profile) = profile_start(&character, &references);
         let fitted = fit(&start, &references);
-        let changes: Vec<Change> = FITTED
+        let changes: Vec<Change> = fitted_keys(&character)
             .iter()
+            .chain(character.base.is_some().then_some(&"base.nose_depth"))
             .filter(|k| (fitted.num(k) - character.num(k)).abs() > 0.004)
             .map(|k| Change { param: k.to_string(), now: character.num(k), suggest: fitted.num(k) })
             .collect();
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let text = rewrite(&text, &changes, &new_colours)?;
-        let result = Character::parse(&text)?;
+        let mut strings = new_colours.clone();
+        if let Some(files) = &character.base {
+            // The fitted file lands elsewhere, so it names the base files in full.
+            strings.push(("base.model".into(), files.model.display().to_string()));
+            strings.extend(files.hair.iter().map(|h| ("base.hair".to_string(), h.display().to_string())));
+        }
+        let text = rewrite(&text, &changes, &strings)?;
+        let mut result = Character::parse(&text)?;
+        if let (Some(files), Some(from)) = (&mut result.base, &character.base) {
+            *files = from.clone();
+        }
         let toml_path = save(out.join(format!("{}.fitted.toml", character.name)), text.as_bytes())?;
         let mut after = Vec::new();
         for (reference, art) in references.iter().zip(&arts) {

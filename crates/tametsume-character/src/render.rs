@@ -2,8 +2,8 @@
 //! lit and shade textures, and inverted-hull outlines along the exported normals.
 
 use crate::head::Head;
-use crate::mesh::{Image, Model, Part, Primitive};
-use glam::{Mat3, Vec2, Vec3, vec2, vec3};
+use crate::mesh::{Alpha, Image, Model, Part, Primitive};
+use glam::{Mat3, Vec2, Vec3, Vec4, Vec4Swizzles, vec2, vec3};
 
 #[derive(Clone, Copy)]
 pub struct View {
@@ -30,7 +30,12 @@ impl View {
     pub fn framed(head: &Head, yaw: f32, pitch: f32, size: usize, chin: (f32, f32), span: f32) -> View {
         let layout = head.layout();
         let point = vec3(0.0, layout.chin_y, head.surface(0.0, 0.012).z);
-        let scale = span / (layout.eye_y - layout.chin_y);
+        View::framed_at(point, layout.eye_y - layout.chin_y, yaw, pitch, size, chin, span)
+    }
+
+    /// The same for any model: where its chin is, and how far the eyes are above it.
+    pub fn framed_at(point: Vec3, eye_to_chin: f32, yaw: f32, pitch: f32, size: usize, chin: (f32, f32), span: f32) -> View {
+        let scale = span / eye_to_chin;
         let offset = vec3((chin.0 - size as f32 / 2.0) / scale, (size as f32 / 2.0 - chin.1) / scale, 0.0);
         let target = point - camera(yaw, pitch).transpose() * offset;
         View { yaw, pitch, target, half: size as f32 / 2.0 / scale, width: size, height: size, light: (-28.0, 30.0) }
@@ -71,17 +76,21 @@ fn to_srgb(c: f32) -> u8 {
 struct Texture {
     width: usize,
     height: usize,
-    linear: Vec<Vec3>,
+    linear: Vec<Vec4>,
 }
 
 impl Texture {
     fn new(image: &Image) -> Self {
-        let linear = image.pixels.chunks(4).map(|p| vec3(to_linear(p[0]), to_linear(p[1]), to_linear(p[2]))).collect();
+        let linear = image
+            .pixels
+            .chunks(4)
+            .map(|p| Vec4::new(to_linear(p[0]), to_linear(p[1]), to_linear(p[2]), p[3] as f32 / 255.0))
+            .collect();
         Texture { width: image.width, height: image.height, linear }
     }
 
     /// Bilinear; wraps around in u, clamps in v.
-    fn sample(&self, uv: Vec2) -> Vec3 {
+    fn sample(&self, uv: Vec2) -> Vec4 {
         let x = uv.x.rem_euclid(1.0) * self.width as f32 - 0.5;
         let y = (uv.y.clamp(0.0, 1.0) * self.height as f32 - 0.5).max(0.0);
         let (fx, fy) = (x - x.floor(), y - y.floor());
@@ -170,10 +179,17 @@ impl<'a> Renderer<'a> {
         let mut depth = vec![0.0f32; width * height];
         let empty = Pixel { part: None, group: "", uv: Vec2::ZERO, at: Vec3::ZERO, lit: 0.0 };
         let mut pixels = vec![empty; width * height];
-        let (toony, shift) = (model.toony, model.shift);
 
-        for primitive in model.primitives.iter().filter(|p| keep(p)) {
+        // See-through surfaces go last, so there is something behind them to mix with.
+        let mut order: Vec<&Primitive> = model.primitives.iter().filter(|p| keep(p)).collect();
+        order.sort_by_key(|p| {
+            let surface = &model.materials[p.material].surface;
+            (matches!(surface.alpha, Alpha::Blend), surface.queue)
+        });
+        for primitive in order {
             let material = &model.materials[primitive.material];
+            let surface = material.surface;
+            let (toony, shift) = surface.toon.unwrap_or((model.toony, model.shift));
             let mesh = &primitive.mesh;
             let (lit_map, shade_map) = (&self.textures[material.lit], &self.textures[material.shade]);
             let corner = |i: u32, offset: f32| {
@@ -201,11 +217,28 @@ impl<'a> Renderer<'a> {
                         let low = -1.0 + toony;
                         let high = (1.0 - toony).max(low + 1e-3);
                         let k = ((n.dot(light) + shift - low) / (high - low)).clamp(0.0, 1.0);
-                        let c = shade_map.sample(uv).lerp(lit_map.sample(uv), k);
-                        depth[i] = w;
+                        let lit = lit_map.sample(uv);
+                        let alpha = match surface.alpha {
+                            Alpha::Opaque => 1.0,
+                            Alpha::Mask(cut) if lit.w < cut => return,
+                            Alpha::Mask(_) => 1.0,
+                            Alpha::Blend if lit.w < 0.004 => return,
+                            Alpha::Blend => lit.w,
+                        };
+                        let mut c = (shade_map.sample(uv).xyz() * surface.shade_tint).lerp(lit.xyz() * surface.tint, k);
+                        if let Some((map, factor)) = surface.glow {
+                            c += self.textures[map].sample(uv).xyz() * factor;
+                        }
+                        if alpha < 1.0 {
+                            let behind = vec3(to_linear(color[i][0]), to_linear(color[i][1]), to_linear(color[i][2]));
+                            c = behind.lerp(c, alpha);
+                        }
                         color[i] = [to_srgb(c.x), to_srgb(c.y), to_srgb(c.z)];
-                        let at = corners[0].at * b[0] + corners[1].at * b[1] + corners[2].at * b[2];
-                        pixels[i] = Pixel { part: Some(primitive.part), group: primitive.group, uv, at, lit: k };
+                        if alpha > 0.5 || !matches!(surface.alpha, Alpha::Blend) {
+                            depth[i] = w;
+                            let at = corners[0].at * b[0] + corners[1].at * b[1] + corners[2].at * b[2];
+                            pixels[i] = Pixel { part: Some(primitive.part), group: primitive.group, uv, at, lit: k };
+                        }
                     });
                 }
                 if outlines && material.outline_width > 0.0 {
@@ -216,7 +249,14 @@ impl<'a> Renderer<'a> {
                     ];
                     let area = (hull[1].screen - hull[0].screen).perp_dot(hull[2].screen - hull[0].screen);
                     if area > 0.0 && t.iter().any(|&i| mesh.outline[i as usize] > 0.05) {
-                        raster(&hull, width, height, |i, _, w| {
+                        raster(&hull, width, height, |i, b, w| {
+                            // No line round what the texture cuts away.
+                            if let Alpha::Mask(cut) = surface.alpha {
+                                let uv = hull[0].uv * b[0] + hull[1].uv * b[1] + hull[2].uv * b[2];
+                                if lit_map.sample(uv).w < cut {
+                                    return;
+                                }
+                            }
                             // Pushed slightly back, so a line never covers its own surface.
                             let w = w * (1.0 - 0.0006);
                             if w > depth[i] {

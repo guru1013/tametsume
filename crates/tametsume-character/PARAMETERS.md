@@ -94,6 +94,20 @@ the character's own.
 | `length` | 0 | -1..1 | -1.5..1.5 | Short to long. |
 | `color` | #4a3436 | #rrggbb |  | Brow colour. |
 
+## [base]
+
+| key | default | safe | limits | meaning |
+|---|---|---|---|---|
+| `eye_size` | 0 | -1..1 | -1.5..1.5 | With `[base]`: smaller to larger eyes. |
+| `eye_open` | 0 | -1..1 | -1.5..1.5 | With `[base]`: narrower to taller eyes. |
+| `eye_spacing` | 0 | -1..1 | -1.5..1.5 | With `[base]`: eyes closer to wider apart. |
+| `eye_height` | 0 | -1..1 | -1.5..1.5 | With `[base]`: eyes and brows lower to higher. |
+| `chin_length` | 0 | -1..1 | -1.5..1.5 | With `[base]`: shorter to longer chin. |
+| `jaw_width` | 0 | -1..1 | -1.5..1.5 | With `[base]`: narrower to wider jaw. |
+| `nose_depth` | 0 | -1..1 | -1.5..1.5 | With `[base]`: flatter to more prominent nose. |
+| `hair_length` | 1 | 0.55..1.35 | 0.3..1.8 | With `[base]`: hair below the eyes, shorter to longer. |
+| `hair_volume` | 1 | 0.9..1.15 | 0.8..1.35 | With `[base]`: hair closer to the head or fuller. |
+
 ## [nose]
 
 | key | default | safe | limits | meaning |
@@ -182,6 +196,15 @@ the character's own.
 | `nose_shadow` | 0 | 0..1 | 0..1 | Painted shadow down one side of the nose; strong in male and dramatic faces. |
 | `brow_shadow` | 0.35 | 0..1 | 0..1 | Painted shadow under the inner brows. |
 | `face_smoothing` | 1 | 0.8..1 | 0..1 | How far face normals are replaced by a smooth proxy. 0 shades the raw mesh. |
+
+## [base]: correcting a finished VRM
+
+`model = "avatar.vrm"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are
+relative to the character file. `hair = "other.vrm"` takes the hair of another file with the
+same licence terms, and `drop_hair = [0, 1]` leaves strands out. Only the `base.*` values change
+the shape then. Colours repaint the avatar only when written: `hair.color`, `hair.shade_color`,
+`eyes.iris.top_color`, `eyes.iris.bottom_color`, `skin.color`, `brows.color`, `eyes.lash.color`,
+`outfit.color`; `shading.*` likewise.
 
 ## [[hair.strand]]
 

@@ -150,6 +150,37 @@ pub enum Part {
     Outfit,
 }
 
+#[derive(Clone, Copy, Default)]
+pub enum Alpha {
+    #[default]
+    Opaque,
+    /// Nothing is drawn where the lit texture's alpha is under this.
+    Mask(f32),
+    /// Mixed over what is behind by the lit texture's alpha.
+    Blend,
+}
+
+/// What a surface needs beyond two textures; the generated model uses none of it.
+#[derive(Clone, Copy)]
+pub struct Surface {
+    /// Linear factors on the lit and shade textures.
+    pub tint: Vec3,
+    pub shade_tint: Vec3,
+    pub alpha: Alpha,
+    /// Draw order, low first.
+    pub queue: i32,
+    /// Shading `(toony, shift)` of this surface, instead of the model's.
+    pub toon: Option<(f32, f32)>,
+    /// A texture and linear factor added on top.
+    pub glow: Option<(usize, Vec3)>,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Surface { tint: Vec3::ONE, shade_tint: Vec3::ONE, alpha: Alpha::Opaque, queue: 2000, toon: None, glow: None }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Material {
     pub name: &'static str,
@@ -162,6 +193,7 @@ pub struct Material {
     pub double_sided: bool,
     /// Width-multiplier texture for the outline (green channel), if any.
     pub outline_mask: Option<usize>,
+    pub surface: Surface,
 }
 
 pub struct Primitive {

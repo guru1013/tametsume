@@ -81,6 +81,16 @@ pub const PARAMS: &[Param] = &[
     shape("brows.length", "Short to long."),
     color("brows.color", "#4a3436", "Brow colour."),
 
+    shape("base.eye_size", "With `[base]`: smaller to larger eyes."),
+    shape("base.eye_open", "With `[base]`: narrower to taller eyes."),
+    shape("base.eye_spacing", "With `[base]`: eyes closer to wider apart."),
+    shape("base.eye_height", "With `[base]`: eyes and brows lower to higher."),
+    shape("base.chin_length", "With `[base]`: shorter to longer chin."),
+    shape("base.jaw_width", "With `[base]`: narrower to wider jaw."),
+    shape("base.nose_depth", "With `[base]`: flatter to more prominent nose."),
+    num("base.hair_length", 1.0, (0.55, 1.35), (0.3, 1.8), "With `[base]`: hair below the eyes, shorter to longer."),
+    num("base.hair_volume", 1.0, (0.9, 1.15), (0.8, 1.35), "With `[base]`: hair closer to the head or fuller."),
+
     shape("nose.height", "Low to high nose tip in profile."),
     shape("nose.size", "Fine to broad."),
     shape("nose.ridge", "Soft to defined bridge."),
@@ -151,6 +161,8 @@ pub struct Strand {
 
 #[derive(Clone, Debug)]
 pub struct Character {
+    /// Set when the character corrects a finished VRM instead of being generated.
+    pub base: Option<crate::base::Files>,
     pub name: String,
     values: BTreeMap<&'static str, Value>,
     /// Keys the file set itself.
@@ -213,8 +225,11 @@ impl Character {
                 (p.key, value)
             })
             .collect();
-        let mut character = Character { name: String::new(), values, given: Vec::new(), strands: Vec::new() };
+        let mut character = Character { base: None, name: String::new(), values, given: Vec::new(), strands: Vec::new() };
         character.read("", &table)?;
+        if character.base.as_ref().is_some_and(|b| b.model.as_os_str().is_empty()) {
+            return Err("`[base]` needs `model = \"file.vrm\"`".into());
+        }
         if character.name.is_empty() {
             return Err("the file needs a `name`".into());
         }
@@ -230,6 +245,18 @@ impl Character {
             let key = if prefix.is_empty() { name.clone() } else { format!("{prefix}.{name}") };
             if key == "name" {
                 self.name = value.as_str().ok_or("`name` must be a string")?.to_string();
+            } else if key == "base.model" || key == "base.hair" {
+                let path = value.as_str().ok_or_else(|| format!("`{key}` must be a file path"))?;
+                let files = self.base.get_or_insert_with(Default::default);
+                if key == "base.model" {
+                    files.model = path.into();
+                } else {
+                    files.hair = Some(path.into());
+                }
+            } else if key == "base.drop_hair" {
+                let list = value.as_array().and_then(|a| a.iter().map(|v| v.as_integer().and_then(|i| usize::try_from(i).ok())).collect());
+                self.base.get_or_insert_with(Default::default).drop_hair =
+                    list.ok_or("`base.drop_hair` must be a list of strand numbers")?;
             } else if key == "hair.strand" {
                 self.strands = strands(value)?;
             } else if let Some(param) = find(&key) {
@@ -394,6 +421,13 @@ pub fn document() -> String {
         };
         out += &format!("| `{name}` | {default} | {safe} | {hard} | {} |\n", p.doc);
     }
+    out += "\n## [base]: correcting a finished VRM\n\n\
+        `model = \"avatar.vrm\"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are\n\
+        relative to the character file. `hair = \"other.vrm\"` takes the hair of another file with the\n\
+        same licence terms, and `drop_hair = [0, 1]` leaves strands out. Only the `base.*` values change\n\
+        the shape then. Colours repaint the avatar only when written: `hair.color`, `hair.shade_color`,\n\
+        `eyes.iris.top_color`, `eyes.iris.bottom_color`, `skin.color`, `brows.color`, `eyes.lash.color`,\n\
+        `outfit.color`; `shading.*` likewise.\n";
     out += "\n## [[hair.strand]]\n\n\
         Extra hand-placed locks (an antenna lock, a long tress). `points` is 2 to 12 entries of\n\
         `[x, y, z, width, thickness]` in head heights: x toward the character's left, y up from the chin,\n\

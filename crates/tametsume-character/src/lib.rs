@@ -1,10 +1,12 @@
 //! Anime-style character heads generated from a text parameter file. All geometry and
 //! textures are made by this code.
 
+pub mod base;
 pub mod bust;
 pub mod check;
 pub mod curve;
 pub mod datalog;
+pub mod glb;
 pub mod gltf;
 pub mod guide;
 pub mod hair;
@@ -55,7 +57,14 @@ pub(crate) fn safe_name(name: &str) -> Result<(), String> {
 pub fn load(path: &Path) -> Result<registry::Character, String> {
     let fail = |e: String| format!("{}: {e}", path.display());
     let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-    registry::Character::parse(&text).map_err(fail)
+    let mut character = registry::Character::parse(&text).map_err(fail)?;
+    if let Some(files) = &mut character.base {
+        let directory = path.parent().unwrap_or(Path::new("."));
+        files.model = directory.join(&files.model);
+        files.hair = files.hair.take().map(|h| directory.join(h));
+        base::source(&character).map_err(fail)?;
+    }
+    Ok(character)
 }
 
 pub struct Built {
@@ -71,6 +80,9 @@ pub fn build(path: &Path, out: &Path) -> Result<Built, String> {
     let start = std::time::Instant::now();
     let character = load(path)?;
     safe_name(&character.name)?;
+    if character.base.is_some() {
+        return build_on_base(&character, out, start);
+    }
     let model = model::build(&character);
     let glb = gltf::export(&model, &character.name)?;
     let sheet = sheet::render(&character, &model);
@@ -93,6 +105,34 @@ pub fn build(path: &Path, out: &Path) -> Result<Built, String> {
     });
     write(&file(".report.json"), report.to_string().as_bytes())?;
     Ok(Built { ok: verdict.ok(), model, sheet, report })
+}
+
+/// A corrected VRM: `<name>.vrm`, a sheet of views and a report of what the file still holds.
+/// The checks for generated heads do not apply and are not run.
+fn build_on_base(character: &registry::Character, out: &Path, start: std::time::Instant) -> Result<Built, String> {
+    let glb = base::assemble(character)?;
+    let model = base::model(character, &glb)?;
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let file = |suffix: &str| out.join(format!("{}{suffix}", character.name));
+    let write = |path: &Path, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()));
+    write(&file(".vrm"), &glb.write()?)?;
+    let renderer = render::Renderer::new(&model);
+    let mut sheet = mesh::Image::new(3 * 600 + 8, 720, [20, 20, 24]);
+    for (i, yaw) in [0.0, 35.0, 90.0].into_iter().enumerate() {
+        sheet.blit(&renderer.picture(&render::View::face(yaw, 600, 720)), i * 604, 0);
+    }
+    write(&file(".sheet.png"), &sheet.png()?)?;
+    let report = json!({
+        "name": character.name,
+        "ok": true,
+        "checks": "none: the geometry checks are for generated heads",
+        "kept": base::inventory(&file(".vrm"))?,
+        "model": file(".vrm").display().to_string(),
+        "sheet": file(".sheet.png").display().to_string(),
+        "ms": start.elapsed().as_millis() as u64,
+    });
+    write(&file(".report.json"), report.to_string().as_bytes())?;
+    Ok(Built { ok: true, model, sheet, report })
 }
 
 #[cfg(test)]

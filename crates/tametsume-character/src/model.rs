@@ -6,6 +6,10 @@ use crate::registry::Character;
 use crate::{bust, hair, head::Head};
 
 pub fn build(c: &Character) -> Model {
+    if c.base.is_some() {
+        // The files were opened when the character was loaded.
+        return crate::base::build(c).expect("a character's base files");
+    }
     let head = Head::new(c);
     let layout = head.layout();
     let scale = c.num("style.head_height_m");
@@ -39,6 +43,7 @@ pub fn build(c: &Character) -> Model {
         outline_width,
         double_sided,
         outline_mask,
+        surface: Default::default(),
     };
     let materials = vec![
         material("face", 0, 1, skin_line, line, false, Some(8)),

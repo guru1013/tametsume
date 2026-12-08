@@ -37,8 +37,12 @@ fn shot(args: &[String]) -> Result<(), String> {
     }
     let character = tametsume_character::load(Path::new(file))?;
     let model = tametsume_character::model::build(&character);
-    let head = Head::new(&character);
-    let view = View::framed(&head, yaw, pitch, size, chin, span);
+    let view = if character.base.is_some() {
+        let (chin_y, eye_y) = tametsume_character::base::source(&character)?.span(&character);
+        View::framed_at(glam::vec3(0.0, chin_y, 0.30), eye_y - chin_y, yaw, pitch, size, chin, span)
+    } else {
+        View::framed(&Head::new(&character), yaw, pitch, size, chin, span)
+    };
     let png = Renderer::new(&model).picture(&view).png()?;
     std::fs::write(out, png).map_err(|e| format!("{out}: {e}"))
 }

@@ -528,3 +528,35 @@ fn the_profile_start_follows_the_picture() {
     assert_eq!(start.num("nose.height"), 0.0);
     assert!(report["note"].as_str().unwrap().contains("default, not a measurement"), "{report}");
 }
+
+/// Needs the two CC0 VRoid files, which are not in the repository: set `TAMETSUME_BASE_DIR`.
+#[test]
+fn a_corrected_vrm_keeps_what_the_avatar_had() {
+    let Ok(directory) = std::env::var("TAMETSUME_BASE_DIR") else { return };
+    let directory = std::path::PathBuf::from(directory);
+    let file = |name: &str| directory.join(name).display().to_string().replace('\\', "/");
+    let text = |shape: &str| {
+        format!(
+            "name = \"t\"\n[base]\nmodel = \"{}\"\nhair = \"{}\"\ndrop_hair = [0, 1]\n{shape}",
+            file("Base_Female.vrm"),
+            file("HairSample_Female.vrm")
+        )
+    };
+    let plain = Character::parse(&text("")).unwrap();
+    let changed = Character::parse(&text("eye_size = 1.0\nchin_length = 1.0\nnose_depth = 1.0\n")).unwrap();
+    let out = std::env::temp_dir().join(format!("tametsume_base_{}.vrm", std::process::id()));
+    std::fs::write(&out, crate::base::assemble(&changed).unwrap().write().unwrap()).unwrap();
+    let written = crate::glb::Glb::read(&out).unwrap();
+    let original = crate::glb::Glb::read(&directory.join("Base_Female.vrm")).unwrap();
+    for key in ["meta", "humanoid", "blendShapeMaster"] {
+        assert_eq!(written.json["extensions"]["VRM"][key], original.json["extensions"]["VRM"][key], "{key}");
+    }
+    assert!(written.list("meshes").iter().all(|m| !m["primitives"].as_array().unwrap().is_empty()));
+    // The shape values move the model's own landmarks the way they say.
+    let e = |c: &Character| {
+        let (chin, eye) = crate::base::source(c).unwrap().span(c);
+        eye - chin
+    };
+    assert!(e(&changed) > e(&plain) + 0.02, "a longer chin: {} {}", e(&changed), e(&plain));
+    std::fs::remove_file(out).ok();
+}
