@@ -1,10 +1,18 @@
-# Unarmed: spinning back kick. Weight onto the front foot, turn the back to the target,
-# and drive the right heel straight back at chest height; land the leg and finish the turn
-# into a guard. Bare hands (`kind = "empty"`).
+# Unarmed: spinning back kick, staged anime-style. Weight onto the front foot and turn the
+# back to the target. 溜め: half round, the body curls into a ball over the chambered knee,
+# fists tight, eyes over the shoulder on the target, held a few frames. 詰め: the heel is
+# driven straight back at chest height while the trunk tips away and arches, so heel, hips
+# and head make one long line. The leg is held out as zanshin, pulled back in and set down,
+# finishing the turn into a guard. Bare hands (`kind = "empty"`).
 name = "anime_back_kick"
 
 [weapon]
 kind = "empty"
+
+[feel]
+tsume = 1
+# The default hip lead tips the pelvis up before the extended leg comes in, overextending the hip.
+hips_lead = 0
 
 [poses.guard]
 hips = [0.0, -0.10, 0.0]
@@ -25,73 +33,92 @@ left_fingers = "fist"
 # Load: weight forward onto the left foot, hips already turning, eyes on the target.
 [poses.load]
 from = "guard"
-hips = [-0.08, -0.16, 0.18]
-hips_turn = [-10, 8, 0]
-chest_turn = [-20, 6, 0]
-left_foot_turn = [40, 20]
+hips = [-0.08, -0.18, 0.18]
+hips_turn = [-10, 10, 0]
+chest_turn = [-20, 8, 0]
+left_foot_turn = [30, 0]
 right_foot_turn = [45, 40]
 
-# A quarter round: heel up on the standing foot, the right knee starting to rise.
+# A quarter round on the standing foot, the right knee starting to rise.
 [poses.pivot]
 from = "load"
 spin = 80
-hips = [-0.15, -0.14, -0.04]
+hips = [-0.15, -0.16, -0.04]
 head_turn = [60, 0, 0]
 left_foot = [-0.26, 0.101, -0.10]
-left_foot_turn = [0, 20]
+left_foot_turn = [0, 0]
 right_foot = [0.10, 0.30, -0.10]
 right_foot_turn = [0, 40]
 
-# Halfway round: back to the target, kicking knee chambered up to the chest.
+# 溜め: back to the target, coiled into a ball: knee drawn up to the chest, the back rounded
+# over it, fists tucked in, the head looking back over the shoulder.
+# Spin turns the pose's own frame, so the standing foot that must stay put on the floor at
+# [-0.14, 0.24] is written turned back by the spin (and keyed every quarter turn or so).
 [poses.chamber]
 from = "load"
-spin = 160
-hips = [0.04, -0.12, -0.22]
-hips_turn = [0, 20, 0]
-chest_turn = [0, 16, 0]
-head_turn = [70, 0, 0]
-# Spin turns the pose's own frame, so a standing foot that must stay put on the floor at
-# [-0.14, 0.24] is written turned back by the spin (and keyed every quarter turn or so).
-left_foot = [0.05, 0.101, -0.27]
-
-left_foot_turn = [0, 20]
+spin = 165
+hips = [0.04, -0.18, -0.22]
+hips_turn = [0, 22, 0]
+chest_turn = [0, 30, 0]
+head_turn = [75, 6, 0]
+left_foot = [0.07, 0.101, -0.27]
+left_foot_turn = [0, 0]
 right_foot = [0.16, 0.50, -0.30]
 right_foot_turn = [0, -30]
-right_hand = [0.24, 1.24, 0.20]
-left_hand = [-0.12, 1.30, 0.24]
+right_hand = [0.20, 1.16, 0.26]
+right_elbow = [0.6, -0.8, 0.0]
+left_hand = [-0.18, 1.12, 0.34]
+left_elbow = [-0.7, -0.6, 0.2]
 
-# The heel lands: leg driven straight back at the target, body tipped forward over the
-# standing foot to balance it, arms flung forward for counterweight.
+# 詰め: the heel lands, leg driven straight back at the target, the trunk tipped away over the
+# standing foot and arched, head up and looking down the leg, arms flung forward.
 [poses.impact]
 from = "chamber"
 spin = 180
 hips = [0.12, -0.14, -0.14]
-hips_turn = [0, 55, 0]
-chest_turn = [0, 10, 0]
+hips_turn = [0, 72, 0]
+chest_turn = [0, -8, 0]
 head_turn = [80, 10, 0]
 left_foot = [0.14, 0.101, -0.24]
-right_foot = [0.12, 0.92, -0.90]
-right_foot_turn = [-40, 80]
-right_hand = [0.26, 1.10, 0.36]
-right_elbow = [0.7, -0.6, -0.3]
+right_foot = [0.22, 0.92, -0.88]
+right_foot_turn = [0, 60]
+right_hand = [0.26, 0.86, 0.22]
+right_elbow = [0.7, -0.3, -0.6]
 right_fingers = "fist"
-left_hand = [-0.24, 1.18, 0.40]
+left_hand = [-0.26, 1.14, 0.44]
+left_elbow = [-0.5, -0.8, 0.2]
 left_fingers = "spread"
 
 [poses.extend]
 from = "impact"
 hips = [0.12, -0.15, -0.14]
-right_foot = [0.12, 0.92, -0.89]
+right_foot = [0.22, 0.92, -0.87]
 
-# Re-chamber and put the foot down, still turning.
+# The leg comes back in, knee up again, before it is set down.
+[poses.rechamber]
+from = "chamber"
+spin = 180
+hips = [0.10, -0.14, -0.10]
+hips_turn = [0, 40, 0]
+chest_turn = [0, 12, 0]
+head_turn = [60, 2, 0]
+left_foot = [0.14, 0.101, -0.24]
+right_foot = [0.18, 0.50, -0.20]
+right_foot_turn = [0, 20]
+
+# Put the foot down, still turning.
 [poses.retract]
 from = "chamber"
-spin = 270
+spin = 256
 hips = [0.16, -0.12, 0.10]
+hips_turn = [0, 12, 0]
+chest_turn = [0, 6, 0]
 head_turn = [40, 0, 0]
-left_foot = [0.24, 0.101, 0.14]
-right_foot = [0.10, 0.40, -0.10]
+left_foot = [0.27, 0.101, 0.08]
+right_foot = [0.10, 0.30, -0.10]
 right_foot_turn = [0, 50]
+right_hand = [0.24, 1.24, 0.20]
+left_hand = [-0.12, 1.30, 0.24]
 
 [poses.end]
 from = "guard"
@@ -101,17 +128,18 @@ spin = 360
 t = 0.0
 pose = "guard"
 [[keys]]
-t = 0.14
+t = 0.10
 pose = "load"
 ease = "out"
 [[keys]]
-t = 0.20
+t = 0.16
 pose = "pivot"
 ease = "linear"
 [[keys]]
-t = 0.26
+t = 0.22
 pose = "chamber"
-ease = "linear"
+ease = "out"
+hold = 0.05
 [[keys]]
 t = 0.34
 pose = "impact"
@@ -123,10 +151,13 @@ t = 0.40
 pose = "extend"
 ease = "snap"
 [[keys]]
-t = 0.62
+t = 0.60
 pose = "extend"
 [[keys]]
-t = 0.78
+t = 0.72
+pose = "rechamber"
+[[keys]]
+t = 0.86
 pose = "retract"
 [[keys]]
 t = 1.05
