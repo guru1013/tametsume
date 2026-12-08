@@ -1,0 +1,6 @@
+kind = "shoes"
+name = "knee_boot"
+wearer = "standard"
+
+[shoes]
+preset = "knee_boot"

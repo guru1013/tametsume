@@ -1,0 +1,6 @@
+kind = "shoes"
+name = "armoured_boot"
+wearer = "standard"
+
+[shoes]
+preset = "armoured_boot"
