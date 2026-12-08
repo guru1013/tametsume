@@ -1,0 +1,14 @@
+[package]
+name = "tametsume-parts"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Hair, clothing, shoes, accessories and weapons for anime characters, from text files, with checks"
+repository = "https://github.com/guru1013/tametsume"
+
+[dependencies]
+tametsume-character = { path = "../tametsume-character" }
+glam = "0.34.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
