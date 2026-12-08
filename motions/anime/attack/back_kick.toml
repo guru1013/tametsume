@@ -145,6 +145,7 @@ t = 0.34
 pose = "impact"
 ease = "in"
 hit = true
+strike = "right_foot"
 stop = 0.1
 [[keys]]
 t = 0.40

@@ -1700,3 +1700,26 @@ fn a_pointed_foot_in_the_air_stays_pointed_as_the_leg_swings() {
     let (hanging, swung) = (ankle("[0.1, 0.35, 0.0]"), ankle("[0.1, 0.5, -0.45]"));
     assert!((hanging - swung).abs() < 5.0, "{hanging} vs {swung}");
 }
+
+#[test]
+fn a_kick_is_timed_on_the_foot_that_lands_it() {
+    // The fists flick out early while the foot arrives at the hit: timed on the hand, the blow
+    // looks badly placed; timed on the foot, it lands on time.
+    let motion = |strike: &str| format!(
+        "name = \"k\"\n[weapon]\nkind = \"empty\"\n\
+         [poses.chamber]\nright_hand = [0.15, 1.2, 0.1]\nright_foot = [0.15, 0.5, 0.1]\nright_foot_turn = [0, 30]\n\
+         [poses.flick]\nfrom = \"chamber\"\nright_hand = [0.3, 1.25, 0.35]\n\
+         [poses.kick]\nfrom = \"flick\"\nright_hand = [0.2, 1.15, 0.05]\nright_foot = [0.15, 0.7, 0.55]\n\
+         [[keys]]\nt = 0\npose = \"chamber\"\n[[keys]]\nt = 0.12\npose = \"flick\"\nease = \"snap\"\n\
+         [[keys]]\nt = 0.4\npose = \"kick\"\nease = \"in\"\nhit = true\n{strike}\n[[keys]]\nt = 0.7\npose = \"kick\"\n");
+    let run = |m: String| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&m).unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        crate::check::check(&clip, None)
+    };
+    let by_hand = run(motion(""));
+    assert!(by_hand.issues.iter().any(|i| i.code == "weak_impact"), "the hand is fastest early: {:?}", by_hand.issues.iter().map(|i| i.code).collect::<Vec<_>>());
+    let by_foot = run(motion("strike = \"right_foot\""));
+    assert!(!by_foot.issues.iter().any(|i| i.code == "weak_impact"), "{:?}", by_foot.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    assert!(by_foot.chain.is_empty(), "the arm chain is not judged on a kick");
+}

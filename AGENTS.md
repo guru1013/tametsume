@@ -140,7 +140,7 @@ The sheet cannot show a face; check it on the character.
 | `limb_snap` | a shoulder, elbow, hip, knee or the head jumps further in one frame than any professional clip does. Give the change more frames, move less between the two keys, or replace `snap`, which puts over half the motion into the first frame of a short move. If the message says the arm rolls over, start with the elbow hint or `blade`, not the timing. If it says the weapon passes vertical, add a key between with `blade` tipped out to one side |
 | `wrist_bent` | turn `blade` more across the forearm, or move the elbow |
 | `foot_slide` | keep planted feet at the same position, or lift them while they move. A pitched foot whose toes still touch the floor counts as planted |
-| `weak_impact` | ease into the hit with `in`; a fast wind-up should not outrun the strike |
+| `weak_impact` | ease into the hit with `in`; a fast wind-up should not outrun the strike. For a punch with the free hand or a kick, name what lands it with `strike` on the hit key, or the weapon is timed instead |
 | `joint_limit` | a body cannot do this; change `blade`, the hand position or the foot turn named, and do not ship it |
 | `blade_hidden` | change `blade`: from above, "out to the side and up" points straight at the viewer |
 | `small_silhouette` | extend arm and blade sideways at the follow-through, open the free arm |

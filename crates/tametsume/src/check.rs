@@ -84,14 +84,28 @@ pub struct Impact {
     pub momentum: f32,
 }
 
+/// Where the blow lands from in this frame: the weapon's tip, or the hand or foot named.
+fn striking(f: &Solved, strike: crate::spec::Strike) -> Vec3 {
+    use crate::spec::Strike;
+    match strike {
+        Strike::Weapon => f.tip,
+        Strike::LeftHand => f.position[Bone::LHand as usize],
+        Strike::RightHand => f.position[Bone::RHand as usize],
+        Strike::LeftFoot => f.position[Bone::LToe as usize],
+        Strike::RightFoot => f.position[Bone::RToe as usize],
+    }
+}
+
 fn impacts(clip: &Clip) -> Vec<Impact> {
     let frames = &clip.frames;
     clip.hits
         .iter()
-        .filter_map(|&t| {
+        .enumerate()
+        .filter_map(|(n, &t)| {
             let i = ((t * FPS as f32).round() as usize).min(frames.len() - 1);
+            let at = |f: &Solved| striking(f, clip.strike(n));
             (i >= 2).then(|| {
-                let speed = frames[i].tip.distance(frames[i - 2].tip) * FPS as f32 / 2.0;
+                let speed = at(&frames[i]).distance(at(&frames[i - 2])) * FPS as f32 / 2.0;
                 let r = |v: f32| (v * 10.0).round() / 10.0;
                 Impact { t, speed_mps: r(speed), momentum: r(clip.weapon_mass * speed) }
             })
@@ -483,9 +497,12 @@ pub fn chain(clip: &Clip) -> Vec<Chain> {
         if frames[0].kind == Kind::Empty { spin_speed(frames, |f| f.rotation[RHand as usize]) } else { spin_speed(frames, weapon) },
     ];
     let last = frames.len() - 1;
+    // A kick's chain runs through the leg, which these speeds do not follow: not judged.
     clip.hits
         .iter()
-        .map(|&hit| {
+        .enumerate()
+        .filter(|(n, _)| !clip.strike(*n).is_foot())
+        .map(|(_, &hit)| {
             let at = ((hit * FPS as f32).round() as usize).min(last);
             let before = (at.saturating_sub(FPS as usize * 3 / 10)).max(1);
             let after = (at + FPS as usize / 10).min(last);
@@ -794,10 +811,21 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             "the {name} foot drags {:.0} cm while planted (the {rest} {:.0} cm); give `{name}_foot` the same value in both poses, or lift it (a larger up value) on the way",
             slid[worse].0 * 100.0, slid[other].0 * 100.0));
     }
-    for &hit in &clip.hits {
-        if (peak.1 - hit).abs() > 0.07 {
-            issue("warning", "weak_impact", peak.1, format!(
-                "the blade is fastest at {:.2} s but the hit key is at {hit:.2} s; ease into the hit with `in`", peak.1));
+    for (n, &hit) in clip.hits.iter().enumerate() {
+        let strike = clip.strike(n);
+        // A hand or foot is timed on its own speed around its blow; the weapon as before, on
+        // its fastest moment in the clip.
+        let fastest = if strike == crate::spec::Strike::Weapon {
+            peak.1
+        } else {
+            let at = ((hit * FPS as f32).round() as usize).min(frames.len() - 1);
+            let (lo, hi) = (at.saturating_sub(FPS as usize * 3 / 10).max(1), (at + FPS as usize / 10).min(frames.len() - 1));
+            let speed = |i: usize| striking(&frames[i], strike).distance(striking(&frames[i - 1], strike));
+            (lo..=hi).max_by(|&a, &b| speed(a).total_cmp(&speed(b))).map_or(hit, |i| i as f32 / FPS as f32)
+        };
+        if (fastest - hit).abs() > 0.07 {
+            issue("warning", "weak_impact", fastest, format!(
+                "the {} is fastest at {fastest:.2} s but the hit key is at {hit:.2} s; ease into the hit with `in`", strike.name()));
         }
     }
 

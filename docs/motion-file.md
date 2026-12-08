@@ -125,6 +125,7 @@ At least two `[[keys]]`, in time order.
 | `ease` | how the motion arrives from the previous key: `smooth` (default), `out` (fast start, settles), `in` (arrives at full speed: into a hit), `snap` (explodes, brakes hard), `linear` |
 | `follow` | overshoot after arriving, as a fraction of the distance travelled (0.05 to 0.15) |
 | `hit` | `true` on the moment the blow lands |
+| `strike` | what lands the blow at a `hit`: `weapon` (default: the tip, or the right fist empty-handed), `left_hand`, `right_hand`, `left_foot`, `right_foot`. Impact speed and `weak_impact` timing are measured on it; a kick's chain is not judged |
 | `stop` | suggested hit-stop for the game, seconds |
 | `hold` | seconds to stay on this pose before moving on, so a game frame lands on it (an aim, a contact); the same as a second key on the same pose, but drift leaves it still. The trunk may stir a few millimetres at its end, leading into the next move |
 | `release` | `true` where the hands let go of something thrown |

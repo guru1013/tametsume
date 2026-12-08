@@ -16,6 +16,8 @@ pub struct Clip {
     pub cancel: Option<f32>,
     /// Hit-stop per entry of `hits`, in seconds.
     pub stops: Vec<f32>,
+    /// What lands each of `hits`.
+    pub strikes: Vec<crate::spec::Strike>,
     pub stepped: bool,
     /// Ankle height of a foot standing on the floor.
     pub ankle: f32,
@@ -52,6 +54,11 @@ pub struct Clip {
 pub const TAIL: usize = 7;
 
 impl Clip {
+    /// What lands hit number `i`.
+    pub fn strike(&self, i: usize) -> crate::spec::Strike {
+        self.strikes.get(i).copied().unwrap_or_default()
+    }
+
     /// The frame at which the next attack takes over.
     pub fn cancel_frame(&self) -> Option<usize> {
         self.cancel.map(|t| ((t * FPS as f32).round() as usize).min(self.frames.len() - 1))
@@ -154,6 +161,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         after: previous.map(|p| p.name.clone()),
         cancel: spec.cancel,
         stops: spec.keys.iter().filter(|k| k.hit).map(|k| k.stop).collect(),
+        strikes: spec.keys.iter().filter(|k| k.hit).map(|k| k.strike).collect(),
         stepped: spec.feel.step_fps > 0.0,
         ankle: skeleton.rest[Bone::LFoot as usize].y,
         skeleton: skeleton.clone(),
@@ -241,6 +249,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         after: None,
         cancel: None,
         stops: Vec::new(),
+        strikes: Vec::new(),
         stepped: false,
         ankle: clips.first().map_or(0.0, |c| c.ankle),
         skeleton: clips.first().map_or_else(Skeleton::default, |c| c.skeleton.clone()),
@@ -269,9 +278,10 @@ pub fn join(clips: &[Clip]) -> Clip {
         };
         let offset = out.frames.len() as f32 / FPS as f32;
         let kept = |t: &&f32| **t < cut as f32 / FPS as f32;
-        for (t, stop) in clip.hits.iter().zip(&clip.stops).filter(|(t, _)| kept(t)) {
+        for (i, (t, stop)) in clip.hits.iter().zip(&clip.stops).enumerate().filter(|(_, (t, _))| kept(t)) {
             out.hits.push(t + offset);
             out.stops.push(*stop);
+            out.strikes.push(clip.strike(i));
         }
         out.key_times.extend(clip.key_times.iter().filter(kept).map(|t| t + offset));
         let named = clip.key_times.iter().zip(&clip.key_poses).filter(|(t, _)| kept(t));

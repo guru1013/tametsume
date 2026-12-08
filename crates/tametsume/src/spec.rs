@@ -69,6 +69,33 @@ pub struct PoseSpec {
 
 #[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
+pub enum Strike {
+    /// The weapon's tip, or the right fist when empty-handed.
+    #[default]
+    Weapon,
+    LeftHand,
+    RightHand,
+    LeftFoot,
+    RightFoot,
+}
+
+impl Strike {
+    pub fn is_foot(self) -> bool {
+        matches!(self, Strike::LeftFoot | Strike::RightFoot)
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Strike::Weapon => "blade",
+            Strike::LeftHand => "left hand",
+            Strike::RightHand => "right hand",
+            Strike::LeftFoot => "left foot",
+            Strike::RightFoot => "right foot",
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
 pub enum Ease {
     Linear,
     #[default]
@@ -95,6 +122,7 @@ fn held_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<KeySpec>, D::
             ease: Ease::Linear,
             follow: 0.0,
             hit: false,
+            strike: Strike::Weapon,
             release: false,
             stop: 0.0,
             hold: 0.0,
@@ -129,6 +157,10 @@ pub struct KeySpec {
     /// (an aim, a contact). Written as a second key on the same pose; drift leaves it still.
     #[serde(default)]
     pub hold: f32,
+    /// What lands the blow at a hit key: the weapon (default), or a hand or foot for a punch
+    /// or kick. The impact speed, its timing and the whole-body chain are measured on it.
+    #[serde(default)]
+    pub strike: Strike,
     /// The hands let go of a thrown object here. The clip's `events` give the time, where the
     /// hands are and how fast they move, for the game to launch it from.
     #[serde(default)]
