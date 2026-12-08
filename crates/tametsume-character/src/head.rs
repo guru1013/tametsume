@@ -294,7 +294,14 @@ impl<'a> Head<'a> {
         let i = i as i32;
         let p = catmull(at(i - 1), at(i), at(i + 1), at(i + 2), t);
         let x = p.x.max(0.0);
-        vec3(if theta < 0.0 { -x } else { x }, self.y(h), p.y)
+        vec3(if theta < 0.0 { -x } else { x }, self.y(h) - self.nape_drop(theta, h), p.y)
+    }
+
+    /// The V-line's longer chin lowers the bottom of the head, and the neck is fitted up into
+    /// the head from there: behind the ears the skull's lower half drops with it, so the nape
+    /// still covers the top of the neck (it showed through on thick male necks).
+    fn nape_drop(&self, theta: f32, h: f32) -> f32 {
+        0.036 * self.vline_chin() * smooth(0.0, 0.24, h) * (1.0 - smooth(0.35, 0.6, h)) * smooth(0.55 * PI, 0.8 * PI, theta.abs())
     }
 
     /// How much the nose, lips and eye hollows push the surface forward at `(x, ring h)`.
