@@ -24,6 +24,8 @@ pub struct Clip {
     pub poses: Vec<Pose>,
     pub frames: Vec<Solved>,
     pub hits: Vec<f32>,
+    /// Times the hands let go of something thrown.
+    pub releases: Vec<f32>,
     /// The last frame is the first again.
     pub looping: bool,
     /// Expected to wind up before its hits; `false` for parries.
@@ -38,7 +40,7 @@ pub struct Clip {
     /// What `[physics]` asked of the body, if the motion has it.
     pub load: Option<crate::physics::Load>,
     /// Where a pistol's shot goes, `[right, up, forward]`.
-    pub fires: glam::Vec3,
+    pub fires: Option<glam::Vec3>,
     /// What the weapon weighs, kg (the fist and forearm for a bare hand).
     pub weapon_mass: f32,
 }
@@ -63,7 +65,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     if edge.length() < 1e-3 || edge.normalize().z.abs() > 0.95 {
         return Err(format!("`edge` = {:?} must point across the weapon, not along it", spec.weapon.edge));
     }
-    if glam::Vec3::from(spec.weapon.fires).length() < 1e-3 {
+    if spec.weapon.fires.is_some_and(|f| glam::Vec3::from(f).length() < 1e-3) {
         return Err("`fires` must be a direction, not zero".to_string());
     }
     if !(0.0..=1.0).contains(&spec.feel.weight) {
@@ -155,13 +157,19 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         tail,
         frames,
         hits,
+        releases: spec
+            .keys
+            .iter()
+            .filter(|k| k.release)
+            .map(|k| (((k.t - spec.keys[0].t) * FPS as f32).round() / FPS as f32).clamp(0.0, end - start))
+            .collect(),
         looping: spec.looping,
         windup: spec.windup,
         key_times: keys.iter().map(|k| k.t - start).collect(),
         key_poses: spec.keys.iter().map(|k| k.pose.clone()).collect(),
         face,
         load,
-        fires: glam::Vec3::from(spec.weapon.fires).normalize(),
+        fires: spec.weapon.fires.map(|f| glam::Vec3::from(f).normalize()),
         weapon_mass: match spec.weapon.kind {
             crate::spec::Kind::Empty => 1.5,
             _ => crate::physics::weapon_mass(&spec.weapon),
@@ -203,6 +211,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         poses: Vec::new(),
         frames: Vec::new(),
         hits: Vec::new(),
+        releases: Vec::new(),
         looping: false,
         windup: true,
         key_times: Vec::new(),
@@ -211,7 +220,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         // The preview mannequin has no face.
         face: Vec::new(),
         load: None,
-        fires: glam::Vec3::Z,
+        fires: None,
         weapon_mass: clips.first().map_or(1.1, |c| c.weapon_mass),
     };
     for (i, clip) in clips.iter().enumerate() {
@@ -277,6 +286,38 @@ fn ponytail(frames: &[Solved]) -> Vec<[Vec3; TAIL]> {
     out
 }
 
+fn events(clip: &Clip) -> Vec<serde_json::Value> {
+    let frames = &clip.frames;
+    let last = frames.len().saturating_sub(1);
+    let out = |v: Vec3| {
+        let r = |c: f32| (c as f64 * 1000.0).round() / 1000.0;
+        [r(v.x), r(v.y), r(-v.z)]
+    };
+    let mut list: Vec<(f32, &str)> = clip.hits.iter().map(|&t| (t, "hit")).chain(clip.releases.iter().map(|&t| (t, "release"))).collect();
+    list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    list.into_iter()
+        .map(|(t, kind)| {
+            let i = ((t * FPS as f32).round() as usize).min(last);
+            let (a, b) = (i.saturating_sub(1), (i + 1).min(last));
+            let speed = |get: &dyn Fn(&Solved) -> Vec3| (get(&frames[b]) - get(&frames[a])) * FPS as f32 / (b - a).max(1) as f32;
+            let hand = |bone: Bone| move |f: &Solved| f.position[bone as usize];
+            let (right, left) = (hand(Bone::RHand), hand(Bone::LHand));
+            let between = |f: &Solved| (right(f) + left(f)) * 0.5;
+            serde_json::json!({
+                "t": t,
+                "frame": i,
+                "kind": kind,
+                "right_hand": out(right(&frames[i])),
+                "left_hand": out(left(&frames[i])),
+                "between_hands": out(between(&frames[i])),
+                "hands_velocity": out(speed(&between)),
+                "tip": out(frames[i].tip),
+                "tip_velocity": out(speed(&|f: &Solved| f.tip)),
+            })
+        })
+        .collect()
+}
+
 /// The file the game imports: every bone's rotation away from the T-pose, per frame.
 pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
     let hips = Bone::Hips as usize;
@@ -290,6 +331,9 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         "after": clip.after,
         "cancel": clip.cancel,
         "stops": clip.stops,
+        // Hits and releases with where the hands and the weapon are and how fast they move,
+        // `[right, up, forward]` in metres of this body, so the game can launch or spawn from them.
+        "events": events(clip),
         "stepped": clip.stepped,
         "loop": clip.looping,
         "bones": NAMES,

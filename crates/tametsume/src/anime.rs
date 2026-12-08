@@ -24,7 +24,7 @@ fn exaggerate(pose: &Pose, hit: &Pose, k: f32) -> Pose {
 /// A pose keyed twice in a row creeps further away from whatever comes next.
 pub fn drift(keys: &mut [Key], spec: &[KeySpec], k: f32) {
     for i in 1..keys.len().saturating_sub(1) {
-        if spec[i].pose == spec[i - 1].pose {
+        if spec[i].pose == spec[i - 1].pose && !spec[i].held {
             keys[i].pose = exaggerate(&keys[i].pose, &keys[i + 1].pose, k);
         }
     }

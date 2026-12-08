@@ -123,9 +123,11 @@ fn shots(clip: &Clip) -> Vec<Shot> {
             let barrel = authored((f.tip - f.grip).normalize_or(Vec3::NEG_Z));
             let heading = |v: Vec3| v.x.atan2(v.z);
             let pitch = |v: Vec3| v.y.clamp(-1.0, 1.0).asin();
-            let mut yaw = (heading(barrel) - heading(clip.fires)).to_degrees();
+            let i = ((t * FPS as f32).round() as usize).min(frames.len() - 1);
+            let fires = clip.fires.unwrap_or_else(|| authored(clip.poses[i].blade).normalize_or(Vec3::Z));
+            let mut yaw = (heading(barrel) - heading(fires)).to_degrees();
             yaw = (yaw + 540.0).rem_euclid(360.0) - 180.0;
-            let up = (pitch(barrel) - pitch(clip.fires)).to_degrees();
+            let up = (pitch(barrel) - pitch(fires)).to_degrees();
             Shot { t, muzzle: round(authored(f.tip), 1000.0), barrel: round(barrel, 1000.0), off_deg: [yaw.round(), up.round()] }
         })
         .collect()
@@ -930,8 +932,10 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
                 code: "muzzle_off",
                 t: s.t,
                 message: format!(
-                    "at the shot the barrel points {:.0} degrees {side} of and {:.0} degrees {high} where the shot goes ([{:.2}, {:.2}, {:.2}]): the bullet leaves the muzzle at an angle. Make `blade` that direction at the hit, or set `[weapon] fires` to what the game really does",
-                    yaw.abs(), up.abs(), clip.fires.x, clip.fires.y, clip.fires.z
+                    "at the shot the barrel points {:.0} degrees {side} of and {:.0} degrees {high} where the shot goes ({}): the bullet leaves the muzzle at an angle. {}",
+                    yaw.abs(), up.abs(),
+                    clip.fires.map_or("where `blade` aims".to_string(), |f| format!("[{:.2}, {:.2}, {:.2}]", f.x, f.y, f.z)),
+                    if clip.fires.is_some() { "Make `blade` that direction at the hit, or set `[weapon] fires` to what the game really does" } else { "No arm could hold that aim: move `right_hand` or `right_elbow` until `blade_adjusted` is gone" }
                 ),
             });
         }

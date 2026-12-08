@@ -54,6 +54,9 @@ it keeps creeping (`drift`).
   and `hand_jump` fires, ease with `out` or take a few frames more rather than `snap`.
 - A parry is a short strike that knocks the blow aside, not a held guard: set `windup = false`, put the
   hit within the first 0.1 s and check `early_travel_cm` (a parry that has not moved has met nothing).
+- A pose a game frame must land on (an aim, a contact) gets `hold` on its key. A throw marks the
+  frame the hands let go with `release = true`; clip.json's `events` then say where the hands are and
+  how fast they move, for the game to launch from.
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
 - Spins use `spin`, counting past 360. Lift the feet while turning.
 - Flips use `flip` (head over heels, negative for a back flip) and cartwheels `tumble`, both
@@ -146,7 +149,7 @@ The sheet cannot show a face; check it on the character.
 | `chain_reversed` | the hips or chest are still speeding up after the weapon has peaked. Move hip and chest turn out of the follow-through pose into the stretch before the hit |
 | `whole_body` | the trunk carries too much or too little of the blow, or turns after the weapon. The tool tried changes on a copy and prints the values that worked (`pose`: field [now] -> [try]); write those, compile and look. If nothing worked it says what to move by hand: usually the wind-up hand further back against the chest and the follow-through's chest turn carried on less |
 | `wrist_edge` | the edge leads only because the wrist is cranked round (`chain.edge_deg` second number large). Turn `blade` toward where the forearm already faces, or aim `right_elbow` so the forearm faces the travel |
-| `muzzle_off` | at a pistol's hit the barrel points away from where the game sends the shot (`[weapon] fires`, straight ahead by default). Make `blade` that direction at the hit; the report's `shots` gives the muzzle and barrel for the game to fire from |
+| `muzzle_off` | at a pistol's hit the barrel points away from where the shot goes: where `blade` aims, or `[weapon] fires` for a game that fires along a fixed direction. Move the hand or elbow until the aim can be held, or make `blade` that direction; the report's `shots` gives the muzzle and barrel for the game to fire from |
 | `end_gap` | the last frame is not where the motion named in `then` begins. Key that motion's first pose last; if it already is, the arm or blade still differs: check the elbow hint and `blade` of that key |
 
 ## Finishing

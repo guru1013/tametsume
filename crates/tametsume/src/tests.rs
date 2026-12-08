@@ -1368,3 +1368,86 @@ fn each_hit_reports_how_hard_it_lands() {
     // Six times the mass: the hammer lands harder even if it moves no faster.
     assert!(s.momentum > c.momentum * 2.0, "{} vs {}", s.momentum, c.momentum);
 }
+
+#[test]
+fn a_shot_aimed_down_is_measured_along_its_aim_unless_the_game_fires_ahead() {
+    let motion = |fires: &str| {
+        format!(
+            "name='down'
+[weapon]
+kind='pistol'
+length=0.18
+{fires}
+[poses.aim]
+right_hand=[0.15, 1.2, 0.45]
+right_elbow=[0.7, -0.7, 0.0]
+blade=[0.0, -0.64, 0.77]
+[[keys]]
+t=0.0
+pose='aim'
+[[keys]]
+t=0.15
+pose='aim'
+hit=true
+[[keys]]
+t=0.4
+pose='aim'
+"
+        )
+    };
+    let report = |fires: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&motion(fires)).unwrap();
+        check(&crate::compile::compile(&spec, &Skeleton::default(), None).unwrap(), None)
+    };
+    let along = report("");
+    assert!(!along.issues.iter().any(|i| i.code == "muzzle_off"), "{:?}", along.shots[0].off_deg);
+    let ahead = report("fires=[0.0, 0.0, 1.0]");
+    assert!(ahead.issues.iter().any(|i| i.code == "muzzle_off"));
+}
+
+#[test]
+fn a_hold_stays_exactly_on_its_pose_and_a_release_is_exported() {
+    let motion = r#"
+name = "throw"
+[weapon]
+kind = "empty"
+[feel]
+drift = 0.3
+[poses.ready]
+right_hand = [0.25, 1.1, -0.2]
+[poses.aim]
+right_hand = [0.2, 1.5, -0.1]
+right_elbow = [0.8, 0.2, -0.4]
+[poses.throw]
+right_hand = [0.15, 1.2, 0.55]
+[[keys]]
+t = 0.0
+pose = "ready"
+[[keys]]
+t = 0.2
+pose = "aim"
+hold = 0.1
+[[keys]]
+t = 0.42
+pose = "throw"
+ease = "in"
+release = true
+[[keys]]
+t = 0.8
+pose = "ready"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+    assert_eq!(spec.keys.len(), 5);
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let hand = |t: f32| clip.frames[(t * 60.0).round() as usize].position[Bone::RHand as usize];
+    // Held for the whole hold despite drift; only the trunk's lead into the next move stirs it.
+    assert!(hand(0.2).distance(hand(0.3)) < 0.005, "{}", hand(0.2).distance(hand(0.3)));
+    let json = crate::compile::export(&clip, &Skeleton::default());
+    let events = json["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], "release");
+    assert!((events[0]["t"].as_f64().unwrap() - 0.4167).abs() < 0.01);
+    // Thrown forward: the hands are moving toward +forward when they let go.
+    assert!(events[0]["hands_velocity"][2].as_f64().unwrap() > 0.5, "{}", events[0]["hands_velocity"]);
+    assert!(toml::from_str::<crate::spec::MotionSpec>(&motion.replace("hold = 0.1", "hold = -0.1")).is_err());
+}

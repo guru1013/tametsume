@@ -81,7 +81,32 @@ pub enum Ease {
     In,
 }
 
-#[derive(Deserialize)]
+/// Keys as written, with each `hold` spelled out as a second key on the same pose.
+fn held_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<KeySpec>, D::Error> {
+    let written: Vec<KeySpec> = Deserialize::deserialize(d)?;
+    let mut out = Vec::with_capacity(written.len());
+    for k in written {
+        if k.hold < 0.0 {
+            return Err(serde::de::Error::custom(format!("key at t = {}: `hold` must not be negative", k.t)));
+        }
+        let end = (k.hold > 0.0).then(|| KeySpec {
+            t: k.t + k.hold,
+            pose: k.pose.clone(),
+            ease: Ease::Linear,
+            follow: 0.0,
+            hit: false,
+            release: false,
+            stop: 0.0,
+            hold: 0.0,
+            held: true,
+        });
+        out.push(k);
+        out.extend(end);
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct KeySpec {
     /// Seconds.
@@ -100,6 +125,17 @@ pub struct KeySpec {
     /// clip: the game freezes at run time, and only the preview video holds it.
     #[serde(default)]
     pub stop: f32,
+    /// Seconds to stay exactly on this pose before moving on, so a game frame lands on it
+    /// (an aim, a contact). Written as a second key on the same pose; drift leaves it still.
+    #[serde(default)]
+    pub hold: f32,
+    /// The hands let go of a thrown object here. The clip's `events` give the time, where the
+    /// hands are and how fast they move, for the game to launch it from.
+    #[serde(default)]
+    pub release: bool,
+    /// Made by `hold`, not written.
+    #[serde(skip)]
+    pub held: bool,
 }
 
 #[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
@@ -142,14 +178,15 @@ pub struct Weapon {
     /// the knuckles face, as in an ordinary sword grip. A weapon file gives it as `frame.edge`.
     pub edge: [f32; 3],
     /// Pistol only: the way the game sends the shot at each hit, `[right, up, forward]` in the
-    /// body's frame. Most games fire straight ahead of the character, the default; the barrel
-    /// should point there at the hit or the bullet leaves the muzzle sideways (`muzzle_off`).
-    pub fires: [f32; 3],
+    /// body's frame, when the game fires along a fixed direction (straight ahead, say) rather
+    /// than down the barrel. Left out, the shot goes where `blade` aims at the hit. Either way
+    /// `muzzle_off` warns when the barrel points elsewhere.
+    pub fires: Option<[f32; 3]>,
 }
 
 impl Default for Weapon {
     fn default() -> Self {
-        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0, edge: [0.0, -1.0, 0.0], fires: [0.0, 0.0, 1.0] }
+        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0, edge: [0.0, -1.0, 0.0], fires: None }
     }
 }
 
@@ -235,6 +272,7 @@ pub struct MotionSpec {
     #[serde(default)]
     pub weapon: Weapon,
     pub poses: BTreeMap<String, PoseSpec>,
+    #[serde(deserialize_with = "held_keys")]
     pub keys: Vec<KeySpec>,
     /// Mass, gravity and strength. Absent, the poses are played as written.
     pub physics: Option<Physics>,
