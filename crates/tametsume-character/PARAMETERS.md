@@ -37,7 +37,7 @@ the character's own.
 | `aspect` | 0.68 | 0.36..0.85 | 0.32..1.15 | Open height over eye width. Low is narrow and sharp. |
 | `spacing` | 1.12 | 0.9..1.5 | 0.55..1.8 | Gap between inner corners over eye width. |
 | `tilt_deg` | 4 | -10..15 | -18..22 | Outer corner raised, degrees. |
-| `upper_curve` | 0 | -1..1 | -1.5..1.5 | Flat to round upper lid. |
+| `upper_curve` | 0 | -1..1 | -1.5..1.5 | Flat to round upper lid. Flat also sharpens the outer corner. |
 | `lower_curve` | 0 | -1..1 | -1.5..1.5 | Flat to round lower lid. |
 
 ## [eyes.iris]
@@ -46,7 +46,7 @@ the character's own.
 |---|---|---|---|---|
 | `top_color` | #1f2f6b | #rrggbb |  | Iris colour under the upper lid. |
 | `bottom_color` | #5fb7e8 | #rrggbb |  | Iris colour at the bottom. |
-| `size` | 0.96 | 0.8..1.08 | 0.55..1.2 | Iris height over eye opening. |
+| `size` | 0.96 | 0.8..1.08 | 0.55..1.2 | Iris size over eye opening. The upper lid cuts off its top. |
 | `aspect` | 0.78 | 0.7..0.92 | 0.55..1.1 | Iris width over iris height. |
 
 ## [eyes.pupil]

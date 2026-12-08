@@ -3,7 +3,7 @@
 //! picture, which is what MToon's base and shade textures are.
 
 use crate::bust::{NECK_BOTTOM, NECK_TOP};
-use crate::curve::{bezier, lerp, smooth};
+use crate::curve::{bezier, catmull, lerp, smooth};
 use crate::hair;
 use crate::head::{FACE_MAX, FACE_MIN, Head, Layout};
 use crate::mesh::{Image, Mesh};
@@ -126,6 +126,29 @@ fn sample(curve: [Vec2; 4], from: f32, to: f32, n: usize) -> Vec<Vec2> {
     (0..=n).map(|i| bezier(curve, lerp(from, to, i as f32 / n as f32))).collect()
 }
 
+/// A smooth line through `points`, from fraction `from` to `to` of its length in points.
+fn through(points: &[Vec2], from: f32, to: f32, n: usize) -> Vec<Vec2> {
+    let last = points.len() - 1;
+    // Past the ends the line carries straight on.
+    let at = |i: isize| match i {
+        -1 => points[0] * 2.0 - points[1],
+        i if i as usize > last => points[last] * 2.0 - points[last - 1],
+        i => points[i as usize],
+    };
+    (0..=n)
+        .map(|k| {
+            let x = lerp(from, to, k as f32 / n as f32) * last as f32;
+            let i = (x.floor() as usize).min(last - 1) as isize;
+            catmull(at(i - 1), at(i), at(i + 1), at(i + 2), x - i as f32)
+        })
+        .collect()
+}
+
+/// A hair-fine curved lash: thick at the root, pointed at the end.
+fn lash_hair(root: Vec2, bend: Vec2, tip: Vec2, width: f32) -> Vec<Vec2> {
+    stroke(&sample([root, root.lerp(bend, 0.7), tip.lerp(bend, 0.5), tip], 0.0, 1.0, 10), |t| width * (1.0 - 0.92 * t))
+}
+
 /// One eye's outline in face coordinates.
 pub struct Eye {
     /// +1 is the character's left.
@@ -134,8 +157,9 @@ pub struct Eye {
     pub width: f32,
     pub height: f32,
     tilt: Vec2,
-    upper: [Vec2; 4],
-    lower: [Vec2; 4],
+    /// The lids in eye-local coordinates, both from the inner corner to the outer.
+    upper: [Vec2; 6],
+    lower: [Vec2; 7],
     pub iris_centre: Vec2,
     pub iris_radius: Vec2,
     pub opening: Vec<Vec2>,
@@ -144,11 +168,31 @@ pub struct Eye {
 impl Eye {
     pub fn new(c: &Character, layout: &Layout, side: f32) -> Eye {
         let (uc, lc) = (c.num("eyes.upper_curve"), c.num("eyes.lower_curve"));
-        let mut upper = [vec2(-1.0, -0.16), vec2(-0.78, 0.72 + 0.34 * uc), vec2(0.34, 1.22 + 0.34 * uc), vec2(1.0, 0.34)];
-        let mut lower = [vec2(-1.0, -0.16), vec2(-0.70, -0.92 - 0.3 * lc), vec2(0.52, -1.22 - 0.3 * lc), vec2(1.0, 0.34)];
+        // Drawn eyes are not almonds: a long flat upper lid, a corner that turns down, and a
+        // shallow rounded bottom. The curve parameters raise or drop the shoulders.
+        // A flattened lid (narrow, stern eyes) ends in a sharp point instead of turning down.
+        let sharp = -uc.min(0.0);
+        let corner = vec2(1.0, 0.16 + 0.34 * sharp);
+        let mut upper = [
+            vec2(-1.0, -0.02),
+            vec2(-0.80, 0.60 - 0.22 * uc),
+            vec2(-0.42, 0.93 - 0.04 * uc),
+            vec2(0.14, 1.0),
+            vec2(0.66, 0.84 - 0.04 * uc),
+            corner,
+        ];
+        let mut lower = [
+            vec2(-1.0, -0.02),
+            vec2(-0.86, -0.52 + 0.16 * lc),
+            vec2(-0.52, -0.88 + 0.08 * lc),
+            vec2(0.02, -1.0),
+            vec2(0.52, -0.88 + 0.08 * lc),
+            vec2(0.80, -0.52 + 0.16 * lc + 0.46 * sharp),
+            corner,
+        ];
         // Stretch so the opening is exactly the asked height.
-        let top = sample(upper, 0.0, 1.0, 40).iter().fold(f32::MIN, |a, p| a.max(p.y));
-        let bottom = sample(lower, 0.0, 1.0, 40).iter().fold(f32::MAX, |a, p| a.min(p.y));
+        let top = through(&upper, 0.0, 1.0, 40).iter().fold(f32::MIN, |a, p| a.max(p.y));
+        let bottom = through(&lower, 0.0, 1.0, 40).iter().fold(f32::MAX, |a, p| a.min(p.y));
         for p in upper.iter_mut().chain(lower.iter_mut()) {
             p.y = (p.y - (top + bottom) / 2.0) * 2.0 / (top - bottom);
         }
@@ -167,9 +211,10 @@ impl Eye {
         };
         let tall = c.num("eyes.iris.size") * layout.eye_h;
         let wide = (tall * c.num("eyes.iris.aspect")).min(layout.eye_w * 0.72);
-        eye.iris_radius = vec2(wide, tall) / 2.0;
-        // Resting on the lower lid, a touch toward the nose so the gaze meets the viewer.
-        eye.iris_centre = eye.centre + vec2(-side * 0.015 * layout.eye_w, -layout.eye_h * 0.47 + tall / 2.0);
+        // Taller than what shows: the upper lid cuts off the top of the iris.
+        eye.iris_radius = vec2(wide * 1.07, tall * 1.12) / 2.0;
+        // Resting on the lower lid, toward the nose so the gaze meets the viewer.
+        eye.iris_centre = eye.centre + vec2(-side * 0.045 * layout.eye_w, -layout.eye_h * 0.48 + eye.iris_radius.y);
         let mut opening = eye.upper_line(0.0, 1.0);
         opening.extend(eye.lower_line(0.0, 1.0).into_iter().rev());
         eye.opening = opening;
@@ -183,11 +228,11 @@ impl Eye {
     }
 
     fn upper_line(&self, from: f32, to: f32) -> Vec<Vec2> {
-        sample(self.upper, from, to, 32).into_iter().map(|p| self.at(p)).collect()
+        through(&self.upper, from, to, 32).into_iter().map(|p| self.at(p)).collect()
     }
 
     fn lower_line(&self, from: f32, to: f32) -> Vec<Vec2> {
-        sample(self.lower, from, to, 32).into_iter().map(|p| self.at(p)).collect()
+        through(&self.lower, from, to, 32).into_iter().map(|p| self.at(p)).collect()
     }
 
     pub fn lash_width(&self, c: &Character) -> f32 {
@@ -213,38 +258,48 @@ impl Eye {
         let lash = rgb(c.color("eyes.lash.color"));
         let (low, high) = bounds(&self.opening);
         let upper = self.upper_line(0.0, 1.0);
+        // How far straight below the upper lid, in eye heights.
         let below_lid = |p: Vec2| {
-            upper.windows(2).fold(f32::MAX, |d, w| {
-                let e = w[1] - w[0];
-                let t = ((p - w[0]).dot(e) / e.length_squared().max(1e-12)).clamp(0.0, 1.0);
-                d.min((p - w[0] - e * t).length())
-            }) / self.height
+            let lid = upper.windows(2).fold(None::<f32>, |found, w| {
+                let (a, b) = if w[0].x < w[1].x { (w[0], w[1]) } else { (w[1], w[0]) };
+                if p.x < a.x || p.x > b.x {
+                    return found;
+                }
+                let y = lerp(a.y, b.y, (p.x - a.x) / (b.x - a.x).max(1e-6));
+                Some(found.map_or(y, |f| f.max(y)))
+            });
+            lid.map_or(0.0, |y| (y - p.y) / self.height)
         };
 
-        // White, with the lid's shadow along its top.
-        let white = dim([0.99, 0.985, 0.98]);
-        let lid_shade = dim([0.76, 0.78, 0.86]);
+        // White, with the lid's shadow along its top as one hard-edged band.
+        let white = dim([0.995, 0.98, 0.955]);
+        let lid_shade = dim([0.77, 0.72, 0.72]);
         canvas.paint(low, high, |p| {
             let cover = coverage(signed_distance(&self.opening, p), texel);
             if cover == 0.0 {
                 return (0.0, white);
             }
-            (cover, mix(lid_shade, white, smooth(0.12, 0.17, below_lid(p))))
+            let across = ((p.x - self.centre.x).abs() / (self.width / 2.0)).min(1.0);
+            let band = 0.19 * (1.0 - 0.75 * smooth(0.3, 0.95, across));
+            (cover, mix(lid_shade, white, smooth(band - 0.01, band + 0.01, below_lid(p))))
         });
 
-        // Iris: dark under the lid, bright below, with a rim, a pupil and a glow at the bottom.
+        // Iris in flat cel areas: dark above, light below, a pool of light on the lower rim,
+        // all inside a heavy dark ring.
         let top = rgb(c.color("eyes.iris.top_color"));
         let bottom = rgb(c.color("eyes.iris.bottom_color"));
-        let rim = scale(top, 0.55);
+        let rim = scale(top, 0.32);
         let pupil_size = c.num("eyes.pupil.size");
         let pupil = match c.choice("eyes.pupil.shape") {
-            "round" => vec2(pupil_size, pupil_size * 0.85),
-            "slit" => vec2(pupil_size * 0.34, pupil_size * 1.45),
-            _ => vec2(pupil_size * 0.78, pupil_size * 1.05),
+            "round" => vec2(pupil_size * 0.7, pupil_size * 0.6),
+            "slit" => vec2(pupil_size * 0.28, pupil_size * 1.3),
+            _ => vec2(pupil_size * 0.56, pupil_size * 0.72),
         };
         let radius = self.iris_radius;
         let centre = self.iris_centre;
         let iris_texel = texel / radius.x;
+        // Whether `q` (iris units) is inside an ellipse, as coverage.
+        let within = |q: Vec2, at: Vec2, size: Vec2| coverage((((q - at) / size).length() - 1.0) * size.min_element() / iris_texel, 1.0);
         canvas.paint(centre - radius, centre + radius, |p| {
             let q = (p - centre) / radius;
             let r = q.length();
@@ -252,35 +307,32 @@ impl Eye {
             if cover == 0.0 {
                 return (0.0, top);
             }
-            let mut color = mix(top, bottom, smooth(0.35, -0.65, q.y));
+            let mut color = mix(scale(top, 0.92), top, smooth(0.5, 0.0, q.y));
+            let middle = mix(top, bottom, 0.68);
+            color = mix(color, middle, within(q, vec2(0.0, -0.66), vec2(0.96, 0.84)));
+            color = mix(color, bottom, within(q, vec2(0.0, -0.80), vec2(0.78, 0.66)) * smooth(0.0, -0.7, q.y));
             // Fine spokes in the lower half.
             let spoke = ((q.y.atan2(q.x) * 17.0).sin() * (q.y.atan2(q.x) * 7.0).cos()).max(0.0);
-            color = mix(color, scale(bottom, 1.25), spoke * 0.35 * smooth(0.45, 0.65, r) * smooth(0.0, -0.3, q.y));
-            // The glow: a crescent above the lower rim.
-            let outer = (q - vec2(0.0, -0.02)).length() < 0.84;
-            let inner = (q - vec2(0.0, 0.30)).length() < 0.86;
-            if outer && !inner && q.y < -0.2 {
-                color = mix(color, mix(bottom, [1.0, 1.0, 1.0], 0.5), 0.75);
-            }
-            let in_pupil = ((q - vec2(0.0, 0.04)) / pupil).length();
-            color = mix(color, scale(top, 0.3), coverage((in_pupil - 1.0) * pupil.x / iris_texel, 1.0));
-            // A pool of light at the bottom.
-            let pool = ((q - vec2(0.04, -0.60)) / vec2(0.40, 0.25)).length();
-            color = mix(color, mix(bottom, [1.0, 1.0, 0.82], 0.7), coverage((pool - 1.0) * 0.25 / iris_texel, 1.0));
-            // Rim, heavier at the top.
-            color = mix(color, rim, smooth(0.78 - 0.1 * q.y.max(0.0), 0.88, r));
+            color = mix(color, scale(bottom, 1.2), spoke * 0.3 * smooth(0.5, 0.65, r) * smooth(0.0, -0.3, q.y));
+            color = mix(color, scale(top, 0.28), within(q, vec2(0.0, 0.06), pupil));
+            let glow = mix(bottom, [1.0, 1.0, 0.62], 0.78);
+            color = mix(color, glow, within(q, vec2(0.02, -0.70), vec2(0.50, 0.30)));
+            // The ring, heavier at the top.
+            let inner = 0.83 - 0.07 * q.y.max(0.0);
+            color = mix(color, rim, smooth(inner - 0.015, inner + 0.015, r));
             // The upper lid's shadow across the iris.
-            color = mix(color, scale(top, 0.45), 1.0 - smooth(0.20, 0.34, below_lid(p)));
+            color = mix(color, rim, 0.8 * (1.0 - smooth(0.17, 0.20, below_lid(p))));
             (cover, dim(color))
         });
 
-        // Catch lights, the same way round in both eyes.
+        // Catch lights, the same way round in both eyes: a broad one up and to one side that
+        // breaks the ring, a small one opposite. Their corners are squared off, as drawn.
         let size = c.num("eyes.highlight.size");
         let count = c.num("eyes.highlight.count") as usize;
-        let lights = [
-            (vec2(-0.40, 0.34), vec2(0.58, 0.46), -0.5f32),
-            (vec2(0.42, -0.42), vec2(0.28, 0.20), 0.7),
-            (vec2(0.38, -0.12), vec2(0.13, 0.12), 0.0),
+        let lights: [(Vec2, Vec2, f32); 3] = [
+            (vec2(-0.56, 0.32), vec2(0.62, 0.46), -0.85),
+            (vec2(0.76, -0.40), vec2(0.25, 0.19), 0.6),
+            (vec2(0.38, -0.10), vec2(0.12, 0.11), 0.0),
         ];
         for (at, shape, turn) in lights.into_iter().take(count) {
             let at = centre + at * radius;
@@ -288,75 +340,87 @@ impl Eye {
             if shape.x <= 0.0 {
                 continue;
             }
-            let turn = Vec2::from_angle(-turn);
-            canvas.paint(at - Vec2::splat(shape.x * 1.3), at + Vec2::splat(shape.x * 1.3), |p| {
-                let q = turn.rotate(p - at) / shape;
-                let cover = coverage((q.length() - 1.0) * shape.y / texel, 1.0)
+            let turn = Vec2::from_angle(turn);
+            canvas.paint(at - Vec2::splat(shape.max_element() * 1.3), at + Vec2::splat(shape.max_element() * 1.3), |p| {
+                let q = (turn.rotate(p - at) / shape).abs();
+                let r = (q.x.powf(2.8) + q.y.powf(2.8)).powf(1.0 / 2.8);
+                let cover = coverage((r - 1.0) * shape.min_element() / texel, 1.0)
                     * coverage(signed_distance(&self.opening, p), texel);
                 (cover, if shaded { [0.86, 0.87, 0.95] } else { [1.0, 1.0, 1.0] })
             });
         }
 
-        // Upper lash: a heavy tapering band that flicks out at the corner.
+        // The upper lash is one shape: fine at the inner end, swelling outward, ending in a
+        // point past the corner and a wedge that runs down the outer side of the eye.
         let weight = self.lash_width(c);
         let flick = c.num("eyes.lash.flick");
+        let lash_color = if shaded { scale(lash, 0.85) } else { lash };
         let line = self.upper_line(0.0, 1.0);
         let n = line.len();
-        let thickness = |t: f32| weight * (0.3 + 0.7 * smooth(0.0, 0.6, t));
-        let mut band: Vec<Vec2> = (0..n)
-            .map(|i| {
-                let t = i as f32 / (n - 1) as f32;
-                line[i] + vec2(0.0, thickness(t))
-            })
-            .collect();
-        let end = self.upper[3];
-        band.push(self.at(end + vec2(0.14 + 0.24 * flick, 0.10 + 0.14 * flick)));
-        band.push(self.at(end + vec2(0.03, -0.16 - 0.10 * flick)));
-        band.push(self.at(end + vec2(-0.12, -0.10)));
+        let thickness = |t: f32| weight * (0.18 + 0.72 * smooth(0.0, 0.42, t) + 0.30 * smooth(0.5, 0.82, t));
+        let end = self.upper[5];
+        let up = |t: f32| 2.0 * thickness(t) / self.height;
+        let mut band: Vec<Vec2> =
+            (0..n - 4).map(|i| line[i] + vec2(0.0, thickness(i as f32 / (n - 1) as f32))).collect();
+        // The point past the corner.
+        let tip = end + vec2(0.05 + 0.34 * flick, 0.03 + 0.37 * flick);
+        band.push(self.at(tip));
+        // Down the outer side to the lower lid, as deep as the lash is heavy and flicked.
+        let reach = (weight / self.height * 8.0 * flick).min(1.0);
+        let wedge = through(&self.lower, 1.0, 1.0 - 0.20 * reach, 6);
+        let foot = *wedge.last().unwrap_or(&end);
+        band.push(self.at(end.lerp(foot, 0.2) + vec2(0.03, 0.02) * reach));
+        band.push(self.at(foot + vec2(0.0, -0.02)));
+        band.extend(wedge.iter().rev().skip(1).map(|&p| self.at(p + vec2(-0.03, 0.02))));
+        // Back along the lid, just over the eye.
         band.extend((0..n - 3).rev().map(|i| {
-            let t = i as f32 / (n - 1) as f32;
-            line[i] - vec2(0.0, weight * 0.16 * smooth(0.0, 0.3, t))
+            line[i] - vec2(0.0, weight * 0.14 * smooth(0.0, 0.3, i as f32 / (n - 1) as f32))
         }));
-        let lash_color = if shaded { scale(lash, 0.85) } else { lash };
         canvas.fill(&band, lash_color, 1.0);
-        // Two separate lashes at the outer end.
+        // Single lashes: a few sweeping up and out, one at the inner end.
         if flick > 0.05 {
-            for (t, reach) in [(0.72, 0.65), (0.85, 0.9), (0.97, 1.0)] {
-                let base = bezier(self.upper, t);
-                let up = vec2(0.0, 2.0 * thickness(t) / self.height);
-                let spike = [
-                    self.at(base + up * 0.6 + vec2(-0.09, 0.0)),
-                    self.at(base + up + vec2(0.17, 0.16) * reach * (0.5 + flick)),
-                    self.at(base + up * 0.4 + vec2(0.07, 0.0)),
-                ];
-                canvas.fill(&spike, lash_color, 1.0);
+            let root = |t: f32| through(&self.upper, t, t, 1)[0] + vec2(0.0, up(t) * 0.75);
+            let fine = weight * 0.34;
+            for (t, bend, tip) in [
+                (0.62, vec2(0.16, 0.10), vec2(0.28, 0.34)),
+                (0.76, vec2(0.22, 0.05), vec2(0.40, 0.24)),
+                (0.87, vec2(0.22, 0.00), vec2(0.42, 0.10)),
+            ] {
+                let from = root(t);
+                let long = 0.45 + flick;
+                canvas.fill(&lash_hair(self.at(from), self.at(from + bend * long), self.at(from + tip * long), fine), lash_color, 1.0);
             }
+            let from = root(0.14);
+            let hair = lash_hair(self.at(from), self.at(from + vec2(-0.08, 0.08)), self.at(from + vec2(-0.20, 0.10) * (0.5 + flick)), fine * 0.6);
+            canvas.fill(&hair, lash_color, 0.9);
         }
-        // Lower lash, strongest toward the outer corner.
+        // Lower lash: a short firm line under the iris, two ticks outside it.
         let under = c.num("eyes.lash.lower");
         if under > 0.0 {
-            let line = self.lower_line(0.42, 0.95);
-            let shape = stroke(&line, |t| self.height * 0.105 * under * (0.15 + 0.85 * (t * PI * 0.85).sin()));
-            canvas.fill(&shape, mix(lash, skin, 0.15), 0.95);
-            let inner = self.lower_line(0.12, 0.42);
-            let shape = stroke(&inner, |t| self.height * 0.035 * under * t);
-            canvas.fill(&shape, mix(lash, skin, 0.45), 0.8);
-            // Two stray lower lashes at the corner.
-            for t in [0.80, 0.90] {
-                let base = bezier(self.lower, t);
-                let dash = stroke(&[self.at(base + vec2(0.0, -0.10)), self.at(base + vec2(0.07, -0.24))], |_| {
-                    self.height * 0.028 * under * 2.0
+            let shape = stroke(&self.lower_line(0.36, 0.66), |t| self.height * 0.09 * under * (0.2 + 0.8 * (t * PI).sin()));
+            canvas.fill(&shape, mix(lash, skin, 0.08), 1.0);
+            let shape = stroke(&self.lower_line(0.66, 0.86), |t| self.height * 0.035 * under * (1.0 - 0.6 * t));
+            canvas.fill(&shape, mix(lash, skin, 0.4), 0.85);
+            for t in [0.74, 0.81] {
+                let base = through(&self.lower, t, t, 1)[0];
+                let dash = stroke(&[self.at(base + vec2(0.0, -0.05)), self.at(base + vec2(0.07, -0.17))], |s| {
+                    self.height * 0.065 * under * (1.0 - 0.5 * s)
                 });
-                canvas.fill(&dash, mix(lash, skin, 0.2), 0.9);
+                canvas.fill(&dash, mix(lash, skin, 0.15), 0.95);
             }
         }
-        // The crease of the lid.
+        // The crease of the lid: close over the lash and following it.
         let crease = c.num("eyes.double_lid");
         if crease > 0.0 {
-            let line: Vec<Vec2> =
-                self.upper_line(0.2, 0.86).into_iter().map(|p| p + vec2(0.0, weight + self.height * 0.13)).collect();
-            let shape = stroke(&line, |t| self.height * 0.04 * (0.2 + 0.8 * (t * PI).sin()));
-            canvas.fill(&shape, mix(skin, [0.55, 0.27, 0.30], 0.75), crease);
+            let line: Vec<Vec2> = (0..=32)
+                .map(|i| {
+                    let t = lerp(0.22, 0.80, i as f32 / 32.0);
+                    let lid = through(&self.upper, t, t, 1)[0];
+                    self.at(lid) + vec2(0.0, thickness(t) + self.height * (0.085 + 0.03 * (t * PI).sin()))
+                })
+                .collect();
+            let shape = stroke(&line, |t| self.height * 0.036 * (0.25 + 0.75 * (t * PI).sin()));
+            canvas.fill(&shape, mix(skin, [0.45, 0.20, 0.22], 0.82), crease.sqrt());
         }
     }
 }
