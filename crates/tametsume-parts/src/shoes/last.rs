@@ -22,6 +22,8 @@ pub struct Last {
     /// Top of the shaft, or 0 for a low shoe.
     pub top: f32,
     d: Design,
+    /// How far back the skin reaches along the middle of the leg, every 2 mm of height.
+    skin_back: Vec<f32>,
     /// A body with gaps at its joints (a robot's) has them filled for the shoe.
     gappy: bool,
 }
@@ -51,9 +53,16 @@ impl Last {
         let back = reach(0.0, 1.0, [0.018, 0.03, 0.045]);
         let top = if design.shaft > 0.0 { rig.ankle.y + design.shaft * (rig.knee.y - rig.ankle.y) } else { 0.0 };
         let front = toe - design.toe_room * k / 1000.0 * 0.8 - 0.002;
-        let rear = back + (design.width * 0.6).min(8.0) * k / 1000.0;
-        let mut last = Last { rig, skin, toe, back, front, rear, top, d: design.clone(), gappy: false };
+        let rear = back + (design.width * 0.6).min(8.0) * k / 1000.0 + 0.005 * k;
+        let mut last = Last { rig, skin, toe, back, front, rear, top, d: design.clone(), skin_back: Vec::new(), gappy: false };
         last.gappy = last.find_gaps();
+        last.skin_back = (0..=120)
+            .map(|i| {
+                let y = i as f32 * 0.002;
+                let from = vec3(last.rig.ankle.x, y, last.rig.ankle.z);
+                if last.skin_distance(from) < 0.0 { from.z + exit(&|p: Vec3| last.skin_distance(p), from, Vec3::Z, 0.2) } else { f32::NAN }
+            })
+            .collect();
         last
     }
 
@@ -143,7 +152,7 @@ impl Last {
         let dx = p.x - self.axis(z);
         let middle = top * 0.4;
         let rx = (if dx > 0.0 { inner } else { outer }).max(1e-4);
-        let (ry, n) = if p.y > middle { ((top - middle).max(1e-4), if self.d.flat_profile { 2.3 } else { 2.1 }) } else { (middle + 0.0022, 4.5) };
+        let (ry, n) = if p.y > middle { ((top - middle).max(1e-4), if self.d.flat_profile == 1 { 2.3 } else { 2.1 }) } else { (middle + 0.0022, 4.5) };
         let u = (dx.abs() / rx).powf(n) + ((p.y - middle).abs() / ry).powf(n);
         let d = (u.powf(1.0 / n) - 1.0) * rx.min(ry);
         d.max(self.front - p.z).max(p.z - self.rear_at(p.y))
@@ -153,12 +162,24 @@ impl Last {
     /// bulge low down, then the hollow behind the ankle where the Achilles tendon runs.
     pub fn rear_at(&self, y: f32) -> f32 {
         let k = self.rig.scale;
-        if self.d.flat_profile {
+        if self.d.flat_profile == 1 {
             return self.rear;
         }
+        if self.d.flat_profile == 2 {
+            let low = 0.003 * k * (1.0 - smooth(0.0, 0.034 * k, y));
+            return self.rear - low - 0.013 * k * smooth(0.040 * k, 0.085 * k, y);
+        }
+        // Behind the ankle the last follows the Achilles: the skin's own back, with a little
+        // ease, so the hollow is as deep as the leg's. Below that it is the rounded heel.
+        let at = (y / 0.002).clamp(0.0, 119.999);
+        let (i, t) = (at as usize, at.fract());
+        let (a, b) = (self.skin_back[i], self.skin_back[i + 1]);
+        let skin = if a.is_nan() || b.is_nan() { return self.rear } else { a + (b - a) * t };
         let low = 0.003 * k * (1.0 - smooth(0.0, 0.034 * k, y));
-        let hollow = 0.013 * k * smooth(0.040 * k, 0.085 * k, y);
-        self.rear - low - hollow
+        // The counter cups the heel: a rounded bulge a little behind the bone, at the height
+        // where the heel bone is widest, then the shoe hugs the tendon.
+        let cup = 0.005 * k * (-((y - 0.034 * k) / (0.028 * k)).powi(2)).exp();
+        (skin + 0.0075 * k + cup).min(self.rear - low)
     }
 
     /// The rise of the instep over the straight ramp from the ball to the shin: a dome that
@@ -166,13 +187,18 @@ impl Last {
     /// behind it.
     pub fn dome(&self, z: f32) -> f32 {
         let k = self.rig.scale;
-        if self.d.flat_profile {
+        if self.d.flat_profile == 1 {
             return 0.0;
         }
+        if self.d.flat_profile == 2 {
+            let peak = -0.045 * k;
+            let t = ((z - ball_z(self)) / (peak - ball_z(self))).clamp(0.0, 1.0);
+            return 0.016 * k * (1.0 - (1.0 - t).powi(2)) * (1.0 - smooth(peak, 0.012 * k, z));
+        }
         let ball = self.rig.ball.z;
-        let peak = -0.045 * k;
+        let peak = -0.055 * k;
         let t = ((z - ball) / (peak - ball)).clamp(0.0, 1.0);
-        0.016 * k * (1.0 - (1.0 - t).powi(2)) * (1.0 - smooth(peak, 0.012 * k, z))
+        0.026 * k * (1.0 - (1.0 - t).powi(3)) * (1.0 - smooth(peak, 0.012 * k, z))
     }
 
     /// The leg's centre at height `y` and the shaft's radii there: front, back, inner, outer.
@@ -202,7 +228,7 @@ impl Last {
         let mut d = self.foot_part(p);
         if self.top > 0.0 {
             let s = self.shaft_part(p);
-            let blend = 0.036;
+            let blend = 0.016;
             let h = (blend - (d - s).abs()).max(0.0) / blend;
             d = d.min(s) - h * h * blend * 0.25;
         }
@@ -305,4 +331,8 @@ impl Last {
         let p = centre + way * if field(centre) < 0.0 { exit(&field, centre, way, 0.16) } else { 0.0 };
         (p, gradient(&field, p))
     }
+}
+
+fn ball_z(last: &Last) -> f32 {
+    last.rig.ball.z
 }

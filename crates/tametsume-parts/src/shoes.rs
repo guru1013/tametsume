@@ -75,11 +75,11 @@ fn shade_tone(c: [u8; 3]) -> [u8; 3] {
 }
 
 pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
-    build_with(spec, wearer, make::Notch::Open, false)
+    build_with(spec, wearer, make::Notch::Open, 0)
 }
 
 /// `notch` picks the tabi's toe: the tests use the other shapes to see that they are caught.
-fn build_with(spec: &toml::Table, wearer: &Wearer, notch: make::Notch, flat: bool) -> Result<Part, String> {
+fn build_with(spec: &toml::Table, wearer: &Wearer, notch: make::Notch, flat: u8) -> Result<Part, String> {
     let mut d = design::Design::new(spec)?;
     d.flat_profile = flat;
     let shoe = make::make_with(wearer, &d, notch);
@@ -163,6 +163,14 @@ fn rejudge(pieces: &[Piece], meta: &Value, wearer: &Wearer) -> Vec<crate::Issue>
 /// side and back, then the same at the size of the game. For looking at heels and soles,
 /// which the shared sheet shows in the flat-footed bind pose.
 pub fn worn_sheet(part: &Part, wearer: &Wearer) -> Result<tametsume_character::mesh::Image, String> {
+    worn_sheet_with(part, wearer, false)
+}
+
+/// The same, and with `reference` only the side and three-quarter close-ups, with the limits
+/// the profile checks hold the shoe to drawn in: the leg's Achilles line (green) and the
+/// most the back may stand off it (red), and at half the foot's length the instep height of a
+/// bare adult foot (green tick) and the least a shoe is asked to have (red tick).
+pub fn worn_sheet_with(part: &Part, wearer: &Wearer, reference: bool) -> Result<tametsume_character::mesh::Image, String> {
     use tametsume_character::mesh::{Image, Material, Mesh, Model, Part as Kind, Primitive};
     use tametsume_character::render::{Renderer, View};
     let rig = Rig::new(wearer);
@@ -209,8 +217,50 @@ pub fn worn_sheet(part: &Part, wearer: &Wearer) -> Result<tametsume_character::m
         }).collect();
         add(p.color, ps, p.normals.clone(), p.indices.clone(), 0.0015);
     }
+    if reference {
+        let (back, toe, rear) = check::reference_lines(&rig, &skin);
+        let length = rear - toe;
+        let k = rig.scale;
+        let mut ribbon = |points: &[(f32, f32)], color: [u8; 3]| {
+            let (mut ps, mut ns, mut is) = (Vec::new(), Vec::new(), Vec::new());
+            for side in [-0.075f32, 0.075] {
+                for pair in points.windows(2) {
+                    let ((y0, z0), (y1, z1)) = (pair[0], pair[1]);
+                    let (dy, dz) = (y1 - y0, z1 - z0);
+                    let len = (dy * dy + dz * dz).sqrt().max(1e-6);
+                    let (ny, nz) = (-dz / len * 0.0011, dy / len * 0.0011);
+                    let x = rig.ankle.x + side;
+                    let first = ps.len() as u32;
+                    for (y, z, s) in [(y0, z0, -1.0), (y0, z0, 1.0), (y1, z1, 1.0), (y1, z1, -1.0)] {
+                        ps.push(vec3(x, y + ny * s, z + nz * s));
+                        ns.push(Vec3::X);
+                    }
+                    is.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+                }
+            }
+            add(color, ps, ns, is, 0.0);
+        };
+        let green = [30, 170, 60];
+        let red = [220, 30, 40];
+        ribbon(&back, green);
+        let off: Vec<(f32, f32)> = back.iter().filter(|p| p.0 >= 0.055 * k).map(|p| (p.0, p.1 + 0.013 * k)).collect();
+        ribbon(&off, red);
+        let z = toe + 0.5 * length;
+        ribbon(&[(0.0, z), (0.24 * length, z)], green);
+        ribbon(&[(0.24 * length, z), (0.325 * length, z)], red);
+        ribbon(&[(0.24 * length, z - 0.012), (0.24 * length, z + 0.012)], green);
+        ribbon(&[(0.325 * length, z - 0.012), (0.325 * length, z + 0.012)], red);
+    }
     let renderer = Renderer::new(&model);
     let (w, h) = (330usize, 330usize);
+    if reference {
+        let mut sheet = Image::new(2 * (w + 2), h + 2, [196, 199, 210]);
+        for (i, (yaw, pitch)) in [(90.0f32, 0.0f32), (45.0, 10.0)].into_iter().enumerate() {
+            let view = View { yaw, pitch, target: turn(vec3(-rig.ankle.x, 0.075 + pose.rise * 0.5, 0.0)), half: 0.14, width: w, height: h, light: (-55.0, 25.0) };
+            sheet.blit(&renderer.picture(&view), i * (w + 2), 0);
+        }
+        return Ok(sheet);
+    }
     let mut sheet = Image::new(4 * (w + 2), 2 * (h + 2) + 2, [196, 199, 210]);
     let target = vec3(0.0, 0.1 + pose.rise * 0.5, 0.0);
     for (i, yaw) in [0.0f32, 35.0, 90.0, 180.0].into_iter().enumerate() {

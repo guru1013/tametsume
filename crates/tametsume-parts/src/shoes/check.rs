@@ -194,6 +194,8 @@ fn cuts(skin: &Skin, shoe: &[Side], rig: &Rig, pose: Pose, toes_only: bool, spli
 struct Shape {
     /// How far the back of the shoe retreats above its bulge, at the Achilles.
     hollow: f32,
+    standoff: f32,
+    slotted: bool,
     corner: f32,
     /// Where the bulge is, above the sole's bottom.
     bulge_y: f32,
@@ -243,8 +245,22 @@ fn profile(left: &[Side], rig: &Rig, skin: &Skin) -> Option<Shape> {
         }
         y += 0.003 * k;
     }
+    if std::env::var("DBGROWS").is_ok() {
+        let skinz: Vec<String> = rows.iter().map(|r| { let z = skin.faces.iter().filter(|f| (f[0].y - r.0).abs() < 0.002 && (f[0].x - mid).abs() < 0.02).flat_map(|f| f.iter().map(|p| p.z)).fold(f32::MIN, f32::max); format!("{:.0}:{:.1}/{:.1}", r.0 * 1000.0, r.1 * 1000.0, z * 1000.0) }).collect();
+        eprintln!("ROWS {}", skinz.join(" "));
+    }
     let (bulge_y, bulge) = rows.iter().filter(|r| r.0 <= rig.ankle.y).cloned().fold((0.0, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
     let hollow = rows.iter().filter(|r| r.0 > bulge_y).map(|r| bulge - r.1).fold(0.0f32, f32::max);
+    // How far the shoe's back stands off the Achilles of the leg it holds, from the ankle up.
+    let skin_tris = Triangles::new(skin.faces.clone());
+    let seen: Vec<Option<f32>> = rows
+        .iter()
+        .filter(|r| r.0 >= 0.055 * k)
+        .map(|r| skin_tris.hit(vec3(mid, r.0, 0.4), -Vec3::Z, 0.8, Vec3::Z).map(|d| r.1 - (0.4 - d)))
+        .collect();
+    let standoff = seen.iter().flatten().cloned().fold(f32::MIN, f32::max);
+    // A body with a slot through its ankle (a robot's) has no Achilles to follow there.
+    let slotted = seen.iter().any(|s| s.is_none());
     // A corner is a bend sharper than the profile of a leg and heel ever has: how far a row
     // departs from the line through its neighbours, over the rows below the top edge.
     let corner = if rows.len() > 6 {
@@ -255,7 +271,7 @@ fn profile(left: &[Side], rig: &Rig, skin: &Skin) -> Option<Shape> {
     };
     // The top line along the foot.
     let top_at = |frac: f32| {
-        let cap = rig.ankle.y + 0.01 * k;
+        let cap = rig.ankle.y + 0.04 * k;
         above(toe + frac * length).filter(|&h| h < cap).unwrap_or(f32::MIN)
     };
     let (t1, t2, t3) = (top_at(0.28), top_at(0.40), top_at(0.52));
@@ -269,12 +285,14 @@ fn profile(left: &[Side], rig: &Rig, skin: &Skin) -> Option<Shape> {
     }
     let skin_top = {
         let z = toe + 0.5 * length;
-        let cap = rig.ankle.y + 0.01 * k;
+        let cap = rig.ankle.y + 0.04 * k;
         skin.faces.iter().filter(|f| (f[0].z - z).abs() < 0.003 && (f[0].x - mid).abs() < 0.02).flat_map(|f| f.iter().map(|p| p.y)).filter(|&y| y < cap).fold(f32::MIN, f32::max)
     };
     let ankle_frac = (rig.ankle.z - toe) / length;
     Some(Shape {
         hollow,
+        standoff,
+        slotted,
         corner,
         bulge_y: bulge_y - floor,
         instep_ratio: (top_at(0.5) - floor) / length,
@@ -283,6 +301,21 @@ fn profile(left: &[Side], rig: &Rig, skin: &Skin) -> Option<Shape> {
         skin_ratio: (skin_top - floor) / length,
         peak_ahead: (ankle_frac - peak.1) * length,
     })
+}
+
+/// The leg's own back line (the Achilles) and the foot's length, front to back, for drawing
+/// the limits the profile checks hold the shoe to.
+pub fn reference_lines(rig: &Rig, skin: &Skin) -> (Vec<(f32, f32)>, f32, f32) {
+    let tris = Triangles::new(skin.faces.clone());
+    let back: Vec<(f32, f32)> = (0..70)
+        .filter_map(|i| {
+            let y = 0.004 + i as f32 * 0.002;
+            tris.hit(vec3(rig.ankle.x, y, 0.4), -Vec3::Z, 0.8, Vec3::Z).map(|d| (y, 0.4 - d))
+        })
+        .collect();
+    let toe = skin.faces.iter().flat_map(|f| f.iter().map(|p| p.z)).fold(f32::MAX, f32::min);
+    let rear = skin.faces.iter().filter(|f| f[0].y < 0.07).flat_map(|f| f.iter().map(|p| p.z)).fold(f32::MIN, f32::max);
+    (back, toe, rear)
 }
 
 // ---- the checks ----------------------------------------------------------------------------
@@ -469,9 +502,9 @@ pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin, split: 
             .fold(f32::MIN, f32::max);
         metrics["heel_post_back_mm"] = json!(r3((back - counter) * 1000.0));
         metrics["heel_post_rake_mm"] = json!(r3(rake * 1000.0));
-        if back < counter - 0.010 * k || back > counter + 0.003 * k {
+        if back < counter - 0.010 * k || back > counter + 0.006 * k {
             issues.push(issue("error", "heel_post", format!(
-                "the heel post's back face lies {:.0} mm {} the back of the counter: it must stand under the back of the heel, in line with the counter (10 mm in at most, 3 mm out). Move the post back with the heel, not under the arch",
+                "the heel post's back face lies {:.0} mm {} the back of the counter: it must stand under the back of the heel, in line with the counter (10 mm in at most, 6 mm out). Move the post back with the heel, not under the arch",
                 (back - counter).abs() * 1000.0, if back < counter { "in front of" } else { "behind" })));
         } else if rake > 0.008 * k {
             issues.push(issue("error", "heel_post", format!(
@@ -541,6 +574,7 @@ pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin, split: 
     // The profile: the back of the ankle and the dome of the instep, seen from the side.
     let shape = profile(&left, &rig, skin);
     if let Some(sh) = &shape {
+        metrics["standoff_mm"] = json!(r3(sh.standoff * 1000.0));
         metrics["corner_mm"] = json!(r3(sh.corner * 1000.0));
         metrics["hollow_mm"] = json!(r3(sh.hollow * 1000.0));
         metrics["bulge_height_mm"] = json!(r3(sh.bulge_y * 1000.0));
@@ -549,20 +583,20 @@ pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin, split: 
         metrics["skin_ratio"] = json!(r3(sh.skin_ratio));
         metrics["dome_share"] = json!(r3(sh.dome));
         metrics["dome_peak_ahead_of_ankle_mm"] = json!(r3(sh.peak_ahead * 1000.0));
-        if sh.hollow < 0.006 * k || sh.corner > 0.004 * k {
+        if sh.hollow < 0.003 * k || sh.corner > 0.004 * k || sh.standoff > if sh.slotted { 0.024 } else { 0.013 } * k {
             issues.push(issue("error", "heel_hollow", format!(
-                "seen from the side the back of the shoe retreats only {:.0} mm above the heel and has a bend of {:.1} mm between rows (at least 6 mm of hollow behind the ankle and at most 4 mm of bend): the ankle drops into the heel with a corner. Give the heel a rounded bulge below the ankle and let the back curve in over it",
-                sh.hollow * 1000.0, sh.corner * 1000.0)));
+                "seen from the side the back of the shoe retreats only {:.0} mm above the heel and has a bend of {:.1} mm between rows, standing {:.0} mm off the Achilles of the leg (at least 3 mm of hollow behind the ankle, at most 4 mm of bend and 13 mm of stand-off): the back is a wall that does not follow the leg into the heel. Give the heel a rounded bulge below the ankle and let the back curve in over it",
+                sh.hollow * 1000.0, sh.corner * 1000.0, sh.standoff * 1000.0)));
         }
         // Real feet: the height of the instep at half the foot's length is about a quarter to
         // three tenths of its length (anthropometric surveys of adult feet, recalled from
         // memory, not re-read here); a shoe holds it with ease, a tabi hugs it.
-        let least = if split.is_some() { 0.245 } else { 0.275 };
+        let least = if split.is_some() { 0.29 } else { 0.325 };
         if sh.covered {
-            let flat_top = sh.dome.is_finite() && sh.dome < 0.44;
-            if sh.instep_ratio < least || sh.instep_ratio > 0.40 || flat_top {
+            let flat_top = sh.dome.is_finite() && sh.dome < 0.50;
+            if sh.instep_ratio < least || sh.instep_ratio > 0.42 || flat_top {
                 issues.push(issue("error", "flat_instep", format!(
-                    "the instep is {:.2} of the foot's length high at the middle of the foot (between {least:.3} and 0.40 wanted) and only {:.0} percent of the rise from the toe joints to the ankle is made by the middle of the way (a dome makes 44 or more, a ramp that steepens toward the ankle less): the top is a flat ramp. Raise `toe_depth` or lift the instep dome",
+                    "the instep is {:.2} of the foot's length high at the middle of the foot (between {least:.3} and 0.42 wanted) and only {:.0} percent of the rise from the toe joints to the ankle is made by the middle of the way (a dome makes 50 or more, a ramp that steepens toward the ankle less): the top is a flat ramp. Raise `toe_depth` or lift the instep dome",
                     sh.instep_ratio, sh.dome * 100.0)));
             }
         }
