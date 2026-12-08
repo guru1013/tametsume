@@ -1,0 +1,6 @@
+kind = "weapon"
+name = "katana"
+wearer = "standard"
+
+[weapon]
+type = "katana"

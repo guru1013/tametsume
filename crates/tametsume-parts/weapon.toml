@@ -1,0 +1,270 @@
+# The weapon types. Dimensions are metres at real size; `anime` widens and thickens them for the
+# eye. A table listed here, even empty, is one a part file may set for that type.
+
+[katana]
+two_handed = true
+[katana.blade]
+length = 0.72
+width = 0.031
+thickness = 0.0066
+curve = 0.055
+taper = 0.28
+edges = 1
+tip = "kissaki"
+tip_length = 0.07
+[katana.guard]
+style = "disc"
+span = 0.078
+thickness = 0.006
+[katana.grip]
+length = 0.26
+radius = 0.0155
+wrap = "diamonds"
+wraps = 9
+gap = 0.11
+lean = 15
+[katana.pommel]
+style = "cap"
+size = 0.018
+[katana.scabbard]
+show = true
+[katana.ornament]
+[katana.colors]
+blade = "#9ea9c0"
+edge = "#f2f6fd"
+metal = "#c79a3f"
+grip = "#2b2438"
+wrap = "#e6dcc4"
+accent = "#b8323f"
+scabbard = "#33202e"
+
+[greatsword]
+two_handed = true
+[greatsword.blade]
+length = 1.0
+width = 0.082
+thickness = 0.0065
+taper = 0.12
+tip = "point"
+tip_length = 0.2
+fuller = true
+[greatsword.guard]
+style = "wing"
+span = 0.27
+thickness = 0.022
+[greatsword.grip]
+length = 0.3
+radius = 0.0175
+wraps = 7
+gap = 0.16
+[greatsword.pommel]
+style = "gem"
+size = 0.03
+[greatsword.scabbard]
+[greatsword.ornament]
+gems = true
+[greatsword.colors]
+blade = "#8d97b3"
+edge = "#e4ebfa"
+metal = "#d4ab4c"
+grip = "#262f52"
+wrap = "#8a6a3a"
+accent = "#3b4f9a"
+gem = "#52d6f0"
+
+[sword]
+[sword.blade]
+length = 0.72
+width = 0.048
+thickness = 0.0045
+taper = 0.3
+tip_length = 0.13
+fuller = true
+[sword.guard]
+style = "cross"
+span = 0.17
+thickness = 0.014
+[sword.grip]
+length = 0.115
+wraps = 5
+[sword.pommel]
+style = "ball"
+size = 0.024
+[sword.scabbard]
+[sword.ornament]
+gems = true
+[sword.colors]
+grip = "#5b2a30"
+wrap = "#a8753f"
+gem = "#e8455f"
+
+[daggers]
+[daggers.blade]
+length = 0.24
+width = 0.038
+thickness = 0.0045
+curve = -0.012
+profile = "leaf"
+taper = 0.15
+tip = "point"
+tip_length = 0.09
+edges = 2
+[daggers.guard]
+style = "crescent"
+span = 0.095
+thickness = 0.01
+[daggers.grip]
+length = 0.1
+radius = 0.015
+wraps = 4
+[daggers.pommel]
+style = "ring"
+size = 0.021
+[daggers.scabbard]
+[daggers.ornament]
+[daggers.colors]
+blade = "#7c8296"
+edge = "#e9eef8"
+metal = "#9aa0b5"
+grip = "#33243f"
+wrap = "#7d4fa0"
+
+[spear]
+two_handed = true
+[spear.blade]
+length = 0.3
+width = 0.055
+thickness = 0.007
+profile = "leaf"
+taper = 0.1
+tip_length = 0.15
+[spear.haft]
+length = 1.75
+butt = 0.62
+radius = 0.015
+wraps = 2
+gap = -0.45
+cap = "spike"
+[spear.ornament]
+tassel = 0.2
+cord = 0.008
+[spear.colors]
+haft = "#7a2f2c"
+accent = "#e2453c"
+
+[scythe]
+two_handed = true
+[scythe.blade]
+length = 0.68
+width = 0.105
+thickness = 0.0055
+curve = 0.2
+taper = 0.45
+edges = 1
+tip = "point"
+tip_length = 0.3
+[scythe.haft]
+length = 1.55
+butt = 0.62
+radius = 0.017
+wraps = 3
+gap = 0.42
+cap = "spike"
+[scythe.ornament]
+gems = true
+[scythe.colors]
+blade = "#575574"
+edge = "#e4e0f7"
+metal = "#8a86a8"
+haft = "#2a2436"
+accent = "#7a3fb0"
+gem = "#d94fd0"
+
+[warhammer]
+two_handed = true
+[warhammer.hammer]
+width = 0.3
+face = 0.125
+back = "spike"
+top_spike = 0.1
+fill = 0.17
+[warhammer.haft]
+length = 1.02
+butt = 0.25
+radius = 0.018
+wraps = 3
+gap = 0.19
+cap = "ball"
+[warhammer.ornament]
+gems = true
+[warhammer.colors]
+metal = "#d1a84a"
+head = "#69718c"
+haft = "#4b332c"
+accent = "#a53a44"
+gem = "#f0a030"
+
+[staff]
+two_handed = true
+[staff.head]
+style = "orb"
+size = 0.075
+prongs = 3
+fill = 0.12
+[staff.haft]
+length = 1.4
+butt = 0.62
+radius = 0.015
+wraps = 2
+gap = -0.35
+cap = "spike"
+[staff.ornament]
+tassel = 0.16
+cord = 0.007
+[staff.colors]
+haft = "#e8e0d0"
+metal = "#d8b45a"
+accent = "#4a62b8"
+gem = "#58d4ee"
+
+[pistol]
+[pistol.gun]
+barrel = 0.035
+bore = 0.008
+body_length = 0.19
+body_height = 0.036
+body_width = 0.028
+grip_height = 0.115
+grip_angle = 14
+magazine = 0.012
+fill = 0.4
+[pistol.ornament]
+[pistol.colors]
+head = "#c3c9da"
+metal = "#454b63"
+grip = "#3a2c33"
+accent = "#d8404f"
+
+[rifle]
+two_handed = true
+[rifle.gun]
+barrel = 0.36
+bore = 0.0085
+body_length = 0.28
+body_height = 0.062
+body_width = 0.036
+grip_height = 0.105
+grip_angle = 18
+stock = 0.27
+foregrip = 0.24
+magazine = 0.13
+scope = true
+gap = -0.3
+fill = 0.28
+[rifle.ornament]
+[rifle.colors]
+head = "#59617a"
+metal = "#2c3042"
+grip = "#3c3440"
+haft = "#8a5236"
+accent = "#e09a30"

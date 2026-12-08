@@ -1,0 +1,18 @@
+kind = "weapon"
+name = "carbine"
+wearer = "standard"
+
+[weapon]
+type = "rifle"
+two_handed = true
+[weapon.gun]
+barrel = 0.22
+stock = 0.2
+foregrip = 0.16
+scope = false
+magazine = 0.1
+gap = -0.27
+[weapon.colors]
+haft = "#2b2f3d"
+head = "#8d96b0"
+accent = "#35d0b8"
