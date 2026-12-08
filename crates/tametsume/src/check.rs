@@ -61,7 +61,46 @@ pub struct Report {
     /// it started, 0.1 s in, in cm. A parry that has not travelled has not met anything.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub early_travel_cm: Option<f32>,
+    /// Pistol only, per hit: where the bullet leaves and the way the barrel points, so the
+    /// game can fire from the muzzle along the barrel.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shots: Vec<Shot>,
     pub issues: Vec<Issue>,
+}
+
+#[derive(Serialize)]
+pub struct Shot {
+    pub t: f32,
+    /// The muzzle, m, `[right, up, forward]` from the point between the feet at rest.
+    pub muzzle: [f32; 3],
+    /// Unit direction of the barrel.
+    pub barrel: [f32; 3],
+    /// Degrees the barrel points left (negative) or right of `fires`, and above it.
+    pub off_deg: [f32; 2],
+}
+
+/// The barrel at each hit, measured against where the game sends the shot.
+fn shots(clip: &Clip) -> Vec<Shot> {
+    let frames = &clip.frames;
+    if frames.is_empty() || frames[0].kind != Kind::Pistol {
+        return Vec::new();
+    }
+    let round = |v: Vec3, k: f32| [v.x, v.y, v.z].map(|c| (c * k).round() / k);
+    clip.hits
+        .iter()
+        .map(|&t| {
+            let f = &frames[((t * FPS as f32).round() as usize).min(frames.len() - 1)];
+            // Solved frames face -Z; the file and the report face +Z.
+            let authored = |v: Vec3| Vec3::new(v.x, v.y, -v.z);
+            let barrel = authored((f.tip - f.grip).normalize_or(Vec3::NEG_Z));
+            let heading = |v: Vec3| v.x.atan2(v.z);
+            let pitch = |v: Vec3| v.y.clamp(-1.0, 1.0).asin();
+            let mut yaw = (heading(barrel) - heading(clip.fires)).to_degrees();
+            yaw = (yaw + 540.0).rem_euclid(360.0) - 180.0;
+            let up = (pitch(barrel) - pitch(clip.fires)).to_degrees();
+            Shot { t, muzzle: round(authored(f.tip), 1000.0), barrel: round(barrel, 1000.0), off_deg: [yaw.round(), up.round()] }
+        })
+        .collect()
 }
 
 pub(crate) fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
@@ -851,7 +890,25 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             ),
         });
     }
+    let shots = shots(clip);
+    if let Some(s) = shots.iter().max_by(|a, b| a.off_deg[0].hypot(a.off_deg[1]).total_cmp(&b.off_deg[0].hypot(b.off_deg[1]))) {
+        let [yaw, up] = s.off_deg;
+        if yaw.hypot(up) > 5.0 {
+            let side = if yaw > 0.0 { "right" } else { "left" };
+            let high = if up > 0.0 { "above" } else { "below" };
+            issues.push(Issue {
+                level: "warning",
+                code: "muzzle_off",
+                t: s.t,
+                message: format!(
+                    "at the shot the barrel points {:.0} degrees {side} of and {:.0} degrees {high} where the shot goes ([{:.2}, {:.2}, {:.2}]): the bullet leaves the muzzle at an angle. Make `blade` that direction at the hit, or set `[weapon] fires` to what the game really does",
+                    yaw.abs(), up.abs(), clip.fires.x, clip.fires.y, clip.fires.z
+                ),
+            });
+        }
+    }
     Report {
+        shots,
         body: clip.skeleton.volumes,
         load: clip.load.clone(),
         name: clip.name.clone(),

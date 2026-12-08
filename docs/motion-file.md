@@ -140,7 +140,7 @@ grip to butt (defaults 0.82 and 0.16), `gap` between the two hands (negative put
 katana, 35 for a level one-handed thrust, which otherwise droops), `tilt` the other way it can
 come off square. In a game, copy both from how the weapon model is attached. `mass` is in
 kilograms and matters only with `[physics]` (by kind if left out: sword 1.1, hammer 6, staff 1.5,
-pistol 0.9). `edge` is the way the cutting side or a hammer's face points, in the weapon's own frame: `[0, 0, 1]` runs from the grip to the tip and `[0, -1, 0]`, the default, is the side the knuckles face; a weapon file gives it as `frame.edge`, and `flat_cut` judges the blow by it. `empty` (or `none`) is a bare hand for punches, slaps and swats: the hand follows the
+pistol 0.9). `edge` is the way the cutting side or a hammer's face points, in the weapon's own frame: `[0, 0, 1]` runs from the grip to the tip and `[0, -1, 0]`, the default, is the side the knuckles face; a weapon file gives it as `frame.edge`, and `flat_cut` judges the blow by it. For a pistol, `fires` is the way the game sends the shot, `[right, up, forward]` in the body's frame (default `[0, 0, 1]`, straight ahead); the report's `shots` gives the muzzle and barrel at each hit, and `muzzle_off` warns when the barrel misses `fires` by more than 5 degrees. `empty` (or `none`) is a bare hand for punches, slaps and swats: the hand follows the
 forearm, `blade`, `length` and `handle` are ignored, and `two_handed` is refused. Shape it with
 `right_fingers` (relaxed unless set).
 

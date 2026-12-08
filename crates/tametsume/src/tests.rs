@@ -1215,3 +1215,46 @@ fn a_chain_running_backwards_and_an_edge_aimed_by_the_wrist_are_named() {
     // Bent, but the edge would lead anyway: the arm did it.
     assert!(codes(Chain { wrist_off_deg: 65.0, ..sound.clone() }).is_empty());
 }
+
+#[test]
+fn a_gun_is_told_when_its_barrel_misses_where_the_shot_goes() {
+    let skeleton = Skeleton::default();
+    let dir = std::env::temp_dir().join(format!("tametsume-muzzle-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |fires: &str| {
+        let text = format!(
+            "name='shot'
+[weapon]
+kind='pistol'
+length=0.18
+handle=0.07
+fires={fires}
+[poses.aim]
+right_hand=[0.1, 1.25, 0.5]
+right_elbow=[0.7, -0.7, 0.0]
+blade=[0.0, 0.0, 1.0]
+[[keys]]
+t=0.0
+pose='aim'
+[[keys]]
+t=0.15
+pose='aim'
+hit=true
+[[keys]]
+t=0.4
+pose='aim'
+"
+        );
+        std::fs::write(dir.join("shot.toml"), text).unwrap();
+        let clip = load(&dir.join("shot.toml"), &skeleton, &[]).unwrap().clip;
+        crate::check::check(&clip, None)
+    };
+    let (ahead, upward) = (run("[0.0, 0.0, 1.0]"), run("[0.0, 0.5, 1.0]"));
+    std::fs::remove_dir_all(&dir).ok();
+    // The barrel is reported along the authored aim, pointing ahead of the body.
+    let shot = &ahead.shots[0];
+    assert!(shot.barrel[2] > 0.98 && shot.muzzle[2] > 0.3, "{:?} {:?}", shot.barrel, shot.muzzle);
+    assert!(!ahead.issues.iter().any(|i| i.code == "muzzle_off"));
+    // A game that fires upward sees the bullet leave a level barrel at an angle.
+    assert!(upward.issues.iter().any(|i| i.code == "muzzle_off" && i.message.contains("below")));
+}

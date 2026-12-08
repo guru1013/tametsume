@@ -37,6 +37,8 @@ pub struct Clip {
     pub face: crate::face::Track,
     /// What `[physics]` asked of the body, if the motion has it.
     pub load: Option<crate::physics::Load>,
+    /// Where a pistol's shot goes, `[right, up, forward]`.
+    pub fires: glam::Vec3,
 }
 
 pub const TAIL: usize = 7;
@@ -58,6 +60,9 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     let edge = glam::Vec3::from(spec.weapon.edge);
     if edge.length() < 1e-3 || edge.normalize().z.abs() > 0.95 {
         return Err(format!("`edge` = {:?} must point across the weapon, not along it", spec.weapon.edge));
+    }
+    if glam::Vec3::from(spec.weapon.fires).length() < 1e-3 {
+        return Err("`fires` must be a direction, not zero".to_string());
     }
     if !(0.0..=1.0).contains(&spec.feel.weight) {
         return Err(format!("`weight` = {} is outside 0..1", spec.feel.weight));
@@ -154,6 +159,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         key_poses: spec.keys.iter().map(|k| k.pose.clone()).collect(),
         face,
         load,
+        fires: glam::Vec3::from(spec.weapon.fires).normalize(),
     })
 }
 
@@ -199,6 +205,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         // The preview mannequin has no face.
         face: Vec::new(),
         load: None,
+        fires: glam::Vec3::Z,
     };
     for (i, clip) in clips.iter().enumerate() {
         // The cancel frame itself is dropped: it is the next clip's first frame.

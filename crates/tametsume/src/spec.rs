@@ -135,11 +135,15 @@ pub struct Weapon {
     /// `[0, 0, 1]` runs from the grip to the tip and `[0, -1, 0]`, the default, is the side
     /// the knuckles face, as in an ordinary sword grip. A weapon file gives it as `frame.edge`.
     pub edge: [f32; 3],
+    /// Pistol only: the way the game sends the shot at each hit, `[right, up, forward]` in the
+    /// body's frame. Most games fire straight ahead of the character, the default; the barrel
+    /// should point there at the hit or the bullet leaves the muzzle sideways (`muzzle_off`).
+    pub fires: [f32; 3],
 }
 
 impl Default for Weapon {
     fn default() -> Self {
-        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0, edge: [0.0, -1.0, 0.0] }
+        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0, edge: [0.0, -1.0, 0.0], fires: [0.0, 0.0, 1.0] }
     }
 }
 
