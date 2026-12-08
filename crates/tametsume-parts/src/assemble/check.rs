@@ -12,11 +12,27 @@ use serde_json::{Value, json};
 /// Largest a body edge may grow once posed, and smallest it may shrink, against its rest length.
 pub const STRETCH_MAX: f32 = 4.0;
 pub const SQUEEZE_MIN: f32 = 0.02;
-/// A joint's skin may not fall below this share of its rest distance from the joint, for all but
-/// the worst twentieth of the vertices near it.
-pub const COLLAPSE_MIN: f32 = 0.30;
+/// The skin round a limb may not fall below this share of its rest distance from the limb's
+/// bone, for all but the worst twentieth of the vertices near the joint. Two bones turned 180
+/// degrees apart leave nothing (0); the cut that tests the shoulders reaches about 0.25.
+pub const COLLAPSE_MIN: f32 = 0.20;
+/// A part's vertex may lie this deep inside the body, metres, before it counts as clipping.
+pub const CLASH_DEPTH: f32 = 0.01;
+/// Parts are the meshes named for what they are: the head's own are not judged here.
+pub const PART_KINDS: [&str; 5] = ["hair_", "clothing_", "shoes_", "accessory_", "weapon_"];
 /// The right wrist the clip names and the one the file poses to must agree to this, metres.
 pub const WRIST_TOLERANCE: f32 = 0.003;
+/// The most a skin edge's fold angle may change from rest, in degrees, at a shoulder or a hip.
+pub const CREASE_MAX: f32 = 110.0;
+/// A crease is this many edges folded at once; fewer is a sliver, not a line.
+pub const CREASE_EDGES: usize = 6;
+/// The most the arms may drag the skin of the chest from where the trunk's own bones put it.
+pub const TRUNK_DRAG_MAX: f32 = 0.03;
+/// The most the pelvis floor between the legs may move against the hips, metres: it is the
+/// hips' skin, and when it follows the thighs it arches up like the seam of trousers.
+pub const CROTCH_SHIFT_MAX: f32 = 0.06;
+/// Crotch height over body height, the range an anime figure has; outside it is a warning.
+pub const CROTCH_RANGE: (f32, f32) = (0.48, 0.55);
 
 fn error(code: &'static str, message: String) -> Issue {
     Issue { level: "error", code, message }
@@ -25,6 +41,30 @@ fn error(code: &'static str, message: String) -> Issue {
 fn list(names: &[String]) -> String {
     let shown: Vec<&str> = names.iter().take(6).map(String::as_str).collect();
     format!("{}{}", shown.join(", "), if names.len() > 6 { format!(" and {} more", names.len() - 6) } else { String::new() })
+}
+
+/// Height of the crotch: the lowest skin on the midline below the hips.
+pub fn crotch_height(body: &LoadedMesh) -> f32 {
+    body.positions.iter().filter(|p| p.x.abs() < 0.015 && p.y > 0.3 && p.y < 1.0).map(|p| p.y).fold(f32::MAX, f32::min)
+}
+
+/// Proportions of the file at rest: the standing height and where the crotch is.
+pub fn rest_measures(l: &Loaded) -> Value {
+    let Some(body) = l.mesh("body") else { return json!(null) };
+    let height = l.meshes.iter().flat_map(|m| m.positions.iter().map(|p| p.y)).fold(f32::MIN, f32::max);
+    let crotch = crotch_height(body);
+    json!({ "height_m": height, "crotch_m": crotch, "crotch_over_height": crotch / height, "crotch_range": [CROTCH_RANGE.0, CROTCH_RANGE.1] })
+}
+
+/// A body whose legs start too low or too high for the style: advice, not a failure.
+pub fn proportions(l: &Loaded) -> Vec<Issue> {
+    let m = rest_measures(l);
+    let Some(ratio) = m["crotch_over_height"].as_f64().map(|r| r as f32) else { return Vec::new() };
+    if ratio < CROTCH_RANGE.0 || ratio > CROTCH_RANGE.1 {
+        let side = if ratio < CROTCH_RANGE.0 { "low: the legs look short" } else { "high: the legs look long" };
+        return vec![Issue { level: "warning", code: "crotch_height", message: format!("the crotch is at {ratio:.2} of the height, {side}; anime figures keep it between {:.2} and {:.2}", CROTCH_RANGE.0, CROTCH_RANGE.1) }];
+    }
+    Vec::new()
 }
 
 /// All 52 bones are there with the right parents, and the VRM humanoid names them.
@@ -158,6 +198,113 @@ fn inside(p: Vec3, tris: &[[Vec3; 3]]) -> bool {
     crossings % 2 == 1
 }
 
+/// The body's triangles hung on a grid over the ground plane, so a vertical ray meets only the
+/// few above or below it, and its vertices on a grid for the nearest.
+struct BodyGrid {
+    cell: f32,
+    tris: Vec<[Vec3; 3]>,
+    columns: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    points: Vec<Vec3>,
+    nearby: std::collections::HashMap<(i32, i32, i32), Vec<u32>>,
+}
+
+impl BodyGrid {
+    fn new(positions: &[Vec3], indices: &[u32]) -> BodyGrid {
+        let cell = 0.03;
+        let tris: Vec<[Vec3; 3]> = indices.chunks(3).map(|t| [positions[t[0] as usize], positions[t[1] as usize], positions[t[2] as usize]]).collect();
+        let at = |v: f32| (v / cell).floor() as i32;
+        let mut columns: std::collections::HashMap<(i32, i32), Vec<u32>> = std::collections::HashMap::new();
+        for (n, t) in tris.iter().enumerate() {
+            // The test ray leans a little: pad the triangle's footprint by the lean over 2.5 m.
+            let (low, high) = (t[0].min(t[1]).min(t[2]) - Vec3::splat(0.035), t[0].max(t[1]).max(t[2]) + Vec3::splat(0.035));
+            for x in at(low.x)..=at(high.x) {
+                for z in at(low.z)..=at(high.z) {
+                    columns.entry((x, z)).or_default().push(n as u32);
+                }
+            }
+        }
+        let mut nearby: std::collections::HashMap<(i32, i32, i32), Vec<u32>> = std::collections::HashMap::new();
+        for (i, p) in positions.iter().enumerate() {
+            nearby.entry((at(p.x), at(p.y), at(p.z))).or_default().push(i as u32);
+        }
+        BodyGrid { cell, tris, columns, points: positions.to_vec(), nearby }
+    }
+
+    fn inside(&self, p: Vec3) -> bool {
+        let key = ((p.x / self.cell).floor() as i32, (p.z / self.cell).floor() as i32);
+        let Some(list) = self.columns.get(&key) else { return false };
+        let tris: Vec<[Vec3; 3]> = list.iter().map(|&n| self.tris[n as usize]).collect();
+        inside(p, &tris)
+    }
+
+    /// Distance to the nearest body vertex: how deep a point inside is, to within a vertex spacing.
+    fn depth(&self, p: Vec3) -> f32 {
+        let at = |v: f32| (v / self.cell).floor() as i32;
+        let mut best = f32::MAX;
+        for ring in 1..=4 {
+            for x in at(p.x) - ring..=at(p.x) + ring {
+                for y in at(p.y) - ring..=at(p.y) + ring {
+                    for z in at(p.z) - ring..=at(p.z) + ring {
+                        for &i in self.nearby.get(&(x, y, z)).into_iter().flatten() {
+                            best = best.min(self.points[i as usize].distance(p));
+                        }
+                    }
+                }
+            }
+            if best <= ring as f32 * self.cell {
+                return best;
+            }
+        }
+        best
+    }
+}
+
+/// Parts against the body, posed by the clip: for each part the most vertices found inside the
+/// body deeper than `CLASH_DEPTH`, and how deep.
+pub fn clash(l: &Loaded, rest: &[Vec3; COUNT], clip: &Clip) -> (Vec<Issue>, Value) {
+    let parts: Vec<&LoadedMesh> = l.meshes.iter().filter(|m| PART_KINDS.iter().any(|k| m.name.starts_with(k))).collect();
+    let Some(body) = l.mesh("body") else { return (Vec::new(), json!(null)) };
+    if parts.is_empty() {
+        return (Vec::new(), json!([]));
+    }
+    // (inside, depth, frame) at the worst frame of each part.
+    let mut worst = vec![(0usize, 0.0f32, 0usize); parts.len()];
+    let frames = clip.rotations.len();
+    for frame in (0..frames).step_by(4).chain([frames - 1]) {
+        let pose = forward(rest, clip, frame);
+        let (placed, _) = skin_mesh(rest, &pose, body);
+        let grid = BodyGrid::new(&placed, &body.indices);
+        for (slot, part) in worst.iter_mut().zip(&parts) {
+            let (at, _) = skin_mesh(rest, &pose, part);
+            let (mut count, mut deepest) = (0usize, 0.0f32);
+            for p in at {
+                if grid.inside(p) {
+                    let depth = grid.depth(p);
+                    if depth > CLASH_DEPTH {
+                        count += 1;
+                        deepest = deepest.max(depth);
+                    }
+                }
+            }
+            if count > slot.0 || (count == slot.0 && deepest > slot.1) {
+                *slot = (count, deepest, frame);
+            }
+        }
+    }
+    let mut issues = Vec::new();
+    let mut table = Vec::new();
+    for (part, &(count, deepest, frame)) in parts.iter().zip(&worst) {
+        let share = count as f32 / part.positions.len().max(1) as f32;
+        table.push(json!({ "part": part.name, "vertices_inside": count, "deepest_mm": deepest * 1000.0, "frame": frame }));
+        if count >= 3 && share >= 0.01 {
+            // Hair rests on the shoulders and is the head tool's to settle: advice only.
+            let level = if part.name.starts_with("hair_") { "warning" } else { "error" };
+            issues.push(Issue { level, code: "part_clash", message: format!("`{}` in `{}` frame {frame}: {count} of {} vertices are inside the body, up to {:.0} mm deep; the part goes through the skin it should lie over", part.name, clip.name, part.positions.len(), deepest * 1000.0) });
+        }
+    }
+    (issues, json!(table))
+}
+
 /// The top ring of the neck at rest: the body's highest vertices.
 fn neck_ring(body: &LoadedMesh) -> Vec<usize> {
     let top = body.positions.iter().map(|p| p.y).fold(f32::MIN, f32::max);
@@ -209,6 +356,7 @@ pub fn at_rest(l: &Loaded) -> Vec<Issue> {
     if issues.iter().all(|i| i.code != "missing_bone") {
         issues.extend(neck_gap(l, None, "at rest"));
     }
+    issues.extend(proportions(l));
     issues
 }
 
@@ -216,14 +364,26 @@ pub fn at_rest(l: &Loaded) -> Vec<Issue> {
 
 /// Places of the body where skin is most at risk, and how far from the joint to look.
 pub const REGIONS: [(&str, usize, f32); 7] = [
-    ("left shoulder", body::L_UPPER_ARM, 0.07),
-    ("right shoulder", body::R_UPPER_ARM, 0.07),
+    ("left shoulder", body::L_UPPER_ARM, 0.16),
+    ("right shoulder", body::R_UPPER_ARM, 0.16),
     ("left hip", body::L_UPPER_LEG, 0.08),
     ("right hip", body::R_UPPER_LEG, 0.08),
     ("left knee", body::L_LOWER_LEG, 0.06),
     ("right knee", body::R_LOWER_LEG, 0.06),
     ("neck", body::NECK, 0.05),
 ];
+
+/// How far above its joint a region's skin must lie for its folds to count.
+const FOLD_FLOOR: [f32; 4] = [0.0, -0.12, -1.0, -1.0];
+
+fn bone_region(bone: usize) -> usize {
+    match bone {
+        body::L_UPPER_ARM | body::R_UPPER_ARM => 0,
+        body::L_UPPER_LEG | body::R_UPPER_LEG => 1,
+        body::L_LOWER_LEG | body::R_LOWER_LEG => 2,
+        _ => 3,
+    }
+}
 
 pub struct Posed {
     pub issues: Vec<Issue>,
@@ -241,6 +401,12 @@ pub struct Frame {
     pub stretch_at: Vec3,
     pub squeeze_at: Vec3,
     pub kept: Vec<f32>,
+    /// Per region, the most any edge's fold angle changed from rest, in degrees.
+    pub crease: Vec<(f32, Vec3)>,
+    /// How far the chest's front is dragged from where the trunk bones alone put it, in metres.
+    pub drag: f32,
+    /// How far the pelvis floor has moved against the hips, metres.
+    pub crotch: f32,
 }
 
 pub struct Regions {
@@ -249,13 +415,33 @@ pub struct Regions {
     pub edges: Vec<(u32, u32, f32)>,
     /// Edges that join the two legs at the crotch: a web that has to stretch as they part.
     pub web: Vec<(u32, u32, f32)>,
+    /// Per region, the edges both of whose ends are near its joint, with the two vertices
+    /// opposite them and the fold angle at rest.
+    pub folds: Vec<Vec<Fold>>,
+    /// The chest's front, which the arms should not move.
+    pub chest: Vec<usize>,
+    /// The skin between the legs, up to a hand's breadth above the crotch.
+    pub floor: Vec<usize>,
+}
+
+pub struct Fold {
+    pub edge: (u32, u32),
+    pub across: (u32, u32),
+    pub rest: f32,
+}
+
+fn fold_angle(p: &[Vec3], f: &Fold) -> f32 {
+    let (a, b) = (p[f.edge.0 as usize], p[f.edge.1 as usize]);
+    let n1 = (b - a).cross(p[f.across.0 as usize] - a).normalize_or_zero();
+    let n2 = (a - b).cross(p[f.across.1 as usize] - b).normalize_or_zero();
+    n1.dot(n2).clamp(-1.0, 1.0).acos().to_degrees()
 }
 
 pub fn regions(body: &LoadedMesh, rest: &[Vec3; COUNT]) -> Regions {
     // Fingers are separate tubes and move without the body: only the body proper counts. A joint
     // sits inside a thick limb, so look from the nearest skin out a hand's width.
     let on_body = |i: usize| body.joints[i].iter().zip(&body.weights[i]).any(|(&b, &w)| w > 0.0 && b < body::BODY);
-    let near = REGIONS
+    let near: Vec<Vec<usize>> = REGIONS
         .iter()
         .map(|&(_, bone, radius)| {
             let closest = (0..body.positions.len()).filter(|&i| on_body(i)).map(|i| body.positions[i].distance(rest[bone])).fold(f32::MAX, f32::min);
@@ -286,7 +472,50 @@ pub fn regions(body: &LoadedMesh, rest: &[Vec3; COUNT]) -> Regions {
             }
         }
     }
-    Regions { near, edges, web }
+    // Interior edges: those two triangles share.
+    let mut shared: std::collections::HashMap<(u32, u32), Vec<(u32, u32)>> = std::collections::HashMap::new();
+    for t in body.indices.chunks(3) {
+        for k in 0..3 {
+            let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            shared.entry((a.min(b), a.max(b))).or_default().push((a, c));
+        }
+    }
+    // The seams that show are on top: above the arm's root and the leg's. Skin tucked into an
+    // armpit or a groin folds as it should.
+    let folds = near
+        .iter()
+        .zip(REGIONS)
+        .map(|(set, (_, bone, _)): (&Vec<usize>, _)| {
+            let floor = rest[bone].y + FOLD_FLOOR[bone_region(bone)];
+            let member: std::collections::HashSet<usize> = set.iter().copied().filter(|&i| body.positions[i].y >= floor).collect();
+            let mut out = Vec::new();
+            for (&(a, b), faces) in &shared {
+                let length = body.positions[a as usize].distance(body.positions[b as usize]);
+                if faces.len() == 2 && member.contains(&(a as usize)) && member.contains(&(b as usize)) && length > 0.003 {
+                    // Orient the pair as `fold_angle` expects: the first face runs a to b.
+                    let first = if faces[0].0 == a { faces[0].1 } else { faces[1].1 };
+                    let second = if faces[0].0 == a { faces[1].1 } else { faces[0].1 };
+                    let mut f = Fold { edge: (a, b), across: (first, second), rest: 0.0 };
+                    f.rest = fold_angle(&body.positions, &f);
+                    // Slivers have no fold to speak of: both faces must be fair triangles.
+                    let area = |c: u32| (body.positions[b as usize] - body.positions[a as usize]).cross(body.positions[c as usize] - body.positions[a as usize]).length() / 2.0;
+                    if area(first) > 0.15 * length * length && area(second) > 0.15 * length * length {
+                        out.push(f);
+                    }
+                }
+            }
+            out
+        })
+        .collect();
+    let chest = (0..body.positions.len())
+        .filter(|&i| {
+            let p = body.positions[i];
+            on_body(i) && p.x.abs() < 0.9 * rest[body::L_UPPER_ARM].x.abs() && p.y > rest[body::CHEST].y - 0.05 && p.y < rest[body::L_UPPER_ARM].y + 0.06
+        })
+        .collect();
+    let crotch = body::crotch_floor(crotch_height(body), rest[body::L_UPPER_LEG].y);
+    let floor = (0..body.positions.len()).filter(|&i| on_body(i) && body.positions[i].x.abs() < 0.02 && body.positions[i].y > crotch - 0.005 && body.positions[i].y < crotch + 0.04).collect();
+    Regions { near, edges, web, folds, chest, floor }
 }
 
 pub fn measure(body: &LoadedMesh, rest: &[Vec3; COUNT], pose: &Pose, r: &Regions) -> Frame {
@@ -309,12 +538,67 @@ pub fn measure(body: &LoadedMesh, rest: &[Vec3; COUNT], pose: &Pose, r: &Regions
         .iter()
         .zip(REGIONS)
         .map(|(vertices, (_, bone, _))| {
-            let mut ratios: Vec<f32> = vertices.iter().map(|&i| placed[i].distance(pose.position[bone]) / body.positions[i].distance(rest[bone])).collect();
+            // Round the limb's own axis, so a twist that wrings the skin shut shows: the distance
+            // of the skin from the bone from this joint to the next, rest against posed.
+            let child = child_of(bone);
+            let mut ratios: Vec<f32> = vertices.iter().map(|&i| segment_distance(placed[i], pose.position[bone], pose.position[child]) / segment_distance(body.positions[i], rest[bone], rest[child]).max(1e-4)).collect();
             ratios.sort_by(f32::total_cmp);
             ratios.get(ratios.len() / 20).copied().unwrap_or(1.0)
         })
         .collect();
-    Frame { web, stretch, squeeze, stretch_at, squeeze_at, kept }
+    // A crease is a line of folded edges, not one sliver turned over: the sixth worst counts.
+    let crease = r
+        .folds
+        .iter()
+        .map(|set| {
+            let mut changes: Vec<(f32, Vec3)> = set.iter().map(|f| ((fold_angle(&placed, f) - f.rest).abs(), (body.positions[f.edge.0 as usize] + body.positions[f.edge.1 as usize]) * 0.5)).collect();
+            changes.sort_by(|a, b| b.0.total_cmp(&a.0));
+            changes.get(CREASE_EDGES - 1).or(changes.last()).copied().unwrap_or((0.0, Vec3::ZERO))
+        })
+        .collect();
+    // What the arms add to the chest: the skin as placed, against the same skin with the weights
+    // of the shoulders, arms and hands taken out.
+    let drag = r
+        .chest
+        .iter()
+        .map(|&i| {
+            let (mut joints, mut weights) = (body.joints[i], body.weights[i]);
+            for k in 0..4 {
+                if (body::L_SHOULDER..body::L_UPPER_LEG).contains(&joints[k]) {
+                    weights[k] = 0.0;
+                }
+            }
+            let total: f32 = weights.iter().sum();
+            if total <= 1e-4 {
+                return 0.0;
+            }
+            weights.iter_mut().for_each(|w| *w /= total);
+            joints.iter_mut().zip(&weights).for_each(|(j, w)| *j = if *w > 0.0 { *j } else { 0 });
+            placed[i].distance(super::pose::skin_vertex(rest, pose, joints, weights, body.positions[i], body.normals[i]).0)
+        })
+        .fold(0.0, f32::max);
+    let hips = body::HIPS;
+    let crotch = r.floor.iter().map(|&i| (pose.rotation[hips].inverse() * (placed[i] - pose.position[hips])).distance(body.positions[i] - rest[hips])).fold(0.0, f32::max);
+    Frame { crotch, web, stretch, squeeze, stretch_at, squeeze_at, kept, crease, drag }
+}
+
+/// The bone a region's joint points at.
+fn child_of(bone: usize) -> usize {
+    match bone {
+        body::L_UPPER_ARM => body::L_LOWER_ARM,
+        body::R_UPPER_ARM => body::R_LOWER_ARM,
+        body::L_UPPER_LEG => body::L_LOWER_LEG,
+        body::R_UPPER_LEG => body::R_LOWER_LEG,
+        body::L_LOWER_LEG => body::L_FOOT,
+        body::R_LOWER_LEG => body::R_FOOT,
+        _ => body::HEAD,
+    }
+}
+
+fn segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let along = b - a;
+    let t = ((p - a).dot(along) / along.length_squared().max(1e-9)).clamp(0.0, 1.0);
+    p.distance(a + along * t)
 }
 
 /// The bone whose joint is nearest `p`, and where `p` is, for messages.
@@ -334,11 +618,27 @@ pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
     let mut worst_kept = vec![(f32::MAX, 0usize); REGIONS.len()];
     let mut wrist = (0.0f32, 0usize);
     let mut web = 0.0f32;
+    let mut worst_crease = vec![(0.0f32, 0usize, Vec3::ZERO); REGIONS.len()];
+    let mut worst_drag = (0.0f32, 0usize);
+    let mut per_frame = Vec::new();
+    let mut worst_crotch = (0.0f32, 0usize);
     let mut gap: Option<(usize, usize, f32, usize)> = None;
     for frame in 0..clip.rotations.len() {
         let pose = forward(&rest, clip, frame);
         let m = measure(body, &rest, &pose, &regions);
         web = web.max(m.web);
+        for (slot, c) in worst_crease.iter_mut().zip(&m.crease) {
+            if c.0 > slot.0 {
+                *slot = (c.0, frame, c.1);
+            }
+        }
+        per_frame.push(json!({ "f": frame, "crease": m.crease.iter().map(|c| c.0.round()).collect::<Vec<_>>(), "kept": m.kept.iter().map(|c| (c * 100.0).round() / 100.0).collect::<Vec<_>>(), "drag_mm": (m.drag * 1000.0).round() }));
+        if m.crotch > worst_crotch.0 {
+            worst_crotch = (m.crotch, frame);
+        }
+        if m.drag > worst_drag.0 {
+            worst_drag = (m.drag, frame);
+        }
         if m.stretch > worst_stretch.0 {
             worst_stretch = (m.stretch, frame);
             stretch_at = m.stretch_at;
@@ -379,17 +679,36 @@ pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
             issues.push(error("collapse", format!("`{name}` frame {frame}: skin at the {label} falls to {kept:.2} of its distance from the joint; the weights blend bones that turn too far apart")));
         }
     }
+    // Shoulders and hips, the first four regions: knees and the neck fold by design.
+    for (&(label, _, _), c) in REGIONS.iter().zip(&worst_crease).take(4) {
+        if c.0 > CREASE_MAX {
+            issues.push(error("collapse", format!("`{name}` frame {}: skin at the {label} folds over itself, an edge turning {:.0} degrees from its rest fold ({}); the weights hand the skin from one bone to another too abruptly", c.1, c.0, near_bone(&rest, c.2))));
+        }
+    }
+    if worst_drag.0 > TRUNK_DRAG_MAX {
+        issues.push(error("collapse", format!("`{name}` frame {}: the arms drag the skin of the chest {:.0} mm from where the trunk puts it; the arm weights reach too far in", worst_drag.1, worst_drag.0 * 1000.0)));
+    }
+    if worst_crotch.0 > CROTCH_SHIFT_MAX {
+        issues.push(error("crotch_arch", format!("`{name}` frame {}: the skin between the legs moves {:.0} mm against the hips; carried by the thighs it arches up like the seam of trousers", worst_crotch.1, worst_crotch.0 * 1000.0)));
+    }
     if !clip.check.is_empty() && wrist.0 > WRIST_TOLERANCE {
         issues.push(error("fk_mismatch", format!("`{name}` frame {}: the right wrist is {:.1} mm from where the clip puts it; the file's rest pose is not the one the clip was made for", wrist.1, wrist.0 * 1000.0)));
     }
     if let Some((outside, of, far, frame)) = gap {
         issues.push(error("neck_gap", format!("`{name}` frame {frame}: {outside} of {of} vertices on top of the neck leave the head, up to {:.1} mm", far * 1000.0)));
     }
+    let (clashes, clash_table) = clash(l, &rest, clip);
+    issues.extend(clashes);
     let measures = json!({
         "frames": clip.rotations.len(),
+        "part_clash": clash_table,
         "edge_stretch_max": { "ratio": worst_stretch.0, "frame": worst_stretch.1, "at": near_bone(&rest, stretch_at) },
         "edge_squeeze_min": { "ratio": worst_squeeze.0, "frame": worst_squeeze.1, "at": near_bone(&rest, squeeze_at) },
         "skin_kept_near_joint": REGIONS.iter().zip(&worst_kept).map(|(r, k)| json!({ "region": r.0, "share": k.0, "frame": k.1 })).collect::<Vec<_>>(),
+        "crease_deg": REGIONS.iter().zip(&worst_crease).map(|(r, c)| json!({ "region": r.0, "degrees": c.0, "frame": c.1, "at": near_bone(&rest, c.2) })).collect::<Vec<_>>(),
+        "chest_drag_mm": { "mm": worst_drag.0 * 1000.0, "frame": worst_drag.1 },
+        "crotch_shift_mm": { "mm": worst_crotch.0 * 1000.0, "frame": worst_crotch.1 },
+        "per_frame": per_frame,
         "crotch_web_stretch_max": web,
         "right_wrist_error_mm": wrist.0 * 1000.0,
     });

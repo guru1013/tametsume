@@ -8,14 +8,21 @@ const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       t
 /// Head, body and parts into one VRM, and posed by any clips given.
 fn assemble(args: &[String]) -> Result<bool, String> {
     let (mut out, mut files, mut clips) = (PathBuf::from("out"), Vec::new(), Vec::new());
+    let mut checking = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
+            "--check" => checking = Some(rest.next().ok_or(USAGE)?.clone()),
             "--out" => out = rest.next().ok_or(USAGE)?.into(),
             "--clip" => clips.push(PathBuf::from(rest.next().ok_or(USAGE)?)),
             _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
             _ => files.push(arg),
         }
+    }
+    if let Some(model) = checking {
+        let report = tametsume_parts::assemble::check_model(std::path::Path::new(&model), &clips)?;
+        println!("{report}");
+        return Ok(report["ok"] == true);
     }
     let mut ok = !files.is_empty();
     for file in &files {

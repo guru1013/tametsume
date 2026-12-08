@@ -388,7 +388,7 @@ pub fn trunk_weights(y: f32, j: &[Vec3; COUNT]) -> [f32; 6] {
 }
 
 /// Weights of a point of the body surface to the 22 body bones, before smoothing.
-fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
+fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], crotch: f32, p: Vec3) -> [f32; BODY] {
     let mut w = [0.0f32; BODY];
     let side = usize::from(p.x >= 0.0);
     let ax = p.x.abs();
@@ -397,10 +397,13 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
     let d_trunk = trunk.distance(p);
     let arm_share = smooth(0.025, -0.025, arm.distance(q) - d_trunk) * smooth(j[HIPS].y + 0.15, j[HIPS].y + 0.25, p.y);
     // Far from a volume its distance is only a bound: the legs belong below the hips.
-    let leg_share = smooth(0.05, -0.05, leg.distance(q) - d_trunk) * smooth(j[HIPS].y + 0.08, j[HIPS].y + 0.02, p.y);
+    let mut leg_share = smooth(0.05, -0.05, leg.distance(q) - d_trunk) * smooth(j[L_UPPER_LEG].y + 0.07, j[L_UPPER_LEG].y - 0.05, p.y);
+    // The floor of the pelvis between the legs belongs to the hips: carried by the thighs it
+    // rides up into an arch as they swing, like the seam of trousers.
+    leg_share *= 1.0 - FLOOR_OWN * smooth(FLOOR_REACH, 0.0, vec3(p.x, p.y - crotch, p.z * 0.5).length());
 
     let (shoulder, elbow, wrist) = (j[L_UPPER_ARM].x.abs(), j[L_LOWER_ARM].x.abs(), j[L_HAND].x.abs());
-    let upper = smooth(shoulder - 0.045, shoulder + 0.045, ax);
+    let upper = smooth(shoulder + 0.0, shoulder + 0.15, ax);
     let lower = smooth(elbow - 0.04, elbow + 0.04, ax);
     let hand = smooth(wrist - 0.02, wrist + 0.02, ax);
     let arm_bone = L_SHOULDER + side * 4;
@@ -428,7 +431,8 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
     let left_over = 1.0 - w.iter().sum::<f32>();
     let trunk_w = trunk_weights(p.y, j);
     // The collarbone carries the shoulder's top and the arm's root.
-    let clavicle = 0.8 * smooth(0.03, shoulder, ax) * smooth(j[UPPER_CHEST].y - 0.03, j[UPPER_CHEST].y + 0.04, p.y);
+    let top = j[L_SHOULDER].y;
+    let clavicle = 0.6 * smooth(0.04, shoulder, ax) * smooth(top - 0.09, top - 0.02, p.y);
     for (k, t) in trunk_w.into_iter().enumerate() {
         w[k] += left_over * t * (1.0 - clavicle);
     }
@@ -436,10 +440,29 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
     w
 }
 
+const EXTRA: usize = 40;
+/// How much of the skin at the crotch is the hips' own, and how far (metres, round the crotch
+/// point) that reaches into the thighs' inner skin.
+const FLOOR_OWN: f32 = 0.6;
+const FLOOR_REACH: f32 = 0.16;
+
+/// Height of the crotch: the lowest skin on the midline below the hip joints.
+pub fn crotch_of(soup: &Soup, j: &[Vec3; COUNT]) -> f32 {
+    let lowest = soup.p.iter().filter(|p| p.x.abs() < 0.015 && p.y > 0.3 && p.y < j[L_UPPER_LEG].y).map(|p| p.y).fold(j[L_UPPER_LEG].y - 0.15, f32::min);
+    crotch_floor(lowest, j[L_UPPER_LEG].y)
+}
+
+/// Thighs that touch leave skin on the midline far down; the pelvis ends a hand's breadth or
+/// two under the hip joint.
+pub fn crotch_floor(lowest: f32, joint: f32) -> f32 {
+    lowest.clamp(joint - 0.17, joint - 0.05)
+}
+
 /// Smooth weights for every vertex, four bones each, summing to one.
 pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, f32); 4]> {
     let n = soup.p.len();
-    let mut w: Vec<[f32; BODY]> = soup.p.iter().map(|&p| raw_weights(m, j, p)).collect();
+    let crotch = crotch_of(soup, j);
+    let mut w: Vec<[f32; BODY]> = soup.p.iter().map(|&p| raw_weights(m, j, crotch, p)).collect();
     let mut near: Vec<Vec<u32>> = vec![Vec::new(); n];
     for t in &soup.t {
         for k in 0..3 {
@@ -451,10 +474,17 @@ pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, 
         list.sort_unstable();
         list.dedup();
     }
-    for _ in 0..16 {
+    // Where a joint turns far, the change of bone is spread wider: more smoothing around the
+    // shoulders and the hips.
+    let wide: Vec<bool> = soup
+        .p
+        .iter()
+        .map(|p| [L_UPPER_ARM, R_UPPER_ARM, L_UPPER_LEG, R_UPPER_LEG].iter().any(|&b| p.distance(j[b]) < 0.16))
+        .collect();
+    for round in 0..16 + EXTRA {
         let old = w.clone();
         for (i, row) in w.iter_mut().enumerate() {
-            if near[i].is_empty() {
+            if near[i].is_empty() || (round >= 16 && !wide[i]) {
                 continue;
             }
             for (k, v) in row.iter_mut().enumerate() {
@@ -462,6 +492,30 @@ pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, 
                 *v = 0.5 * old[i][k] + 0.5 * mean;
             }
         }
+    }
+    // Smoothing also carries the arms' weights in over the chest, which the arms do not move:
+    // what they hold inside the shoulder line goes back to the trunk.
+    for (row, p) in w.iter_mut().zip(&soup.p) {
+        let shoulder = j[L_UPPER_ARM].x.abs();
+        let keep = smooth(shoulder - 0.04, shoulder + 0.08, p.x.abs());
+        let trunk = trunk_weights(p.y, j);
+        for side in 0..2 {
+            for arm in 1..4 {
+                let bone = L_SHOULDER + side * 4 + arm;
+                let back = row[bone] * (1.0 - keep);
+                row[bone] -= back;
+                for (k, t) in trunk.iter().enumerate() {
+                    row[k] += back * t;
+                }
+            }
+        }
+    }
+    // The smoothing carries thigh weights across the midline; the floor of the pelvis is the
+    // hips' own, and is put back after it.
+    for (row, p) in w.iter_mut().zip(&soup.p) {
+        let own = FLOOR_OWN * smooth(FLOOR_REACH, 0.0, vec3(p.x, p.y - crotch, p.z * 0.5).length());
+        row.iter_mut().for_each(|v| *v *= 1.0 - own);
+        row[HIPS] += own;
     }
     w.iter().map(|row| top_four(row)).collect()
 }

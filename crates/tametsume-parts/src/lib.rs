@@ -119,6 +119,7 @@ pub fn guide() -> String {
         text.push_str(part);
         text.push('\n');
     }
+    text.push_str(assemble::GUIDE);
     text
 }
 

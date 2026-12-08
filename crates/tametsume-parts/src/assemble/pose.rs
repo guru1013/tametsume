@@ -160,7 +160,7 @@ fn bounds(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
     points.fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)))
 }
 
-fn look(low: Vec3, high: Vec3, yaw: f32, width: usize, height: usize) -> View {
+pub(super) fn look(low: Vec3, high: Vec3, yaw: f32, width: usize, height: usize) -> View {
     let (a, b) = (turned(low), turned(high));
     let (centre, size) = ((a + b) / 2.0, (a - b).abs());
     let (sin, cos) = yaw.to_radians().sin_cos();
@@ -188,6 +188,23 @@ fn blade_of(rest: &[Vec3; COUNT], clip: &Clip, frame: usize, pose: &Pose) -> Opt
     Some([grip - along * 0.2, grip, grip + along * 0.9])
 }
 
+/// One frame looked at closely: the box `focus` (low, high corners, in the file's space) seen from
+/// `yaw` degrees, drawn `width` by `height` pixels. For looking at one place on one frame.
+pub fn detail(rig: &Rig, loaded: &Loaded, clip: &Clip, frame: usize, focus: (Vec3, Vec3), yaw: f32, width: usize, height: usize) -> Result<Image, String> {
+    let rest = loaded.rest().ok_or("the written model lacks bones; no picture")?;
+    let pose = forward(&rest, clip, frame);
+    let meshes: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(&rest, &pose, m)).collect();
+    let model = render_model(rig, loaded, &meshes, blade_of(&rest, clip, frame, &pose));
+    Ok(Renderer::new(&model).picture(&look(focus.0, focus.1, yaw, width, height)))
+}
+
+/// The box the rest views are framed to: the body's height and depth, and no wider than the
+/// trunk and legs. A T-pose's arms run off the picture rather than shrink the figure.
+pub fn rest_frame(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
+    let (low, high) = bounds(points);
+    (vec3(-0.34, low.y - 0.02, low.z - 0.02), vec3(0.34, high.y + 0.02, high.z + 0.02))
+}
+
 /// A sheet: the model at rest from four sides and close up, and for each clip six frames from
 /// the front and from the side. The grey bar is a weapon laid where the tool says it is held.
 pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String> {
@@ -201,8 +218,8 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
     let at_rest: Vec<(Vec<Vec3>, Vec<Vec3>)> = loaded.meshes.iter().map(|m| (m.positions.clone(), m.normals.clone())).collect();
     let still = render_model(rig, loaded, &at_rest, None);
     let renderer = Renderer::new(&still);
-    let (low, high) = bounds(at_rest.iter().flat_map(|m| m.0.iter().copied()));
-    let whole = (low - Vec3::splat(0.02), high + Vec3::splat(0.02));
+    let (_, high) = bounds(at_rest.iter().flat_map(|m| m.0.iter().copied()));
+    let whole = rest_frame(at_rest.iter().flat_map(|m| m.0.iter().copied()));
     let neck = rest[body::NECK];
     let hand = rest[body::R_HAND];
     let close = [

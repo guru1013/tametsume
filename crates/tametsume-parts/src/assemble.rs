@@ -42,6 +42,8 @@ head  = \"kaede.toml\"      # a generated head (not a [base] avatar); relative t
 body  = \"standard\"        # a body preset of tametsume-character
 parts = [\"scarf.toml\"]    # optional part files; each is built on this body
 
+`assemble --check model.vrm [--clip a.clip.json]...` judges a file already written.
+
 Writes <name>.vrm (VRM 0.x, the motion tool's 52 bones, T-pose, smooth weights), <name>.report.json
 and <name>.sheet.png. `tametsume <motion.toml> --skeleton <name>.vrm` then compiles motion for it;
 give the resulting clip with --clip to pose the model by it, check it and draw it.
@@ -54,7 +56,11 @@ Issues (error unless noted):
   cracks          the body surface has an open edge
   neck_gap        the top of the neck is not inside the head, at rest or posed
   crack_posed     an edge of the body is stretched or squeezed more than allowed once posed
-  collapse        a joint's skin shrinks toward its centre once posed (shoulders, elbows, hips, knees, neck)
+  collapse        a joint's skin shrinks toward its centre once posed (shoulders, elbows, hips, knees, neck);
+                  or folds over itself across one edge at a shoulder or hip; or the arms drag the chest's skin
+  crotch_arch     the skin between the legs rides up with the thighs instead of staying with the hips
+  part_clash      (warning for hair) a part's vertices are inside the posed body deeper than 10 mm
+  crotch_height   (warning) the crotch is outside 0.48 to 0.55 of the height; the preset's legs set it
   fk_mismatch     posing the file does not put the right wrist where the clip says
   part            a part built with errors
 ";
@@ -597,6 +603,7 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
         "ok": ok,
         "issues": issues,
         "build": rig.notes,
+        "rest": check::rest_measures(&loaded),
         "posed": posed,
         "model": file(".vrm").display().to_string(),
         "sheet": file(".sheet.png").display().to_string(),
@@ -604,6 +611,21 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
     });
     write(&file(".report.json"), report.to_string().as_bytes())?;
     Ok(Built { report, sheet: file(".sheet.png"), ok })
+}
+
+/// Judge a model already written, any VRM 0.x with the motion tool's bones: at rest, and posed
+/// by each clip. For a file from another tool, or one made before the weights changed.
+pub fn check_model(path: &Path, clips: &[PathBuf]) -> Result<Value, String> {
+    let loaded = vrm::read(path)?;
+    let mut issues = check::at_rest(&loaded);
+    let mut posed = Vec::new();
+    for file in clips {
+        let clip = pose::Clip::parse(&std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?)?;
+        let found = check::posed(&loaded, &clip);
+        posed.push(json!({ "clip": clip.name, "frames": clip.rotations.len(), "measures": found.measures }));
+        issues.extend(found.issues);
+    }
+    Ok(json!({ "model": path.display().to_string(), "ok": issues.iter().all(|i| i.level != "error"), "issues": issues, "rest": check::rest_measures(&loaded), "posed": posed }))
 }
 
 #[cfg(test)]
