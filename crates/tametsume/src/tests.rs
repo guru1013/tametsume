@@ -1035,6 +1035,71 @@ fn a_weapon_file_says_which_way_the_edge_faces() {
     assert!(along.is_err());
 }
 
+#[test]
+fn a_blow_thrown_by_the_trunk_alone_gets_values_to_write() {
+    // The hand barely moves against the chest; the whole turn of the body carries it.
+    let motion = |hand: &str| {
+        format!(
+            "name='cut'
+[poses.idle]
+right_hand=[0.25, 0.95, 0.2]
+blade=[0.3, 0.3, 0.9]
+[poses.windup]
+right_hand={hand}
+right_elbow=[0.8, -0.6, -0.1]
+blade=[0.5, 0.0, 0.85]
+chest_turn=[-50.0, 0.0, 0.0]
+hips_turn=[-40.0, 0.0, 0.0]
+hips=[0.0, -0.08, 0.0]
+[poses.impact]
+right_hand=[0.0, 1.05, 0.5]
+right_elbow=[0.6, -0.8, 0.0]
+blade=[-0.3, 0.0, 0.95]
+chest_turn=[30.0, 0.0, 0.0]
+hips_turn=[25.0, 0.0, 0.0]
+hips=[0.0, -0.12, 0.05]
+[poses.follow]
+from='impact'
+right_hand=[-0.3, 1.0, 0.35]
+blade=[-0.8, -0.1, 0.5]
+chest_turn=[45.0, 0.0, 0.0]
+hips_turn=[35.0, 0.0, 0.0]
+[[keys]]
+t=0.0
+pose='idle'
+[[keys]]
+t=0.2
+pose='windup'
+ease='out'
+[[keys]]
+t=0.4
+pose='impact'
+ease='in'
+hit=true
+[[keys]]
+t=0.55
+pose='follow'
+[[keys]]
+t=1.0
+pose='idle'
+ease='out'"
+        )
+    };
+    let advice = |text: &str| {
+        let table: toml::Table = toml::from_str(text).unwrap();
+        let spec: crate::spec::MotionSpec = table.clone().try_into().unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        let share = crate::check::chain(&clip)[0].trunk_share;
+        (share, crate::advise::advise(&table, &Skeleton::default(), None, &clip))
+    };
+    let (share, hints) = advice(&motion("[0.1, 1.1, 0.4]"));
+    assert!(share > crate::advise::ADVISE[1], "the trunk carries {share}");
+    let hint = hints.iter().find(|i| i.code == "whole_body").expect("advice for the trunk-only blow");
+    // The pose to change is named, with values in the file's own terms.
+    assert!(hint.message.contains("`windup`"), "{}", hint.message);
+    assert!(hint.message.contains("->") || hint.message.contains("hand path"), "{}", hint.message);
+}
+
 /// A level cut from right to left, the chest turning `chest` degrees into it (negative: right
 /// to left, with the blow) and the hips `hips`.
 fn level_cut(chest: f32, hips: f32, chain: f32) -> crate::compile::Clip {

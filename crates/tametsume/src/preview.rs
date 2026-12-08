@@ -456,13 +456,15 @@ pub fn sheet(clip: &Clip) -> Image {
 /// One frame from the three-quarter and side views, side by side.
 pub fn moment(clip: &Clip, frame: usize) -> Image {
     let (w, h) = (480, 600);
-    let mut out = Image::new(w * 2, h);
-    out.blit(&render(clip, frame, THREE_QUARTER, w, h), 0, 0);
-    out.blit(&render(clip, frame, SIDE, w, h), w, 0);
+    let mut out = Image::new(w * 3, h);
+    // Timing reads where the player sees it: the game camera first.
+    out.blit(&render(clip, frame, GAME, w, h), 0, 0);
+    out.blit(&render(clip, frame, THREE_QUARTER, w, h), w, 0);
+    out.blit(&render(clip, frame, SIDE, w, h), w * 2, 0);
     out
 }
 
-/// Two views side by side, one PNG per frame, for encoding to video.
+/// Game camera, three-quarter and side, one PNG per frame, for encoding to video.
 pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut written = 0;

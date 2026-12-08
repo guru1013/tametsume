@@ -1,5 +1,6 @@
 //! Tametsume: anime action motion, compiled from key poses written as text.
 
+pub mod advise;
 pub mod anime;
 pub mod check;
 pub mod compile;
@@ -27,6 +28,8 @@ pub struct Loaded {
     pub clip: Clip,
     pub previous: Option<Clip>,
     pub next: Option<Clip>,
+    /// The motion file as read, `set` applied, for trying changes on a copy.
+    pub table: toml::Table,
 }
 
 /// Read a motion file and everything its `after` chain needs.
@@ -49,7 +52,7 @@ fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], de
             feel.insert(name.clone(), (*value as f64).into());
         }
     }
-    let spec: spec::MotionSpec = table.try_into().map_err(|e: toml::de::Error| fail(e.to_string()))?;
+    let spec: spec::MotionSpec = table.clone().try_into().map_err(|e: toml::de::Error| fail(e.to_string()))?;
     let previous = match &spec.after {
         Some(file) => Some(load_at(&path.with_file_name(file), skeleton, set, depth + 1, false)?.clip),
         None => None,
@@ -60,7 +63,7 @@ fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], de
         _ => None,
     };
     let clip = compile::compile(&spec, skeleton, previous.as_ref()).map_err(fail)?;
-    Ok(Loaded { clip, previous, next })
+    Ok(Loaded { clip, previous, next, table })
 }
 
 /// A motion compiled, judged and written out.
@@ -83,9 +86,10 @@ pub(crate) fn safe_name(name: &str) -> Result<(), String> {
 /// and `<name>.sheet.png` into `out`.
 pub fn build(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Built, String> {
     let start = std::time::Instant::now();
-    let Loaded { clip, previous, next } = load(path, skeleton, set)?;
+    let Loaded { clip, previous, next, table } = load(path, skeleton, set)?;
     safe_name(&clip.name)?;
     let mut report = check::check(&clip, previous.as_ref());
+    report.issues.extend(advise::advise(&table, skeleton, previous.as_ref(), &clip));
     report.issues.extend(next.and_then(|n| check::handover(&clip, &n)));
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));

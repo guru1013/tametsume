@@ -339,7 +339,14 @@ pub fn chain(clip: &Clip) -> Vec<Chain> {
             // downswing only, from where the weapon turns round at the top.
             let hand = |i: usize| frames[i].grip.distance(frames[i - 1].grip);
             let fastest = (before..=after).max_by(|&a, &b| hand(a).total_cmp(&hand(b))).unwrap_or(at);
-            let top = (before..=fastest).min_by(|&a, &b| speeds[4][a].total_cmp(&speeds[4][b])).unwrap_or(before);
+            // The downswing starts at the last key before the hit (the end of the wind-up or its
+            // hold), less the hips' head start; a clip without keys starts where the weapon
+            // turns round at the top.
+            let key = clip.key_times.iter().map(|k| (k * FPS as f32).round() as usize).filter(|&k| k + 1 < at).max();
+            let top = match key {
+                Some(k) => k.saturating_sub(3).clamp(before, fastest),
+                None => (before..=fastest).min_by(|&a, &b| speeds[4][a].total_cmp(&speeds[4][b])).unwrap_or(before),
+            };
             let hi = (fastest + FPS as usize / 10).min(last);
             let mut peak_ms = [0; 5];
             let mut peak_deg_s = [0.0; 5];

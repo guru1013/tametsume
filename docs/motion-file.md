@@ -193,3 +193,9 @@ punches and pushes 0.23 to 0.43, arms only 0, negative against the blow); `elbow
 `wrist_off_deg` at the hit; `front_weight_pct`, the weight on the front foot 0.2 s before the
 hit and at it; and for swords `edge_deg`, the edge's angle off the travel as held and as it
 would be with the wrist straight (a small second number means the arm and body aimed the edge).
+When `trunk_share` falls outside 0.2 to 0.65 or the trunk peaks after the weapon, the
+`whole_body` hint compiles copies of the motion with the pose before the hit turned 0.6 to 1.3
+times as far, its hand wound up further, and (if reversed) the follow-through turned less, and
+prints the values of one that lands in 0.25 to 0.45 with the hips leading and no new warning.
+It never changes the hit pose and never offers less trunk turn unless the trunk turns the wrong
+way. This takes about a second per hit.
