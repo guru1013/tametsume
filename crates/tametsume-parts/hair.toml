@@ -14,7 +14,7 @@ back = { length = 1.12, clumps = 5, curl = 0.7, volume = 0.5, flare = 0.1 }
 color = "#33406b"
 shade = "#1f2748"
 volume = 0.6
-bangs = { style = "blunt", tip = "round", length = 0.48, clumps = 9, curl = 0.25 }
+bangs = { style = "blunt", tip = "round", length = 0.48, clumps = 9, curl = 0.25, swing = 5 }
 sides = { length = 1.75, clumps = 3, curl = 0.1 }
 back = { length = 2.45, clumps = 5, curl = 0.1, volume = 0.45, flare = 0.0 }
 

@@ -1,4 +1,4 @@
-//! Spring-bone data in the forms engines read: sphere colliders on the body, VRM 0.x
+//! Spring-bone data in the forms engines read: capsule colliders on the body (spheres for VRM 0.x), VRM 0.x
 //! `secondaryAnimation`, and the same thing as VRM 1.0 `VRMC_springBone`.
 
 use super::geo::Head;
@@ -26,39 +26,116 @@ pub fn group(name: &str) -> &'static str {
     }
 }
 
-/// Spheres on the body: (bone, centre, radius). Each is as large as fits inside the mannequin
-/// there, and small enough that the hair at rest does not touch it.
-pub fn colliders(wearer: &Wearer, head: &Head, chains: &[Chain]) -> Vec<(&'static str, Vec3, f32)> {
+/// A capsule on a bone, in the rest pose: the segment `a`-`b` and the radius round it.
+#[derive(Clone, Copy, Debug)]
+pub struct Capsule {
+    pub bone: &'static str,
+    pub a: Vec3,
+    pub b: Vec3,
+    pub r: f32,
+}
+
+/// How far a collider stands off the skin, so hair rests on it and not in it, metres.
+pub const HAIR_OFFSET: f32 = 0.005;
+
+/// How far from `from` (inside the body) along `dir` the skin is: marched out, then bisected.
+fn reach(wearer: &Wearer, from: Vec3, dir: Vec3) -> f32 {
+    if wearer.distance(from) >= 0.0 {
+        return 0.0;
+    }
+    let mut at = 0.0;
+    while at < 0.4 && wearer.distance(from + dir * (at + 0.004)) < 0.0 {
+        at += 0.004;
+    }
+    let (mut lo, mut hi) = (at, at + 0.004);
+    for _ in 0..10 {
+        let mid = (lo + hi) / 2.0;
+        if wearer.distance(from + dir * mid) < 0.0 { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// The capsules that follow the mannequin's own surface: measured from the body, not guessed.
+/// A round part (head, neck, an arm) takes the distance from its axis to the skin all
+/// round, halfway between its mean and its widest; the trunk is a stack of capsules across the body, each as deep as the body there
+/// and as wide as the body is, the shoulders included. Every one stands `HAIR_OFFSET` off.
+pub fn colliders(wearer: &Wearer, head: &Head) -> Vec<Capsule> {
     let joint = |n: &str| wearer.joint(n).unwrap_or(Vec3::ZERO);
+    let round_part = |bone: &'static str, a: Vec3, b: Vec3, cap: f32| {
+        let axis = (b - a).normalize_or(Vec3::Y);
+        let u = axis.any_orthonormal_vector();
+        let w = axis.cross(u);
+        let (mut sum, mut most) = (0.0, 0.0f32);
+        let mut n = 0;
+        for t in [0.15, 0.5, 0.85] {
+            let c = a.lerp(b, t);
+            for k in 0..12 {
+                let q = std::f32::consts::TAU * k as f32 / 12.0;
+                let r = reach(wearer, c, u * q.cos() + w * q.sin());
+                // A ray that runs on into the trunk is not this part's own skin.
+                let r = r.min(cap);
+                if r > 0.0 {
+                    sum += r;
+                    most = most.max(r);
+                    n += 1;
+                }
+            }
+        }
+        Capsule { bone, a, b, r: (sum / n.max(1) as f32 + most) / 2.0 + HAIR_OFFSET }
+    };
     let (neck, headj, chest) = (joint("neck"), joint("head"), joint("chest"));
-    let spots = [
-        ("head", head.centre),
-        ("head", head.centre - Vec3::Y * head.size * 0.28),
-        ("neck", (neck + headj) / 2.0),
-        ("chest", neck.lerp(chest, 0.35)),
-        ("chest", neck.lerp(chest, 0.9)),
-        ("leftUpperArm", joint("leftUpperArm").lerp(neck, 0.3)),
-        ("rightUpperArm", joint("rightUpperArm").lerp(neck, 0.3)),
+    let mut out = vec![
+        round_part("head", head.centre - Vec3::Y * head.size * 0.08, head.centre + Vec3::Y * head.size * 0.08, head.size),
+        round_part("head", head.centre - Vec3::Y * head.size * 0.3, head.centre - Vec3::Y * head.size * 0.3, head.size),
+        round_part("neck", neck, headj, 0.08),
     ];
-    spots
-        .into_iter()
-        .map(|(bone, at)| {
-            let fit = (-wearer.distance(at) + 0.012).clamp(0.02, 0.25);
-            // Hair rests on the body: a sphere may not swallow a joint (and its hit radius) at rest.
-            let free = chains.iter().flat_map(|c| c.joints.iter().map(move |&p| head.world(p).distance(at) - c.radius * head.size - 0.004)).fold(f32::MAX, f32::min);
-            (bone, at, fit.min(free).max(0.02))
-        })
-        .collect()
+    // The trunk, a slice at a time: deep from the back to the chest, wide to the shoulder.
+    let shoulder = joint("leftUpperArm").x.abs() + 0.01;
+    for k in 0..11 {
+        let y = neck.y - 0.02 - 0.04 * k as f32;
+        // Front and back of the body here, at the middle and a little to each side (the chest
+        // is two bumps): the slice takes the widest.
+        let depth = |dir: Vec3| [0.0f32, -0.05, 0.05].iter().map(|&x| reach(wearer, Vec3::new(x, y, chest.z), dir)).fold(0.0, f32::max);
+        let (front, back) = (depth(Vec3::Z), depth(Vec3::NEG_Z));
+        if front + back <= 0.0 {
+            continue;
+        }
+        let r = (front + back) / 2.0;
+        let z = chest.z + (front - back) / 2.0;
+        let across = Vec3::new(0.0, y, z);
+        let wide = reach(wearer, across, Vec3::X).min(reach(wearer, across, Vec3::NEG_X)).min(shoulder);
+        let half = (wide - r).max(0.0);
+        out.push(Capsule { bone: "chest", a: Vec3::new(-half, y, z), b: Vec3::new(half, y, z), r: r + HAIR_OFFSET });
+    }
+    for (bone, elbow) in [("leftUpperArm", "leftLowerArm"), ("rightUpperArm", "rightLowerArm")] {
+        let (top, low) = (joint(bone), joint(elbow));
+        out.push(round_part(bone, top, top.lerp(low, 0.8), 0.07));
+    }
+    // The forearms and hands: a blade swung past the head carries them through the hair.
+    for (side, upper, lower, hand) in [("left", "leftLowerArm", "leftLowerArm", "leftHand"), ("right", "rightLowerArm", "rightLowerArm", "rightHand")] {
+        let (elbow, wrist) = (joint(lower), joint(hand));
+        let _ = (side, upper);
+        out.push(round_part(lower, elbow, elbow.lerp(wrist, 0.9), 0.05));
+    }
+    out
 }
 
 /// Everything `meta` carries about springs, besides the chains and the vertices that follow them.
 pub fn describe(wearer: &Wearer, head: &Head, chains: &[Chain], groups: &BTreeMap<&'static str, [f32; 3]>) -> (Value, Value, Value) {
-    let spheres = colliders(wearer, head, chains);
+    let capsules = colliders(wearer, head);
     let scale = head.size / REFERENCE_HEAD;
     let rest = |bone: &str| wearer.joint(bone).unwrap_or(Vec3::ZERO);
-    let collider_json: Vec<Value> = spheres
+    let collider_json: Vec<Value> = capsules
         .iter()
-        .map(|&(bone, at, radius)| json!({ "bone": bone, "offset": (at - rest(bone)).to_array().map(round), "radius": round(radius) }))
+        .map(|c| json!({ "bone": c.bone, "offset": (c.a - rest(c.bone)).to_array().map(round), "tail": (c.b - rest(c.bone)).to_array().map(round), "radius": round(c.r) }))
+        .collect();
+    // VRM 0.x has spheres only: a capsule is a row of them, a radius apart.
+    let balls: Vec<(&str, Vec3, f32)> = capsules
+        .iter()
+        .flat_map(|c| {
+            let n = ((c.a.distance(c.b) / (c.r * 0.8)).ceil() as usize).max(1);
+            (0..=n).map(move |i| (c.bone, c.a.lerp(c.b, i as f32 / n as f32), c.r)).collect::<Vec<_>>()
+        })
         .collect();
 
     let node = |c: &Chain, j: usize| format!("hair_{}_{j}", c.name);
@@ -83,13 +160,13 @@ pub fn describe(wearer: &Wearer, head: &Head, chains: &[Chain], groups: &BTreeMa
             "center": -1,
             "hitRadius": round(hit),
             "bones": members.iter().map(|c| node(c, 0)).collect::<Vec<_>>(),
-            "colliderGroups": (0..spheres.len()).collect::<Vec<_>>(),
+            "colliderGroups": (0..balls.len()).collect::<Vec<_>>(),
         }));
         for c in members {
             let joints: Vec<Value> = (0..c.joints.len())
                 .map(|j| json!({ "node": node(c, j), "hitRadius": round(c.radius * head.size), "stiffness": stiffness, "gravityPower": round(gravity * scale), "gravityDir": [0.0, -1.0, 0.0], "dragForce": drag }))
                 .collect();
-            vrm1_springs.push(json!({ "name": c.name, "joints": joints, "colliderGroups": (0..spheres.len()).collect::<Vec<_>>() }));
+            vrm1_springs.push(json!({ "name": c.name, "joints": joints, "colliderGroups": [0] }));
             for (j, p) in c.joints.iter().enumerate() {
                 let world = head.world(*p);
                 let parent = if j == 0 { "head".to_string() } else { node(c, j - 1) };
@@ -100,7 +177,7 @@ pub fn describe(wearer: &Wearer, head: &Head, chains: &[Chain], groups: &BTreeMa
     let vrm0 = json!({
         "secondaryAnimation": {
             "boneGroups": bone_groups,
-            "colliderGroups": spheres.iter().map(|&(bone, at, radius)| json!({
+            "colliderGroups": balls.iter().map(|&(bone, at, radius)| json!({
                 "node": bone,
                 "colliders": [{ "offset": { "x": round((at - rest(bone)).x), "y": round((at - rest(bone)).y), "z": round((at - rest(bone)).z) }, "radius": round(radius) }],
             })).collect::<Vec<_>>(),
@@ -112,11 +189,11 @@ pub fn describe(wearer: &Wearer, head: &Head, chains: &[Chain], groups: &BTreeMa
     let vrm1 = json!({
         "VRMC_springBone": {
             "specVersion": "1.0",
-            "colliders": spheres.iter().map(|&(bone, at, radius)| json!({ "node": bone, "shape": { "sphere": { "offset": (at - rest(bone)).to_array().map(round), "radius": round(radius) } } })).collect::<Vec<_>>(),
-            "colliderGroups": [{ "name": "body", "colliders": (0..spheres.len()).collect::<Vec<_>>() }],
+            "colliders": capsules.iter().map(|c| json!({ "node": c.bone, "shape": { "capsule": { "offset": (c.a - rest(c.bone)).to_array().map(round), "radius": round(c.r), "tail": (c.b - rest(c.bone)).to_array().map(round) } } })).collect::<Vec<_>>(),
+            "colliderGroups": [{ "name": "body", "colliders": (0..capsules.len()).collect::<Vec<_>>() }],
             "springs": vrm1_springs,
         },
-        "mapping": "From VRM 0.x: every boneGroup becomes one spring per chain. The listed root bone and all its descendants, root first, become `joints` and each joint takes the group's stiffiness as `stiffness`, gravityPower, gravityDir, dragForce and hitRadius. All colliderGroups of the group become the spring's `colliderGroups`; each 0.x collider group (a bone and its spheres) becomes one `colliders` entry per sphere plus a 1.0 collider group. `center` is -1 in 0.x and is omitted in 1.0. The last joint of a 1.0 chain has no child, so the runtime gives it a short virtual tail. The 0.x gravityPower is already multiplied by `scale` (head height over 0.225 m): a small body and a tall one then sway alike.",
+        "mapping": "From VRM 0.x: every boneGroup becomes one spring per chain. The listed root bone and all its descendants, root first, become `joints` and each joint takes the group's stiffiness as `stiffness`, gravityPower, gravityDir, dragForce and hitRadius. All colliderGroups of the group become the spring's `colliderGroups`; the 0.x spheres are a capsule written as a row of spheres; 1.0 carries the capsules themselves (`shape.capsule`: offset, tail, radius), one collider group `body` holding all of them. `center` is -1 in 0.x and is omitted in 1.0. The last joint of a 1.0 chain has no child, so the runtime gives it a short virtual tail. The 0.x gravityPower is already multiplied by `scale` (head height over 0.225 m): a small body and a tall one then sway alike.",
     });
     (json!(collider_json), vrm0, vrm1)
 }

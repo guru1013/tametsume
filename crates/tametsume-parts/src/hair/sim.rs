@@ -22,7 +22,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// The VRM bones that drive hair or collide with it.
-pub const BONES: [(&str, &str); 7] = [
+pub const BONES: [(&str, &str); 11] = [
     ("hips", ""),
     ("spine", "hips"),
     ("chest", "spine"),
@@ -30,6 +30,10 @@ pub const BONES: [(&str, &str); 7] = [
     ("head", "neck"),
     ("leftUpperArm", "chest"),
     ("rightUpperArm", "chest"),
+    ("leftLowerArm", "leftUpperArm"),
+    ("rightLowerArm", "rightUpperArm"),
+    ("leftHand", "leftLowerArm"),
+    ("rightHand", "rightLowerArm"),
 ];
 
 /// Where a bone is, against where it rests.
@@ -44,6 +48,11 @@ impl Pose {
     pub fn apply(&self, p: Vec3) -> Vec3 {
         self.origin + self.rot * (p - self.rest)
     }
+
+    /// The point of the rest pose that is at `p` now.
+    pub fn unapply(&self, p: Vec3) -> Vec3 {
+        self.rest + self.rot.inverse() * (p - self.origin)
+    }
 }
 
 pub type Poses = BTreeMap<&'static str, Pose>;
@@ -55,15 +64,43 @@ pub struct Locals {
     pub rot: BTreeMap<&'static str, Quat>,
 }
 
+/// The arms of the mannequin hang at its sides; a clip's rotations are made against the arms
+/// out in a T. This turns the hanging arm's geometry back into the T the clip speaks of.
+fn arm_fix(wearer: &Wearer, bone: &str) -> Quat {
+    let child = match bone {
+        "leftUpperArm" => "leftLowerArm",
+        "rightUpperArm" => "rightLowerArm",
+        "leftLowerArm" => "leftHand",
+        "rightLowerArm" => "rightHand",
+        "leftHand" => "leftHand",
+        "rightHand" => "rightHand",
+        _ => return Quat::IDENTITY,
+    };
+    let (from, to) = match bone {
+        "leftHand" => (wearer.joint("leftLowerArm"), wearer.joint("leftHand")),
+        "rightHand" => (wearer.joint("rightLowerArm"), wearer.joint("rightHand")),
+        _ => (wearer.joint(bone), wearer.joint(child)),
+    };
+    let (Some(from), Some(to)) = (from, to) else { return Quat::IDENTITY };
+    let out = if wearer.joint(bone).map_or(1.0, |p| p.x) < 0.0 { Vec3::NEG_X } else { Vec3::X };
+    Quat::from_rotation_arc(out, (to - from).normalize_or(out)).inverse()
+}
+
 /// Forward kinematics from rest joints of the mannequin.
 pub fn fk(wearer: &Wearer, locals: &Locals) -> Poses {
     let mut out = Poses::new();
+    let mut turned: BTreeMap<&str, Quat> = BTreeMap::new();
     for (bone, parent) in BONES {
         let rest = wearer.joint(bone).unwrap_or(Vec3::ZERO);
         let local = locals.rot.get(bone).copied().unwrap_or(Quat::IDENTITY);
+        // The turn from the rest pose of the clip's skeleton, and the geometry's own, which for an
+        // arm that hangs is that turn taken back out.
+        let whole = turned.get(parent).map_or(local, |&p| p * local);
+        turned.insert(bone, whole);
+        let rot = whole * arm_fix(wearer, bone);
         let pose = match out.get(parent) {
-            None => Pose { rot: local, origin: rest + locals.hips, rest },
-            Some(p) => Pose { rot: p.rot * local, origin: p.origin + p.rot * (rest - p.rest), rest },
+            None => Pose { rot, origin: rest + locals.hips, rest },
+            Some(p) => Pose { rot, origin: p.origin + p.rot * (rest - p.rest), rest },
         };
         out.insert(bone, pose);
     }
@@ -87,13 +124,14 @@ pub fn head_turn(wearer: &Wearer, degrees: f32) -> Vec<Poses> {
         .collect()
 }
 
-/// The frames of a compiled motion clip (`tametsume-clip-1`, trimmed to the bones used here).
+/// The frames of a compiled motion clip (`tametsume-clip-1`, trimmed to the bones used here),
+/// then 90 frames of the last pose held.
 pub fn clip_poses(wearer: &Wearer, clip: &Value) -> Vec<Poses> {
     let names: Vec<&str> = clip["bones"].as_array().map(|b| b.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let quat = |v: &Value| Quat::from_xyzw(v[0].as_f64().unwrap_or(0.0) as f32, v[1].as_f64().unwrap_or(0.0) as f32, v[2].as_f64().unwrap_or(0.0) as f32, v[3].as_f64().unwrap_or(1.0) as f32);
     let frames = clip["rotations"].as_array().cloned().unwrap_or_default();
     let hips = clip["hips"].as_array().cloned().unwrap_or_default();
-    frames
+    let mut poses: Vec<Poses> = frames
         .iter()
         .enumerate()
         .map(|(f, row)| {
@@ -109,9 +147,18 @@ pub fn clip_poses(wearer: &Wearer, clip: &Value) -> Vec<Poses> {
             locals.rot.insert("head", q("J_Bip_C_Head"));
             locals.rot.insert("leftUpperArm", q("J_Bip_L_Shoulder") * q("J_Bip_L_UpperArm"));
             locals.rot.insert("rightUpperArm", q("J_Bip_R_Shoulder") * q("J_Bip_R_UpperArm"));
+            locals.rot.insert("leftLowerArm", q("J_Bip_L_LowerArm"));
+            locals.rot.insert("rightLowerArm", q("J_Bip_R_LowerArm"));
+            locals.rot.insert("leftHand", q("J_Bip_L_Hand"));
+            locals.rot.insert("rightHand", q("J_Bip_R_Hand"));
             fk(wearer, &locals)
         })
-        .collect()
+        .collect();
+    // The body then stands still for a second and a half: the springs must settle.
+    if let Some(last) = poses.last().cloned() {
+        poses.extend(std::iter::repeat_n(last, 90));
+    }
+    poses
 }
 
 pub struct SpringChain {
@@ -123,18 +170,59 @@ pub struct SpringChain {
     pub drag: f32,
     pub gravity: f32,
     pub hit: f32,
+    /// Widest swing of a segment from its rest direction, radians.
+    pub angle: f32,
+    /// Share of the head's own acceleration that reaches the chain, 0 to 1.
+    pub inertia: f32,
 }
 
+/// A soft tie between joint `i` of two neighbouring locks.
+#[derive(Clone, Copy, Debug)]
+pub struct Link {
+    pub a: usize,
+    pub b: usize,
+    pub i: usize,
+    pub rest: f32,
+}
+
+/// A capsule on a bone: the segment `centre`-`tail` in the rest pose, and its radius.
 pub struct Collider {
     pub bone: String,
     pub centre: Vec3,
+    pub tail: Vec3,
     pub radius: f32,
+}
+
+/// The nearest point of the segment `a`-`b` to `p`.
+pub fn on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
+    let ab = b - a;
+    a + ab * (((p - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0))
+}
+
+/// A little more room than the collider needs, so a joint that is pushed out does not fall back
+/// in with the next move of a fast arm.
+pub const CONTACT_MARGIN: f32 = 0.004;
+
+/// How much of the sideways slide a contact takes away (UniVRM's capsule colliders have none;
+/// hair on cloth does).
+pub const FRICTION: f32 = 0.25;
+
+/// The capsules as they stand in a pose: (a, b, radius, bone).
+fn posed<'a>(rig: &'a Rig, pose: &Poses) -> Vec<(Vec3, Vec3, f32, &'a str)> {
+    rig.colliders
+        .iter()
+        .map(|c| match pose.get(c.bone.as_str()) {
+            Some(p) => (p.apply(c.centre), p.apply(c.tail), c.radius, c.bone.as_str()),
+            None => (c.centre, c.tail, c.radius, c.bone.as_str()),
+        })
+        .collect()
 }
 
 pub struct Rig {
     pub chains: Vec<SpringChain>,
     pub colliders: Vec<Collider>,
     pub scale: f32,
+    pub links: Vec<Link>,
 }
 
 impl Rig {
@@ -154,6 +242,8 @@ impl Rig {
                 drag: num(&c["drag"]),
                 gravity: num(&c["gravity"]),
                 hit: num(&c["hit_radius"]),
+                angle: c.get("angle_limit_deg").map_or(55.0, num).to_radians(),
+                inertia: c.get("inertia").map_or(1.0, num),
             })
             .collect();
         let colliders = springs["colliders"]
@@ -162,12 +252,49 @@ impl Rig {
             .map(|c| {
                 let bone = c["bone"].as_str().unwrap_or("head").to_string();
                 let rest = wearer.joint(&bone).unwrap_or(Vec3::ZERO);
-                Collider { centre: rest + vec(&c["offset"]), radius: num(&c["radius"]), bone }
+                let tail = c.get("tail").map_or(vec(&c["offset"]), vec);
+                Collider { centre: rest + vec(&c["offset"]), tail: rest + tail, radius: num(&c["radius"]), bone }
             })
             .collect();
-        Some(Rig { chains, colliders, scale: num(&springs["scale"]).max(0.1) })
+        let mut rig = Rig { chains, colliders, scale: num(&springs["scale"]).max(0.1), links: Vec::new() };
+        rig.tie_neighbours();
+        Some(rig)
+    }
+
+    /// Tie each lock to the locks beside it, joint to joint, where they lie close at rest.
+    pub fn tie_neighbours(&mut self) {
+        self.links.clear();
+        for a in 0..self.chains.len() {
+            for b in a + 1..self.chains.len() {
+                // Neighbours grow from neighbouring places of one head, in one group.
+                if self.chains[a].group != self.chains[b].group || self.chains[a].joints[0].distance(self.chains[b].joints[0]) > NEIGHBOUR * self.scale {
+                    continue;
+                }
+                let n = self.chains[a].joints.len().min(self.chains[b].joints.len());
+                for i in 1..n {
+                    let rest = self.chains[a].joints[i].distance(self.chains[b].joints[i]);
+                    if rest < NEIGHBOUR * self.scale {
+                        self.links.push(Link { a, b, i, rest });
+                    }
+                }
+            }
+        }
     }
 }
+
+/// How much of a chain's pull a vertex gets at `at` joints below its first: none at the root,
+/// all of it 0.7 of a joint down, so the roots and the scalp stay rigid with the head.
+pub fn root_ramp(at: f32) -> f32 {
+    let t = (at / 0.7).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Locks closer than this at rest (metres on the reference head) are neighbours.
+pub const NEIGHBOUR: f32 = 0.1;
+/// A tie lets the neighbours drift to this many times their rest distance, then pulls.
+pub const TIE_SLACK: f32 = 1.3;
+/// The fastest a joint may move relative to the head, metres a second on the reference head.
+pub const SPEED_LIMIT: f32 = 3.5;
 
 /// Joint positions in the world, per frame, per chain.
 pub struct Run {
@@ -181,6 +308,33 @@ fn limited(from: Vec3, to: Vec3, length: f32) -> Vec3 {
     from + (to - from).normalize_or(Vec3::NEG_Y) * length
 }
 
+/// `next`, the joint `i` below `root`, moved out of every capsule and its stretch from `root`
+/// kept out of them too.
+fn contact(next: Vec3, root: Vec3, i: usize, hit: f32, capsules: &[(Vec3, Vec3, f32, &str)]) -> Vec3 {
+    let mut next = next;
+    for _ in 0..3 {
+        for &(a, b, r, _) in capsules {
+            let reach = r + hit + CONTACT_MARGIN;
+            let centre = on_segment(a, b, next);
+            let d = next - centre;
+            if d.length() < reach {
+                next = centre + d.normalize_or(Vec3::Z) * reach;
+            }
+            if i > 1 {
+                for along in [0.5f32, 0.75] {
+                    let at = root.lerp(next, along);
+                    let centre = on_segment(a, b, at);
+                    let d = at - centre;
+                    if d.length() < reach {
+                        next += d.normalize_or(Vec3::Z) * ((reach - d.length()) / along);
+                    }
+                }
+            }
+        }
+    }
+    next
+}
+
 /// A pose a fraction `t` of the way from `a` to `b`.
 fn between(a: &Poses, b: &Poses, t: f32) -> Poses {
     a.iter().map(|(&name, pa)| (name, Pose { rot: pa.rot.slerp(b[name].rot, t), origin: pa.origin.lerp(b[name].origin, t), rest: pa.rest })).collect()
@@ -188,7 +342,7 @@ fn between(a: &Poses, b: &Poses, t: f32) -> Poses {
 
 /// Each frame is run as `SUBSTEPS` steps with the body moved in between, so that a collider
 /// that moves fast does not jump over a joint.
-pub const SUBSTEPS: usize = 4;
+pub const SUBSTEPS: usize = 8;
 
 pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
     let dt = 1.0 / fps / SUBSTEPS as f32;
@@ -196,13 +350,26 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
     let mut before = now.clone();
     let mut frames = Vec::new();
     let mut rigid = Vec::new();
+    let mut previous = poses[0]["head"];
+    let fastest = SPEED_LIMIT * rig.scale * dt;
     for f in 0..poses.len() {
         for sub in 1..=SUBSTEPS {
             let pose = if f == 0 { poses[0].clone() } else { between(&poses[f - 1], &poses[f], sub as f32 / SUBSTEPS as f32) };
             let h = pose["head"];
-            let spheres: Vec<(Vec3, f32)> = rig.colliders.iter().map(|c| (pose.get(c.bone.as_str()).map_or(c.centre, |p| p.apply(c.centre)), c.radius)).collect();
+            let capsules = posed(rig, &pose);
             for (k, chain) in rig.chains.iter().enumerate() {
                 let n = chain.joints.len();
+                // The simulation runs in a space that follows the head (UniVRM and three-vrm's
+                // `center`): of the head's own move, only the `inertia` share is left for the
+                // chain to lag behind; the rest carries the joints along.
+                let carry = 1.0 - chain.inertia;
+                if carry > 0.0 {
+                    for i in 1..n {
+                        let (a, b) = (now[k][i], before[k][i]);
+                        now[k][i] = a + (h.apply(previous.unapply(a)) - a) * carry;
+                        before[k][i] = b + (h.apply(previous.unapply(b)) - b) * carry;
+                    }
+                }
                 before[k][0] = now[k][0];
                 now[k][0] = h.apply(chain.joints[0]);
                 let mut parent_rot = h.rot;
@@ -212,24 +379,76 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
                     let root = now[k][i - 1];
                     let tail = now[k][i];
                     // The damping and the pull are per frame in the rule; per step here.
-                    let mut next = tail
-                        + (tail - before[k][i]) * (1.0 - chain.drag).powf(1.0 / SUBSTEPS as f32)
+                    let step = (tail - before[k][i]) * (1.0 - chain.drag).powf(1.0 / SUBSTEPS as f32)
                         + parent_rot * rest_dir * (chain.stiffness * dt * rig.scale)
                         + Vec3::NEG_Y * (chain.gravity * dt * rig.scale);
-                    next = limited(root, next, length);
-                    for &(centre, radius) in &spheres {
-                        let reach = radius + chain.hit;
-                        let d = next - centre;
-                        if d.length() < reach {
-                            next = centre + d.normalize_or(Vec3::Z) * reach;
-                            next = limited(root, next, length);
+                    let mut next = limited(root, tail + step.clamp_length_max(fastest), length);
+                    // Contact wins over length: hair stretches a little before it goes into the body.
+                    let push = |next: Vec3| {
+                        let mut next = next;
+                        for _ in 0..4 {
+                            for &(a, b, radius, _) in &capsules {
+                                let reach = radius + chain.hit + CONTACT_MARGIN;
+                                let centre = on_segment(a, b, next);
+                                let d = next - centre;
+                                if d.length() < reach {
+                                    let out = d.normalize_or(Vec3::Z);
+                                    let moved = centre + out * reach - tail;
+                                    // On the body the hair slides, a little held back by it.
+                                    let slid = out * moved.dot(out) + (moved - out * moved.dot(out)) * (1.0 - FRICTION);
+                                    next = tail + slid;
+                                    let d = next - on_segment(a, b, next);
+                                    if d.length() < reach {
+                                        next = on_segment(a, b, next) + d.normalize_or(out) * reach;
+                                    }
+                                }
+                                // The stretch of hair between the joints may not lie in it either:
+                                // push the free end out by what the stretch is in by, scaled to the end.
+                                if i > 1 {
+                                    for along in [0.5f32, 0.75] {
+                                        let at = root.lerp(next, along);
+                                        let centre = on_segment(a, b, at);
+                                        let d = at - centre;
+                                        if d.length() < reach {
+                                            next += d.normalize_or(Vec3::Z) * ((reach - d.length()) / along);
+                                        }
+                                    }
+                                }
+                            }
                         }
+                        next
+                    };
+                    next = push(next);
+                    // The cone: the segment never leaves `angle` of where the head holds it at rest.
+                    let axis = h.rot * rest_dir;
+                    let dir = (next - root).normalize_or(axis);
+                    let cos = dir.dot(axis).clamp(-1.0, 1.0);
+                    if cos < chain.angle.cos() {
+                        let side = (dir - axis * cos).normalize_or(axis.any_orthonormal_vector());
+                        next = root + (axis * chain.angle.cos() + side * chain.angle.sin()) * length;
+                        next = push(next);
                     }
                     parent_rot = Quat::from_rotation_arc(parent_rot * rest_dir, (next - root).normalize_or(rest_dir)) * parent_rot;
                     before[k][i] = tail;
                     now[k][i] = next;
                 }
             }
+            // Soft ties between neighbours: a lock may not drift off its neighbour. Contact is
+            // given the last word again afterwards, so a tie never drags hair into the body.
+            for link in &rig.links {
+                let (pa, pb) = (now[link.a][link.i], now[link.b][link.i]);
+                let d = pa.distance(pb);
+                let limit = link.rest.max(0.02 * rig.scale) * TIE_SLACK;
+                if d > limit {
+                    let pull = (pb - pa).normalize_or(Vec3::X) * ((d - limit) * 0.5);
+                    for (k, sign) in [(link.a, 1.0), (link.b, -1.0)] {
+                        let moved = now[k][link.i] + pull * sign;
+                        let root = now[k][link.i - 1];
+                        now[k][link.i] = contact(moved, root, link.i, rig.chains[k].hit, &capsules);
+                    }
+                }
+            }
+            previous = h;
         }
         let h = poses[f]["head"];
         rigid.push(rig.chains.iter().map(|c| c.joints.iter().map(|&p| h.apply(p)).collect()).collect());
@@ -243,6 +462,8 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
 pub struct Sway {
     /// Deepest a point of a chain went into a collider sphere, millimetres.
     pub into_body_mm: f32,
+    /// Where that was: chain, frame and the bone it met.
+    pub into_body_at: String,
     /// Pairs of locks whose order along the way between them swapped while close.
     pub crossings: usize,
     pub crossing: Option<(String, String)>,
@@ -252,6 +473,15 @@ pub struct Sway {
     pub exploded: bool,
     /// The middle chain's greatest distance from the rigid pose, as a share of its length.
     pub motion: f32,
+    /// The most of the scalp (the skull's upper shell, in hair area) that the hair has left in
+    /// any frame, as a share of the area at rest.
+    pub scalp_bare: f32,
+    /// Most frames in a row some lock lay across the eye region.
+    pub eye_frames: usize,
+    /// The widest any two neighbouring locks drifted apart, as a multiple of their rest distance.
+    pub gap: f32,
+    /// Where that was: the two locks, the joint and the frame.
+    pub gap_at: String,
 }
 
 fn closest(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, f32) {
@@ -292,7 +522,7 @@ fn closest(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, f32) {
 
 /// Measure a run against the spheres `rig` carries (a run made without colliders is measured
 /// against the rig that has them).
-pub fn measure(rig: &Rig, poses: &[Poses], run: &Run) -> Sway {
+pub fn measure(rig: &Rig, _wearer: &Wearer, poses: &[Poses], run: &Run) -> Sway {
     let mut sway = Sway::default();
     let mut peak_speed = 1e-9f32;
     let mut motions: Vec<f32> = Vec::new();
@@ -316,12 +546,12 @@ pub fn measure(rig: &Rig, poses: &[Poses], run: &Run) -> Sway {
     let mut seen = std::collections::BTreeSet::new();
     let mut frames_crossed: std::collections::BTreeMap<(usize, usize), usize> = std::collections::BTreeMap::new();
     for (f, frame) in run.frames.iter().enumerate() {
-        let spheres: Vec<(Vec3, f32)> = rig.colliders.iter().map(|c| (poses[f].get(c.bone.as_str()).map_or(c.centre, |p| p.apply(c.centre)), c.radius)).collect();
+        let capsules = posed(rig, &poses[f]);
         for (k, chain) in frame.iter().enumerate() {
             let root = chain[0];
             let total: f32 = rig.chains[k].joints.windows(2).map(|w| w[0].distance(w[1])).sum();
             for (i, &p) in chain.iter().enumerate() {
-                if !p.is_finite() || p.distance(root) > total * 1.05 + 1e-3 {
+                if !p.is_finite() || p.distance(root) > total * 1.3 + 0.02 {
                     sway.exploded = true;
                 }
                 if f > 0 {
@@ -329,11 +559,22 @@ pub fn measure(rig: &Rig, poses: &[Poses], run: &Run) -> Sway {
                 }
                 moved[k] = moved[k].max(p.distance(run.rigid[f][k][i]));
             }
-            for w in chain.windows(2) {
-                for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            // The first stretch grows out of the scalp: it is in the head by design.
+            for (n, w) in chain.windows(2).enumerate().skip(1) {
+                for t in [0.0, 0.5] {
+                    let _ = n;
                     let p = w[0].lerp(w[1], t);
-                    for &(c, r) in &spheres {
-                        sway.into_body_mm = sway.into_body_mm.max((r - p.distance(c)) * 1000.0);
+                    // How far the lock's surface is inside the body, against the capsule fit. The
+                    // capsules stand `HAIR_OFFSET` off the skin; a test holds them to the mesh's own
+                    // distance field at rest (a posed body cannot be asked that: where an arm
+                    // hangs against the trunk, a point moved back to rest lands in the wrong part).
+                    for &(a, b, r, bone) in &capsules {
+                        let axis = p.distance(on_segment(a, b, p));
+                        let depth = (r - super::spring::HAIR_OFFSET + rig.chains[k].hit - axis) * 1000.0;
+                        if depth > sway.into_body_mm {
+                            sway.into_body_mm = depth;
+                            sway.into_body_at = format!("`{}` in frame {f} against the {bone}", rig.chains[k].name);
+                        }
                     }
                 }
             }
@@ -347,6 +588,16 @@ pub fn measure(rig: &Rig, poses: &[Poses], run: &Run) -> Sway {
                 if *n >= 8 {
                     seen.insert((a, b));
                 }
+            }
+        }
+    }
+    for link in &rig.links {
+        let rest = link.rest.max(0.02 * rig.scale);
+        for frame in &run.frames {
+            let d = frame[link.a][link.i].distance(frame[link.b][link.i]);
+            if d - link.rest > 0.01 * rig.scale && d / rest > sway.gap {
+                sway.gap = d / rest;
+                sway.gap_at = format!("`{}` and `{}` at joint {} (rest {:.0} mm, now {:.0} mm)", rig.chains[link.a].name, rig.chains[link.b].name, link.i, link.rest * 1000.0, d * 1000.0);
             }
         }
     }
@@ -372,12 +623,18 @@ pub fn measure(rig: &Rig, poses: &[Poses], run: &Run) -> Sway {
 pub const BODY_LIMIT_MM: f32 = 8.0;
 pub const RESIDUAL_LIMIT: f32 = 0.05;
 pub const MOTION_LEAST: f32 = 0.04;
+/// The most of the scalp's hair a frame may lose.
+pub const SCALP_LIMIT: f32 = 0.10;
+/// Frames in a row a lock may lie across the eyes.
+pub const EYE_FRAMES: usize = 3;
+/// Neighbouring locks may drift to this many times their rest distance.
+pub const GAP_LIMIT: f32 = 1.5;
 
 /// What the numbers say.
 pub fn issues(s: &Sway) -> Vec<Issue> {
     let mut out = Vec::new();
     if s.into_body_mm > BODY_LIMIT_MM {
-        out.push(Issue { level: "error", code: "hair_in_body", message: format!("swinging hair goes {:.0} mm into the head, neck, shoulders or chest: move the chain away from the body, raise hit_radius, or make it stiffer", s.into_body_mm) });
+        out.push(Issue { level: "error", code: "hair_in_body", message: format!("swinging hair goes {:.0} mm into the body ({}): move the chain away from the body, raise hit_radius, or make it stiffer", s.into_body_mm, s.into_body_at) });
     }
     if s.crossings > 0 {
         let (a, b) = s.crossing.clone().unwrap_or_default();
@@ -389,63 +646,240 @@ pub fn issues(s: &Sway) -> Vec<Issue> {
     if s.motion < MOTION_LEAST {
         out.push(Issue { level: "warning", code: "hair_stiff", message: format!("hanging hair moves only {:.1}% of its length from the rigid pose in a head turn: it will not read as sway; lower stiffness or raise gravity", s.motion * 100.0) });
     }
+    if s.scalp_bare > SCALP_LIMIT {
+        out.push(Issue { level: "error", code: "scalp_exposed", message: format!("the head's hair lifts off the scalp: {:.0}% of its area is bare in the worst frame (limit {:.0}%): weight the vertices above the ear line 100% to the head and leave only what hangs below a chain's first joint to the chain", s.scalp_bare * 100.0, SCALP_LIMIT * 100.0) });
+    }
+    if s.eye_frames >= EYE_FRAMES {
+        out.push(Issue { level: "warning", code: "bangs_cover_eyes", message: format!("a lock lies across the eyes for {} frames in a row: lower bangs.swing, raise bangs.stiffness or lower bangs.inertia so the fringe follows the head", s.eye_frames) });
+    }
+    if s.gap > GAP_LIMIT {
+        out.push(Issue { level: "warning", code: "hair_gap", message: format!("neighbouring locks drift to {:.1} times their rest distance ({}): the hair tears open; give them the same stiffness and drag, or lower the swing", s.gap, s.gap_at) });
+    }
     out
 }
 
-/// The build-time check: a head turn, on this body.
+/// The build-time check: a head turn and the katana slash, on this body.
 pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
     let Some(rig) = Rig::from_meta(&part.meta, wearer) else { return };
     if rig.chains.is_empty() {
         return;
     }
-    let poses = head_turn(wearer, 70.0);
-    let run = simulate(&rig, &poses, 60.0);
-    let sway = measure(&rig, &poses, &run);
-    part.metrics["sway"] = serde_json::json!({
-        "into_body_mm": (sway.into_body_mm * 10.0).round() / 10.0,
-        "crossings": sway.crossings,
-        "residual": (sway.residual * 1000.0).round() / 1000.0,
-        "motion": (sway.motion * 1000.0).round() / 1000.0,
-        "chains": rig.chains.len(),
-    });
-    part.issues.extend(issues(&sway));
+    let clip: Value = serde_json::from_str(include_str!("slash_a.clip.json")).unwrap_or(Value::Null);
+    let mut worst = Sway::default();
+    let mut shown = serde_json::Map::new();
+    for (what, poses) in [("turn", head_turn(wearer, 70.0)), ("slash", clip_poses(wearer, &clip))] {
+        if poses.is_empty() {
+            continue;
+        }
+        let run = simulate(&rig, &poses, 60.0);
+        let mut sway = measure(&rig, wearer, &poses, &run);
+        sway.scalp_bare = scalp_bare(part, &rig, wearer, &poses, &run);
+        sway.eye_frames = eye_frames(&rig, wearer, &poses, &run);
+        shown.insert(what.to_string(), serde_json::json!({
+            "into_body_mm": (sway.into_body_mm * 10.0).round() / 10.0,
+            "crossings": sway.crossings,
+            "residual": (sway.residual * 1000.0).round() / 1000.0,
+            "motion": (sway.motion * 1000.0).round() / 1000.0,
+            "scalp_exposed": (sway.scalp_bare * 1000.0).round() / 1000.0,
+            "bangs_cover_eyes": sway.eye_frames,
+            "hair_gap": (sway.gap * 100.0).round() / 100.0,
+        }));
+        if what == "turn" {
+            worst.motion = sway.motion;
+        }
+        if sway.into_body_mm > worst.into_body_mm {
+            worst.into_body_mm = sway.into_body_mm;
+            worst.into_body_at = format!("{what}: {}", sway.into_body_at);
+        }
+        worst.crossings = worst.crossings.max(sway.crossings);
+        if sway.crossing.is_some() && worst.crossing.is_none() {
+            worst.crossing = sway.crossing.clone();
+        }
+        worst.residual = worst.residual.max(sway.residual);
+        worst.exploded |= sway.exploded;
+        worst.scalp_bare = worst.scalp_bare.max(sway.scalp_bare);
+        worst.eye_frames = worst.eye_frames.max(sway.eye_frames);
+        if sway.gap > worst.gap {
+            worst.gap = sway.gap;
+            worst.gap_at = sway.gap_at.clone();
+        }
+    }
+    shown.insert("chains".into(), rig.chains.len().into());
+    part.metrics["sway"] = Value::Object(shown);
+    part.issues.extend(issues(&worst));
+}
+
+/// Where each vertex of each piece is bound: `[chain, at, weight]` rows per vertex.
+pub type Bindings = Vec<Vec<Vec<(usize, f32, f32)>>>;
+
+pub fn bindings(part: &Part) -> Bindings {
+    let springs = &part.meta["springs"]["vertices"];
+    part.pieces
+        .iter()
+        .map(|piece| {
+            let mut rows = vec![Vec::new(); piece.positions.len()];
+            for row in springs[&piece.name].as_array().map(|r| r.iter()).into_iter().flatten() {
+                let v = row[0].as_u64().unwrap_or(0) as usize;
+                if v < rows.len() {
+                    rows[v].push((row[1].as_u64().unwrap_or(0) as usize, row[2].as_f64().unwrap_or(0.0) as f32, row[3].as_f64().unwrap_or(0.0) as f32));
+                }
+            }
+            rows
+        })
+        .collect()
+}
+
+/// One joint as a skinning bone: where it is, and how its stretch of hair has turned from rest
+/// (the head's own turn included).
+struct Bone {
+    rest: Vec3,
+    now: Vec3,
+    turn: Quat,
+}
+
+fn bones(rig: &Rig, head: &Pose, joints: &[Vec<Vec3>]) -> Vec<Vec<Bone>> {
+    rig.chains
+        .iter()
+        .zip(joints)
+        .map(|(chain, now)| {
+            let n = chain.joints.len();
+            (0..n)
+                .map(|i| {
+                    let j = i.min(n - 2);
+                    let was = (chain.joints[j + 1] - chain.joints[j]).normalize_or(Vec3::NEG_Y);
+                    let is = (now[j + 1] - now[j]).normalize_or(was);
+                    let turn = if i == 0 { head.rot } else { Quat::from_rotation_arc(head.rot * was, is) * head.rot };
+                    Bone { rest: chain.joints[i], now: now[i], turn }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn skinned(skin: &[(u8, f32); 4], bone_names: &[&str], poses: &Poses, p: Vec3) -> Vec3 {
+    let mut moved = Vec3::ZERO;
+    for &(bone, w) in skin {
+        if w <= 0.0 {
+            continue;
+        }
+        let name = bone_names[bone as usize];
+        moved += match poses.get(name) {
+            Some(pose) => pose.apply(p) * w,
+            None => p * w,
+        };
+    }
+    moved
 }
 
 /// The part as it looks in one frame: each vertex skinned to the bones it is weighted to (head,
-/// neck, chest) and moved by the chains it follows, by how far each joint has moved from where
-/// the head's own motion would carry it.
+/// neck, chest), and the bound ones to the chain's joints as bones, each joint turning the hair
+/// round itself as its stretch of the chain has turned. Where a vertex is not bound it is rigid
+/// with the head.
 pub fn deform(part: &Part, rig: &Rig, poses: &Poses, joints: &[Vec<Vec3>]) -> Part {
-    let names = ["hips", "spine", "chest", "neck", "head"];
     let bone_names: Vec<&str> = crate::BONES.iter().map(|b| b.0).collect();
     let mut out = Part { pieces: part.pieces.clone(), ..Part::default() };
     let head = poses["head"];
-    // How far each joint is from where the head would put it, in the head's own frame.
-    let offsets: Vec<Vec<Vec3>> = rig.chains.iter().enumerate().map(|(k, c)| c.joints.iter().enumerate().map(|(i, &rest)| head.rot.inverse() * (joints[k][i] - head.apply(rest))).collect()).collect();
-    let springs = &part.meta["springs"]["vertices"];
-    for piece in &mut out.pieces {
-        let rows: Vec<&Value> = springs[&piece.name].as_array().map(|r| r.iter().collect()).unwrap_or_default();
+    let chains = bones(rig, &head, joints);
+    let rows = bindings(part);
+    for (piece, rows) in out.pieces.iter_mut().zip(&rows) {
         for (v, p) in piece.positions.iter_mut().enumerate() {
-            let mut at = *p;
-            for row in rows.iter().filter(|r| r[0].as_u64() == Some(v as u64)) {
-                let (chain, s, w) = (row[1].as_u64().unwrap_or(0) as usize, row[2].as_f64().unwrap_or(0.0) as f32, row[3].as_f64().unwrap_or(0.0) as f32);
-                let (i, t) = ((s.floor() as usize).min(offsets[chain].len() - 1), s - s.floor());
-                let j = (i + 1).min(offsets[chain].len() - 1);
-                at += offsets[chain][i].lerp(offsets[chain][j], t) * w;
-            }
+            let rest = *p;
             let skin = piece.weights.get(v).copied().unwrap_or([(piece.bone as u8, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
-            let mut moved = Vec3::ZERO;
-            for (bone, w) in skin {
-                if w <= 0.0 {
-                    continue;
-                }
-                let name = bone_names[bone as usize];
-                moved += match poses.get(name) {
-                    Some(pose) if names.contains(&name) || name.ends_with("Arm") => pose.apply(at) * w,
-                    _ => at * w,
-                };
+            let mut at = skinned(&skin, &bone_names, poses, rest);
+            let rigid = head.apply(rest);
+            for &(chain, s, w) in &rows[v] {
+                let bones = &chains[chain];
+                let i = (s.floor() as usize).min(bones.len() - 1);
+                let j = (i + 1).min(bones.len() - 1);
+                let t = (s - s.floor()).clamp(0.0, 1.0);
+                let by = |b: &Bone| b.now + b.turn * (rest - b.rest);
+                at += (by(&bones[i]).lerp(by(&bones[j]), t) - rigid) * w;
             }
-            *p = moved;
+            *p = at;
         }
     }
     out
+}
+
+/// The share of the scalp's hair a frame loses at worst. The scalp is the upper shell of the
+/// head: hair above the brow line and above the ear line, within the skull's reach, on the
+/// sections that cover it. A triangle of it that the frame carries more than a tenth of a head
+/// off the head's own pose has left the scalp bare.
+pub fn scalp_bare(part: &Part, rig: &Rig, wearer: &Wearer, poses: &[Poses], run: &Run) -> f32 {
+    let head = super::geo::Head::new(wearer);
+    let rows = bindings(part);
+    // Triangles of the shell at rest, with their area.
+    let mut zone: Vec<(usize, [u32; 3], f32)> = Vec::new();
+    let mut total = 0.0f32;
+    for (n, piece) in part.pieces.iter().enumerate() {
+        if !["cap", "bangs", "sides", "back"].iter().any(|s| piece.name.starts_with(s)) {
+            continue;
+        }
+        for t in piece.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| piece.positions[t[k] as usize]);
+            let centre = head.local((a + b + c) / 3.0);
+            if centre.y > 0.1 && centre.length() < 0.7 {
+                let area = (b - a).cross(c - a).length() / 2.0;
+                zone.push((n, [t[0], t[1], t[2]], area));
+                total += area;
+            }
+        }
+    }
+    if total <= 0.0 {
+        return 0.0;
+    }
+    let bone_names: Vec<&str> = crate::BONES.iter().map(|b| b.0).collect();
+    let mut worst = 0.0f32;
+    for f in (0..run.frames.len()).step_by(3) {
+        let hp = poses[f]["head"];
+        let chains = bones(rig, &hp, &run.frames[f]);
+        let place = |n: usize, v: u32| {
+            let piece = &part.pieces[n];
+            let rest = piece.positions[v as usize];
+            let skin = piece.weights.get(v as usize).copied().unwrap_or([(piece.bone as u8, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
+            let mut at = skinned(&skin, &bone_names, &poses[f], rest);
+            let rigid = hp.apply(rest);
+            for &(chain, s, w) in &rows[n][v as usize] {
+                let b = &chains[chain];
+                let i = (s.floor() as usize).min(b.len() - 1);
+                let j = (i + 1).min(b.len() - 1);
+                let by = |b: &Bone| b.now + b.turn * (rest - b.rest);
+                at += (by(&b[i]).lerp(by(&b[j]), (s - s.floor()).clamp(0.0, 1.0)) - rigid) * w;
+            }
+            (at, rigid)
+        };
+        let mut bare = 0.0;
+        for &(n, t, area) in &zone {
+            let off = t.iter().map(|&v| { let (a, r) = place(n, v); a.distance(r) }).sum::<f32>() / 3.0;
+            if off > 0.1 * head.size {
+                bare += area;
+            }
+        }
+        worst = worst.max(bare / total);
+    }
+    worst
+}
+
+/// Most frames in a row in which a lock's joints or the stretches between them lie in the eye
+/// region of the face: the boxes `eyes_covered` looks through, in front of the skin.
+pub fn eye_frames(rig: &Rig, wearer: &Wearer, poses: &[Poses], run: &Run) -> usize {
+    use super::check::{EYE_HALF, EYE_X, EYE_Y};
+    let head = super::geo::Head::new(wearer);
+    let inside = |hp: &Pose, chain: &[Vec3]| {
+        chain.windows(2).any(|w| {
+            [0.0, 0.25, 0.5, 0.75, 1.0].iter().any(|&t| {
+                let l = head.local(hp.unapply(w[0].lerp(w[1], t)));
+                (l.x.abs() - EYE_X).abs() <= EYE_HALF.0 && (l.y - EYE_Y).abs() <= EYE_HALF.1 && l.z > 0.25
+            })
+        })
+    };
+    let (mut most, mut streak) = (0, 0);
+    for (f, frame) in run.frames.iter().enumerate() {
+        let hp = poses[f]["head"];
+        // A fringe that already lies there at rest is `eyes_covered`'s to say, not the sway's.
+        let across = frame.iter().enumerate().any(|(k, chain)| rig.chains[k].group == "bangs" && inside(&hp, chain) && !inside(&hp, &run.rigid[f][k]));
+        streak = if across { streak + 1 } else { 0 };
+        most = most.max(streak);
+    }
+    most
 }

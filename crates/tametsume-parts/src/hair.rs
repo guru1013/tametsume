@@ -28,14 +28,17 @@ Lengths are head heights below the crown: 0.5 the top of the eyes, 1 the chin.
                   triangle_budget 2000..40000
 [hair.bangs]      style none|blunt|parted|swept; length 0.15..1.2; cover 0.1..1; volume 0..1; clumps 3..10;
                   curl -1..1 (+ turns in); tip pointed|sharp|round|blunt; part -1..1;
-                  stiffness 0..4; drag 0..1; gravity 0..2 (spring bones of each lock)
+                  stiffness 0..4; drag 0..1; gravity 0..2 (spring bones of each lock);
+                  swing 5..90 (widest angle in degrees a joint leaves its rest direction, about
+                  7 to 25 for bangs and sides); inertia 0..1 (share of the head's own acceleration
+                  that reaches the chain, UniVRM and three-vrm `center` space)
 [hair.sides]      locks before the ears: length 0..2.6 (below 0.2 none); volume 0..1;
-                  clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1; gravity 0..2
+                  clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1; gravity 0..2; swing; inertia
 [hair.back]       style hang|gathered (gathered needs tails); length 0.5..3.0; volume 0..1;
-                  clumps 3..12; curl -1..1; tip; flare 0..1; stiffness; drag
+                  clumps 3..12; curl -1..1; tip; flare 0..1; stiffness; drag; swing (38 to 60); inertia
 [hair.tails]      count 0..2 (2 needs angle >= 40); braid true|false; height 0..1 (nape to
                   top); angle 0..120 (from the back to the sides); length 0.3..3.5 (tie to
-                  tip); volume 0..1; clumps 3..9; curl -1..1; tip; stiffness; drag
+                  tip); volume 0..1; clumps 3..9; curl -1..1; tip; stiffness; drag; swing; inertia
 [hair.spikes]     count 0..48; length 0.1..0.8; droop 0..1
 [hair.ahoge]      length 0..0.6 (0 none); curl -1..1
 
@@ -56,9 +59,17 @@ Issues (all errors unless marked):
   hugs_skull        (warning) the hair lies on the skull like a wig: raise volume (outline wider than the skull by 1.2, crown rise 0.04)
   shoulder_shelf    (warning) hair lies flat at shoulder height instead of hanging: less flare, swell or lean
   bangs_short       the fringe stops above where bangs.length asks: the forehead shows bare
-  hair_in_body      swinging hair goes into the head, neck, shoulders or chest (spring simulation, head turn)
+  hair_in_body      swinging hair goes into the head, neck, shoulders, arms or chest, measured against the
+                    capsule colliders that follow the body (head turn and the katana slash; 8 mm allowed)
   locks_cross       two locks pass through each other while swinging
   spring_unstable   the springs do not settle or a joint stretches away
+  scalp_exposed     the hair that covers the head lifts off it in a swing (the crown flips like a hood): more than
+                    10% of the scalp's hair area bare in a frame. Keep the vertices above the chain roots
+                    weighted fully to the head
+  bangs_cover_eyes  (warning) a fringe lock lies across the eyes for 3 frames or more in a swing: lower
+                    bangs.swing or bangs.inertia, raise bangs.stiffness
+  hair_gap          (warning) two neighbouring locks drift to more than 1.5 times their rest distance: the
+                    hair tears open. Back hair that drapes over a shoulder in a head turn can be split by it
   hair_stiff        (warning) hanging hair hardly moves in a head turn
   smooth_helmet     (warning) hardly any lock shapes in the outline at game size: pointed
                     tips, fewer and deeper clumps, bangs, tails or spikes
@@ -67,7 +78,8 @@ Issues (all errors unless marked):
   bad_spring        a spring chain is too short, inside the body, or bound to no vertex
 
 `<name>.part.json` holds `springs`: chains (joints in model space at rest, stiffness, drag,
-hit radius), the vertices that follow them, and head, neck and chest colliders.
+hit radius, swing and inertia), the vertices that follow them, and capsule colliders on the
+head, neck, trunk, arms and forearms (VRM 0.x gets them as rows of spheres).
 ";
 
 pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
@@ -129,6 +141,63 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             }
         }
     }
+    // Hair that rests on the body sits on it: every joint that lies inside a collider (and its own
+    // reach) is pushed out onto it, and the vertices that follow the joint go with it.
+    {
+        let capsules = spring::colliders(wearer, &hair.head);
+        let size = hair.head.size;
+        let local = |d: Vec3| vec3(-d.x, d.y, -d.z) / size;
+        let mut moves: Vec<Vec<Vec3>> = Vec::new();
+        for c in hair.chains.iter_mut() {
+            let mut by = vec![Vec3::ZERO; c.joints.len()];
+            for i in 1..c.joints.len() {
+                let start = hair.head.world(c.joints[i]);
+                let mut q = start;
+                for _ in 0..4 {
+                    for cap in &capsules {
+                        let centre = sim::on_segment(cap.a, cap.b, q);
+                        let d = q - centre;
+                        let reach = cap.r + c.radius * size;
+                        if d.length() < reach {
+                            q = centre + d.normalize_or(Vec3::Z) * reach;
+                        }
+                    }
+                }
+                // And the stretch between this joint and the one above it (the first stretch
+                // grows out of the scalp and is in the head by design).
+                if i > 1 {
+                    let above = hair.head.world(c.joints[i - 1] + by[i - 1]);
+                    for _ in 0..3 {
+                        for along in [0.5f32, 0.75] {
+                            let at = above.lerp(q, along);
+                            for cap in &capsules {
+                                let centre = sim::on_segment(cap.a, cap.b, at);
+                                let d = at - centre;
+                                let reach = cap.r + c.radius * size;
+                                if d.length() < reach {
+                                    q += d.normalize_or(Vec3::Z) * ((reach - d.length()) / along);
+                                }
+                            }
+                        }
+                    }
+                }
+                by[i] = local(q - start);
+                c.joints[i] += by[i];
+            }
+            moves.push(by);
+        }
+        for section in &mut hair.sections {
+            for surface in [&mut section.lit, &mut section.shade, &mut section.light] {
+                for (p, follow) in surface.positions.iter_mut().zip(&surface.follow) {
+                    for f in follow.iter().flatten() {
+                        let by = &moves[f.chain];
+                        let (i, t) = ((f.at.floor() as usize).min(by.len() - 1), f.at - f.at.floor());
+                        *p += by[i].lerp(by[(i + 1).min(by.len() - 1)], t) * (f.weight * sim::root_ramp(f.at));
+                    }
+                }
+            }
+        }
+    }
     ring::angel(&hair.head, &mut hair.sections, spec.num("ring"));
     let mut pieces = Vec::new();
     let mut bindings = serde_json::Map::new();
@@ -152,7 +221,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
                 .follow
                 .iter()
                 .enumerate()
-                .flat_map(|(v, f)| f.iter().flatten().map(move |f| json!([v, f.chain, round(f.at), round(f.weight)])))
+                .flat_map(|(v, f)| f.iter().flatten().map(move |f| json!([v, f.chain, round(f.at), round(f.weight * sim::root_ramp(f.at))])))
                 .collect();
             if !bound.is_empty() {
                 bindings.insert(name.clone(), Value::Array(bound));
@@ -174,6 +243,8 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
                 "stiffness": c.stiffness,
                 "drag": c.drag,
                 "gravity": c.gravity,
+                "angle_limit_deg": c.angle,
+                "inertia": c.inertia,
                 "hit_radius": round(c.radius * head.size),
             })
         })
@@ -191,7 +262,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             "vertices": bindings,
             "colliders": colliders,
             "scale": round(head.size / spring::REFERENCE_HEAD),
-            "how": "vertices[piece] rows are [vertex, chain, at, weight]: add weight times how far the chain has moved from rest at joint position `at` (interpolating between joints) to the skinned vertex. colliders are spheres on the named bone: offset from the bone's rest joint, radius in metres.",
+            "how": "vertices[piece] rows are [vertex, chain, at, weight] (the weight rises from 0 at the chain's first joint to full 0.7 joints below it, so the scalp and the roots stay rigid with the head): add weight times how far the chain has moved from rest at joint position `at` (interpolating between joints) to the skinned vertex. colliders are spheres on the named bone: offset from the bone's rest joint, radius in metres.",
         },
         "vrm0": vrm0,
         "vrm1": vrm1,

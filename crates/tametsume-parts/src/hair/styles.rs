@@ -16,6 +16,10 @@ pub struct Chain {
     pub stiffness: f32,
     pub drag: f32,
     pub gravity: f32,
+    /// Widest swing from the rest direction, degrees.
+    pub angle: f32,
+    /// Share of the head's acceleration that reaches the chain.
+    pub inertia: f32,
     pub radius: f32,
 }
 
@@ -146,7 +150,9 @@ impl Hair<'_> {
         let stiffness = self.spec.num(&format!("{section}.stiffness"));
         let drag = self.spec.num(&format!("{section}.drag"));
         let gravity = self.spec.num(&format!("{section}.gravity"));
-        self.chains.push(Chain { name, joints: joints.clone(), stiffness, drag, gravity, radius });
+        let angle = self.spec.num(&format!("{section}.swing"));
+        let inertia = self.spec.num(&format!("{section}.inertia"));
+        self.chains.push(Chain { name, joints: joints.clone(), stiffness, drag, gravity, angle, inertia, radius });
         (self.chains.len() - 1, joints)
     }
 
@@ -752,7 +758,7 @@ impl Hair<'_> {
         let joints = 3;
         let chain = {
             let points = (0..joints).map(|j| at(j as f32 / (joints - 1) as f32)).collect();
-            self.chains.push(Chain { name: "ahoge".into(), joints: points, stiffness: 2.5, drag: 0.3, gravity: 0.05, radius: 0.02 });
+            self.chains.push(Chain { name: "ahoge".into(), joints: points, stiffness: 2.5, drag: 0.3, gravity: 0.05, angle: 25.0, inertia: 0.4, radius: 0.02 });
             self.chains.len() - 1
         };
         let mut section = Section { name: "ahoge", free: true, ..Default::default() };
