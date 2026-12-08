@@ -131,6 +131,8 @@ Override from the command line: `--set punch=0.2 --set step_fps=12`, or `--weigh
 fall short of, and the report says by how much (`load`, `too_heavy`).
 [Details](docs/motion-file.md).
 
+![the same finisher with a light sword, a heavy weapon, and a heavy weapon on a weaker body](docs/physics.gif)
+
 ### Weapons, bodies, combos
 
 - `[weapon] kind` = `sword`, `dual`, `hammer`, `staff`, `pistol`, with `length`, `handle`,
