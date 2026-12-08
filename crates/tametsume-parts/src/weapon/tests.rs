@@ -558,6 +558,18 @@ fn a_broken_frame_is_found() {
     a.frame = good.clone();
     a.frame.sockets.insert("tip".into(), Vec3::new(0.0, 0.0, -2.0));
     assert!(frame_codes(&a, &w).contains(&"socket_off_mesh"));
+    // A scythe cuts toward the grip with its inner edge: strike down the blade is wrong.
+    let mut sc = assemble(&weapon("scythe", ""), &w).unwrap();
+    assert!(frame_codes(&sc, &w).is_empty());
+    assert!(sc.frame.strike.dot(Vec3::Z) > 0.99, "{}", sc.frame.strike);
+    sc.frame.strike = Vec3::NEG_Y;
+    assert!(frame_codes(&sc, &w).contains(&"frame_off_geometry"), "scythe strike along the edge axis");
+    sc.frame.strike = Vec3::NEG_Z;
+    assert!(frame_codes(&sc, &w).contains(&"frame_off_geometry"), "scythe strike toward the tip");
+    // A katana's strike on the spine side fails too.
+    let mut k = assemble(&weapon("katana", ""), &w).unwrap();
+    k.frame.strike = Vec3::Y;
+    assert!(frame_codes(&k, &w).contains(&"frame_off_geometry"), "katana strike on the spine");
     // A hammer whose edge points at its back, and a gun whose point is off the barrel.
     let mut h = assemble(&weapon("warhammer", ""), &w).unwrap();
     assert!(frame_codes(&h, &w).is_empty());

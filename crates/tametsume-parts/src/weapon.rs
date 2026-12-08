@@ -51,7 +51,7 @@ with their shade tones.
 Every part.json has `frame`: unit vectors `point` (grip to tip, what the motion file's `blade`
 names), `edge` (the side that strikes: the cutting edge, a hammer's face normal, the knuckle side
 of a gun), `flat` (= point x edge), `strike` (the way a blow travels: the edge for cutters and
-hammers, the point for thrusts and guns), `back` (a hammer's spike or beak), `double_edge`, and
+hammers, the point for thrusts and guns, the spine-to-bevel side of a one-edged blade: a scythe's faces back along the haft), `back` (a hammer's spike or beak), `double_edge`, and
 `sockets` named `tip butt guard head muzzle second_grip sheath_mouth mass_centre`, all in the grip
 frame with the grip centre as origin.
 
@@ -315,7 +315,7 @@ pub fn assemble(table: &toml::Table, wearer: &Wearer) -> Result<Assembly, String
         point,
         edge,
         flat: point.cross(edge),
-        strike: if thrust { point } else { edge },
+        strike: if thrust { point } else if spec.kind == "scythe" { -point } else { edge },
         back: (spec.kind == "warhammer").then_some(Vec3::Y),
         double_edge: blade_type.then(|| spec.int("blade", "edges") == 2),
         sockets,

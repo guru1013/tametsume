@@ -358,7 +358,8 @@ fn frame_issues(s: &Subject) -> Vec<Issue> {
     if f.point.cross(f.edge).dot(f.flat) < 0.99 && found.is_empty() {
         found.push(problem("error", "frame_left_handed", "`flat` must be `point x edge` (the three form a right-handed frame); it points the other way".into()));
     }
-    if f.strike.dot(f.edge) < 0.99 && f.strike.dot(f.point) < 0.99 {
+    let one_edged_blade = f.double_edge == Some(false);
+    if !one_edged_blade && f.strike.dot(f.edge) < 0.99 && f.strike.dot(f.point) < 0.99 {
         found.push(problem("error", "frame_off_geometry", "`strike` must be the edge or the point".into()));
     }
     let socket = |name: &str| f.sockets.get(name).copied();
@@ -385,6 +386,20 @@ fn frame_issues(s: &Subject) -> Vec<Issue> {
         if let Some(double) = f.double_edge {
             if double != (edges >= 2) {
                 found.push(problem("error", "frame_off_geometry", format!("`double_edge` is {double} but the blade has {} edge bevel(s)", edges)));
+            }
+        }
+        // A one-edged blade strikes from its spine toward its sharpened side, wherever that faces
+        // (a scythe's looks back along the haft). The bevel strip sits on that side of the flat.
+        if f.double_edge == Some(false) {
+            let mean = |pick: &dyn Fn(&Solid) -> bool| {
+                let pts: Vec<Vec3> = blades.iter().copied().filter(|o| pick(o)).flat_map(|o| o.points.iter().copied()).collect();
+                pts.iter().sum::<Vec3>() / pts.len().max(1) as f32
+            };
+            let sharp = (mean(&|o| o.color == "edge") - mean(&|o| o.color != "edge")).normalize_or_zero();
+            if sharp.dot(f.strike) < 0.9 {
+                found.push(problem("error", "frame_off_geometry", format!(
+                    "`strike` {:?} does not run from the blade's spine to its sharpened side, which faces {:?}",
+                    f.strike.to_array(), sharp.to_array())));
             }
         }
         // A one-edged blade is thinnest on its edge side, half way along.
