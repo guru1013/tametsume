@@ -683,6 +683,12 @@ impl Mannequin {
         Mannequin { skeleton, lofts, chest: preset.chest, forms, hand, ball_joints: preset.ball_joints, part: 0 }
     }
 
+    /// Distance to the figure (or the leg or foot it was made for), with its swells; what the
+    /// harnesses fit parts to.
+    pub fn distance(&self, p: Vec3) -> f32 {
+        self.field(p, self.part)
+    }
+
     fn hand(&self) -> &Hand {
         &self.hand
     }
