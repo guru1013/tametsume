@@ -1278,11 +1278,11 @@ pub fn weld_pieces(sheets: &[Sheet], pieces: &[usize]) -> (Vec<Vec3>, Vec<u32>, 
 /// Hanging cloth is let go at the waist and falls under gravity on the body and what is
 /// worn under it (see `cloth.rs`); what it settles to is the rest shape. Trims and drawn
 /// folds of the same garment follow the cloth they lie on.
-fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garment: usize, spec: &Garment) {
-    let Some(fabric) = super::cloth::fabric(spec.fabric) else { return };
+fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garment: usize, spec: &Garment) -> Option<Field> {
+    let fabric = super::cloth::fabric(spec.fabric)?;
     let hung: Vec<usize> = (0..sheets.len()).filter(|&i| sheets[i].garment == garment && sheets[i].drape).collect();
     if hung.is_empty() {
-        return;
+        return None;
     }
     let body: Field = over(
         {
@@ -1302,7 +1302,7 @@ fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garmen
             cloth.pin(k);
         }
     }
-    super::cloth::settle(&mut cloth, &body, 0.006, 90);
+    super::cloth::settle(&mut cloth, &body, 0.009, 90);
     let mut moved: Vec<(Vec<Vec3>, Vec<Vec3>)> = Vec::new();
     let mut offset = 0usize;
     for &i in &pieces {
@@ -1312,6 +1312,26 @@ fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garmen
         sheets[i].mesh.positions = after.clone();
         moved.push((before, after));
     }
+    // How far out the settled cloth lies from the cut one, by angle and height, for the layers over it.
+    const NT: usize = 48;
+    const NY: usize = 40;
+    let (lo, hi) = moved.iter().flat_map(|m| m.0.iter()).fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
+    let mut sum = vec![0.0f32; NT * NY];
+    let mut num = vec![0u32; NT * NY];
+    let bin = move |p: Vec3| {
+        let t = ((theta_of(p) / TAU * NT as f32) as usize).min(NT - 1);
+        let y = (((p.y - lo) / (hi - lo).max(1e-4) * NY as f32).max(0.0) as usize).min(NY - 1);
+        t * NY + y
+    };
+    for (before, after) in &moved {
+        for (b, a) in before.iter().zip(after) {
+            let k = bin(*b);
+            sum[k] += (a.x * a.x + a.z * a.z).sqrt() - (b.x * b.x + b.z * b.z).sqrt();
+            num[k] += 1;
+        }
+    }
+    let table: Vec<f32> = (0..NT * NY).map(|k| if num[k] > 0 { sum[k] / num[k] as f32 } else { 0.0 }).collect();
+    let delta: Field = Arc::new(move |p: Vec3| if p.y < lo - 0.02 || p.y > hi + 0.02 { 0.0 } else { table[bin(p)] });
     for &i in &hung {
         if sheets[i].role == Role::Cloth {
             continue;
@@ -1329,6 +1349,7 @@ fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garmen
             *p += best.1;
         }
     }
+    Some(delta)
 }
 
 /// Weights averaged with those of the neighbours a few times over, as far as `amount` says.
@@ -1390,7 +1411,12 @@ pub fn make(form: Form, garments: Vec<Garment>, detail: f32) -> Outfit {
         }
         springs.push(chains);
         (layers, sheets) = (tailor.layers, tailor.sheets);
-        drape_on_body(&form, &layers[..under], &mut sheets, garment, spec);
+        if let Some(delta) = drape_on_body(&form, &layers[..under], &mut sheets, garment, spec) {
+            for l in layers[under..].iter_mut().filter(|l| l.garment == garment && l.hangs) {
+                let (old, delta) = (l.field.clone(), delta.clone());
+                l.field = Arc::new(move |p| old(p) - delta(p).max(0.0) * 1.0 - 0.004);
+            }
+        }
     }
     let _ = mirrored_bone;
     Outfit { detail, form, sheets, garments, springs, layers }

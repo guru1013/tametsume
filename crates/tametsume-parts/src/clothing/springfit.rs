@@ -12,10 +12,12 @@ use super::garments::Outfit;
 use super::motion::{Swing, bone, simulate};
 use crate::Wearer;
 use super::checks::poses;
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use serde_json::{Value, json};
 
 const DT: f32 = 1.0 / 60.0;
+/// Links per chain that are fitted and written: three joints below the one the waist carries.
+pub const LINKS: usize = 3;
 /// What a chain gets without a fit.
 pub const DEFAULT: [f32; 3] = [0.4, 0.4, 0.15];
 
@@ -24,45 +26,55 @@ fn round(v: f32) -> f32 {
 }
 
 struct Track {
-    head: Vec<Vec3>,
-    tip: Vec<Vec3>,
+    /// Where the chain's first joint is at each frame (carried by the cloth), then each next joint.
+    joints: Vec<Vec<Vec3>>,
     hips: Vec<Mat4>,
     /// The sphere colliders at each frame, and how far the hem keeps from them.
     spheres: Vec<Vec<(Vec3, f32)>>,
-    /// The rest direction of the link in the hips' frame, and its length.
-    axis: Vec3,
-    length: f32,
+    /// The rest direction of each link in the hips' frame, and its length.
+    axes: Vec<Vec3>,
+    lengths: Vec<f32>,
 }
 
 fn nearest(points: &[Vec3], p: Vec3) -> usize {
     (0..points.len()).min_by(|&a, &b| points[a].distance_squared(p).total_cmp(&points[b].distance_squared(p))).unwrap_or(0)
 }
 
-/// The spring bone tip against the simulated one, in millimetres RMS.
+/// The chain run as VRM 0.x spring bones beside the simulated cloth: millimetres RMS over every
+/// joint after the first. Each link's stiffness pulls it back to its rest direction in the frame
+/// of the link above it, which turns as that one turns.
 fn error(t: &Track, [stiffness, drag, gravity]: [f32; 3]) -> f32 {
-    let (mut cur, mut prev) = (t.tip[0], t.tip[0]);
+    let n = t.axes.len();
+    let mut cur: Vec<Vec3> = (1..=n).map(|j| t.joints[j][0]).collect();
+    let mut prev = cur.clone();
     let mut sum = 0.0;
-    for k in 0..t.tip.len() {
-        let turn = Mat3::from_mat4(t.hips[k]);
-        let next = cur + (cur - prev) * (1.0 - drag) + turn * t.axis * (stiffness * DT) + Vec3::NEG_Y * (gravity * DT);
-        let next = t.head[k] + (next - t.head[k]).normalize_or(Vec3::NEG_Y) * t.length;
-        prev = cur;
-        cur = next;
-        for &(c, r) in &t.spheres[k] {
-            let d = cur - c;
-            if d.length() < r {
-                cur = c + d.normalize_or(Vec3::Z) * r;
+    for k in 0..t.hips.len() {
+        let mut frame = Quat::from_mat3(&Mat3::from_mat4(t.hips[k]));
+        let mut head = t.joints[0][k];
+        for j in 0..n {
+            let next = cur[j] + (cur[j] - prev[j]) * (1.0 - drag) + frame * t.axes[j] * (stiffness * DT) + Vec3::NEG_Y * (gravity * DT);
+            let mut next = head + (next - head).normalize_or(Vec3::NEG_Y) * t.lengths[j];
+            for &(c, r) in &t.spheres[k] {
+                let d = next - c;
+                if d.length() < r {
+                    next = c + d.normalize_or(Vec3::Z) * r;
+                }
             }
+            prev[j] = cur[j];
+            cur[j] = next;
+            let now = (next - head).normalize_or(Vec3::NEG_Y);
+            frame = Quat::from_rotation_arc(frame * t.axes[j], now) * frame;
+            head = next;
+            sum += (cur[j] - t.joints[j + 1][k]).length_squared();
         }
-        sum += (cur - t.tip[k]).length_squared();
     }
-    (sum / t.tip.len() as f32).sqrt() * 1000.0
+    (sum / (t.hips.len() * n) as f32).sqrt() * 1000.0
 }
 
 fn fit(t: &Track) -> ([f32; 3], f32) {
     let mut best = (DEFAULT, f32::MAX);
-    for si in 0..24 {
-        let stiffness = 0.05 * 1.25f32.powi(si);
+    for si in 0..32 {
+        let stiffness = 0.05 * 1.3f32.powi(si);
         for di in 0..16 {
             let drag = 0.01 + di as f32 * 0.06;
             for gravity in [0.0, 0.05, 0.15, 0.3, 0.6] {
@@ -82,20 +94,19 @@ fn median(mut v: Vec<f32>) -> f32 {
 }
 
 fn tracks(sw: &Swing, chain: &Value, spheres: &[(String, Vec3, f32)], hit: f32) -> Option<Track> {
-    let joints: Vec<Vec3> = chain["joints"].as_array()?.iter().map(|j| {
+    let rest: Vec<Vec3> = chain["joints"].as_array()?.iter().map(|j| {
         let a = j.as_array().unwrap();
         Vec3::new(a[0].as_f64().unwrap() as f32, a[1].as_f64().unwrap() as f32, a[2].as_f64().unwrap() as f32)
     }).collect();
-    let (h, t) = (nearest(&sw.rest, *joints.first()?), nearest(&sw.rest, *joints.last()?));
-    let hips0 = *sw.hips.first()?;
-    let axis = Mat3::from_mat4(hips0).inverse() * (sw.rest[t] - sw.rest[h]);
+    let at: Vec<usize> = rest.iter().map(|&p| nearest(&sw.rest, p)).collect();
+    let hips0 = Mat3::from_mat4(*sw.hips.first()?).inverse();
+    let used = rest.len().min(LINKS + 1);
     Some(Track {
-        head: sw.frames.iter().map(|f| f[h]).collect(),
-        tip: sw.frames.iter().map(|f| f[t]).collect(),
+        joints: (0..used).map(|j| sw.frames.iter().map(|f| f[at[j]]).collect()).collect(),
         hips: sw.hips.clone(),
         spheres: sw.bones.iter().map(|m| spheres.iter().map(|(b, c, r)| (m[bone(b)].transform_point3(*c), r + hit)).collect()).collect(),
-        axis: axis.normalize_or(Vec3::NEG_Y),
-        length: (sw.rest[t] - sw.rest[h]).length(),
+        axes: (0..used - 1).map(|j| (hips0 * (sw.rest[at[j + 1]] - sw.rest[at[j]])).normalize_or(Vec3::NEG_Y)).collect(),
+        lengths: (0..used - 1).map(|j| (sw.rest[at[j + 1]] - sw.rest[at[j]]).length()).collect(),
     })
 }
 
@@ -126,6 +137,7 @@ pub fn export(outfit: &Outfit, wearer: &Wearer, colliders: &[Value]) -> Value {
         let chosen = [0, 1, 2].map(|k| median(fits.iter().map(|f| f.0[k]).collect()));
         let rms = |p: [f32; 3]| (found.iter().map(|(_, t)| error(t, p).powi(2)).sum::<f32>() / found.len() as f32).sqrt();
         let (fitted, default) = (rms(chosen), rms(DEFAULT));
+        let rigid = rms([60.0, 0.5, 0.0]);
         let kind = outfit.garments[sw.garment].kind.name();
         let hit = found.iter().map(|(c, _)| c["hit_radius"].as_f64().unwrap_or(0.02) as f32).fold(0.0, f32::max);
         let mut roots = Vec::new();
@@ -158,6 +170,8 @@ pub fn export(outfit: &Outfit, wearer: &Wearer, colliders: &[Value]) -> Value {
             "stiffness": round(chosen[0]), "drag": round(chosen[1]), "gravity": round(chosen[2]),
             "fit_rms_mm": round(fitted),
             "default_rms_mm": round(default),
+            "rigid_rms_mm": round(rigid),
+            "verdict": if fitted < rigid * 0.9 { "springs follow the simulated hem better than a rigid one" } else { "no better than a rigid hem: the simulated hem moves by contact and folding, which a fixed-length chain cannot do; treat these settings as plausible defaults, not as a fit" },
         }));
     }
     json!({

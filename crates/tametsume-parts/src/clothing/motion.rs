@@ -25,6 +25,8 @@ pub struct Swing {
     /// The rest corners and the hips matrix at each kept frame.
     pub rest: Vec<Vec3>,
     pub hips: Vec<Mat4>,
+    /// The skin weights of each welded corner.
+    pub weights: Vec<[(u8, f32); 4]>,
     /// Every bone's matrix at each kept frame.
     pub bones: Vec<Vec<Mat4>>,
     /// Which welded corner each piece corner is (for drawing).
@@ -114,7 +116,7 @@ pub fn simulate(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold
         }
         let _ = rest_end;
         let (over, worst) = cloth.overstretched(fab.limit);
-        out.push(Swing { garment: g, overstretched: over, worst_strain: worst, peak_energy: peak, travelled, finite: cloth.pos.iter().all(|p| p.is_finite()), frames, rest, hips, bones, at, pieces });
+        out.push(Swing { garment: g, overstretched: over, worst_strain: worst, peak_energy: peak, travelled, finite: cloth.pos.iter().all(|p| p.is_finite()), frames, rest, hips, weights, bones, at, pieces });
     }
     out
 }

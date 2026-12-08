@@ -30,8 +30,17 @@ fn render_with(outfit: &garments::Outfit, wearer: &Wearer, pose: &checks::Pose, 
     let m = rig.matrices(pose);
     // Where each welded sim corner of each hanging sheet is, at this frame.
     let mut moved: std::collections::HashMap<usize, Vec<Vec3>> = Default::default();
+    let mut carried: std::collections::HashMap<usize, Vec<Vec3>> = Default::default();
     if let Some((swings, frame)) = swung {
         for sw in swings {
+            // Creases and trims on the hanging cloth go where the nearest cloth corner went.
+            for (i, s) in outfit.sheets.iter().enumerate().filter(|(_, s)| s.garment == sw.garment && s.drape && s.role != Role::Cloth) {
+                let shift: Vec<Vec3> = s.mesh.positions.iter().map(|&p| {
+                    let j = (0..sw.rest.len()).min_by(|&a, &b| sw.rest[a].distance_squared(p).total_cmp(&sw.rest[b].distance_squared(p))).unwrap();
+                    sw.frames[frame][j] - checks::skin(&m, &sw.weights[j], sw.rest[j], Vec3::Y).0
+                }).collect();
+                carried.insert(i, shift);
+            }
             let mut offset = 0usize;
             for &i in &sw.pieces {
                 let n = outfit.sheets[i].mesh.positions.len();
@@ -65,7 +74,10 @@ fn render_with(outfit: &garments::Outfit, wearer: &Wearer, pose: &checks::Pose, 
         for (k, ((&p, &n), w)) in s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights).enumerate() {
             let (p, n) = match moved.get(&si) {
                 Some(pos) => (pos[k], n),
-                None => checks::skin(&m, w, p, n),
+                None => {
+                    let (q, n) = checks::skin(&m, w, p, n);
+                    (q + carried.get(&si).map_or(Vec3::ZERO, |c| c[k]), n)
+                }
             };
             let v = mesh.push(turn(p) * SCALE, glam::Vec2::ZERO, 1.0);
             mesh.normals[v as usize] = turn(n);
@@ -537,4 +549,19 @@ fn tight_garments_have_no_spring_chains() {
     let (outfit, w) = outfit_from("[[garment]]\ntype = \"bodysuit\"\n", "standard");
     let part = finish(&outfit, &w).unwrap();
     assert!(part.meta["spring_bones"]["secondaryAnimation"]["boneGroups"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn layer_poke_fires_when_the_inner_garment_lies_against_the_outer() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"shirt\"\nlooseness = 0.3\n[[garment]]\ntype = \"jacket\"\nlooseness = 0.4\n", "standard");
+    assert!(checks::layer_pokes(&outfit).iter().all(|p| p.2 <= 24), "a shirt under a jacket is clear of it");
+    // Bring the shirt out to meet the jacket below the chest.
+    for s in outfit.sheets.iter_mut().filter(|s| s.garment == 0 && !s.drape && !s.arm) {
+        for p in s.mesh.positions.iter_mut() {
+            let out = glam::vec3(p.x, 0.0, p.z).normalize_or_zero();
+            *p += out * 0.0055;
+        }
+    }
+    let v = verdict(&outfit, &w, &[]);
+    assert!(v.issues.iter().any(|i| i.code == "layer_poke" && i.level == "error"), "{:?}", v.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
 }
