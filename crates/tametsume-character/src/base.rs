@@ -773,6 +773,10 @@ impl Source {
 /// Sliders that move nothing on a finished avatar: painted features, ears and the body are
 /// the avatar's own.
 pub fn ignored_sliders(c: &Character) -> Vec<Value> {
+    let expressions = (!c.expressions.is_empty()).then(|| {
+        let message = "[expressions] changes nothing here: a [base] avatar keeps the expressions of its own file";
+        json!({ "level": "warning", "code": "expressions_ignored", "message": message })
+    });
     c.sliders
         .iter()
         .filter_map(|&(index, value)| {
@@ -787,6 +791,7 @@ pub fn ignored_sliders(c: &Character) -> Vec<Value> {
                 json!({ "level": "warning", "code": "slider_ignored", "message": message })
             })
         })
+        .chain(expressions)
         .collect()
 }
 

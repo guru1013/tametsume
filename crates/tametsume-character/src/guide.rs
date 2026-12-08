@@ -78,6 +78,26 @@ eye_close = 0.35
 
 `tametsume-character shot hero.toml face.png --expression smug_grin` shows one.
 
+## Body (full-body `[base]` avatars only)
+
+```toml
+[body.region.thigh]
+volume = 0.4        # fuller; the mesh keeps its UVs and weights
+softness = 0.5      # a spring bone; left out, nothing swings
+[[body.band]]       # a stocking top pressing in
+region = "thigh"
+at = 0.35
+width_mm = 30
+depth_mm = 6
+```
+
+`material = "rigid"` (on `[body]` or a region) is for robots and armour: no springs, and the
+avatar's own are removed. The report's `body` gives cracks, normal jumps, texture stretch and
+what bending each joint does; `<name>.body.json` lists the volumes and masses.
+`test_clip = "x.clip.json"` under `[body]` bends the joints as that motion does, and
+`tametsume-character body <character.toml> --out dir` draws the layers, one thigh and upper arm
+on a checker and in two tones, and volume and band comparisons.
+
 ## Reading the report
 
 `issues` has `level` (`error`: do not ship; `warning`: usually looks wrong; `hint`: differs
@@ -100,6 +120,8 @@ read from anime drawings.
 | `over_budget` | more than 34000 triangles |
 | `off_reference` | a landmark ratio is outside the range of the reference drawings |
 | `slider_ignored` | a slider is set that does nothing on this model |
+| `body_ignored` | `[body]` on a model that has no body |
+| `expressions_ignored` | `[expressions]` on a `[base]` avatar, which keeps its own |
 
 The checks find measurable faults only. No issues does not mean the character looks good or
 looks like anyone in particular: open the sheet.

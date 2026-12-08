@@ -339,6 +339,28 @@ Each expression is amounts of the parts below and is exported as a VRM expressio
 | `squash_hit` | brow_inner -0.4, eye_close 1, mouth_open 0.3, mouth_wide 0.3, squash 0.8 |
 | `stretch_hit` | eye_wide 0.7, iris_size -0.4, mouth_open 0.5, mouth_round 0.7, squash -0.8 |
 
+## [body]: regions of a full-body avatar
+
+Only a `[base]` avatar has a body; a generated head and shoulders takes none of this. `[body.region.<name>]` takes `volume` (-1..1), `softness` (0..1; 0, the default, adds no spring), `material`, `detail` (0..3 times split) and `stiffness` / `damping` / `travel` to override the material. `[body] material` sets one for the whole figure. `[[body.band]]` (`region`, `at` 0..1 along the bone, `width_mm`, `depth_mm`, `bulge`) presses a strap or stocking top into a limb.
+
+| region | volume | spring |
+|---|---|---|
+| `thigh` | yes | a new one |
+| `calf` | yes | a new one |
+| `upper_arm` | yes | a new one |
+| `forearm` | yes | a new one |
+| `chest` | yes | the avatar's own `Bust` bones, else a new one |
+| `belly` | yes | a new one |
+| `hips` | yes | a new one |
+| `skirt` |  | the avatar's own `Skirt` bones only |
+| `sleeve` |  | the avatar's own `Sleeve` bones only |
+
+| material | stiffness | damping | travel | gives under a band |
+|---|---|---|---|---|
+| `firm` | 0.9 | 0.3 | 0.22 | 0.5 |
+| `rigid` | 0 | 1 | 0 | 0 |
+| `soft` | 0.35 | 0.12 | 0.45 | 1 |
+
 ## [base]: correcting a finished VRM
 
 `model = "avatar.vrm"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are

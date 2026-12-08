@@ -2,6 +2,9 @@
 //! textures are made by this code.
 
 pub mod base;
+pub mod body;
+pub mod bodycheck;
+pub mod bodysheet;
 pub mod bust;
 pub mod check;
 pub mod curve;
@@ -114,12 +117,17 @@ pub fn build(path: &Path, out: &Path) -> Result<Built, String> {
 /// A corrected VRM: `<name>.vrm`, a sheet of views and a report of what the file still holds.
 /// The checks for generated heads do not apply and are not run.
 fn build_on_base(character: &registry::Character, out: &Path, start: std::time::Instant) -> Result<Built, String> {
-    let glb = base::assemble(character)?;
+    let mut glb = base::assemble(character)?;
+    let body = character.body.clone().unwrap_or_default();
+    let shaped = character.body.as_ref().map(|b| body::apply(&mut glb, b));
     let model = base::model(character, &glb)?;
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", character.name));
     let write = |path: &Path, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()));
     write(&file(".vrm"), &glb.write()?)?;
+    // Volumes and masses for the motion tool, which reads only this file.
+    let sidecar = body::sidecar(&glb, &body);
+    write(&file(".body.json"), sidecar.to_string().as_bytes())?;
     let renderer = render::Renderer::new(&model);
     let mut sheet = mesh::Image::new(3 * 600 + 8, 720, [20, 20, 24]);
     for (i, yaw) in [0.0, 35.0, 90.0].into_iter().enumerate() {
@@ -131,6 +139,8 @@ fn build_on_base(character: &registry::Character, out: &Path, start: std::time::
         "ok": true,
         "checks": "none: the geometry checks are for generated heads",
         "issues": base::ignored_sliders(character),
+        "body": shaped,
+        "volumes": file(".body.json").display().to_string(),
         "kept": base::inventory(&file(".vrm"))?,
         "model": file(".vrm").display().to_string(),
         "sheet": file(".sheet.png").display().to_string(),

@@ -227,6 +227,7 @@ fn every_check_catches_a_broken_file() {
         ("over_budget", &[("hair.back.count", "30"), ("hair.front.count", "24"), ("hair.side.count", "8"), ("hair.back.length", "2.6")]),
         ("off_reference", &[("mouth.width", "1.4")]),
         ("slider_ignored", &[("sliders.armLong", "0.5")]),
+        ("body_ignored", &[("body.region.thigh.volume", "0.5")]),
     ];
     assert_eq!(broken.len(), CODES.len());
     let clean = judged(&with(BASE, &[]));
@@ -862,4 +863,112 @@ fn expressions_are_read_and_exported_as_vrm() {
     check("cheek_puff", &vrm["expressions"]["custom"]["cheek_puff"]);
     assert_eq!(vrm["expressions"]["preset"]["happy"]["overrideBlink"], "block");
     assert_eq!(vrm["expressions"]["preset"]["blink"]["overrideBlink"], "none");
+}
+
+fn body_of(text: &str) -> Result<crate::body::Body, String> {
+    crate::body::parse(&toml::from_str(text).unwrap())
+}
+
+#[test]
+fn body_settings_are_read_strictly() {
+    assert!(body_of("material = \"rigid\"\n[region.thigh]\nvolume = 0.3\nsoftness = 0.5\n").is_ok());
+    for bad in [
+        "material = \"jelly\"",
+        "[region.tail]\nvolume = 0.1",
+        "[region.thigh]\nvolume = 2.0",
+        "[region.thigh]\nsoft = 0.1",
+        "[[band]]\nregion = \"chest\"\nat = 0.5\nwidth_mm = 30\ndepth_mm = 5",
+        "[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\ndepth_mm = 90",
+    ] {
+        assert!(body_of(bad).is_err(), "{bad}");
+    }
+}
+
+/// Needs `TAMETSUME_BASE_DIR`, like the other tests on a real avatar.
+#[test]
+fn a_shaped_body_stays_whole() {
+    use crate::body::{Rig, Surface, apply, sidecar};
+    let Ok(directory) = std::env::var("TAMETSUME_BASE_DIR") else { return };
+    let file = Path::new(&directory).join("Base_Female.vrm").display().to_string().replace('\\', "/");
+    let c = Character::parse(&format!("name = \"t\"\n[base]\nmodel = \"{file}\"\n")).unwrap();
+    let plain = crate::base::assemble(&c).unwrap();
+    let run = |text: &str| {
+        let mut glb = crate::base::assemble(&c).unwrap();
+        let report = apply(&mut glb, &body_of(text).unwrap());
+        (glb, report)
+    };
+    let positions = |glb: &crate::glb::Glb| Surface::read(glb).buffers.iter().flat_map(|b| b.positions.clone()).collect::<Vec<_>>();
+    let groups = |glb: &crate::glb::Glb| glb.json["extensions"]["VRM"]["secondaryAnimation"]["boneGroups"].as_array().unwrap().clone();
+
+    // Nothing asked, nothing changed.
+    let (same, _) = run("[region.thigh]\nvolume = 0.0\n");
+    assert_eq!(positions(&same), positions(&plain));
+    assert_eq!(same.list("nodes").len(), plain.list("nodes").len());
+    assert_eq!(groups(&same), groups(&plain));
+
+    let (shaped, report) = run("[region.thigh]\nvolume = 0.6\nsoftness = 0.5\n[region.chest]\nsoftness = 0.5\n[[band]]\nregion = \"thigh\"\nat = 0.4\nwidth_mm = 30\ndepth_mm = 8\n");
+    let continuity = &report["continuity"];
+    assert_eq!(continuity["crack_mm"]["shaped"], 0.0, "{continuity}");
+    let open = |k: &str| continuity["open_edges_mm"][k].as_f64().unwrap();
+    assert!((open("shaped_rest") - open("untouched")).abs() < 0.1, "splitting opened edges: {continuity}");
+    assert!(continuity["normal_jump_deg"]["added_by_shaping"].as_f64().unwrap() < 0.5, "{continuity}");
+    assert!(report["triangles"][1].as_u64().unwrap() > report["triangles"][0].as_u64().unwrap());
+    for key in ["meta", "humanoid", "blendShapeMaster"] {
+        assert_eq!(shaped.json["extensions"]["VRM"][key], plain.json["extensions"]["VRM"][key], "{key}");
+    }
+    // A null where glTF wants a list or a number stops a viewer from loading the file.
+    for mesh in shaped.list("meshes") {
+        for primitive in mesh["primitives"].as_array().unwrap() {
+            assert!(primitive.as_object().unwrap().values().all(|v| !v.is_null()), "{primitive}");
+        }
+    }
+    // The chest swings its own bones; the thighs get new ones.
+    let done = |region: &str, action: &str| report["springs"].as_array().unwrap().iter().filter(|s| s["region"] == region && s["action"] == action).count();
+    assert_eq!((done("chest", "retuned"), done("thigh", "added")), (1, 2), "{report}");
+    for b in &Surface::read(&shaped).buffers {
+        for w in &b.weights {
+            assert!((w.iter().sum::<f32>() - 1.0).abs() < 0.01, "{w:?}");
+        }
+    }
+
+    // The thigh is fuller, and pressed in under the band.
+    let radius = |glb: &crate::glb::Glb, at: f32| {
+        let rig = Rig::new(glb);
+        let (from, to) = (rig.worlds[rig.bones["leftUpperLeg"]], rig.worlds[rig.bones["leftLowerLeg"]]);
+        let near: Vec<f32> = positions(glb)
+            .iter()
+            .filter(|p| p.x < 0.0)
+            .filter_map(|&p| {
+                let t = (p - from).dot(to - from) / (to - from).length_squared();
+                let rho = (p - from.lerp(to, t)).length();
+                ((t - at).abs() < 0.015 && rho < 0.12).then_some(rho)
+            })
+            .collect();
+        near.iter().sum::<f32>() / near.len() as f32
+    };
+    let (fuller, _) = run("[region.thigh]\nvolume = 0.6\ndetail = 2\n");
+    let (banded, _) = run("[region.thigh]\nvolume = 0.6\ndetail = 2\n[[band]]\nregion = \"thigh\"\nat = 0.4\nwidth_mm = 30\ndepth_mm = 8\n");
+    let (hard, _) = run("[region.thigh]\nvolume = 0.6\ndetail = 2\nmaterial = \"rigid\"\n[[band]]\nregion = \"thigh\"\nat = 0.4\nwidth_mm = 30\ndepth_mm = 8\n");
+    assert!(radius(&fuller, 0.55) > radius(&plain, 0.55) * 1.05);
+    assert!(radius(&banded, 0.4) < radius(&fuller, 0.4) - 0.002, "{} {}", radius(&banded, 0.4), radius(&fuller, 0.4));
+    // Rigid keeps its size setting but does not give.
+    assert!(radius(&hard, 0.4) > radius(&banded, 0.4) + 0.002);
+
+    // Rigid all over: the avatar's own springs of these parts go too.
+    let (robot, _) = run("material = \"rigid\"\n");
+    let swinging = |glb: &crate::glb::Glb| {
+        groups(glb)
+            .iter()
+            .flat_map(|g| g["bones"].as_array().unwrap().clone())
+            .filter(|n| glb.json["nodes"][n.as_u64().unwrap() as usize]["name"].as_str().unwrap().contains("Bust"))
+            .count()
+    };
+    assert!(swinging(&plain) > 0);
+    assert_eq!(swinging(&robot), 0);
+
+    let table = sidecar(&shaped, &body_of("[region.thigh]\nvolume = 0.6\n").unwrap());
+    let mass = table["total_mass_kg"].as_f64().unwrap();
+    assert!((20.0..90.0).contains(&mass), "{mass}");
+    let volumes = table["volumes"].as_array().unwrap();
+    assert!(volumes.iter().all(|v| v["mass_kg"].as_f64().unwrap() > 0.0 && v["node"].is_string()));
 }

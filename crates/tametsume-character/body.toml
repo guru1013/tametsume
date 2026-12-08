@@ -1,0 +1,172 @@
+# The body as a figure is built: volumes attached to bones. Defaults are fitted to the avatar,
+# so the numbers here only say where to look. Distances are metres on a 1.6 m figure; `front`
+# is forward, `out` away from the midline. Bones without `left`/`right` get it from `sided`.
+#
+# shape "capsule": around the bone from `bone` to `to`; its radius is read off the skin.
+# shape "ellipsoid": at `offset` [out, up, front] from `bone` with `radii` [out, up, front];
+#                    the radii are scaled to the skin.
+# region = true: can be set in `[body.region.<name>]`.
+# soft_at: where a spring bone goes: [along the bone, out, up, front] in capsule radii
+#          (ellipsoids: the centre).
+# of: a soft part that sits on a larger volume and adds no mass of its own.
+
+[materials.soft]
+stiffness = 0.35
+damping = 0.12
+travel = 0.45
+press = 1.0
+
+[materials.firm]
+stiffness = 0.9
+damping = 0.30
+travel = 0.22
+press = 0.5
+
+# Robots and armour: no springs, nothing gives.
+[materials.rigid]
+stiffness = 0.0
+damping = 1.0
+travel = 0.0
+press = 0.0
+
+[[volume]]
+name = "thigh"
+region = true
+sided = true
+shape = "capsule"
+bone = "UpperLeg"
+to = "LowerLeg"
+soft_at = [0.45, -0.2, 0.0, -0.6]
+density = 1050
+
+[[volume]]
+name = "calf"
+region = true
+sided = true
+shape = "capsule"
+bone = "LowerLeg"
+to = "Foot"
+soft_at = [0.30, 0.0, 0.0, -0.7]
+density = 1050
+
+[[volume]]
+name = "upper_arm"
+region = true
+sided = true
+shape = "capsule"
+bone = "UpperArm"
+to = "LowerArm"
+soft_at = [0.50, 0.0, -0.7, 0.0]
+density = 1050
+
+[[volume]]
+name = "forearm"
+region = true
+sided = true
+shape = "capsule"
+bone = "LowerArm"
+to = "Hand"
+soft_at = [0.35, 0.0, -0.6, 0.0]
+density = 1050
+
+[[volume]]
+name = "chest"
+region = true
+sided = true
+shape = "ellipsoid"
+bone = "chest"
+offset = [0.062, 0.045, 0.062]
+radii = [0.062, 0.062, 0.055]
+spring_bones = "Bust"
+of = "ribcage"
+density = 950
+
+[[volume]]
+name = "belly"
+region = true
+shape = "ellipsoid"
+bone = "spine"
+offset = [0.0, 0.0, 0.055]
+radii = [0.085, 0.085, 0.060]
+of = "waist"
+density = 950
+
+[[volume]]
+name = "hips"
+region = true
+sided = true
+shape = "ellipsoid"
+bone = "hips"
+offset = [0.065, -0.055, -0.055]
+radii = [0.080, 0.085, 0.075]
+of = "pelvis"
+density = 950
+
+# Garments the avatar already swings: only their springs can be set.
+[[volume]]
+name = "skirt"
+region = true
+shape = "spring"
+spring_bones = "Skirt"
+
+[[volume]]
+name = "sleeve"
+region = true
+shape = "spring"
+spring_bones = "Sleeve"
+
+# ---- the rest of the figure, for masses and collision radii
+
+[[volume]]
+name = "pelvis"
+shape = "capsule"
+bone = "hips"
+to = "spine"
+density = 1010
+
+[[volume]]
+name = "waist"
+shape = "capsule"
+bone = "spine"
+to = "chest"
+density = 1010
+
+[[volume]]
+name = "ribcage"
+shape = "capsule"
+bone = "chest"
+to = "neck"
+density = 920
+
+[[volume]]
+name = "neck"
+shape = "capsule"
+bone = "neck"
+to = "head"
+density = 1050
+
+[[volume]]
+name = "head"
+shape = "ellipsoid"
+bone = "head"
+offset = [0.0, 0.085, 0.0]
+radii = [0.085, 0.11, 0.095]
+density = 1070
+
+[[volume]]
+name = "hand"
+sided = true
+shape = "capsule"
+bone = "Hand"
+to = "MiddleProximal"
+radius = 0.032
+density = 1100
+
+[[volume]]
+name = "foot"
+sided = true
+shape = "capsule"
+bone = "Foot"
+to = "Toes"
+radius = 0.040
+density = 1100

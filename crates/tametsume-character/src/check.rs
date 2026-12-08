@@ -29,6 +29,7 @@ pub const CODES: &[&str] = &[
     "over_budget",
     "off_reference",
     "slider_ignored",
+    "body_ignored",
 ];
 
 #[derive(Serialize, Clone)]
@@ -107,6 +108,13 @@ fn ignored_sliders(c: &Character, out: &mut Vec<Issue>) {
             let message = format!("slider `{}` = {value} changes nothing: {why}", slider.id);
             out.push(issue("warning", "slider_ignored", message, Vec::new()));
         }
+    }
+}
+
+fn ignored_body(c: &Character, out: &mut Vec<Issue>) {
+    if c.body.is_some() {
+        let message = "[body] changes nothing: a generated character is a head and shoulders; use a full-body [base] avatar".to_string();
+        out.push(issue("warning", "body_ignored", message, Vec::new()));
     }
 }
 
@@ -458,6 +466,7 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     let mut issues = Vec::new();
     safe_range(c, &mut issues);
     ignored_sliders(c, &mut issues);
+    ignored_body(c, &mut issues);
     layout_checks(c, &layout, &mut issues);
     color_checks(c, &mut issues);
     strand_checks(c, &head, &mut issues);

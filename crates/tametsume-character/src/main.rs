@@ -4,6 +4,7 @@
 //! `tametsume-character mcp | guide | params`
 //! `tametsume-character shot <character.toml> <out.png> --yaw deg --size px --chin x,y --eye-chin px`
 //! (`--no-hair` leaves the hair off; `--still` uses one camera for every character.)
+//! `tametsume-character body <character.toml> [--out dir]`: review sheets of a `[base]` body.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -14,6 +15,7 @@ const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir] 
     tametsume-character match <character.toml> <picture.ref.toml>... [--fit] [--out dir] [--log dir]\n       \
     tametsume-character marks <picture.ref.toml> <out.png>\n       \
     tametsume-character mcp | guide | params\n       \
+    tametsume-character body <character.toml> [--out dir]\n       \
     tametsume-character shot <character.toml> <out.png> [--yaw deg] [--pitch deg] [--size px] [--chin x,y] [--eye-chin px] [--no-hair] [--still] [--expression name[=weight]]...";
 
 /// One view framed by landmarks, to lay beside a drawing: the chin lands on `chin` and the
@@ -107,6 +109,19 @@ fn marks(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn body_sheets(args: &[String]) -> Result<(), String> {
+    let (file, out) = match args {
+        [file] => (file, "out"),
+        [file, flag, out] if flag == "--out" => (file, out.as_str()),
+        _ => return Err(USAGE.into()),
+    };
+    let character = tametsume_character::load(Path::new(file))?;
+    for path in tametsume_character::bodysheet::write(&character, Path::new(out))? {
+        println!("{}", path.display());
+    }
+    Ok(())
+}
+
 fn run() -> Result<bool, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -126,6 +141,7 @@ fn run() -> Result<bool, String> {
         Some("match") => return matched(&args[1..]).map(|()| true),
         Some("marks") => return marks(&args[1..]).map(|()| true),
         Some("shot") => return shot(&args[1..]).map(|()| true),
+        Some("body") => return body_sheets(&args[1..]).map(|()| true),
         _ => {}
     }
     let mut out = PathBuf::from("out");
