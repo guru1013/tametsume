@@ -1,0 +1,6 @@
+kind = "weapon"
+name = "warhammer"
+wearer = "standard"
+
+[weapon]
+type = "warhammer"

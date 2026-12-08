@@ -1,0 +1,715 @@
+//! One animatable character from its pieces: a generated head, a body preset and optional
+//! part files, written as one VRM 0.x model on the motion tool's skeleton, and judged by
+//! posing it with that tool's clips.
+//!
+//! The file is a small TOML:
+//!
+//! ```toml
+//! name = "kaede_standard"
+//! head = "kaede.toml"       # a generated head, as `tametsume-character` reads it
+//! body = "standard"         # a body preset
+//! parts = ["scarf.toml"]    # optional part files, built on that body
+//! ```
+//!
+//! Coordinates are the motion tool's: metres, feet on y = 0, facing -Z, the character's right
+//! hand toward +X, arms level (a T-pose).
+
+pub mod body;
+pub mod contour;
+pub mod check;
+pub mod pose;
+pub mod vrm;
+
+use crate::{BONES, Part, Piece};
+use body::{COUNT, NAMES};
+use glam::{Quat, Vec2, Vec3, vec2, vec3};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use tametsume_character::curve::smooth;
+use tametsume_character::figure;
+use tametsume_character::mesh::{Image, Material, Part as Kind, Surface as Look};
+
+/// Grid step of the body mesh, metres.
+const STEP: f32 = 0.008;
+/// Longest edge the body mesh keeps, metres.
+const EDGE: f32 = 0.012;
+
+pub const GUIDE: &str = "\
+`assemble`: `tametsume-parts assemble <character.toml>... [--out dir] [--clip a.clip.json]...`
+
+name  = \"kaede_standard\"
+head  = \"kaede.toml\"      # a generated head (not a [base] avatar); relative to this file
+body  = \"standard\"        # a body preset of tametsume-character
+parts = [\"scarf.toml\"]    # optional part files; each is built on this body
+
+`assemble --check model.vrm [--clip a.clip.json]...` judges a file already written.
+
+Writes <name>.vrm (VRM 0.x, the motion tool's 52 bones, T-pose, smooth weights), <name>.report.json
+and <name>.sheet.png. `tametsume <motion.toml> --skeleton <name>.vrm` then compiles motion for it;
+give the resulting clip with --clip to pose the model by it, check it and draw it.
+
+Issues (error unless noted):
+  missing_bone    a bone of the motion tool's skeleton is absent or has the wrong parent
+  rest_pose       the rest pose is not a T-pose facing -Z on the floor
+  bad_weights     a vertex has no skin, a bone that does not exist, a negative weight, or weights not summing to 1
+  unskinned       a mesh has no bone weights
+  cracks          the body surface has an open edge
+  neck_gap        the top of the neck is not inside the head, at rest or posed
+  crack_posed     an edge of the body is stretched or squeezed more than allowed once posed
+  collapse        a joint's skin shrinks toward its centre once posed (shoulders, elbows, hips, knees, neck);
+                  or folds over itself across one edge at a shoulder or hip; or the arms drag the chest's skin
+  crotch_contour  seen from the front, the gap between the thighs has a step or a kink, not one clean arch or V
+  part_clash      (warning for hair) a part's vertices are inside the posed body deeper than 10 mm
+  crotch_height   (warning) the crotch is outside 0.48 to 0.55 of the height; the preset's legs set it
+  fk_mismatch     posing the file does not put the right wrist where the clip says
+  part            a part built with errors
+";
+
+/// What an assembly file says.
+#[derive(Debug, Clone)]
+pub struct Spec {
+    pub name: String,
+    pub head: PathBuf,
+    pub body: String,
+    pub parts: Vec<PathBuf>,
+}
+
+pub fn parse_spec(text: &str, base: &Path) -> Result<Spec, String> {
+    let file: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
+    if let Some(key) = file.keys().find(|k| !["name", "head", "body", "parts"].contains(&k.as_str())) {
+        return Err(format!("unknown key `{key}`; the keys are name, head, body, parts"));
+    }
+    let string = |key: &str| file.get(key).and_then(|v| v.as_str()).ok_or(format!("give `{key}`"));
+    let name = string("name")?.to_string();
+    if name.is_empty() || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) || name.contains("..") {
+        return Err(format!("`name` = \"{name}\" cannot be used as a file name"));
+    }
+    let parts = match file.get("parts") {
+        None => Vec::new(),
+        Some(v) => v
+            .as_array()
+            .ok_or("`parts` is a list of part file names")?
+            .iter()
+            .map(|p| p.as_str().map(|s| base.join(s)).ok_or("`parts` is a list of part file names"))
+            .collect::<Result<_, _>>()?,
+    };
+    Ok(Spec { name, head: base.join(string("head")?), body: string("body")?.to_string(), parts })
+}
+
+/// One mesh of the model with its skin.
+#[derive(Clone, Default)]
+pub struct Surface {
+    pub name: String,
+    pub material: usize,
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub uvs: Vec<Vec2>,
+    /// Outline width multiplier for drawing only.
+    pub outline: Vec<f32>,
+    pub indices: Vec<u32>,
+    /// Bones (indices of `body::NAMES`) and weights, four a vertex, weights summing to one.
+    pub joints: Vec<[u8; 4]>,
+    pub weights: Vec<[f32; 4]>,
+    /// Expression morph targets: name and the offset of each vertex.
+    pub morphs: Vec<(String, Vec<Vec3>)>,
+}
+
+impl Surface {
+    pub fn push(&mut self, p: Vec3, n: Vec3, uv: Vec2, skin: [(u8, f32); 4]) -> u32 {
+        self.positions.push(p);
+        self.normals.push(n);
+        self.uvs.push(uv);
+        self.outline.push(1.0);
+        self.joints.push(skin.map(|s| s.0));
+        self.weights.push(skin.map(|s| s.1));
+        self.positions.len() as u32 - 1
+    }
+}
+
+#[derive(Clone)]
+pub struct Feeling {
+    pub name: String,
+    pub shuts_eyes: bool,
+    pub opens_mouth: bool,
+}
+
+/// The finished model before it is written.
+pub struct Rig {
+    pub name: String,
+    pub joints: [Vec3; COUNT],
+    pub surfaces: Vec<Surface>,
+    pub materials: Vec<Material>,
+    pub textures: Vec<(&'static str, Image)>,
+    pub feelings: Vec<Feeling>,
+    pub toony: f32,
+    pub shift: f32,
+    pub height: f32,
+    /// What was built, for the report.
+    pub notes: Value,
+}
+
+fn turn(v: Vec3) -> Vec3 {
+    vec3(-v.x, v.y, -v.z)
+}
+
+/// The head's neck mesh as a lookup: position (head units) at a height and an angle.
+struct NeckGrid {
+    rows: Vec<(f32, Vec<Vec3>)>,
+}
+
+impl NeckGrid {
+    const COLUMNS: usize = 37;
+
+    fn new(mesh: &tametsume_character::mesh::Mesh) -> Result<NeckGrid, String> {
+        if mesh.positions.is_empty() || mesh.positions.len() % Self::COLUMNS != 0 {
+            return Err("the head's neck is not the ring grid this tool expects".into());
+        }
+        let rows = mesh
+            .positions
+            .chunks(Self::COLUMNS)
+            .map(|r| (r.iter().map(|p| p.y).sum::<f32>() / Self::COLUMNS as f32, r.to_vec()))
+            .collect();
+        Ok(NeckGrid { rows })
+    }
+
+    /// Head-unit position of the neck's surface at height `y`, angle `t` (0 forward, growing
+    /// toward the character's left).
+    fn at(&self, y: f32, t: f32) -> Vec3 {
+        let last = self.rows.len() - 1;
+        let i = self.rows.partition_point(|r| r.0 <= y).clamp(1, last) - 1;
+        let f = ((y - self.rows[i].0) / (self.rows[i + 1].0 - self.rows[i].0)).clamp(0.0, 1.0);
+        let c = (t + std::f32::consts::PI) / std::f32::consts::TAU * (Self::COLUMNS - 1) as f32;
+        let c = c.rem_euclid((Self::COLUMNS - 1) as f32);
+        let (c0, g) = (c.floor() as usize, c - c.floor());
+        let c1 = (c0 + 1) % (Self::COLUMNS - 1);
+        let row = |r: usize| self.rows[r].1[c0].lerp(self.rows[r].1[c1], g);
+        row(i).lerp(row(i + 1), f)
+    }
+
+    /// Where the ring of height `y` is centred in z.
+    fn centre_z(&self, y: f32) -> f32 {
+        let ring: Vec<Vec3> = (0..36).map(|c| self.at(y, -std::f32::consts::PI + std::f32::consts::TAU * c as f32 / 36.0)).collect();
+        let (low, high) = ring.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.z), h.max(p.z)));
+        (low + high) / 2.0
+    }
+}
+
+fn dense(skin: &[(u8, f32); 4]) -> [f32; body::BODY] {
+    let mut out = [0.0; body::BODY];
+    for &(b, w) in skin {
+        if (b as usize) < body::BODY {
+            out[b as usize] += w;
+        }
+    }
+    out
+}
+
+/// The body, neck and fingers as one surface, and the vertices of the neck's top ring.
+fn body_surface(
+    preset: &'static figure::Preset,
+    points: &[figure::Point],
+    joints_out: &mut [Vec3; COUNT],
+    neck: &NeckGrid,
+    placement: &Placement,
+    step: f32,
+) -> Result<Surface, String> {
+    let (m, _points, joints) = body::t_pose(preset, points);
+    *joints_out = joints;
+    let j = &joints;
+    let (faces, _) = m.mesh(step);
+    let mut soup = body::weld(&faces);
+    if soup.t.is_empty() {
+        return Err("the body preset produced no surface".into());
+    }
+    body::decimate(&mut soup, EDGE);
+    let mut y_cut = j[body::NECK].y + 0.3 * (j[body::HEAD].y - j[body::NECK].y);
+    // A broad shoulder or a short neck leaves the trapezius above that: cut where only the neck
+    // is left, or the cut has a loop for each shoulder.
+    while m.distance(vec3(0.09 * placement.scale, y_cut, 0.0)) < 0.0 && y_cut < j[body::HEAD].y {
+        y_cut += 0.004;
+    }
+    let (soup, rim) = body::cut_above(&soup, y_cut);
+    if rim.len() < 8 {
+        return Err("the body has no single opening at the neck; this preset cannot take a head".into());
+    }
+    let weights = body::body_weights(&m, j, &soup);
+    let mut s = Surface { name: "body".into(), material: placement.skin_material, ..Surface::default() };
+    let normal = |p: Vec3| {
+        let h = 0.0015;
+        let d = |v: Vec3| m.distance(p + v) - m.distance(p - v);
+        vec3(d(Vec3::X * h), d(Vec3::Y * h), d(Vec3::Z * h)).normalize_or(Vec3::Y)
+    };
+    for (&p, w) in soup.p.iter().zip(&weights) {
+        s.push(p, normal(p), vec2(0.75, 0.95), *w);
+    }
+    for t in &soup.t {
+        s.indices.extend(t);
+    }
+
+    // The neck: rings from the body's opening up into the head, bending the body's section
+    // into the head's own neck as they rise.
+    let centre = rim.iter().map(|&i| soup.p[i as usize]).sum::<Vec3>() / rim.len() as f32;
+    let angle = |p: Vec3| (-(p.x - centre.x)).atan2(-(p.z - centre.z));
+    // Well up into the jaw and skull, where the head is wider than the neck all round.
+    let y_top = placement.y_chin + 0.28 * placement.scale;
+    let zc = placement.zc;
+    let rings = 6;
+    let mut previous: Vec<u32> = rim.clone();
+    let first_tube = s.positions.len();
+    for k in 1..=rings {
+        let u = k as f32 / rings as f32;
+        let height = y_cut + (y_top - y_cut) * u;
+        let blend = smooth(0.0, 1.0, u);
+        let yh = placement.to_head_y(height);
+        let mut ring = Vec::new();
+        for &r in &rim {
+            let base = soup.p[r as usize];
+            let t = angle(base);
+            let target = neck.at(yh, t);
+            let (tx, tz) = (-target.x * placement.scale * placement.neck, -(target.z - zc) * placement.scale * placement.neck);
+            let p = vec3(base.x + (tx - base.x) * blend, height, base.z + (tz - base.z) * blend);
+            let mut dense_w = dense(&weights[r as usize]);
+            let trunk = body::trunk_weights(height, j);
+            let mix = smooth(0.0, 0.6, u);
+            for (b, d) in dense_w.iter_mut().enumerate() {
+                *d = *d * (1.0 - mix) + if b < 6 { trunk[b] * mix } else { 0.0 };
+            }
+            let uv = vec2(0.5 + 0.5 * (t + std::f32::consts::PI) / std::f32::consts::TAU, ((bust_top() - yh) / (bust_top() - bust_bottom())).clamp(0.0, 1.0));
+            ring.push(s.push(p, Vec3::Y, uv, body::top_four(&dense_w)));
+        }
+        for i in 0..rim.len() {
+            let n = (i + 1) % rim.len();
+            // The rim runs the way the body's own triangles do along their open edge.
+            s.indices.extend([previous[n], previous[i], ring[i]]);
+            s.indices.extend([previous[n], ring[i], ring[n]]);
+        }
+        previous = ring;
+    }
+    // Close the top, inside the head, so the body is one closed surface.
+    let top_centre = previous.iter().map(|&i| s.positions[i as usize]).sum::<Vec3>() / previous.len() as f32;
+    let cap = s.push(top_centre, Vec3::Y, vec2(0.75, 0.0), [(body::HEAD as u8, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
+    let up = |a: u32, b: u32, s: &Surface| (s.positions[a as usize] - top_centre).cross(s.positions[b as usize] - top_centre).y;
+    let counter = up(previous[0], previous[1], &s) > 0.0;
+    for i in 0..previous.len() {
+        let n = (i + 1) % previous.len();
+        if counter {
+            s.indices.extend([cap, previous[i], previous[n]]);
+        } else {
+            s.indices.extend([cap, previous[n], previous[i]]);
+        }
+    }
+    // Normals of the tube from its own faces.
+    let mut sums = vec![Vec3::ZERO; s.positions.len()];
+    for t in s.indices.chunks(3) {
+        if t.iter().all(|&v| v as usize >= first_tube || rim.contains(&v)) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|v| s.positions[v as usize]);
+            let n = (b - a).cross(c - a);
+            for &v in t {
+                sums[v as usize] += n;
+            }
+        }
+    }
+    for v in first_tube..s.positions.len() {
+        s.normals[v] = sums[v].normalize_or(Vec3::Y);
+    }
+
+    // Fingers.
+    let (fp, fn_, fi, fw) = body::fingers(j);
+    let base = s.positions.len() as u32;
+    for ((p, n), w) in fp.iter().zip(&fn_).zip(&fw) {
+        s.push(*p, *n, vec2(0.75, 0.95), *w);
+    }
+    s.indices.extend(fi.iter().map(|i| i + base));
+    Ok(s)
+}
+
+fn bust_top() -> f32 {
+    tametsume_character::bust::NECK_TOP
+}
+
+fn bust_bottom() -> f32 {
+    tametsume_character::bust::NECK_BOTTOM
+}
+
+/// How the head's own units map onto the body.
+struct Placement {
+    scale: f32,
+    /// Height of the bottom of the head mesh, metres, and in head units.
+    y_chin: f32,
+    low: f32,
+    skin_material: usize,
+    /// How much wider the neck is than the head's own.
+    neck: f32,
+    /// Head-unit z of the neck's centre at the chin: it is put at z = 0.
+    zc: f32,
+}
+
+impl Placement {
+    fn to_head_y(&self, y: f32) -> f32 {
+        (y - self.y_chin) / self.scale + self.low
+    }
+
+    fn point(&self, p: Vec3) -> Vec3 {
+        vec3(-p.x * self.scale, self.y_chin + (p.y - self.low) * self.scale, -(p.z - self.zc) * self.scale)
+    }
+}
+
+/// Parts of the given files, built on `body`.
+fn make_parts(spec: &Spec) -> Result<Vec<(String, String, Part)>, String> {
+    let mut out = Vec::new();
+    for file in &spec.parts {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        out.push(crate::make_part(&text, &spec.body).map_err(|e| format!("{}: {e}", file.display()))?);
+    }
+    Ok(out)
+}
+
+/// Bring a part made for the mannequin's relaxed arms to the T-pose: each vertex follows its
+/// bones from where they stood to where they stand now.
+fn to_t_pose(piece: &Piece, wearer: &crate::Wearer, joints: &[Vec3; COUNT]) -> (Vec<Vec3>, Vec<Vec3>, Vec<[(u8, f32); 4]>) {
+    // For each of the 19 part bones: its old joint, new joint and the turn between.
+    let slot: Vec<usize> = BONES.iter().map(|b| bone_index(b.0)).collect();
+    let old: Vec<Vec3> = BONES.iter().map(|b| wearer.joint(b.0).unwrap_or(Vec3::ZERO)).collect();
+    let new: Vec<Vec3> = slot.iter().map(|&s| joints[s]).collect();
+    let towards = |from: Vec3, to: Vec3| Quat::from_rotation_arc((from).normalize_or(Vec3::Y), to.normalize_or(Vec3::Y));
+    let mut turns = vec![Quat::IDENTITY; BONES.len()];
+    let named = |n: &str| BONES.iter().position(|b| b.0 == n).unwrap();
+    for side in ["left", "right"] {
+        let (upper, lower, hand) = (named(&format!("{side}UpperArm")), named(&format!("{side}LowerArm")), named(&format!("{side}Hand")));
+        let middle = wearer.joint(&format!("{side}MiddleProximal")).unwrap_or(old[hand] + (old[hand] - old[lower]) * 0.3);
+        let t_middle = joints[body::finger(usize::from(side == "right"), 2, 0)];
+        turns[upper] = towards(old[lower] - old[upper], new[lower] - new[upper]);
+        turns[lower] = towards(old[hand] - old[lower], new[hand] - new[lower]);
+        turns[hand] = towards(middle - old[hand], t_middle - new[hand]);
+    }
+    let weights: Vec<[(u8, f32); 4]> = (0..piece.positions.len())
+        .map(|i| piece.weights.get(i).copied().unwrap_or([(piece.bone as u8, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]))
+        .collect();
+    let (mut positions, mut normals, mut skin) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, w) in weights.iter().enumerate() {
+        let (p, n) = (piece.positions[i], piece.normals[i]);
+        let (mut at, mut direction) = (Vec3::ZERO, Vec3::ZERO);
+        let mut mapped: Vec<(usize, f32)> = Vec::new();
+        for &(b, weight) in w.iter().filter(|e| e.1 > 0.0) {
+            let b = b as usize;
+            at += (new[b] + turns[b] * (p - old[b])) * weight;
+            direction += turns[b] * n * weight;
+            let target = slot[b];
+            if b == named("chest") {
+                let up = smooth(joints[body::UPPER_CHEST].y - 0.04, joints[body::UPPER_CHEST].y + 0.04, p.y);
+                mapped.push((target, weight * (1.0 - up)));
+                mapped.push((body::UPPER_CHEST, weight * up));
+            } else {
+                mapped.push((target, weight));
+            }
+        }
+        positions.push(at);
+        normals.push(direction.normalize_or(Vec3::Y));
+        let mut row = [0.0f32; COUNT];
+        for (b, weight) in mapped {
+            row[b] += weight;
+        }
+        let top = body::top_four(&row);
+        skin.push(top);
+    }
+    (positions, normals, skin)
+}
+
+/// The skeleton bone a part bone name stands for.
+pub fn bone_index(name: &str) -> usize {
+    match name {
+        "hips" => body::HIPS,
+        "spine" => body::SPINE,
+        "chest" => body::CHEST,
+        "neck" => body::NECK,
+        "head" => body::HEAD,
+        "leftUpperArm" => body::L_UPPER_ARM,
+        "leftLowerArm" => body::L_LOWER_ARM,
+        "leftHand" => body::L_HAND,
+        "rightUpperArm" => body::R_UPPER_ARM,
+        "rightLowerArm" => body::R_LOWER_ARM,
+        "rightHand" => body::R_HAND,
+        "leftUpperLeg" => body::L_UPPER_LEG,
+        "leftLowerLeg" => body::L_LOWER_LEG,
+        "leftFoot" => body::L_FOOT,
+        "leftToes" => body::L_TOE,
+        "rightUpperLeg" => body::R_UPPER_LEG,
+        "rightLowerLeg" => body::R_LOWER_LEG,
+        "rightFoot" => body::R_FOOT,
+        _ => body::R_TOE,
+    }
+}
+
+/// Build the whole model.
+pub fn build_rig(spec: &Spec) -> Result<Rig, String> {
+    build_rig_with(spec, Vec::new(), STEP)
+}
+
+/// The same with parts given as built, and the body mesh's grid step.
+pub fn build_rig_with(spec: &Spec, extra: Vec<(String, String, Part)>, step: f32) -> Result<Rig, String> {
+    build_rig_mounted(spec, extra, step, None)
+}
+
+/// The weapon's mount in the hand, from the motion tool's own account of a clip: the blade
+/// direction in the right hand's frame, averaged over the clip, and how far any frame is from it.
+fn hand_mount(rest: &[Vec3; COUNT], clip: &pose::Clip) -> Option<(Vec3, f32)> {
+    let mut sum = Vec3::ZERO;
+    let mut locals = Vec::new();
+    for frame in 0..clip.rotations.len().min(clip.check.len()) {
+        let p = pose::forward(rest, clip, frame);
+        let c = clip.check[frame];
+        let along = Vec3::new(c[3], c[4], c[5]).normalize_or_zero();
+        if along == Vec3::ZERO {
+            continue;
+        }
+        let local = p.rotation[body::R_HAND].inverse() * along;
+        sum += local;
+        locals.push(local);
+    }
+    let mean = sum.normalize_or_zero();
+    if locals.is_empty() || mean == Vec3::ZERO {
+        return None;
+    }
+    let spread = locals.iter().map(|l| l.dot(mean).clamp(-1.0, 1.0).acos().to_degrees()).fold(0.0f32, f32::max);
+    Some((mean, spread))
+}
+
+/// The same, with the weapon turned about the palm to lie as the clip holds it: its point along
+/// the blade the motion tool writes, its edge toward the knuckles.
+pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: f32, mount: Option<&pose::Clip>) -> Result<Rig, String> {
+    let preset = figure::preset(&spec.body).ok_or_else(|| {
+        let known: Vec<&str> = figure::presets().iter().map(|p| p.0.as_str()).collect();
+        format!("no body preset `{}`; one of {}", spec.body, known.join(", "))
+    })?;
+    let points = figure::resolve(preset, &BTreeMap::new())?;
+    let mut parts = make_parts(spec)?;
+    parts.extend(extra);
+    let wearer = crate::Wearer::new(&spec.body)?;
+
+    let character = tametsume_character::load(&spec.head)?;
+    if character.base.is_some() {
+        return Err(format!("{}: `head` must be a generated head; a `[base]` avatar brings its own body", spec.head.display()));
+    }
+    let head = tametsume_character::model::build_expressive(&character);
+    let faces: Vec<usize> = head.primitives.iter().enumerate().filter(|(_, p)| p.part == Kind::Face && p.group == "head").map(|(i, _)| i).collect();
+    let [face] = faces[..] else { return Err("the head model has no single face mesh".into()) };
+    let neck_mesh = head.primitives.iter().find(|p| p.part == Kind::Neck).ok_or("the head model has no neck")?;
+    let neck = NeckGrid::new(&neck_mesh.mesh)?;
+    let (low, high) = head.primitives[face].mesh.positions.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
+    let head_m = preset.height / preset.heads;
+    let scale = head_m / (high - low);
+    let y_chin = preset.height - head_m;
+    let skin_material = head.primitives.iter().find(|p| p.group == "neck").map_or(2, |p| p.material);
+    let mut placement = Placement { scale, y_chin, low, skin_material, neck: 1.0, zc: neck.centre_z(low) };
+
+    // The neck's width: the body's at the cut, bending into the head's own inside the jaw.
+    // A thick neck (a strong body, a small head) widens the head's side as well.
+    let own = neck.at(placement.to_head_y(y_chin), std::f32::consts::FRAC_PI_2).x.abs() * scale;
+    let body_half = points.iter().find(|p| p.name == "neck_top").map_or(0.04, |p| p.radii[3] / 1000.0 * preset.height / 1.6);
+    let ratio = (body_half / own.max(1e-4)).clamp(1.0, 2.0);
+    placement.neck = (1.0 + 0.7 * (ratio - 1.0)).min(1.45);
+    let mut joints = [Vec3::ZERO; COUNT];
+    let body = body_surface(preset, &points, &mut joints, &neck, &placement, step)?;
+
+    let mut rig = Rig {
+        name: spec.name.clone(),
+        joints,
+        surfaces: vec![body],
+        materials: head
+            .materials
+            .iter()
+            .map(|m| Material { outline_width: m.outline_width * scale, ..*m })
+            .collect(),
+        textures: head.textures.clone(),
+        feelings: head.expressions.iter().map(|e| Feeling { name: e.name.clone(), shuts_eyes: e.shuts_eyes, opens_mouth: e.opens_mouth }).collect(),
+        toony: head.toony,
+        shift: head.shift,
+        height: preset.height,
+        notes: json!({}),
+    };
+
+    // The head's own meshes, on the Head bone.
+    let own_hair = parts.iter().any(|p| p.0 == "hair");
+    let mut surface_of: BTreeMap<usize, usize> = BTreeMap::new();
+    for (index, primitive) in head.primitives.iter().enumerate() {
+        let name = match (primitive.part, primitive.group) {
+            (Kind::Face, "head") => "head".to_string(),
+            (Kind::Face, g) => g.to_string(),
+            (Kind::Ear, _) => "ears".to_string(),
+            (Kind::Hair, g) if !own_hair => format!("hair_{g}"),
+            _ => continue,
+        };
+        let mesh = &primitive.mesh;
+        let mut s = Surface { name, material: primitive.material, ..Surface::default() };
+        let skin = [(body::HEAD as u8, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
+        for i in 0..mesh.positions.len() {
+            let v = s.push(placement.point(mesh.positions[i]), turn(mesh.normals[i]).normalize_or(Vec3::Y), mesh.uvs[i], skin);
+            s.outline[v as usize] = mesh.outline[i];
+        }
+        s.indices = mesh.indices.clone();
+        surface_of.insert(index, rig.surfaces.len());
+        rig.surfaces.push(s);
+    }
+    for expression in &head.expressions {
+        for (index, offsets) in &expression.targets {
+            if let Some(&at) = surface_of.get(index) {
+                let moved = offsets.iter().map(|d| turn(*d) * scale).collect();
+                rig.surfaces[at].morphs.push((expression.name.clone(), moved));
+            }
+        }
+    }
+
+    // Parts.
+    let mut part_notes = Vec::new();
+    let mut mount_notes: Vec<serde_json::Value> = Vec::new();
+    let mut worn_stance = json!(null);
+    for (kind, name, part) in &parts {
+        let errors: Vec<String> = part.issues.iter().filter(|i| i.level == "error").map(|i| format!("{}: {}", i.code, i.message)).collect();
+        if !errors.is_empty() {
+            return Err(format!("part `{name}` ({kind}) has errors: {}", errors.join("; ")));
+        }
+        for piece in part.pieces.iter().filter(|p| !p.indices.is_empty()) {
+            let (mut positions, mut normals, skin) = to_t_pose(piece, &wearer, &rig.joints);
+            if kind == "weapon" && piece.bone == BONES.iter().position(|b| b.0 == "rightHand").unwrap_or(usize::MAX) {
+                if let (Some(clip), Some(frame)) = (mount, part.meta.get("frame")) {
+                    let direction = |key: &str| -> Option<Vec3> {
+                        let a = frame.get(key)?.as_array()?;
+                        Some(Vec3::new(a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32))
+                    };
+                    if let (Some(point), Some(edge), Some((want, spread))) = (direction("point"), direction("edge"), hand_mount(&rig.joints, clip)) {
+                        // Where the weapon's axes stand in the T-pose hand now, and where they should.
+                        let hand = rig.joints[body::R_HAND];
+                        let palm = wearer.joint("rightHand").unwrap_or(Vec3::ZERO);
+                        let middle = wearer.joint("rightMiddleProximal").unwrap_or(palm + Vec3::new(0.0, -0.07, 0.0));
+                        let t_middle = rig.joints[body::finger(1, 2, 0)];
+                        let turn = Quat::from_rotation_arc((middle - palm).normalize_or(Vec3::NEG_Y), (t_middle - hand).normalize_or(Vec3::NEG_X));
+                        let (now_point, now_edge) = (turn * point, turn * edge);
+                        // Knuckles face up in the T-pose (palm down); keep the edge across the point.
+                        let knuckles = Vec3::Y;
+                        let want_edge = (knuckles - want * knuckles.dot(want)).normalize_or(Vec3::Y);
+                        let first = Quat::from_rotation_arc(now_point.normalize_or(Vec3::NEG_Z), want);
+                        let rolled = (first * now_edge).normalize_or(Vec3::Y);
+                        let roll = Quat::from_axis_angle(want, rolled.cross(want_edge).dot(want).atan2(rolled.dot(want_edge)));
+                        let q = roll * first;
+                        // About the palm's place in the T-pose hand.
+                        let pivot = hand + turn * (palm.lerp(middle, 0.8) - palm);
+                        for p in positions.iter_mut() {
+                            *p = pivot + q * (*p - pivot);
+                        }
+                        for n in normals.iter_mut() {
+                            *n = q * *n;
+                        }
+                        mount_notes.retain(|n| n["part"] != json!(name));
+                        mount_notes.push(json!({ "part": name, "blade_spread_deg": spread, "blade_in_hand": want.to_array() }));
+                    }
+                }
+            }
+            let at = rig.textures.len();
+            rig.textures.push(("lit", Image::new(4, 4, piece.color)));
+            rig.textures.push(("shade", Image::new(4, 4, piece.shade_color())));
+            rig.materials.push(Material {
+                name: "part",
+                lit: at,
+                shade: at + 1,
+                outline_color: piece.color.map(|v| v / 4),
+                outline_width: 0.0015,
+                double_sided: true,
+                outline_mask: None,
+                surface: Look::default(),
+            });
+            let mut s = Surface { name: format!("{kind}_{name}_{}", piece.name), material: rig.materials.len() - 1, ..Surface::default() };
+            for i in 0..positions.len() {
+                s.push(positions[i], normals[i], Vec2::ZERO, skin[i]);
+            }
+            s.indices = piece.indices.clone();
+            rig.surfaces.push(s);
+        }
+        if let Some(stance) = part.meta.get("pose").filter(|_| kind == "shoes") {
+            // How the figure stands in these shoes: the sheets draw it so.
+            let number = |key: &str| stance.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            worn_stance = json!({ "foot_deg": number("foot_rotate_x_deg"), "toes_deg": number("toes_rotate_x_deg"), "rise_m": number("hips_up_m") });
+        }
+        part_notes.push(json!({ "kind": kind, "name": name, "metrics": part.metrics }));
+    }
+    rig.notes = json!({
+        "body_preset": spec.body,
+        "head_scale": scale,
+        "neck_widened_by": placement.neck,
+        "parts": part_notes,
+        "weapon_mount": mount_notes,
+        "stance": worn_stance,
+        "triangles": rig.surfaces.iter().map(|s| s.indices.len() / 3).sum::<usize>(),
+    });
+    let _ = NAMES;
+    Ok(rig)
+}
+
+/// What `assemble` returns.
+pub struct Built {
+    pub report: Value,
+    pub sheet: PathBuf,
+    pub ok: bool,
+}
+
+/// Build from the text of an assembly file; `base` is where its relative names start.
+/// Writes `<name>.vrm`, `<name>.report.json` and `<name>.sheet.png` into `out`. `clips` are
+/// `*.clip.json` files made by the motion tool on the written model.
+pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> Result<Built, String> {
+    let start = std::time::Instant::now();
+    let spec = parse_spec(text, base)?;
+    let mut mount = None;
+    if let Some(path) = clips.first() {
+        mount = Some(pose::Clip::parse(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)?);
+    }
+    let rig = build_rig_mounted(&spec, Vec::new(), STEP, mount.as_ref())?;
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let file = |suffix: &str| out.join(format!("{}{suffix}", spec.name));
+    let write = |p: &Path, b: &[u8]| std::fs::write(p, b).map_err(|e| format!("{}: {e}", p.display()));
+    write(&file(".vrm"), &vrm::write(&rig)?)?;
+    let loaded = vrm::read(&file(".vrm"))?;
+    let mut issues = check::at_rest(&loaded);
+    let mut posed = Vec::new();
+    let mut all_clips = Vec::new();
+    for path in clips {
+        let clip = pose::Clip::parse(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)?;
+        let found = check::posed(&loaded, &clip);
+        posed.push(json!({ "clip": clip.name, "frames": clip.rotations.len(), "measures": found.measures }));
+        issues.extend(found.issues);
+        all_clips.push(clip);
+    }
+    let sheet = pose::sheet(&rig, &loaded, &all_clips)?;
+    write(&file(".sheet.png"), &sheet.png()?)?;
+    let ok = issues.iter().all(|i| i.level != "error");
+    let report = json!({
+        "name": spec.name,
+        "ok": ok,
+        "issues": issues,
+        "build": rig.notes,
+        "rest": check::rest_measures(&loaded),
+        "posed": posed,
+        "model": file(".vrm").display().to_string(),
+        "sheet": file(".sheet.png").display().to_string(),
+        "ms": start.elapsed().as_millis() as u64,
+    });
+    write(&file(".report.json"), report.to_string().as_bytes())?;
+    Ok(Built { report, sheet: file(".sheet.png"), ok })
+}
+
+/// Judge a model already written, any VRM 0.x with the motion tool's bones: at rest, and posed
+/// by each clip. For a file from another tool, or one made before the weights changed.
+pub fn check_model(path: &Path, clips: &[PathBuf]) -> Result<Value, String> {
+    let loaded = vrm::read(path)?;
+    let mut issues = check::at_rest(&loaded);
+    let mut posed = Vec::new();
+    for file in clips {
+        let clip = pose::Clip::parse(&std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?)?;
+        let found = check::posed(&loaded, &clip);
+        posed.push(json!({ "clip": clip.name, "frames": clip.rotations.len(), "measures": found.measures }));
+        issues.extend(found.issues);
+    }
+    Ok(json!({ "model": path.display().to_string(), "ok": issues.iter().all(|i| i.level != "error"), "issues": issues, "rest": check::rest_measures(&loaded), "posed": posed }))
+}
+
+#[cfg(test)]
+mod tests;

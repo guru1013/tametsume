@@ -1,7 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/tametsume"]
+members = ["crates/tametsume", "crates/tametsume-character", "crates/tametsume-parts"]
 exclude = ["spikes"]
 
 [profile.release]
 debug = false
+
+# Painting textures and rasterising previews is too slow to test unoptimised.
+[profile.dev.package.tametsume-character]
+opt-level = 3
+[profile.dev.package.tametsume-parts]
+opt-level = 3

@@ -221,6 +221,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "tametsume-character"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "png",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "tametsume-parts"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
+ "tametsume-character",
+ "toml",
+]
+
+[[package]]
 name = "toml"
 version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,783 @@
+# Sliders named as VRoid Studio names them, acting through this crate's own deformations.
+# Only the names and their meaning are VRoid's; nothing of its shapes is used. The Hair group
+# at the end is not VRoid's.
+#
+# id      the +1 direction; `minus` the -1 direction (either name may be written in a file)
+# where   the region the change must stay around (the tests check it)
+# set     amounts added to a drawing channel at +1 (painted features; see src/sliders.rs)
+# deform  geometry at +1: around anchor `at`, within radii `r` (all of `on` if absent),
+#         `move` [x, y, z] head heights, `scale` fraction per axis, `turn` degrees per axis.
+#         Anchors with a left and right side act on both, mirrored. `on` defaults to
+#         face, ear and hair.
+# todo    why it does nothing yet
+
+# ---- head
+
+[[slider]]
+id = "headScaleMag"
+minus = "headScaleShrink"
+group = "Head"
+en = "Head larger / smaller"
+ko = "머리 크게 / 작게"
+where = "head"
+deform = [{ at = "neck", scale = [0.10, 0.10, 0.10] }]
+
+[[slider]]
+id = "headWide"
+minus = "headNarrow"
+group = "Head"
+en = "Head wider / narrower"
+ko = "머리 넓게 / 좁게"
+where = "head"
+deform = [{ at = "skull", scale = [0.11, 0.0, 0.0] }]
+
+# ---- iris
+
+[[slider]]
+id = "eyeIrisScaleXMag"
+minus = "eyeIrisScaleXShrink"
+group = "IrisShape"
+en = "Iris wider / narrower"
+ko = "눈동자 가로 크게 / 작게"
+where = "eyes"
+set = { "iris.w" = 0.25 }
+
+[[slider]]
+id = "eyeIrisScaleYMag"
+minus = "eyeIrisScaleYShrink"
+group = "IrisShape"
+en = "Iris taller / shorter"
+ko = "눈동자 세로 크게 / 작게"
+where = "eyes"
+set = { "iris.h" = 0.22 }
+
+[[slider]]
+id = "gazeUpward"
+minus = "gazeDownward"
+group = "IrisShape"
+en = "Look up / down"
+ko = "시선 위 / 아래"
+where = "eyes"
+set = { "iris.y" = 0.18 }
+
+[[slider]]
+id = "gazeInside"
+minus = "gazeOutside"
+group = "IrisShape"
+en = "Look toward the nose / away"
+ko = "시선 안쪽 / 바깥쪽"
+where = "eyes"
+set = { "iris.x" = 0.09 }
+
+# ---- eye position
+
+[[slider]]
+id = "eyePosUp"
+minus = "eyePosDown"
+group = "EyePosition"
+en = "Eyes higher / lower"
+ko = "눈 위 / 아래"
+where = "eyes"
+set = { "eye.y" = 0.030 }
+
+[[slider]]
+id = "eyePosOut"
+minus = "eyePosIn"
+group = "EyePosition"
+en = "Eyes apart / together"
+ko = "눈 벌리기 / 모으기"
+where = "eyes"
+set = { "eye.x" = 0.025 }
+
+[[slider]]
+id = "eyeSizeX"
+minus = "eyeSizeXShrink"
+group = "EyePosition"
+en = "Eyes wider / narrower"
+ko = "눈 가로 크게 / 작게"
+where = "eyes"
+set = { "eye.w" = 0.18 }
+
+[[slider]]
+id = "eyeSizeY"
+minus = "eyeSizeYShrink"
+group = "EyePosition"
+en = "Eyes taller / shorter"
+ko = "눈 세로 크게 / 작게"
+where = "eyes"
+set = { "eye.h" = 0.28 }
+
+[[slider]]
+id = "eyeRotateOuter"
+minus = "eyeRotateInner"
+group = "EyePosition"
+en = "Outer corner turned up / down"
+ko = "눈 바깥쪽 회전 / 안쪽 회전"
+where = "eyes"
+set = { "eye.tilt" = 10.0 }
+
+# ---- eye shape (lid offsets are in half eye heights)
+
+[[slider]]
+id = "eyeOutsideUp"
+minus = "eyeOutsideDown"
+group = "EyeShape"
+en = "Outer part of the eye up / down"
+ko = "눈꼬리 쪽 올리기 / 내리기"
+where = "eyes"
+set = { "lid.outer" = 0.38 }
+
+[[slider]]
+id = "eyeCenterUp"
+minus = "eyeCenterDown"
+group = "EyeShape"
+en = "Middle of the upper lid up / down"
+ko = "눈 가운데 올리기 / 내리기"
+where = "eyes"
+set = { "lid.center" = 0.28 }
+
+[[slider]]
+id = "eyeInsideUp"
+minus = "eyeInsideDown"
+group = "EyeShape"
+en = "Inner part of the eye up / down"
+ko = "눈 앞머리 올리기 / 내리기"
+where = "eyes"
+set = { "lid.inner" = 0.34 }
+
+[[slider]]
+id = "eyeShapeFemale"
+minus = "eyeShapeMale"
+group = "EyeShape"
+en = "Rounder, softer eyes / flatter, narrower eyes"
+ko = "여성형 눈 / 남성형 눈"
+where = "eyes"
+set = { "eye.h" = 0.10, "lid.straight_upper" = -0.5, "lid.outer" = -0.05 }
+
+[[slider]]
+id = "eyelidStraightUpper"
+group = "EyeShape"
+en = "Straighter upper lid"
+ko = "윗눈꺼풀 직선"
+where = "eyes"
+set = { "lid.straight_upper" = 1.0 }
+
+[[slider]]
+id = "eyelidStraightLower"
+group = "EyeShape"
+en = "Straighter lower lid"
+ko = "아랫눈꺼풀 직선"
+where = "eyes"
+set = { "lid.straight_lower" = 1.0 }
+
+[[slider]]
+id = "eyeJitome"
+group = "EyeShape"
+en = "Half-lidded flat stare"
+ko = "반눈 (지토메)"
+where = "eyes"
+set = { "lid.jito" = 1.0 }
+
+[[slider]]
+id = "eyeInsideSuppressCurve"
+group = "EyeShape"
+en = "Less curve at the inner corner"
+ko = "눈 앞머리 곡선 억제"
+where = "eyes"
+set = { "lid.inner_curve" = 1.0 }
+
+[[slider]]
+id = "eyeDrooping"
+group = "EyeShape"
+en = "Drooping eyes"
+ko = "처진 눈"
+where = "eyes"
+set = { "lid.droop" = 1.0 }
+
+# ---- brows
+
+[[slider]]
+id = "eyebrowUp"
+minus = "eyebrowDown"
+group = "EyebrowPosition"
+en = "Brows higher / lower"
+ko = "눈썹 위 / 아래"
+where = "brows"
+set = { "brow.y" = 0.032 }
+
+[[slider]]
+id = "eyebrowSeparate"
+minus = "eyebrowGather"
+group = "EyebrowPosition"
+en = "Brows apart / together"
+ko = "눈썹 벌리기 / 모으기"
+where = "brows"
+set = { "brow.x" = 0.024 }
+
+[[slider]]
+id = "eyebrowRise"
+minus = "eyebrowDrooping"
+group = "EyebrowPosition"
+en = "Outer ends up / down"
+ko = "눈썹 치켜올리기 / 처지게"
+where = "brows"
+set = { "brow.outer" = 0.032 }
+
+[[slider]]
+id = "eyebrowShapeFemale"
+minus = "eyebrowShapeMale"
+group = "EyebrowPosition"
+en = "Thin arched brows / thick straight brows"
+ko = "여성형 눈썹 / 남성형 눈썹"
+where = "brows"
+set = { "brow.weight" = -0.35, "brow.arch" = 0.012, "brow.y" = 0.006 }
+
+[[slider]]
+id = "eyebrowForward"
+minus = "eyebrowBackward"
+group = "EyebrowPosition"
+en = "Brow ridge forward / back"
+ko = "눈썹 앞 / 뒤"
+where = "brows"
+deform = [{ at = "brow", r = [0.15, 0.07, 0.25], move = [0.0, 0.0, 0.028], on = ["face"] }]
+
+[[slider]]
+id = "eyebrowRotateOuter"
+minus = "eyebrowRotateInner"
+group = "EyebrowPosition"
+en = "Brows turned outer-up / inner-up"
+ko = "눈썹 바깥 회전 / 안쪽 회전"
+where = "brows"
+set = { "brow.tilt" = 14.0 }
+
+[[slider]]
+id = "eyebrowSizeY"
+minus = "eyebrowSizeYShrink"
+group = "EyebrowPosition"
+en = "Brows thicker / thinner"
+ko = "눈썹 두껍게 / 얇게"
+where = "brows"
+set = { "brow.weight" = 0.7 }
+
+[[slider]]
+id = "eyebrowSizeX"
+minus = "eyebrowSizeXShrink"
+group = "EyebrowPosition"
+en = "Brows longer / shorter"
+ko = "눈썹 길게 / 짧게"
+where = "brows"
+set = { "brow.length" = 0.28 }
+
+# ---- nose
+
+[[slider]]
+id = "noseUp"
+minus = "noseDown"
+group = "Nose"
+en = "Nose tip up / down"
+ko = "코끝 위 / 아래"
+where = "nose"
+deform = [{ at = "nose_tip", r = [0.092, 0.098, 0.184], move = [0.0, 0.030, 0.0], on = ["face"] }]
+
+[[slider]]
+id = "noseWide"
+group = "Nose"
+en = "Broader nose"
+ko = "넓은 코"
+where = "nose"
+deform = [{ at = "nose_tip", r = [0.127, 0.092, 0.207], scale = [0.7, 0.0, 0.0], on = ["face"] }]
+
+[[slider]]
+id = "noseBig"
+minus = "noseSmall"
+group = "Nose"
+en = "Nose bigger / smaller"
+ko = "코 크게 / 작게"
+where = "nose"
+deform = [{ at = "nose_tip", r = [0.115, 0.115, 0.184], scale = [0.35, 0.35, 0.0], move = [0.0, 0.0, 0.022], on = ["face"] }]
+
+[[slider]]
+id = "noseShapeFemale"
+minus = "noseShapeMale"
+group = "Nose"
+en = "Small soft nose / strong straight nose"
+ko = "여성형 코 / 남성형 코"
+where = "nose"
+deform = [
+    { at = "nose_tip", r = [0.103, 0.103, 0.184], scale = [-0.25, 0.0, 0.0], move = [0.0, 0.006, -0.012], on = ["face"] },
+    { at = "nose_bridge", r = [0.081, 0.115, 0.184], move = [0.0, 0.0, -0.012], on = ["face"] },
+]
+
+[[slider]]
+id = "noseRootLow"
+group = "Nose"
+en = "Lower root of the nose"
+ko = "콧대 시작점 낮게"
+where = "nose"
+deform = [{ at = "nose_root", r = [0.092, 0.103, 0.184], move = [0.0, 0.0, -0.030], on = ["face"] }]
+
+[[slider]]
+id = "noseCurve"
+group = "Nose"
+en = "Arched bridge"
+ko = "콧대 곡선"
+where = "nose"
+deform = [{ at = "nose_bridge", r = [0.069, 0.092, 0.172], move = [0.0, 0.0, 0.026], on = ["face"] }]
+
+[[slider]]
+id = "noseBridgeWide"
+minus = "noseBridgeNarrow"
+group = "Nose"
+en = "Bridge wider / narrower"
+ko = "콧대 넓게 / 좁게"
+where = "nose"
+deform = [{ at = "nose_bridge", r = [0.138, 0.149, 0.207], scale = [0.6, 0.0, 0.0], on = ["face"] }]
+
+[[slider]]
+id = "noseWingWide"
+minus = "noseWingNarrow"
+group = "Nose"
+en = "Nostrils wider / narrower"
+ko = "콧볼 넓게 / 좁게"
+where = "nose"
+deform = [{ at = "nostril", r = [0.057, 0.052, 0.138], move = [0.016, 0.0, 0.0], on = ["face"] }]
+
+[[slider]]
+id = "noseBottomUp"
+minus = "noseBottomDown"
+group = "Nose"
+en = "Underside of the nose up / down"
+ko = "코 밑 위 / 아래"
+where = "nose"
+deform = [{ at = "nose_base", r = [0.081, 0.052, 0.138], move = [0.0, 0.022, 0.0], on = ["face"] }]
+
+[[slider]]
+id = "noseBottomForward"
+minus = "noseBottomBackward"
+group = "Nose"
+en = "Underside of the nose forward / back"
+ko = "코 밑 앞 / 뒤"
+where = "nose"
+deform = [{ at = "nose_base", r = [0.081, 0.057, 0.161], move = [0.0, 0.0, 0.026], on = ["face"] }]
+
+[[slider]]
+id = "noseWholeUp"
+minus = "noseWholeDown"
+group = "Nose"
+en = "Whole nose up / down"
+ko = "코 전체 위 / 아래"
+where = "nose"
+deform = [{ at = "nose_bridge", r = [0.115, 0.196, 0.230], move = [0.0, 0.032, 0.0], on = ["face"] }]
+
+# ---- mouth
+
+[[slider]]
+id = "mouthUp"
+minus = "mouthDown"
+group = "MouthShape"
+en = "Mouth higher / lower"
+ko = "입 위 / 아래"
+where = "mouth"
+set = { "mouth.y" = 0.025 }
+
+[[slider]]
+id = "mouthWide"
+minus = "mouthNarrow"
+group = "MouthShape"
+en = "Mouth wider / narrower"
+ko = "입 넓게 / 좁게"
+where = "mouth"
+set = { "mouth.width" = 0.40 }
+
+[[slider]]
+id = "mouthCornerUp"
+minus = "mouthCornerDown"
+group = "MouthShape"
+en = "Corners up / down"
+ko = "입꼬리 올리기 / 내리기"
+where = "mouth"
+set = { "mouth.corner" = 0.017 }
+
+[[slider]]
+id = "mouthShapeFemale"
+minus = "mouthShapeMale"
+group = "MouthShape"
+en = "Small full mouth / wide plain mouth"
+ko = "여성형 입 / 남성형 입"
+where = "mouth"
+set = { "mouth.width" = -0.12, "mouth.lip" = 0.5 }
+deform = [{ at = "mouth", r = [0.138, 0.081, 0.184], move = [0.0, 0.0, 0.007], on = ["face"] }]
+
+[[slider]]
+id = "mouthForward"
+minus = "mouthBackward"
+group = "MouthShape"
+en = "Mouth forward / back"
+ko = "입 앞 / 뒤"
+where = "mouth"
+deform = [{ at = "mouth", r = [0.172, 0.103, 0.230], move = [0.0, 0.0, 0.028], on = ["face"] }]
+
+# ---- ears
+
+[[slider]]
+id = "earScaleMag"
+minus = "earScaleShrink"
+group = "Ear"
+en = "Ears larger / smaller"
+ko = "귀 크게 / 작게"
+where = "ears"
+deform = [{ at = "ear", r = [0.22, 0.30, 0.24], scale = [0.2, 0.30, 0.30], on = ["ear"] }]
+
+[[slider]]
+id = "earTipUp"
+minus = "earTipDown"
+group = "Ear"
+en = "Ear tips up / down"
+ko = "귀 끝 위 / 아래"
+where = "ears"
+deform = [{ at = "ear_tip", r = [0.16, 0.13, 0.16], move = [0.012, 0.060, -0.010], on = ["ear"] }]
+
+[[slider]]
+id = "earTipWide"
+group = "Ear"
+en = "Wider top of the ear"
+ko = "귀 윗부분 넓게"
+where = "ears"
+deform = [{ at = "ear_tip", r = [0.16, 0.14, 0.16], scale = [0.2, 0.1, 0.7], move = [0.008, 0.0, 0.0], on = ["ear"] }]
+
+[[slider]]
+id = "earStandUp"
+minus = "earLieDown"
+group = "Ear"
+en = "Ears standing out / lying flat"
+ko = "귀 세우기 / 눕히기"
+where = "ears"
+deform = [{ at = "ear_root", r = [0.30, 0.34, 0.30], turn = [0.0, -24.0, 0.0], on = ["ear"] }]
+
+[[slider]]
+id = "earRound"
+group = "Ear"
+en = "Rounder ears"
+ko = "둥근 귀"
+where = "ears"
+deform = [{ at = "ear", r = [0.20, 0.24, 0.20], scale = [0.0, -0.14, 0.30], on = ["ear"] }]
+
+# ---- face shape
+
+[[slider]]
+id = "facelineUp"
+minus = "facelineDown"
+group = "FaceShape"
+en = "Jaw line higher / lower"
+ko = "얼굴선 위 / 아래"
+where = "jaw"
+deform = [
+    { at = "jaw", r = [0.30, 0.26, 0.55], move = [0.0, 0.038, 0.0] },
+    { at = "chin", r = [0.28, 0.18, 0.42], move = [0.0, 0.010, 0.0] },
+]
+
+[[slider]]
+id = "mandibleSize"
+group = "FaceShape"
+en = "Bigger jaw corners"
+ko = "턱뼈 크기"
+where = "jaw"
+deform = [{ at = "jaw", r = [0.28, 0.25, 0.55], move = [0.030, -0.006, 0.0] }]
+
+[[slider]]
+id = "facelineForward"
+minus = "facelineBackward"
+group = "FaceShape"
+en = "Jaw line forward / back"
+ko = "얼굴선 앞 / 뒤"
+where = "jaw"
+deform = [{ at = "jaw", r = [0.38, 0.26, 0.50], move = [0.0, 0.0, 0.038] }]
+
+[[slider]]
+id = "chinSlim"
+group = "FaceShape"
+en = "Slimmer chin"
+ko = "턱 갸름하게"
+where = "jaw"
+deform = [{ at = "chin", r = [0.45, 0.32, 0.65], scale = [-0.24, 0.0, 0.0] }]
+
+[[slider]]
+id = "chinUp"
+minus = "chinDown"
+group = "FaceShape"
+en = "Chin up (short) / down (long)"
+ko = "턱 위 / 아래"
+where = "jaw"
+deform = [{ at = "chin", r = [0.36, 0.26, 0.50], move = [0.0, 0.034, 0.0] }]
+
+[[slider]]
+id = "chinRoundness"
+group = "FaceShape"
+en = "Rounder, broader chin tip"
+ko = "턱 둥글기"
+where = "jaw"
+deform = [{ at = "chin", r = [0.30, 0.20, 0.45], scale = [0.34, -0.04, 0.0] }]
+
+[[slider]]
+id = "chinSharp"
+minus = "chinRound"
+group = "FaceShape"
+en = "Pointed / round chin"
+ko = "뾰족한 턱 / 둥근 턱"
+where = "jaw"
+deform = [{ at = "chin", r = [0.26, 0.19, 0.42], scale = [-0.28, 0.0, 0.0], move = [0.0, -0.022, 0.004] }]
+
+[[slider]]
+id = "chinFullCheeked"
+group = "FaceShape"
+en = "Fuller cheeks"
+ko = "볼살"
+where = "jaw"
+deform = [{ at = "cheek", r = [0.23, 0.23, 0.42], move = [0.024, -0.004, 0.012] }]
+
+[[slider]]
+id = "chinJawForward"
+minus = "chinJawBackward"
+group = "FaceShape"
+en = "Chin forward / back"
+ko = "턱 앞 / 뒤"
+where = "jaw"
+deform = [{ at = "chin", r = [0.30, 0.22, 0.46], move = [0.0, 0.0, 0.036] }]
+
+[[slider]]
+id = "chinOutlineFemale"
+minus = "chinOutlineMale"
+group = "FaceShape"
+en = "Soft V jaw outline / angular jaw outline"
+ko = "여성형 턱선 / 남성형 턱선"
+where = "jaw"
+deform = [
+    { at = "jaw", r = [0.28, 0.25, 0.55], move = [-0.022, 0.006, 0.0] },
+    { at = "chin", r = [0.22, 0.16, 0.42], scale = [-0.12, 0.0, 0.0] },
+]
+
+[[slider]]
+id = "sinciputUp"
+minus = "sinciputDown"
+group = "FaceShape"
+en = "Top front of the head higher / lower"
+ko = "정수리 앞쪽 위 / 아래"
+where = "forehead"
+deform = [{ at = "sinciput", r = [0.60, 0.38, 0.60], move = [0.0, 0.045, 0.006] }]
+
+[[slider]]
+id = "faceFemale"
+minus = "faceMale"
+group = "FaceShape"
+en = "Softer face / stronger face"
+ko = "여성적 얼굴 / 남성적 얼굴"
+where = "face"
+set = { "eye.h" = 0.06, "brow.weight" = -0.15 }
+deform = [
+    { at = "jaw", r = [0.28, 0.25, 0.55], move = [-0.018, 0.0, 0.0] },
+    { at = "chin", r = [0.30, 0.20, 0.45], move = [0.0, 0.012, -0.004] },
+]
+
+[[slider]]
+id = "headShapeFemale"
+minus = "headShapeMale"
+group = "FaceShape"
+en = "Round forehead, narrow skull / flat forehead, broad skull"
+ko = "여성형 두상 / 남성형 두상"
+where = "head"
+deform = [
+    { at = "skull", scale = [-0.035, 0.0, 0.0] },
+    { at = "forehead", r = [0.42, 0.30, 0.42], move = [0.0, 0.0, 0.018] },
+]
+
+# ---- body: only the neck and shoulders exist in the generated model
+
+[[slider]]
+id = "neckLong"
+minus = "neckShort"
+group = "Body"
+en = "Longer / shorter neck"
+ko = "목 길게 / 짧게"
+where = "neck"
+deform = [
+    { at = "neck_base", r = [0.60, 0.40, 0.60], move = [0.0, -0.07, 0.0], on = ["neck"] },
+    { at = "neck_base", move = [0.0, -0.07, 0.0], on = ["outfit"] },
+]
+
+[[slider]]
+id = "shoulderBroad"
+minus = "shoulderNarrow"
+group = "Body"
+en = "Broader / narrower shoulders"
+ko = "어깨 넓게 / 좁게"
+where = "neck"
+deform = [{ at = "shoulder", r = [0.52, 0.55, 0.80], move = [0.11, 0.0, 0.0], on = ["outfit"] }]
+
+[[slider]]
+id = "wholeBodyScaleMag"
+minus = "wholeBodyScaleShrink"
+group = "Body"
+en = "Whole model larger / smaller (real size)"
+ko = "전신 크게 / 작게"
+where = "size"
+set = { "body.scale" = 0.12 }
+
+[[slider]]
+id = "armLong"
+minus = "armShort"
+group = "Body"
+en = "Longer / shorter arms"
+ko = "팔 길게 / 짧게"
+todo = "the generated model has no arms"
+
+[[slider]]
+id = "legLong"
+minus = "legShort"
+group = "Body"
+en = "Longer / shorter legs"
+ko = "다리 길게 / 짧게"
+todo = "the generated model has no legs"
+
+[[slider]]
+id = "waistLong"
+minus = "waistShort"
+group = "Body"
+en = "Longer / shorter waist"
+ko = "허리 길게 / 짧게"
+todo = "the generated model ends at the shoulders"
+
+[[slider]]
+id = "waistScaleMag"
+minus = "waistScaleShrink"
+group = "Body"
+en = "Thicker / thinner waist"
+ko = "허리 굵게 / 얇게"
+todo = "the generated model ends at the shoulders"
+
+[[slider]]
+id = "handScaleMag"
+minus = "handScaleShrink"
+group = "Body"
+en = "Larger / smaller hands"
+ko = "손 크게 / 작게"
+todo = "the generated model has no hands"
+
+[[slider]]
+id = "fingerThick"
+minus = "fingerThin"
+group = "Body"
+en = "Thicker / thinner fingers"
+ko = "손가락 굵게 / 얇게"
+todo = "the generated model has no hands"
+
+[[slider]]
+id = "footScaleMag"
+minus = "footScaleShrink"
+group = "Body"
+en = "Larger / smaller feet"
+ko = "발 크게 / 작게"
+todo = "the generated model has no feet"
+
+[[slider]]
+id = "bustUp"
+minus = "bustDown"
+group = "Body"
+en = "Bust higher / lower"
+ko = "가슴 위 / 아래"
+todo = "the generated model has no torso below the shoulders"
+
+[[slider]]
+id = "bustOpen"
+minus = "bustClose"
+group = "Body"
+en = "Bust apart / together"
+ko = "가슴 벌리기 / 모으기"
+todo = "the generated model has no torso below the shoulders"
+
+[[slider]]
+id = "bustScaleMag"
+minus = "bustScaleShrink"
+group = "Body"
+en = "Bust larger / smaller"
+ko = "가슴 크게 / 작게"
+todo = "the generated model has no torso below the shoulders"
+
+[[slider]]
+id = "figureHeightNeutral"
+group = "Body"
+en = "Height, neutral build"
+ko = "키 (중성)"
+todo = "no full body to proportion"
+
+[[slider]]
+id = "figureHeightFemale"
+group = "Body"
+en = "Height, female build"
+ko = "키 (여성)"
+todo = "no full body to proportion"
+
+[[slider]]
+id = "figureHeightMale"
+group = "Body"
+en = "Height, male build"
+ko = "키 (남성)"
+todo = "no full body to proportion"
+
+[[slider]]
+id = "figureSlenderNeutral"
+group = "Body"
+en = "Slenderness, neutral build"
+ko = "슬림함 (중성)"
+todo = "no full body to proportion"
+
+[[slider]]
+id = "figureSlenderFemale"
+group = "Body"
+en = "Slenderness, female build"
+ko = "슬림함 (여성)"
+todo = "no full body to proportion"
+
+[[slider]]
+id = "figureSlenderMale"
+group = "Body"
+en = "Slenderness, male build"
+ko = "슬림함 (남성)"
+todo = "no full body to proportion"
+
+# ---- hair volume by section, on top of `hair.volume`
+
+[[slider]]
+id = "hairFrontVolume"
+minus = "hairFrontFlat"
+group = "Hair"
+en = "Fringe standing off the forehead / lying flat"
+ko = "앞머리 볼륨"
+where = "hair"
+set = { "hair.front" = 1.0 }
+
+[[slider]]
+id = "hairSideVolume"
+minus = "hairSideFlat"
+group = "Hair"
+en = "Fuller / flatter sides"
+ko = "옆머리 볼륨"
+where = "hair"
+set = { "hair.side" = 1.0 }
+
+[[slider]]
+id = "hairBackVolume"
+minus = "hairBackFlat"
+group = "Hair"
+en = "Fuller / flatter back"
+ko = "뒷머리 볼륨"
+where = "hair"
+set = { "hair.back" = 1.0 }
+
+[[slider]]
+id = "hairCrownVolume"
+minus = "hairCrownFlat"
+group = "Hair"
+en = "Higher / flatter crown"
+ko = "정수리 볼륨"
+where = "hair"
+set = { "hair.crown" = 1.0 }

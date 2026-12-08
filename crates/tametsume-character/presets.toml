@@ -1,0 +1,187 @@
+# Body types as sets of the volume points, all adult figures of 7 to 8 heads. `scale` multiplies
+# the points of a group by one number or by [front, back, inner, outer] (on the trunk `outer` is
+# the half width); `[preset.point.<name>]` sets millimetres outright. A character picks one with
+# `[body] preset = "..."` and can still set any point over it. `standard` must leave the points as
+# they are. `form` swells the mannequin's surface by `out` millimetres where a muscle or fat sits,
+# fading to nothing over `size`. On an avatar only the radii, chest and material apply: its skeleton is
+# not moved and its mesh takes no forms.
+
+[[preset]]
+name = "standard"
+height = 1.62
+heads = 6.9
+arms_out = 0.03
+knee_joint = 0.32
+hip_joint = 0.55
+
+[[preset]]
+name = "slender"
+height = 1.57
+heads = 7.2
+arms_out = 0.03
+knee_joint = 0.325
+hip_joint = 0.56
+shoulders = 0.95
+hips = 0.9
+chest = [0.72, 0.72, 0.62]
+scale = { neck = 0.86, ribcage = [0.86, 0.86, 0.87, 0.87], waist = [0.84, 0.84, 0.88, 0.88], pelvis = [0.84, 0.76, 0.83, 0.83], shoulder = 0.8, upper_arm = 0.76, elbow = 0.84, forearm = 0.8, wrist = 0.84, hand = 0.92, thigh = 0.76, knee = 0.84, calf = 0.78, ankle = 0.84, foot = 0.94 }
+
+[[preset]]
+name = "glamorous"
+arms_out = 0.025
+height = 1.66
+heads = 7.0
+shoulders = 1.0
+knee_joint = 0.325
+hip_joint = 0.56
+hips = 1.03
+chest = [1.2, 1.15, 1.28]
+scale = { waist = [0.92, 0.92, 0.94, 0.94], pelvis = [1.0, 1.1, 1.04, 1.04], thigh = [1.06, 1.1, 1.05, 1.04], knee = 0.98, calf = 1.02, ankle = 0.94, wrist = 0.94 }
+
+[preset.point]
+waist_narrow = { front = 59, back = 54, outer = 94, inner = 94 }
+waistline = { outer = 120, inner = 120 }
+
+[[preset]]
+name = "athletic"
+height = 1.69
+heads = 6.9
+arms_out = 0.03
+knee_joint = 0.32
+hip_joint = 0.555
+shoulders = 1.07
+hips = 0.95
+chest = [0.9, 0.82, 0.68]
+exponent = 2.4
+form = [
+  { name = "deltoid", on = "upper_arm", at = 0.2, toward = [0.1, 1.0], size = [112, 58, 45], out = 8 },
+  { name = "biceps", on = "upper_arm", at = 0.55, toward = [1.0, 0.0], size = [90, 42, 42], out = 5 },
+  { name = "triceps", on = "upper_arm", at = 0.42, toward = [-1.0, 0.4], size = [106, 45, 42], out = 4.4 },
+  { name = "forearm", on = "forearm", at = 0.22, toward = [0.2, 1.0], size = [78, 38, 39], out = 2 },
+  { name = "trapezius", on = "ribcage", at = 0.86, toward = [-0.5, 1.0], size = [52, 72, 54], out = 4 },
+  { name = "latissimus", on = "ribcage", at = 0.4, toward = [-0.45, 1.0], size = [200, 69, 60], out = 5 },
+  { name = "quadriceps", on = "thigh", at = 0.48, toward = [1.0, 0.45], size = [188, 60, 57], out = 8 },
+  { name = "inner knee", on = "thigh", at = 0.82, toward = [0.7, -0.7], size = [78, 40, 39], out = 2.5 },
+  { name = "calf outer", on = "calf", at = 0.24, toward = [-1.0, 0.55], size = [144, 45, 48], out = 5 },
+  { name = "calf inner", on = "calf", at = 0.32, toward = [-1.0, -0.6], size = [150, 48, 48], out = 5 },
+]
+scale = { neck = 1.1, ribcage = [1.02, 1.06, 1.07, 1.07], waist = [0.98, 0.98, 1.08, 1.08], pelvis = [0.94, 1.0, 0.9, 0.9], shoulder = 1.18, upper_arm = 1.1, forearm = 1.08, thigh = [1.06, 1.03, 0.98, 1.0], calf = [1.0, 1.05, 1.06, 1.06], ankle = 0.95 }
+
+[preset.point]
+thigh_root = { front = 74 }
+
+[[preset]]
+name = "soft"
+arms_out = 0.05
+height = 1.60
+heads = 6.6
+shoulders = 0.97
+knee_joint = 0.315
+hip_joint = 0.545
+hips = 1.08
+chest = [1.15, 1.1, 1.18]
+exponent = 2.0
+form = [
+  { name = "belly", on = "waist", at = 0.0, toward = [1.0, 0.0], size = [169, 156, 112], out = 23 },
+  { name = "upper arm", on = "upper_arm", at = 0.42, toward = [-0.7, 0.6], size = [131, 50, 51], out = 9 },
+]
+scale = { neck = 1.12, ribcage = [1.18, 1.14, 1.12, 1.12], waist = [1.5, 1.3, 1.28, 1.28], pelvis = [1.2, 1.18, 1.14, 1.14], shoulder = 1.18, upper_arm = 1.32, elbow = 1.18, forearm = 1.18, wrist = 1.1, hand = 1.08, thigh = 1.14, knee = 1.16, calf = 1.16, ankle = 1.14, foot = 1.06 }
+
+[preset.point]
+waistline = { front = 108, back = 86, outer = 150, inner = 150 }
+thigh_root = { front = 94 }
+
+[[preset]]
+name = "muscular_male"
+height = 1.83
+heads = 8.0
+arms_out = 0.03
+neck = 1.1
+knee_joint = 0.31
+hip_joint = 0.575
+shoulders = 1.4
+hips = 0.96
+chest = [0.0, 0.0, 0.0]
+exponent = 2.5
+form = [
+  { name = "deltoid", on = "upper_arm", at = 0.17, toward = [0.1, 1.0], size = [110, 58, 48], out = 13 },
+  { name = "biceps", on = "upper_arm", at = 0.55, toward = [1.0, 0.0], size = [90, 42, 42], out = 10 },
+  { name = "triceps", on = "upper_arm", at = 0.42, toward = [-1.0, 0.4], size = [106, 45, 42], out = 7 },
+  { name = "forearm", on = "forearm", at = 0.22, toward = [0.2, 1.0], size = [78, 38, 39], out = 3 },
+  { name = "trapezius", on = "ribcage", at = 0.86, toward = [-0.5, 1.0], size = [69, 72, 54], out = 11 },
+  { name = "latissimus", on = "ribcage", at = 0.4, toward = [-0.45, 1.0], size = [160, 69, 60], out = 13 },
+  { name = "quadriceps", on = "thigh", at = 0.48, toward = [1.0, 0.45], size = [175, 62, 60], out = 8 },
+  { name = "inner knee", on = "thigh", at = 0.82, toward = [0.7, -0.7], size = [94, 40, 39], out = 3 },
+  { name = "calf outer", on = "calf", at = 0.24, toward = [-1.0, 0.55], size = [138, 45, 48], out = 7 },
+  { name = "calf inner", on = "calf", at = 0.32, toward = [-1.0, -0.6], size = [144, 48, 48], out = 7 },
+  { name = "pectoral", on = "ribcage", at = 0.5, toward = [1.0, 0.5], size = [72, 105, 65], out = 15, under = 0.5 },
+]
+scale = { neck = 1.42, ribcage = [1.12, 1.22, 1.24, 1.24], waist = [1.06, 1.08, 1.16, 1.16], pelvis = [0.98, 0.9, 0.9, 0.9], shoulder = 1.45, upper_arm = 1.42, elbow = 1.22, forearm = 1.32, wrist = 1.24, hand = 1.2, thigh = [1.1, 1.0, 1.0, 0.92], knee = 1.12, calf = 1.08, ankle = 1.12, foot = 1.1 }
+
+[preset.point]
+waistline = { outer = 126, inner = 126 }
+waist_narrow = { outer = 116, inner = 116 }
+rib_middle = { outer = 168, inner = 168 }
+arm_upper = { front = 62, back = 60, inner = 50, outer = 66 }
+arm_lower = { front = 42, back = 42, inner = 40, outer = 42 }
+forearm_upper = { front = 52, back = 46, inner = 48, outer = 50 }
+calf_belly = { front = 46, back = 82, inner = 66, outer = 62 }
+shoulder_line = { front = 62, back = 80, outer = 150, inner = 150 }
+rib_upper = { outer = 172, inner = 172 }
+
+[[preset]]
+name = "slim_male"
+height = 1.77
+heads = 7.7
+arms_out = 0.03
+neck = 1.08
+knee_joint = 0.3
+hip_joint = 0.57
+shoulders = 1.25
+hips = 0.88
+chest = [1.05, 0.85, 0.35]
+exponent = 2.4
+scale = { neck = 1.18, ribcage = [0.98, 1.0, 1.07, 1.07], waist = [0.96, 0.98, 0.97, 0.97], pelvis = [0.88, 0.74, 0.83, 0.83], shoulder = 1.06, upper_arm = 1.0, elbow = 1.04, forearm = 1.04, wrist = 1.12, hand = 1.12, thigh = [0.88, 0.84, 0.84, 0.78], knee = 0.98, calf = 0.92, ankle = 1.02, foot = 1.06 }
+
+[preset.point]
+waistline = { outer = 126, inner = 126 }
+shoulder_line = { outer = 125, inner = 125 }
+
+[[preset]]
+name = "tall_model"
+height = 1.80
+heads = 7.8
+arms_out = 0.03
+knee_joint = 0.33
+hip_joint = 0.59
+shoulders = 1.0
+hips = 0.96
+neck = 1.0
+chest = [0.9, 0.9, 0.85]
+scale = { neck = [0.84, 0.84, 0.84, 0.84], ribcage = [0.88, 0.88, 0.93, 0.93], waist = [0.9, 0.9, 0.98, 0.98], pelvis = [0.9, 0.92, 0.89, 0.89], shoulder = 0.86, upper_arm = 0.8, elbow = 0.86, forearm = 0.82, wrist = 0.86, thigh = [0.86, 0.9, 0.86, 0.88], knee = 0.86, calf = 0.84, ankle = 0.82 }
+
+[[preset]]
+name = "robot"
+height = 1.72
+heads = 7.6
+shoulders = 1.14
+chest = [1.15, 0.9, 0.7]
+exponent = 5.0
+material = "rigid"
+ball_joints = true
+scale = { neck = 0.8, waist = 0.86, pelvis = [0.92, 0.86, 0.9, 0.9], ribcage = [1.06, 1.06, 1.12, 1.12], elbow = 1.0, knee = 1.02, ankle = 0.9 }
+
+[preset.point]
+shoulder_cap = { front = 58, back = 58, inner = 46, outer = 62 }
+arm_upper = { front = 33, back = 33, inner = 31, outer = 33 }
+arm_middle = { front = 33, back = 33, inner = 31, outer = 33 }
+arm_lower = { front = 33, back = 33, inner = 31, outer = 33 }
+forearm_upper = { front = 34, back = 34, inner = 30, outer = 32 }
+forearm_middle = { front = 38, back = 38, inner = 33, outer = 35 }
+forearm_lower = { front = 38, back = 38, inner = 33, outer = 35 }
+thigh_fullest = { front = 70, back = 68, inner = 62, outer = 70 }
+thigh_middle = { front = 66, back = 62, inner = 58, outer = 64 }
+above_knee = { front = 52, back = 48, inner = 48, outer = 50 }
+calf_upper = { front = 46, back = 46, inner = 42, outer = 44 }
+calf_belly = { front = 52, back = 56, inner = 48, outer = 50 }
+above_achilles = { front = 44, back = 44, inner = 38, outer = 40 }

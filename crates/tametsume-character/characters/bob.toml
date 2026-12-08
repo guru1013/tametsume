@@ -1,0 +1,40 @@
+# A light-brown bob with a side parting, green eyes and a white stand collar.
+name = "bob"
+
+[eyes.iris]
+top_color = "#17463c"
+bottom_color = "#6fd08e"
+
+[brows]
+color = "#6b4632"
+angle_deg = 6.0
+thickness = 0.35
+
+[hair]
+color = "#b8926b"
+shade_color = "#755040"
+highlight_color = "#fff3d4"
+volume = 0.8
+
+[hair.front]
+preset = "parted"
+count = 8
+length = 0.55
+width = 0.28
+part = 0.2
+
+[hair.side]
+count = 1
+length = 1.08
+curl = 0.5
+width = 0.24
+tuck = 1.0
+
+[hair.back]
+count = 11
+length = 1.1
+curl = 0.6
+taper = 0.75
+
+[outfit]
+color = "#eef0ee"

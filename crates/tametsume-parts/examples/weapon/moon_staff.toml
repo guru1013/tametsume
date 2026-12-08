@@ -1,0 +1,20 @@
+kind = "weapon"
+name = "moon_staff"
+wearer = "slender"
+
+[weapon]
+type = "staff"
+[weapon.head]
+style = "crescent"
+size = 0.07
+rings = 4
+[weapon.haft]
+length = 1.5
+butt = 0.6
+[weapon.ornament]
+tassel = 0.25
+[weapon.colors]
+haft = "#4a3a5e"
+metal = "#e8d9a0"
+gem = "#f2a0d8"
+accent = "#c070d8"

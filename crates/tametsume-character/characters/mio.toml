@@ -1,0 +1,78 @@
+# Gentle and warm: long chestnut hair parted in the middle, large soft eyes.
+name = "mio"
+
+[face]
+cheek = 0.45
+chin_length = -0.3
+jaw_width = -0.45
+width = -0.4
+
+[eyes]
+line = 0.385
+width = 0.262
+aspect = 0.78
+spacing = 1.04
+tilt_deg = -3.0
+upper_curve = 0.35
+lower_curve = 0.2
+
+[eyes.iris]
+top_color = "#5b2b24"
+bottom_color = "#e79a55"
+size = 0.98
+
+[eyes.highlight]
+size = 0.65
+count = 3
+
+[eyes.lash]
+thickness = 0.55
+flick = 0.35
+lower = 0.5
+color = "#3b201f"
+
+[brows]
+height = -0.2
+angle_deg = -5.0
+arch = 0.7
+thickness = 0.3
+color = "#7d4a38"
+
+[nose]
+height = -0.25
+
+[mouth]
+corner = 0.8
+width = -0.05
+
+[skin]
+blush = 0.55
+
+[hair]
+color = "#a8623f"
+tip_color = "#c98a55"
+shade_color = "#6e3732"
+highlight_color = "#e8b07c"
+volume = 0.35
+
+[hair.front]
+preset = "parted"
+count = 10
+length = 0.52
+width = 0.27
+part = 0.15
+
+[hair.side]
+count = 3
+length = 1.38
+curl = 0.4
+
+[hair.back]
+count = 13
+length = 1.75
+width = 0.44
+taper = 0.9
+curl = 0.25
+
+[outfit]
+color = "#e8e2da"

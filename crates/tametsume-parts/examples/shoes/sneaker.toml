@@ -1,0 +1,6 @@
+kind = "shoes"
+name = "sneaker"
+wearer = "standard"
+
+[shoes]
+preset = "sneaker"

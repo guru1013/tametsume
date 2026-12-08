@@ -1,0 +1,27 @@
+kind = "weapon"
+name = "tanto_pair"
+wearer = "athletic"
+
+[weapon]
+type = "daggers"
+[weapon.blade]
+length = 0.27
+width = 0.03
+curve = 0.012
+edges = 1
+tip = "clip"
+tip_length = 0.07
+profile = "straight"
+[weapon.guard]
+style = "square"
+span = 0.055
+thickness = 0.005
+[weapon.pommel]
+style = "cap"
+[weapon.scabbard]
+show = true
+[weapon.colors]
+grip = "#1f2a3a"
+wrap = "#e0d6c0"
+accent = "#3a7ad0"
+scabbard = "#202a44"

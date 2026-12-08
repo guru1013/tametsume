@@ -1,0 +1,174 @@
+# Target ranges for what each body type measures from its built mannequin, from the benchmark
+# of drawn 3D game characters in research_notes/anime-staging/body_proportions.md (measured
+# on VRoid sample bodies and on official game models; H is the floor to the top of the skull, no
+# hair). Every length is a part of H unless it says otherwise.
+#
+# heads        H over the skull's height (top of the skull to the chin)
+# crotch       the lowest point of the trunk between the legs, seen from the front
+# hip          the hip joint (UpperLeg bone start)
+# knee         the knee joint
+# shoulder     distance between the two shoulder joints (UpperArm bone starts)
+# hip_width    the widest of the hips and thighs in front view
+# waist_hip    the narrowest waist over the hip width
+# thigh_shin   hip joint to knee over knee to ankle
+# arm          shoulder joint to the middle fingertip
+# neck         chin to the height of the shoulder joints
+# hand_head    hand length over the skull's height
+# foot_head    foot length over the skull's height
+#
+# `gate` names the measures with a measured source: out of range there is a failure. Measures not
+# named are inferred from the measured ones (widths of the body types without a model to measure,
+# the men's crotch): out of range there is a warning only. A preset without a row is not checked.
+
+[[row]]
+preset = "standard"
+gate = ["shoulder_height", "torso_leg", "crotch", "hip", "knee", "thigh_shin", "shoulder", "arm", "neck"]
+heads = [6.8, 7.0]
+crotch = [0.50, 0.53]
+hip = [0.545, 0.56]
+knee = [0.32, 0.33]
+shoulder = [0.13, 0.14]
+hip_width = [0.17, 0.19]
+waist_hip = [0.55, 0.69]
+thigh_shin = [0.85, 0.95]
+arm = [0.35, 0.37]
+neck = [0.05, 0.06]
+hand_head = [0.63, 0.70]
+foot_head = [0.81, 0.87]
+shoulder_height = [0.795, 0.81]
+waist_height = [0.65, 0.69]
+torso_leg = [0.52, 0.61]
+
+[[row]]
+preset = "slender"
+gate = ["shoulder_height", "torso_leg", "crotch", "hip", "knee", "thigh_shin", "arm", "neck"]
+heads = [7.0, 7.3]
+crotch = [0.51, 0.53]
+hip = [0.55, 0.57]
+knee = [0.32, 0.34]
+shoulder = [0.125, 0.135]
+hip_width = [0.15, 0.17]
+waist_hip = [0.62, 0.70]
+thigh_shin = [0.85, 0.95]
+arm = [0.35, 0.37]
+neck = [0.05, 0.06]
+hand_head = [0.65, 0.72]
+foot_head = [0.81, 0.87]
+shoulder_height = [0.795, 0.81]
+waist_height = [0.65, 0.69]
+torso_leg = [0.52, 0.61]
+
+[[row]]
+preset = "glamorous"
+gate = ["shoulder_height", "torso_leg", "crotch", "hip", "knee", "thigh_shin", "arm", "neck"]
+heads = [6.8, 7.3]
+crotch = [0.50, 0.53]
+hip = [0.55, 0.58]
+knee = [0.32, 0.34]
+shoulder = [0.13, 0.14]
+hip_width = [0.18, 0.20]
+waist_hip = [0.55, 0.62]
+thigh_shin = [0.85, 0.95]
+arm = [0.35, 0.37]
+neck = [0.05, 0.06]
+hand_head = [0.63, 0.70]
+foot_head = [0.81, 0.87]
+shoulder_height = [0.795, 0.81]
+waist_height = [0.65, 0.69]
+torso_leg = [0.52, 0.61]
+
+[[row]]
+preset = "athletic"
+gate = ["shoulder_height", "torso_leg", "crotch", "hip", "knee", "arm", "neck"]
+heads = [6.7, 7.0]
+crotch = [0.50, 0.52]
+hip = [0.55, 0.58]
+knee = [0.32, 0.34]
+shoulder = [0.14, 0.15]
+hip_width = [0.17, 0.18]
+waist_hip = [0.66, 0.75]
+thigh_shin = [0.90, 1.0]
+arm = [0.35, 0.37]
+neck = [0.05, 0.065]
+hand_head = [0.66, 0.72]
+foot_head = [0.85, 0.90]
+shoulder_height = [0.795, 0.81]
+waist_height = [0.65, 0.69]
+torso_leg = [0.52, 0.61]
+
+[[row]]
+preset = "soft"
+gate = []
+heads = [6.5, 6.8]
+crotch = [0.49, 0.51]
+hip = [0.54, 0.55]
+knee = [0.31, 0.32]
+shoulder = [0.13, 0.135]
+hip_width = [0.18, 0.20]
+waist_hip = [0.65, 0.72]
+thigh_shin = [0.85, 0.90]
+arm = [0.35, 0.36]
+neck = [0.05, 0.055]
+hand_head = [0.63, 0.66]
+foot_head = [0.80, 0.85]
+shoulder_height = [0.795, 0.81]
+waist_height = [0.65, 0.69]
+torso_leg = [0.52, 0.61]
+
+[[row]]
+preset = "tall_model"
+gate = ["hip", "knee", "thigh_shin", "arm", "neck"]
+heads = [7.5, 8.0]
+crotch = [0.53, 0.55]
+hip = [0.58, 0.60]
+knee = [0.33, 0.35]
+shoulder = [0.125, 0.14]
+hip_width = [0.16, 0.18]
+waist_hip = [0.60, 0.69]
+thigh_shin = [0.94, 0.96]
+arm = [0.35, 0.365]
+neck = [0.055, 0.065]
+hand_head = [0.63, 0.78]
+foot_head = [0.81, 0.87]
+shoulder_height = [0.79, 0.82]
+waist_height = [0.64, 0.7]
+torso_leg = [0.5, 0.62]
+
+[[row]]
+preset = "slim_male"
+gate = ["hip", "knee", "arm", "neck"]
+heads = [7.3, 8.9]
+crotch = [0.52, 0.55]
+hip = [0.56, 0.585]
+knee = [0.29, 0.31]
+shoulder = [0.155, 0.18]
+hip_width = [0.15, 0.167]
+waist_hip = [0.70, 0.78]
+thigh_shin = [1.08, 1.20]
+arm = [0.345, 0.365]
+neck = [0.06, 0.07]
+hand_head = [0.63, 0.91]
+foot_head = [0.81, 0.90]
+shoulder_height = [0.79, 0.82]
+waist_height = [0.64, 0.7]
+torso_leg = [0.5, 0.62]
+
+[[row]]
+preset = "muscular_male"
+gate = ["hip", "knee", "arm", "neck"]
+heads = [7.5, 10.0]
+crotch = [0.53, 0.55]
+hip = [0.57, 0.585]
+knee = [0.31, 0.34]
+shoulder = [0.18, 0.20]
+hip_width = [0.155, 0.165]
+waist_hip = [0.72, 0.89]
+thigh_shin = [0.94, 1.15]
+arm = [0.35, 0.38]
+neck = [0.06, 0.08]
+hand_head = [0.70, 1.17]
+foot_head = [0.81, 0.90]
+shoulder_height = [0.79, 0.82]
+waist_height = [0.64, 0.7]
+torso_leg = [0.5, 0.62]
+

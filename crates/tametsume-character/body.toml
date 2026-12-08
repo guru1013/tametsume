@@ -1,0 +1,245 @@
+# The body as a figure is built: volumes attached to bones. Defaults are fitted to the avatar,
+# so the numbers here only say where to look. Distances are metres on a 1.6 m figure; `front`
+# is forward, `out` away from the midline. Bones without `left`/`right` get it from `sided`.
+#
+# shape "capsule": around the bone from `bone` to `to`; its radius is read off the skin.
+# shape "ellipsoid": at `offset` [out, up, front] from `bone` with `radii` [out, up, front];
+#                    the radii are scaled to the skin.
+# region = true: can be set in `[body.region.<name>]`.
+# soft_at: where a spring bone goes: [along the bone, out, up, front] in capsule radii
+#          (ellipsoids: the centre).
+# of: a soft part that sits on a larger volume and adds no mass of its own.
+
+# The figure's volume points: cross-sections along the bones, smooth between them and across
+# joints. `radii` are [front, back, inner, outer] millimetres on a 1.6 m adult figure drawn anime
+# style. On the trunk the figure is symmetric and `outer` is the half width. A foot's are
+# [top, sole, inner, outer], its sole flat on the floor and `arch` the lift under the inner side.
+# `at` is along the bone named by `on` (0 start, 1 end; outside at the end of a chain).
+# More points can be added here, or per character in `[body.point.<name>]`.
+
+# Muscle and fat as swells of the mannequin's surface (not of an avatar's): each moves the
+# surface out by `out` mm at its middle and nothing at its edge. `at` is along the bone `on`,
+# `toward` [front, outer] picks the side of the section, `size` the reach [along, round, into] mm.
+# Presets add their own in presets.toml. The buttocks are two of these, one behind each thigh
+# root, so that the trunk ends high between the legs.
+form = [
+  { name = "gluteal", on = "thigh", at = 0.02, toward = [-1.0, 0.3], size = [125, 90, 75], out = 10 },
+  { name = "inner ankle bone", on = "calf", at = 0.92, toward = [0.15, -1.0], size = [24, 22, 22], out = 6 },
+  { name = "outer ankle bone", on = "calf", at = 1.0, toward = [-0.2, 1.0], size = [22, 20, 20], out = 4.5 },
+]
+
+point = [
+  # Trunk: pelvis and buttock 4, waist 2, ribcage 3, shoulder line, neck 2.
+  { name = "buttock_crease", on = "pelvis", group = "pelvis", at = -1.2, radii = [40, 50, 92, 92] },
+  { name = "buttock_under", on = "pelvis", group = "pelvis", at = -1.0, radii = [78, 90, 138, 138] },
+  { name = "buttock_apex", on = "pelvis", group = "pelvis", at = -0.55, radii = [80, 100, 155, 155] },
+  { name = "hip_widest", on = "pelvis", group = "pelvis", at = 0.05, radii = [79, 97, 146, 146] },
+  { name = "waistline", on = "pelvis", group = "pelvis", at = 0.9, radii = [74, 70, 124, 124] },
+  { name = "waist_narrow", on = "waist", group = "waist", at = 0.45, radii = [66, 60, 104, 104] },
+  { name = "waist_upper", on = "waist", group = "waist", at = 0.85, radii = [70, 66, 108, 108] },
+  { name = "rib_lower", on = "ribcage", group = "ribcage", at = 0.12, radii = [78, 74, 116, 116] },
+  { name = "rib_middle", on = "ribcage", group = "ribcage", at = 0.45, radii = [84, 80, 128, 128] },
+  { name = "rib_upper", on = "ribcage", group = "ribcage", at = 0.78, radii = [66, 70, 138, 138] },
+  { name = "shoulder_line", on = "ribcage", group = "ribcage", at = 0.98, radii = [46, 56, 102, 102] },
+  { name = "neck_base", on = "neck", group = "neck", at = 0.3, radii = [40, 46, 46, 46] },
+  { name = "neck_top", on = "neck", group = "neck", at = 1.0, radii = [38, 42, 40, 40] },
+
+  # Arm: shoulder cap 1, upper arm 3, elbow 1, forearm 3, wrist 1, hand.
+  { name = "shoulder_cap", on = "upper_arm", group = "shoulder", at = 0.03, radii = [46, 46, 40, 50] },
+  { name = "arm_upper", on = "upper_arm", group = "upper_arm", at = 0.30, radii = [40, 40, 36, 43] },
+  { name = "arm_middle", on = "upper_arm", group = "upper_arm", at = 0.56, radii = [38, 37, 34, 37] },
+  { name = "arm_lower", on = "upper_arm", group = "upper_arm", at = 0.84, radii = [31, 31, 30, 31] },
+  { name = "elbow", on = "forearm", group = "elbow", at = 0.0, radii = [29, 34, 30, 29] },
+  { name = "forearm_upper", on = "forearm", group = "forearm", at = 0.2, radii = [36, 32, 33, 35] },
+  { name = "forearm_middle", on = "forearm", group = "forearm", at = 0.5, radii = [30, 27, 26, 28] },
+  { name = "forearm_lower", on = "forearm", group = "forearm", at = 0.8, radii = [23, 21, 19, 20] },
+  { name = "wrist", on = "forearm", group = "wrist", at = 0.99, radii = [24, 24, 16, 16] },
+  { name = "palm", on = "hand", group = "hand", at = 0.45, radii = [36, 33, 15, 16] },
+  { name = "fingers", on = "hand", group = "hand", at = 1.5, radii = [24, 22, 9, 10] },
+
+  # Leg: thigh 4, knee 1, calf 3, ankle 1. The thigh is a spindle, fullest a quarter to a third
+  # of the way down; the calf's belly is high on the back; the inner ankle bone sits higher.
+  { name = "thigh_root", on = "thigh", group = "thigh", at = 0.0, radii = [76, 88, 60, 72] },
+  { name = "thigh_fullest", on = "thigh", group = "thigh", at = 0.27, radii = [82, 85, 70, 74] },
+  { name = "thigh_middle", on = "thigh", group = "thigh", at = 0.55, radii = [70, 65, 62, 70] },
+  { name = "above_knee", on = "thigh", group = "thigh", at = 0.86, radii = [50, 45, 49, 46] },
+  { name = "knee", on = "calf", group = "knee", at = 0.0, radii = [50, 41, 48, 45] },
+  { name = "calf_upper", on = "calf", group = "calf", at = 0.16, radii = [43, 53, 47, 45] },
+  { name = "calf_belly", on = "calf", group = "calf", at = 0.31, radii = [39, 66, 52, 50] },
+  { name = "above_achilles", on = "calf", group = "calf", at = 0.74, radii = [28, 31, 29, 28] },
+  { name = "ankle", on = "calf", group = "ankle", at = 0.96, radii = [29, 22, 36, 34], inner_at = 0.945, outer_at = 0.99 },
+  { name = "ankle_base", on = "calf", group = "ankle", at = 1.09, radii = [30, 26, 28, 27] },
+
+  # Foot: heel, arch, instep, ball, big toe side, toe tip.
+  { name = "heel", on = "foot", group = "foot", at = -0.31, radii = [22, 26, 27, 27] },
+  { name = "foot_arch", on = "foot", group = "foot", at = 0.1, radii = [48, 25, 33, 36], arch = 13 },
+  { name = "instep", on = "foot", group = "foot", at = 0.5, radii = [37, 20, 37, 40], arch = 13 },
+  { name = "ball", on = "foot", group = "foot", at = 1.02, radii = [17, 15, 46, 45] },
+  { name = "big_toe", on = "foot", group = "foot", at = 1.34, radii = [13, 12, 42, 34] },
+  { name = "toe_tip", on = "foot", group = "foot", at = 1.6, radii = [9, 8, 28, 14] },
+]
+
+[materials.soft]
+stiffness = 0.35
+damping = 0.12
+travel = 0.45
+press = 1.0
+# Stiffness of the flesh under a band, 0..1.
+firmness = 0.7
+
+[materials.firm]
+stiffness = 0.9
+damping = 0.30
+travel = 0.22
+press = 1.0
+firmness = 0.85
+
+# Robots and armour: no springs, nothing gives.
+[materials.rigid]
+stiffness = 0.0
+damping = 1.0
+travel = 0.0
+press = 0.0
+firmness = 1.0
+
+[[volume]]
+name = "thigh"
+region = true
+sided = true
+shape = "capsule"
+bone = "UpperLeg"
+to = "LowerLeg"
+soft_at = [0.45, -0.2, 0.0, -0.6]
+density = 1050
+
+[[volume]]
+name = "calf"
+region = true
+sided = true
+shape = "capsule"
+bone = "LowerLeg"
+to = "Foot"
+soft_at = [0.30, 0.0, 0.0, -0.7]
+density = 1050
+
+[[volume]]
+name = "upper_arm"
+region = true
+sided = true
+shape = "capsule"
+bone = "UpperArm"
+to = "LowerArm"
+soft_at = [0.50, 0.0, -0.7, 0.0]
+density = 1050
+
+[[volume]]
+name = "forearm"
+region = true
+sided = true
+shape = "capsule"
+bone = "LowerArm"
+to = "Hand"
+soft_at = [0.35, 0.0, -0.6, 0.0]
+density = 1050
+
+[[volume]]
+name = "chest"
+region = true
+sided = true
+shape = "ellipsoid"
+bone = "chest"
+offset = [0.062, 0.045, 0.062]
+radii = [0.062, 0.062, 0.055]
+spring_bones = "Bust"
+of = "ribcage"
+density = 950
+
+[[volume]]
+name = "belly"
+region = true
+shape = "ellipsoid"
+bone = "spine"
+offset = [0.0, 0.0, 0.055]
+radii = [0.085, 0.085, 0.060]
+of = "waist"
+density = 950
+
+[[volume]]
+name = "hips"
+region = true
+sided = true
+shape = "ellipsoid"
+bone = "hips"
+offset = [0.065, -0.055, -0.055]
+radii = [0.080, 0.085, 0.075]
+of = "pelvis"
+density = 950
+
+# Garments the avatar already swings: only their springs can be set.
+[[volume]]
+name = "skirt"
+region = true
+shape = "spring"
+spring_bones = "Skirt"
+
+[[volume]]
+name = "sleeve"
+region = true
+shape = "spring"
+spring_bones = "Sleeve"
+
+# ---- the rest of the figure, for masses and collision radii
+
+[[volume]]
+name = "pelvis"
+shape = "capsule"
+bone = "hips"
+to = "spine"
+density = 1010
+
+[[volume]]
+name = "waist"
+shape = "capsule"
+bone = "spine"
+to = "chest"
+density = 1010
+
+[[volume]]
+name = "ribcage"
+shape = "capsule"
+bone = "chest"
+to = "neck"
+density = 920
+
+[[volume]]
+name = "neck"
+shape = "capsule"
+bone = "neck"
+to = "head"
+density = 1050
+
+[[volume]]
+name = "head"
+shape = "ellipsoid"
+bone = "head"
+offset = [0.0, 0.085, 0.0]
+radii = [0.085, 0.11, 0.095]
+density = 1070
+
+[[volume]]
+name = "hand"
+sided = true
+shape = "capsule"
+bone = "Hand"
+to = "MiddleProximal"
+radius = 0.032
+density = 1100
+
+[[volume]]
+name = "foot"
+sided = true
+shape = "capsule"
+bone = "Foot"
+to = "Toes"
+radius = 0.040
+density = 1100

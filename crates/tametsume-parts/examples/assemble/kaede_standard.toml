@@ -1,0 +1,4 @@
+# A generated head on the standard adult body: one animatable VRM 0.x model.
+name = "kaede_standard"
+head = "../../../tametsume-character/characters/kaede.toml"
+body = "standard"

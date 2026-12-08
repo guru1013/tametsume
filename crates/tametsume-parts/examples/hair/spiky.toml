@@ -1,0 +1,6 @@
+kind = "hair"
+name = "spiky"
+wearer = "standard"
+
+[hair]
+preset = "spiky"

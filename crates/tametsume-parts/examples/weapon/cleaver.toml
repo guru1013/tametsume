@@ -1,0 +1,25 @@
+kind = "weapon"
+name = "cleaver"
+wearer = "muscular_male"
+
+# A slab of a sword: one edge, a squared end, nothing for the eye to snag on.
+[weapon]
+type = "greatsword"
+[weapon.blade]
+length = 0.95
+width = 0.15
+thickness = 0.006
+taper = 0.0
+edges = 1
+tip = "flat"
+fuller = false
+[weapon.guard]
+style = "none"
+[weapon.pommel]
+style = "ring"
+size = 0.035
+[weapon.colors]
+blade = "#6b7184"
+edge = "#d9dff0"
+grip = "#5a2f2a"
+wrap = "#c9b07a"

@@ -1,0 +1,6 @@
+kind = "weapon"
+name = "greatsword"
+wearer = "standard"
+
+[weapon]
+type = "greatsword"
