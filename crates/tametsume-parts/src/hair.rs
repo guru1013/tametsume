@@ -87,6 +87,9 @@ Issues (all errors unless marked):
                     their edges stretch past 3 times their rest length in the worst frame of a swing
   hair_depth        (warning) the hair behind the head below the chin is one sheet: under 0.09 head heights
                     deep at rest, or falling to under 0.08 in a swing. `back.layers = 2`
+  hair_silhouette   (warning) the hair hugs the skull: it rises under 0.06 + 0.08 * volume head heights
+                    over the crown, or its outline at the ears is under 1.2 times the skull's width, at
+                    rest or in a swing. Raise `volume`
   hair_volume       (warning) the hanging hair is not a mass: under 0.02 head heights deep round the back of
                     the head below the ears at rest (thin ribbons), or thinning to under 40% of that in a swing
   hair_stiff        (warning) hanging hair hardly moves in a head turn
@@ -101,10 +104,18 @@ hit radius, swing and inertia), the vertices that follow them, and capsule colli
 head, neck, trunk, arms and forearms (VRM 0.x gets them as rows of spheres).
 ";
 
+/// How far from the base colour toward the shade the lit surface turns out of the light.
+const MID_TONE: f32 = 0.55;
+
+/// How far (head heights) full hair (`volume = 1`) rises off the crown beyond the rest of the
+/// head's standoff: anime hair stands about an eye's height above the skull on top.
+const CROWN_RISE: f32 = 0.08;
+
 pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     let spec = spec::Spec::parse(spec)?;
     let mut head = Head::new(wearer);
     head.puff = 0.015 + 0.045 * spec.num("volume");
+    head.crown = CROWN_RISE * spec.num("volume");
     let mut hair = styles::Hair { head, spec: &spec, sections: Vec::new(), chains: Vec::new() };
     hair.cap();
     hair.bangs();
@@ -246,11 +257,13 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
                 bindings.insert(name.clone(), Value::Array(bound));
             }
             let mut made = piece(&head, section, surface, name, color);
-            // The shadowed side: on the outer surface the preset's own shade; the inner surface
-            // is that shade already, and turned away from the light it stays it (taken down
-            // again, the inside of a lock that swings up reads as a black wedge).
+            // Three tones, so a lock reads as a rounded mass: the outer surface lit in the base
+            // colour and turned from the light halfway to the shade; the underside and inner
+            // layer in the shade, which stays it out of the light (taken down again, the inside
+            // of a lock that swings up reads as a black wedge).
             if !tie && kind != 2 {
-                made.shade = Some(spec.color("shade"));
+                let (base, shade) = (spec.color("color"), spec.color("shade"));
+                made.shade = Some(if kind == 1 { shade } else { std::array::from_fn(|i| (base[i] as f32 + (shade[i] as f32 - base[i] as f32) * MID_TONE).round() as u8) });
             }
             pieces.push(made);
         }
@@ -284,6 +297,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
 
     let meta = json!({
         "colors": { "base": spec.text("color"), "shade": spec.text("shade"), "tie": spec.text("tie_color") },
+        "volume": spec.num("volume"),
         "springs": {
             "chains": chains,
             "vertices": bindings,

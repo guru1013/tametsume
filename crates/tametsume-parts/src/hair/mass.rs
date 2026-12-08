@@ -195,3 +195,117 @@ pub fn opening(part: &Part, rig: &Rig, wearer: &Wearer, poses: &[Poses], run: &R
     }
     Some(most)
 }
+
+/// The heights (head units, crown 0.5, chin -0.5) at which the outline of the hair is set
+/// against the skull's: the temples, the middle of the ear, and the swell of the back of the
+/// head.
+pub const LEVELS: [(&str, f32); 3] = [("temple", 0.15), ("ear", -0.05), ("occiput", 0.08)];
+/// How far above and below a level (head units) a vertex of the hair counts as on it.
+const BAND: f32 = 0.03;
+
+/// Pieces whose outline is the hair's own mass: not tails, ties or the stray lock, which stand
+/// off the head by design and would hide a mass that hugs it.
+fn massed(name: &str) -> bool {
+    !["tail", "tie", "ahoge", "bun"].iter().any(|s| name.starts_with(s))
+}
+
+/// The skull's extent at height `y`, head units: (least x, most x, least z, most z).
+fn skull_at(head: &Head, y: f32) -> [f32; 4] {
+    let mut e = [f32::MAX, f32::MIN, f32::MAX, f32::MIN];
+    for a in 0..72 {
+        let theta = a as f32 / 72.0 * std::f32::consts::TAU;
+        let p = head.skin(theta, head.phi_at(theta, y));
+        e = [e[0].min(p.x), e[1].max(p.x), e[2].min(p.z), e[3].max(p.z)];
+    }
+    e
+}
+
+/// The outline of the hair over the skull's at each of `LEVELS`: [width seen from the front or
+/// back (x), depth seen from the side (z)] per level, each the extent of hair and skull together
+/// over the skull's alone. Hair that hugs the skull is about 1.05; anime hair standing off the
+/// head 1.2 and more. `None` for a level the hair does not reach.
+pub fn outline(part: &Part, head: &Head, to_local: impl Fn(Vec3) -> Vec3) -> [[Option<f32>; 2]; 3] {
+    let mut out = [[None; 2]; 3];
+    for (l, &(_, y)) in LEVELS.iter().enumerate() {
+        let skull = skull_at(head, y);
+        let mut e = skull;
+        let mut found = 0;
+        for piece in part.pieces.iter().filter(|p| massed(&p.name)) {
+            for &p in &piece.positions {
+                let q = head.local(to_local(p));
+                if (q.y - y).abs() < BAND && q.length() < 1.2 {
+                    e = [e[0].min(q.x), e[1].max(q.x), e[2].min(q.z), e[3].max(q.z)];
+                    found += 1;
+                }
+            }
+        }
+        if found >= 8 {
+            out[l] = [Some((e[1] - e[0]) / (skull[1] - skull[0])), Some((e[3] - e[2]) / (skull[3] - skull[2]))];
+        }
+    }
+    out
+}
+
+/// The hair's outline against the skull's, at rest and in the frame of the run where it is
+/// least: per level of `LEVELS` the width and depth ratios (`outline`), and how far the hair
+/// rises over the crown, stands behind the back of the head and beside it at the ears
+/// (`standoff`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Silhouette {
+    pub ratio: [[(f32, f32); 2]; 3],
+    pub standoff: [(f32, f32); 3],
+}
+
+pub fn silhouette(part: &Part, rig: &Rig, wearer: &Wearer, poses: &[Poses], run: &Run) -> Silhouette {
+    let head = Head::new(wearer);
+    let frames = (0..run.frames.len()).step_by(6).map(|f| (deform(part, rig, &poses[f], &run.frames[f]), poses[f]["head"]));
+    silhouette_through(part, &head, frames)
+}
+
+/// `silhouette` over the given posed copies of `part` and the head's pose in each.
+pub fn silhouette_through(part: &Part, head: &Head, frames: impl Iterator<Item = (Part, super::sim::Pose)>) -> Silhouette {
+    let ratio_of = |o: [[Option<f32>; 2]; 3]| o.map(|l| l.map(|r| r.unwrap_or(1.0)));
+    let (rest_ratio, rest_off) = (ratio_of(outline(part, head, |p| p)), standoff(part, head, |p| p));
+    let mut out = Silhouette { ratio: rest_ratio.map(|l| l.map(|r| (r, r))), standoff: rest_off.map(|s| (s, s)) };
+    for (posed, hp) in frames {
+        let ratio = ratio_of(outline(&posed, head, |p| hp.unapply(p)));
+        let off = standoff(&posed, head, |p| hp.unapply(p));
+        for l in 0..3 {
+            for k in 0..2 {
+                out.ratio[l][k].1 = out.ratio[l][k].1.min(ratio[l][k]);
+            }
+            out.standoff[l].1 = out.standoff[l].1.min(off[l]);
+        }
+    }
+    out
+}
+
+/// How far the hair stands off the skull, head units: above the crown, behind the swell of the
+/// back of the head, and beside the skull at the ear (the mean of the two sides). The hair's
+/// own outline less the skull's, seen from the front and the side.
+pub fn standoff(part: &Part, head: &Head, to_local: impl Fn(Vec3) -> Vec3) -> [f32; 3] {
+    let top = (0..36).map(|a| head.skin(a as f32 / 36.0 * std::f32::consts::TAU, 1.5).y).fold(f32::MIN, f32::max);
+    let (_, ear) = LEVELS[1];
+    let (_, back) = LEVELS[2];
+    let (skull_ear, skull_back) = (skull_at(head, ear), skull_at(head, back));
+    let (mut high, mut rear, mut left, mut right) = (top, skull_back[2], skull_ear[1], skull_ear[0]);
+    for piece in part.pieces.iter().filter(|p| massed(&p.name)) {
+        for &p in &piece.positions {
+            let q = head.local(to_local(p));
+            if q.length() > 1.2 {
+                continue;
+            }
+            if q.x.abs() < 0.15 && q.z.abs() < 0.3 {
+                high = high.max(q.y);
+            }
+            if (q.y - back).abs() < BAND && q.x.abs() < 0.15 {
+                rear = rear.min(q.z);
+            }
+            if (q.y - ear).abs() < BAND {
+                left = left.max(q.x);
+                right = right.min(q.x);
+            }
+        }
+    }
+    [high - top, skull_back[2] - rear, ((left - skull_ear[1]) + (skull_ear[0] - right)) / 2.0]
+}

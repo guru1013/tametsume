@@ -1479,3 +1479,52 @@ fn mass_numbers() {
         }
     }
 }
+
+#[test]
+#[ignore = "prints the hair outline against the skull's"]
+fn outline_numbers() {
+    for name in ["bob", "braid", "hime_cut", "long_straight", "ponytail", "short_male", "spiky", "twin_tails"] {
+        let (part, _, _) = rig_of(name, "standard");
+        println!("SILHOUETTE {name:14} {}", part.metrics["sway"]["slash"]["hair_silhouette_ratio"]);
+    }
+}
+
+#[test]
+fn hair_silhouette_fires_on_hair_combed_flat_to_the_skull() {
+    let issues_of = |part: &Part, head: &super::geo::Head| {
+        let want = sim::CROWN_LEAST + sim::CROWN_PER_VOLUME * part.meta["volume"].as_f64().unwrap() as f32;
+        let sil = super::mass::silhouette_through(part, head, std::iter::empty());
+        sim::issues(&sim::Sway { silhouette: Some((sil, want)), ..Default::default() })
+    };
+    let (part, wearer, _) = rig_of("long_straight", "standard");
+    let head = super::geo::Head::new(&wearer);
+    assert!(!issues_of(&part, &head).iter().any(|i| i.code == "hair_silhouette"));
+    // Every point of the hair drawn most of the way in to the skin: a cap that hugs the head.
+    let mut flat = Part { pieces: part.pieces.clone(), meta: part.meta.clone(), ..Part::default() };
+    for piece in &mut flat.pieces {
+        for p in &mut piece.positions {
+            let q = head.local(*p);
+            let d = head.distance(q);
+            if d > 0.0 && q.length() < 1.2 {
+                *p = head.world(q - head.out(q) * d * 0.8);
+            }
+        }
+    }
+    let found = issues_of(&flat, &head);
+    assert!(found.iter().any(|i| i.code == "hair_silhouette" && i.message.contains("crown")), "{:?}", found.iter().map(|i| &i.message).collect::<Vec<_>>());
+    // The same hair pressed in from the sides only: the crown still rises, the ears are bare.
+    let mut narrow = Part { pieces: part.pieces.clone(), meta: part.meta.clone(), ..Part::default() };
+    for piece in &mut narrow.pieces {
+        for p in &mut piece.positions {
+            let q = head.local(*p);
+            *p = head.world(vec3(q.x * 0.75, q.y, q.z));
+        }
+    }
+    let found = issues_of(&narrow, &head);
+    assert!(found.iter().any(|i| i.code == "hair_silhouette" && i.message.contains("ears")), "{:?}", found.iter().map(|i| &i.message).collect::<Vec<_>>());
+    // Every preset stands off the head in the sway the build ran.
+    for name in ["bob", "braid", "hime_cut", "long_straight", "ponytail", "short_male", "spiky", "twin_tails"] {
+        let (part, _, _) = rig_of(name, "standard");
+        assert!(!part.issues.iter().any(|i| i.code == "hair_silhouette"), "{name}: {:?}", part.metrics["sway"]["slash"]["hair_silhouette_ratio"]);
+    }
+}

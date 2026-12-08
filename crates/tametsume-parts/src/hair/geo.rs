@@ -20,13 +20,15 @@ pub struct Head<'a> {
     pub centre: Vec3,
     /// How far anime hair stands off the skull at the crown and above the ears, head heights.
     pub puff: f32,
+    /// How much further it rises over the top of the head, head heights.
+    pub crown: f32,
 }
 
 impl<'a> Head<'a> {
     pub fn new(wearer: &'a Wearer) -> Head<'a> {
         let size = wearer.preset.height / wearer.preset.heads;
         // The mannequin's skull is an ellipsoid round this point.
-        Head { wearer, size, centre: vec3(0.0, wearer.height() - size * 0.5, -0.004), puff: 0.0 }
+        Head { wearer, size, centre: vec3(0.0, wearer.height() - size * 0.5, -0.004), puff: 0.0, crown: 0.0 }
     }
 
     pub fn world(&self, p: Vec3) -> Vec3 {
@@ -80,6 +82,14 @@ impl<'a> Head<'a> {
         let front = smooth(0.2, 1.2, theta.sin().abs().max(theta.cos().min(0.0).abs()));
         let crown = smooth(0.15, 0.45, y);
         self.puff * base * (0.3 + 0.7 * front) * (0.85 + 0.3 * crown)
+    }
+
+    /// How much further the cap rises over the top of the head, head heights: nothing below the
+    /// temples, `crown` on top. The locks keep their roots under it, so nothing that hangs from
+    /// the head moves: the crown is a fuller mass they come out from under.
+    pub fn rise(&self, theta: f32, y: f32) -> f32 {
+        let hl = hairline(theta);
+        self.crown * smooth(hl, hl + 0.3, y) * smooth(0.2, 0.48, y)
     }
 
     /// A point `lift` off the skin, and further where the hair stands off the head.

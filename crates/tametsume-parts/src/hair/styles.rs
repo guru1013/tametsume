@@ -211,7 +211,9 @@ impl Hair<'_> {
             for r in 0..ROWS {
                 let k = r as f32 / (ROWS - 1) as f32;
                 let off = lerp(0.007, 0.024, smooth(0.0, 0.3, k));
-                vertices.push(Vertex::still(self.head.above(theta, lerp(from, FRAC_PI_2, k), off).0));
+                let phi = lerp(from, FRAC_PI_2, k);
+                let y = self.head.skin(theta, phi).y;
+                vertices.push(Vertex::still(self.head.above(theta, phi, off + self.head.rise(theta, y)).0));
             }
         }
         let mut faces = Vec::new();

@@ -508,6 +508,9 @@ pub struct Sway {
     /// How deep the hair stands straight behind the head below the chin (`mass::back_depth`),
     /// head heights: at rest and in the frame where it is least. `None` where no hair hangs there.
     pub depth: Option<(f32, f32)>,
+    /// The hair's outline against the skull's (`mass::silhouette`), with the crown's least rise
+    /// for this hair's `volume`; `None` without hair round the head.
+    pub silhouette: Option<(super::mass::Silhouette, f32)>,
 }
 
 /// How differently the chains of a group move: for each group of six or more hanging chains,
@@ -710,6 +713,14 @@ pub const DEPTH_LEAST: f32 = 0.09;
 /// The least that depth may fall to in any frame of a swing, following the same points of the
 /// hair, head heights. One layer of locks keeps 0.065 to 0.076; the two layers 0.09 or more.
 pub const DEPTH_MOVING: f32 = 0.08;
+/// The least the hair's outline at the ears may be against the skull's width. Anime model
+/// sheets draw it 1.2 to 1.35 times; hair combed flat to the head reads about 1.05.
+pub const EAR_WIDTH_LEAST: f32 = 1.2;
+/// The least rise of the hair over the crown (head heights) is this plus `CROWN_PER_VOLUME`
+/// times `volume`: anime hair stands about an eye's height (0.1) above the skull on top, sleek
+/// hair (`volume = 0`) less. The presets before it read 0.066 to 0.091.
+pub const CROWN_LEAST: f32 = 0.06;
+pub const CROWN_PER_VOLUME: f32 = 0.08;
 /// The least depth of hair round the back of the head at rest, head heights (a single layer of
 /// thin ribbons is under 0.01; the shipped presets 0.03 (back hair combed up into tails) to 0.083).
 pub const VOLUME_LEAST: f32 = 0.02;
@@ -755,6 +766,14 @@ pub fn issues(s: &Sway) -> Vec<Issue> {
             out.push(Issue { level: "warning", code: "hair_depth", message: format!("in a swing the hair behind the head thins to {least:.3} head heights (want {DEPTH_MOVING}): the layers fall onto each other into one sheet; raise back.stiffness or back.volume") });
         }
     }
+    if let Some((sil, crown_least)) = s.silhouette {
+        let (crown, ear) = (sil.standoff[0], sil.ratio[1][0]);
+        if crown.0.min(crown.1) < crown_least {
+            out.push(Issue { level: "warning", code: "hair_silhouette", message: format!("the hair hugs the skull on top: it rises {:.3} head heights over the crown (want {crown_least:.3} for its volume): raise `volume`", crown.0.min(crown.1)) });
+        } else if ear.0.min(ear.1) < EAR_WIDTH_LEAST {
+            out.push(Issue { level: "warning", code: "hair_silhouette", message: format!("the hair hugs the skull at the sides: its outline at the ears is {:.2} times the skull's width{} (want {EAR_WIDTH_LEAST}): raise `volume` or sides.volume", ear.0.min(ear.1), if ear.1 < ear.0 { " in a swing" } else { "" }) });
+        }
+    }
     if let Some((rest, least)) = s.volume {
         if rest < VOLUME_LEAST {
             out.push(Issue { level: "warning", code: "hair_volume", message: format!("the hanging hair is {rest:.3} head heights deep round the back of the head (want {VOLUME_LEAST}): flat ribbons, not a mass; raise volume and back.volume, or add clumps that stand further out") });
@@ -788,6 +807,9 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
         sway.fan = super::mass::opening(part, &rig, wearer, &poses, &run);
         sway.volume = super::mass::volume(part, &rig, wearer, &poses, &run);
         sway.depth = super::mass::back_depth(part, &rig, wearer, &poses, &run);
+        if let Some(volume) = part.meta["volume"].as_f64() {
+            sway.silhouette = Some((super::mass::silhouette(part, &rig, wearer, &poses, &run), CROWN_LEAST + CROWN_PER_VOLUME * volume as f32));
+        }
         shown.insert(what.to_string(), serde_json::json!({
             "into_body_mm": (sway.into_body_mm * 10.0).round() / 10.0,
             "crossings": sway.crossings,
@@ -800,6 +822,15 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
             "hair_fan": sway.fan.map(|f| (f * 1000.0).round() / 1000.0),
             "hair_volume": sway.volume.map(|(rest, least)| [(rest * 1000.0).round() / 1000.0, (least * 1000.0).round() / 1000.0]),
             "hair_depth": sway.depth.map(|(rest, least)| [(rest * 1000.0).round() / 1000.0, (least * 1000.0).round() / 1000.0]),
+            "hair_silhouette_ratio": sway.silhouette.map(|(s, _)| {
+                let r = |v: (f32, f32)| [(v.0 * 100.0).round() / 100.0, (v.1 * 100.0).round() / 100.0];
+                let mut levels = serde_json::Map::new();
+                for (l, (name, _)) in super::mass::LEVELS.iter().enumerate() {
+                    levels.insert(name.to_string(), serde_json::json!({ "width": r(s.ratio[l][0]), "depth": r(s.ratio[l][1]) }));
+                }
+                let m = |v: (f32, f32)| [(v.0 * 1000.0).round() / 1000.0, (v.1 * 1000.0).round() / 1000.0];
+                serde_json::json!({ "levels": levels, "crown_rise": m(s.standoff[0]), "back_standoff": m(s.standoff[1]), "side_standoff": m(s.standoff[2]), "how": "[at rest, least in the swing]; width and depth are the outline of hair and skull over the skull's alone" })
+            }),
         }));
         if what == "turn" {
             worst.motion = sway.motion;
@@ -830,6 +861,17 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
             && worst.depth.is_none_or(|w| least < w.1)
         {
             worst.depth = Some((rest, least));
+        }
+        if let Some((sil, want)) = sway.silhouette {
+            // The least of every entry over both motions.
+            let mut w = worst.silhouette.map_or(sil, |(w, _)| w);
+            for l in 0..3 {
+                for k in 0..2 {
+                    w.ratio[l][k].1 = w.ratio[l][k].1.min(sil.ratio[l][k].1);
+                }
+                w.standoff[l].1 = w.standoff[l].1.min(sil.standoff[l].1);
+            }
+            worst.silhouette = Some((w, want));
         }
         if let Some((rest, least)) = sway.volume
             && worst.volume.is_none_or(|w| least / rest < w.1 / w.0)
