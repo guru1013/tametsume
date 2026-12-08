@@ -683,25 +683,68 @@ fn shoulder_armour(body: &Body, item: &Item, made: &mut Made) {
         outer.push(row.iter().map(|p| p.1).collect::<Vec<_>>());
     }
     // The edge toward the neck rests on the chest bone, so a raised arm does not push it in.
-    let chest_share = |p: Vec3| -> f32 {
+    // How much the back of the cap and the crown ride the chest depends on how the shoulder
+    // moves, so both are fitted to this body: the fewest changes from the usual weights that
+    // pass the pose check with room to spare.
+    let arm_way = (elbow - shoulder).normalize_or(-Vec3::Y);
+    let chest_share = |p: Vec3, behind: f32, crown_share: f32, neck_share: f32| -> f32 {
         let v = (p - shoulder).normalize_or(axis);
         let toward_neck = (-v.dot(third)).max(0.0);
         let angle = v.dot(axis).clamp(-1.0, 1.0).acos();
-        let neck = smooth(0.1, 0.55, toward_neck * angle / (widest * 0.55));
+        let neck = neck_share * smooth(0.1, 0.55, toward_neck * angle / (widest * 0.55));
         // The crown of the dome is held by the chest bone as well, so it does not dive into the neck.
-        let crown = CROWN * (1.0 - smooth(0.0, 0.6, angle / widest));
-        neck.max(crown)
+        let crown = crown_share * (1.0 - smooth(0.0, 0.6, angle / widest));
+        // The back of the cap, which the raised arm lifts into the shoulder blade; not down the
+        // outside of the arm, where the lames lie and ride the arm alone.
+        let back = behind * smooth(0.01, 0.05, -(p.z - shoulder.z)) * (1.0 - smooth(0.2, 0.6, v.dot(arm_way)));
+        neck.max(crown).max(back).min(1.0)
     };
-    let weigh = |piece: &mut crate::Piece| {
-        piece.weights = piece.positions.iter().map(|&p| {
-            let w = chest_share(p);
+    let rows = |positions: &[Vec3], behind: f32, crown: f32, neck: f32| -> Vec<[(u8, f32); 4]> {
+        positions.iter().map(|&p| {
+            let w = chest_share(p, behind, crown, neck);
             [(bone as u8, 1.0 - w), (CHEST as u8, w), (0, 0.0), (0, 0.0)]
-        }).collect();
+        }).collect()
     };
-    let dome = made.piece("dome", item.color, shape::slab(&inner, &outer, true), bone);
-    weigh(&mut made.pieces[dome]);
-    let rim = made.piece("rim", item.accent, shape::tube(&rim, &[0.003 * size; AROUND], 6, true), bone);
-    weigh(&mut made.pieces[rim]);
+    let dome_shape = shape::slab(&inner, &outer, true);
+    let rim_shape = shape::tube(&rim, &[0.003 * size; AROUND], 6, true);
+    // The rim is the dome's own edge: every ring of the tube moves as the dome's nearest vertex.
+    let nearest: Vec<usize> = rim_shape.positions.iter().map(|p| {
+        (0..dome_shape.positions.len()).min_by(|&a, &b| dome_shape.positions[a].distance(*p).total_cmp(&dome_shape.positions[b].distance(*p))).unwrap_or(0)
+    }).collect();
+    let both = |b: f32, c: f32, n: f32| -> (Vec<[(u8, f32); 4]>, Vec<[(u8, f32); 4]>) {
+        let dome = rows(&dome_shape.positions, b, c, n);
+        let rim = nearest.iter().map(|&k| dome[k]).collect();
+        (dome, rim)
+    };
+    let all_positions: Vec<Vec3> = dome_shape.positions.iter().chain(&rim_shape.positions).copied().collect();
+    let mut tries: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for b in [0.0, 0.3, 0.6, 1.0] {
+        for c in [CROWN, 0.3, 0.0, 0.8, 1.0] {
+            for n in [1.0, 0.6, 0.3, 0.0] {
+                tries.push((b + (CROWN - c).abs() / CROWN + (1.0 - n), b, c, n));
+            }
+        }
+    }
+    tries.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut behind, mut crown, mut neck) = (0.0f32, CROWN, 1.0f32);
+    let mut best = f32::MAX;
+    for &(_, b, c, n) in &tries {
+        let (d, r) = both(b, c, n);
+        let w: Vec<_> = d.into_iter().chain(r).collect();
+        let e = super::check::worst_excess(body, &all_positions, &w);
+        if e + 0.05 < best {
+            (best, behind, crown, neck) = (e, b, c, n);
+        }
+        // Well inside what the pose check allows (10 mm).
+        if e <= 8.0 {
+            break;
+        }
+    }
+    let (dome_w, rim_w) = both(behind, crown, neck);
+    let dome = made.piece("dome", item.color, dome_shape, bone);
+    made.pieces[dome].weights = dome_w;
+    let rim = made.piece("rim", item.accent, rim_shape, bone);
+    made.pieces[rim].weights = rim_w;
     // Three lames below, each overlapping the one above, round the outside of the arm only.
     let down = (elbow - shoulder).normalize();
     let shade = |k: usize| item.color.map(|v| (v as f32 * (0.92 - 0.06 * k as f32)) as u8);

@@ -24,7 +24,7 @@ pub fn closeups(part: &Part, wearer: &Wearer, shots: &[(Vec3, f32, f32)], size: 
         model.primitives.push(Primitive { part: Surface::Outfit, group: "part", mesh, material: model.materials.len() - 1 });
     };
     let mut mesh = Mesh::default();
-    for (positions, normals) in wearer.body.mesh(0.005).0 {
+    for (positions, normals) in wearer.faces() {
         for k in 0..3 {
             let v = mesh.push(turn(positions[k]) * SCALE, glam::Vec2::ZERO, 1.0);
             mesh.normals[v as usize] = turn(normals[k]);

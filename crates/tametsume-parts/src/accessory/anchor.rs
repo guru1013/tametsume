@@ -180,10 +180,31 @@ impl<'a> Body<'a> {
         (self.joint(&name("UpperArm")), self.joint(&name("LowerArm")), self.joint(&name("Hand")))
     }
 
-    /// Distance to one loft, the arm or leg of the side asked for.
+    /// Distance to one loft, the arm or leg of the side asked for. On a cage: the armless body
+    /// for the trunk and legs, the arms alone for an arm.
     pub fn loft(&self, loft: usize, p: Vec3) -> f32 {
         let q = if loft == 0 { p } else { vec3(-p.x.abs(), p.y, p.z) };
-        self.wearer.body.lofts[loft].distance(q)
+        let cage = if loft == 1 { self.wearer.arm_distance(q) } else { self.wearer.bare_distance(q) };
+        cage.unwrap_or_else(|| self.wearer.body.lofts[loft].distance(q))
+    }
+
+    /// What a ring wraps: the trunk, or the one limb it is round (on a cage the leg stops at
+    /// the middle line, so a ray toward the other thigh ends where they meet).
+    fn wrapped(&self, ring: &Ring, p: Vec3) -> f32 {
+        match ring.loft {
+            0 => self.trunk(p),
+            2 if self.wearer.cage.is_some() => self.loft(2, p).max(if ring.centre.x < 0.0 { p.x } else { -p.x }),
+            _ => self.loft(ring.loft, p),
+        }
+    }
+
+    /// Whether the skin at a rest point inside the body is carried by the arm on its side; `None`
+    /// on the mannequin, where the lofts decide.
+    pub fn on_arm(&self, p: Vec3) -> Option<bool> {
+        let skin = self.wearer.cage.as_ref()?;
+        // The armhole's own ring carries a third to a half of the arm: it goes with the arm,
+        // as the deltoid does.
+        Some(skin.arm_share(p, 0.2).is_some_and(|s| s >= 0.3))
     }
 
     fn skull_spot(&self, toward: Vec3, lift: f32) -> Spot {
@@ -278,12 +299,15 @@ impl<'a> Body<'a> {
             return (at + ring.axis * lift, self.wearer.normal(at));
         }
         // Round the trunk the ray stops at the trunk or the chest, never at an arm hanging by it.
-        let t = Self::exit(|p| if ring.loft == 0 { self.trunk(p) } else { self.loft(ring.loft, p) }, from, out);
+        let t = Self::exit(|p| self.wrapped(ring, p), from, out);
         (from + out * t, out)
     }
 
     /// The trunk alone, with the chest volume the mannequin adds to it, and no arm.
     pub fn trunk(&self, p: Vec3) -> f32 {
+        if let Some(d) = self.wearer.bare_distance(p) {
+            return d;
+        }
         let trunk = self.loft(0, p);
         let c = self.wearer.preset.chest;
         if !c.iter().all(|&v| v > 0.0) {

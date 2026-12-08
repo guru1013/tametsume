@@ -522,13 +522,17 @@ impl Smooth {
     pub fn triangles(&self) -> Vec<Face> {
         let p = |v: u32| self.mesh.positions[v as usize];
         let n = |v: u32| self.normals[v as usize];
+        self.corners().into_iter().map(|t| (t.map(p), t.map(n))).collect()
+    }
+
+    /// The vertices of `triangles`, in the same order.
+    pub fn corners(&self) -> Vec<[u32; 3]> {
+        let p = |v: u32| self.mesh.positions[v as usize];
         let mut out = Vec::with_capacity(self.mesh.faces.len() * 2);
         for f in &self.mesh.faces {
             let [a, b, c, d] = *f;
             let tris = if p(a).distance(p(c)) <= p(b).distance(p(d)) { [[a, b, c], [a, c, d]] } else { [[a, b, d], [b, c, d]] };
-            for t in tris {
-                out.push((t.map(p), t.map(n)));
-            }
+            out.extend(tris);
         }
         out
     }
@@ -848,8 +852,10 @@ fn build(spec: &Spec, hands: &[Face]) -> Built {
     let ankle_top = 0.62 * ankle.y + ankle_l.front / 1000.0 * 28f32.to_radians().sin();
     let instep_front = (((ankle_top + ins) / 2.0 - 0.36 * ankle.y) / 55f32.to_radians().sin() * 1000.0).clamp(f.instep * 0.3, f.instep * 0.62);
     let foot_rings: [(f32, f32, f32, [f32; 4]); 4] = [
-        (0.62 * ankle.y, 0.0, 28.0, [ankle_l.front * 1.0, f.heel * 0.85, ankle_l.inner * 1.05, ankle_l.outer * 1.08]),
-        (0.36 * ankle.y, 0.09, 55.0, [instep_front, f.heel * 0.72, f.width * 0.34, f.width * 0.38]),
+        // The heel bone stands out behind the Achilles: the second loop's back is the heel's
+        // rounded back, the first's the rise from it into the hollow above.
+        (0.62 * ankle.y, 0.0, 28.0, [ankle_l.front * 1.0, f.heel * 1.2, ankle_l.inner * 1.05, ankle_l.outer * 1.08]),
+        (0.36 * ankle.y, 0.09, 55.0, [instep_front, f.heel * 1.05, f.width * 0.34, f.width * 0.38]),
         (0.5 * ins, 0.5, 84.0, [f.instep * 0.5, f.instep * 0.5, f.width * 0.45, f.width * 0.47]),
         (0.32 * ins, 0.92, 90.0, [f.instep * 0.34, f.instep * 0.32, f.width * 0.52, f.width * 0.47]),
     ];
@@ -962,21 +968,52 @@ fn build(spec: &Spec, hands: &[Face]) -> Built {
         }
         arm_rings.push(ring);
     }
-    // The front and back of the armhole lie half way to the arm's own front and back, so the
-    // chest runs into the arm without a fold.
+    // The hand: loops taken off the figure's own hand at planes across it, so the forearm runs
+    // on into the palm and the fingers as one surface, with no second piece to meet at the wrist.
+    let along = (tip - hand).normalize();
+    // How far the cap closing the arm domes out past its last loop.
+    let mut end_dome = 0.012 * sc;
+    if !hands.is_empty() {
+        let wrist = arm_rings.last().expect("a wrist loop").clone();
+        let c = wrist.iter().map(|(p, _)| *p).sum::<Vec3>() / 8.0;
+        let ways: Vec<Vec3> = wrist.iter().map(|(p, _)| {
+            let d = *p - c;
+            (d - along * d.dot(along)).normalize_or(Vec3::X)
+        }).collect();
+        let length = farthest_hit(hands, hand, along).unwrap_or(0.17 * sc);
+        let mut last = wrist.iter().map(|(p, _)| (*p - c).length()).collect::<Vec<f32>>();
+        for frac in [0.3f32, 0.55, 0.78] {
+            let plane = hand + along * (length * frac);
+            let ring: Vec<(Vec3, Weights)> = ways.iter().zip(last.iter_mut()).map(|(&d, r)| {
+                if let Some(hit) = farthest_hit(hands, plane, d) {
+                    *r = hit - 0.0003;
+                }
+                (plane + d * *r, only(HAND))
+            }).collect();
+            arm_rings.push(ring);
+        }
+        // The fingertips: the cap reaches most of the way from the last loop to the tip.
+        end_dome = length * (1.0 - 0.78) * 0.85;
+    }
+    // The armhole's corners are drawn most of the way to the arm's own loop round the bone, so
+    // the chest and the back run into the arm as one rounded cap. Left where the trunk puts
+    // them, the surface sags in from the shoulder's top to the armpit, and the light draws a
+    // shadow stroke down the back of the shoulder (`shoulder_strokes`). The sides go nearly all
+    // the way, the upper corners most of it and the armpit's corners half, which keeps the
+    // armpit's hollow. A raised deltoid loop between them was tried and made the strokes worse.
     let mut moved_armhole = Vec::new();
-    for (k, jj) in [(3usize, 0usize), (5, 4)] {
-        let id = grid[a + 1][k];
+    let pulls = [(a + 1, 3usize, 0usize, 0.95f32), (a + 1, 5, 4, 0.95), (a + 2, 3, 1, 0.9), (a + 2, 5, 3, 0.9), (a, 3, 7, 0.5), (a, 5, 5, 0.5)];
+    for (row, k, jj, f) in pulls {
+        let id = grid[row][k];
         let was = cage.positions[id as usize];
         let to = arm_rings[0][jj].0;
-        let now = was.lerp(vec3(to.x, was.y, to.z), 0.5);
+        let now = was.lerp(vec3(to.x, was.y, to.z), f);
         cage.positions[id as usize] = now;
-        let other = grid[a + 1][AROUND - k];
+        let other = grid[row][AROUND - k];
         moved_armhole.push((id, was));
         moved_armhole.push((other, cage.positions[other as usize]));
         cage.positions[other as usize] = vec3(-now.x, now.y, now.z);
     }
-    let along = (tip - hand).normalize();
     for side in [false, true] {
         let (k3, k4, k5) = if side { (13, 12, 11) } else { (3, 4, 5) };
         let mut previous: Vec<u32> = vec![grid[a + 1][k3], grid[a + 2][k3], grid[a + 2][k4], grid[a + 2][k5], grid[a + 1][k5], grid[a][k5], grid[a][k4], grid[a][k3]];
@@ -986,7 +1023,7 @@ fn build(spec: &Spec, hands: &[Face]) -> Built {
             previous = ids;
         }
         let out = if side { vec3(-along.x, along.y, along.z) } else { along };
-        cage.cap(&previous, out, 0.012 * sc, |p| p);
+        cage.cap(&previous, out, end_dome, |p| p);
     }
 
     // ---- Neck into the head: four latitudes round the head's middle, and a cap on the crown.
@@ -994,13 +1031,36 @@ fn build(spec: &Spec, hands: &[Face]) -> Built {
     let field = |p: Vec3| head_field(h, head, p);
     let mut previous = grid[rows - 1].clone();
     let mut heads_rings = Vec::new();
+    let head_point = |lat: f32, k: usize| {
+        let (lat, t) = (lat.to_radians(), std::f32::consts::PI * k as f32 / 8.0);
+        let d = vec3(-t.sin() * lat.cos(), lat.sin(), -t.cos() * lat.cos()).normalize();
+        centre + d * exit(field, centre, d, 0.4)
+    };
+    // The throat: the neck carried straight up under the jaw before the head's underside turns
+    // out to the chin, so the neck stands apart from the head below the jaw line instead of
+    // running in one web from the collar to the chin.
+    let neck_top = spec.trunk["neck"];
+    let mut throat = vec![0u32; AROUND];
+    for k in 0..=8 {
+        let a = trunk_point(&neck_top, k, h, spec.square);
+        let b = head_point(-48.0, k);
+        // In front the column rises nearly to the chin's height; behind, it meets the skull.
+        let front = (std::f32::consts::PI * k as f32 / 8.0).cos().max(0.0);
+        let back = a.lerp(b, 0.5);
+        let under = vec3(a.x, a.y + (b.y - a.y) * 0.8, a.z);
+        let p = back.lerp(under, front * front);
+        let w = mix(NECK, HEAD, 0.5);
+        throat[k] = cage.add(p, w);
+        if k != 0 && k != 8 {
+            throat[AROUND - k] = cage.add(vec3(-p.x, p.y, p.z), w);
+        }
+    }
+    cage.band(&previous, &throat);
+    previous = throat;
     for lat in [-48.0f32, -14.0, 22.0, 56.0] {
-        let lat = lat.to_radians();
         let mut row = vec![0u32; AROUND];
         for k in 0..=8 {
-            let t = std::f32::consts::PI * k as f32 / 8.0;
-            let d = vec3(-t.sin() * lat.cos(), lat.sin(), -t.cos() * lat.cos()).normalize();
-            let p = centre + d * exit(field, centre, d, 0.4);
+            let p = head_point(lat, k);
             row[k] = cage.add(p, only(HEAD));
             if k != 0 && k != 8 {
                 row[AROUND - k] = cage.add(vec3(-p.x, p.y, p.z), only(HEAD));
@@ -1188,9 +1248,15 @@ impl MeshField {
 
     /// Signed distance, negative inside, searched out to `reach` metres; `None` past that.
     pub fn distance_within(&self, p: Vec3, reach: f32) -> Option<f32> {
+        self.nearest(p, reach).map(|(_, d)| if self.inside(p) { -d } else { d })
+    }
+
+    /// The triangle nearest `p` within `reach` metres and its (unsigned) distance.
+    pub fn nearest(&self, p: Vec3, reach: f32) -> Option<(usize, f32)> {
         let c = ((p - self.low) / self.cell).floor();
         let (cx, cy, cz) = (c.x as i64, c.y as i64, c.z as i64);
         let mut best = f32::MAX;
+        let mut which = 0usize;
         let rings = (reach / self.cell).ceil() as i64 + 1;
         for r in 0..=rings {
             for dz in -r..=r {
@@ -1204,18 +1270,25 @@ impl MeshField {
                             continue;
                         }
                         for &i in &self.cells[(z as usize * self.dims[1] + y as usize) * self.dims[0] + x as usize] {
-                            best = best.min(closest(p, self.tris[i as usize]).distance_squared(p));
+                            let d = closest(p, self.tris[i as usize]).distance_squared(p);
+                            if d < best {
+                                best = d;
+                                which = i as usize;
+                            }
                         }
                     }
                 }
             }
             // Every cell not yet searched is at least `r` cells away.
             if best < f32::MAX && best.sqrt() <= r as f32 * self.cell {
-                let d = best.sqrt().max(1e-7);
-                return Some(if self.inside(p) { -d } else { d });
+                return Some((which, best.sqrt().max(1e-7)));
             }
         }
         None
+    }
+
+    pub fn triangles(&self) -> &[[Vec3; 3]] {
+        &self.tris
     }
 
     /// Signed distance, negative inside; past one cell away it says only "a cell or more".
@@ -2116,8 +2189,91 @@ pub fn make(spec: &Spec, levels: usize) -> Made {
     let full = smooth(&body.cage, levels);
     let bare = smooth(&body.bare, levels);
     let mut drawn = full.triangles();
-    drawn.extend(small);
+    // The hands are the cage's own, taken off the figure's; its toes are set on the ball.
+    drawn.extend(small.into_iter().filter(|f| f.0[0].y < 0.3 * spec.height));
     Made { body, full, bare, drawn, mannequin }
+}
+
+/// A built cage as the things worn on it read it: the skin with and without the arms, which
+/// bones carry each place of it, and the left leg and foot alone.
+pub struct Skin {
+    full: MeshField,
+    /// The toes: closed pieces apart from the cage, which they overlap at the ball, so they are
+    /// a field of their own and the skin is the union.
+    toes: MeshField,
+    bare: MeshField,
+    /// Per triangle of `full`: the share of it the left and the right arm carry.
+    arm: Vec<[f32; 2]>,
+    /// The left leg and foot with its toes, as faces: what a shoe is made over.
+    pub left_leg: Vec<Face>,
+    /// The whole surface as drawn.
+    pub drawn: Vec<Face>,
+    pub height: f32,
+}
+
+impl Skin {
+    pub fn new(made: &Made) -> Skin {
+        let corners = made.full.corners();
+        let full = MeshField::new(made.full.triangles().iter().map(|t| t.0).collect());
+        let w = &made.full.mesh.weights;
+        let share = |t: &[u32; 3], first: usize| t.iter().map(|&v| w[v as usize][first] + w[v as usize][first + 1] + w[v as usize][first + 2]).sum::<f32>() / 3.0;
+        let arm = corners.iter().map(|t| [share(t, UPPER_ARM), share(t, UPPER_ARM + 6)]).collect();
+        let height = made.body.spec.height;
+        let toes = &made.drawn[corners.len()..];
+        let mut left_leg: Vec<Face> = corners.iter().zip(made.full.triangles()).filter(|(t, _)| share(t, UPPER_LEG) > 0.5).map(|(_, f)| f).collect();
+        left_leg.extend(toes.iter().filter(|f| f.0[0].x < 0.0).cloned());
+        Skin {
+            toes: MeshField::new(toes.iter().map(|f| f.0).collect()),
+            bare: MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect()),
+            full,
+            arm,
+            left_leg,
+            drawn: made.drawn.clone(),
+            height,
+        }
+    }
+
+    fn union(a: Option<f32>, b: Option<f32>) -> Option<f32> {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, None) => a,
+            (None, b) => b,
+        }
+    }
+
+    /// Signed distance to the skin, negative inside, if the skin is within `reach`.
+    pub fn distance_within(&self, p: Vec3, reach: f32) -> Option<f32> {
+        Self::union(self.full.distance_within(p, reach), self.toes.distance_within(p, reach))
+    }
+
+    /// Whether `p` is inside the body.
+    pub fn inside(&self, p: Vec3) -> bool {
+        self.full.inside(p) || self.toes.inside(p)
+    }
+
+    /// The left leg and foot alone, toes included: the armless body cut at the middle line.
+    /// Signed; past `reach` only its sign is right.
+    pub fn left_leg_distance(&self, p: Vec3, reach: f32) -> f32 {
+        let d = Self::union(self.bare.distance_within(p, reach), self.toes.distance_within(p, reach))
+            .unwrap_or_else(|| if self.bare.inside(p) || self.toes.inside(p) { -reach } else { reach });
+        d.max(p.x)
+    }
+
+    /// The same without the arms and hands: trunk, legs and head.
+    pub fn bare_within(&self, p: Vec3, reach: f32) -> Option<f32> {
+        self.bare.distance_within(p, reach)
+    }
+
+    pub fn bare_inside(&self, p: Vec3) -> bool {
+        self.bare.inside(p)
+    }
+
+    /// How much of the skin nearest `p` the arm on `p`'s side carries, or None if no skin is
+    /// within `reach`.
+    pub fn arm_share(&self, p: Vec3, reach: f32) -> Option<f32> {
+        let side = usize::from(p.x > 0.0);
+        self.full.nearest(p, reach).map(|(t, _)| self.arm[t][side])
+    }
 }
 
 /// The body type of the figure (volume points), as it is drawn now.
@@ -2275,6 +2431,100 @@ pub fn arm_clearance(made: &Made) -> f32 {
     least * 1000.0
 }
 
+/// The least room between the hanging arm (forearm and hand included) and the hips and thighs
+/// beside it, millimetres, over the heights where a jacket's sleeve meets its hem: 0.80 to 0.95 m
+/// on the 1.62 m figure, scaled with the height (and the band as written, whichever is wider).
+/// Clothing stands off the skin by up to 22 mm there (a jacket over a shirt), so under
+/// `HIP_CLEARANCE` a sleeve runs into its own hem. Also the height of the tightest place.
+pub fn hip_clearance(made: &Made) -> (f32, f32) {
+    let field = MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect());
+    let k = made.body.spec.height / 1.62;
+    let (low, high) = ((0.80 * k).min(0.80), (0.95 * k).max(0.95));
+    let mesh = &made.full.mesh;
+    let arm = mesh.positions.iter().zip(&mesh.weights).filter(|(_, w)| w[UPPER_ARM] + w[LOWER_ARM] + w[HAND] > 0.5).map(|(p, _)| *p);
+    let hands = made.drawn[made.full.corners().len()..].iter().flat_map(|f| f.0).filter(|p| p.y > 0.3 * made.body.spec.height);
+    let mut least = (f32::MAX, 0.0);
+    for p in arm.chain(hands) {
+        if p.x < 0.0 && (low..=high).contains(&p.y) {
+            // Past 5 cm the room is plenty, and the search is slow.
+            let d = field.distance_within(p, 0.05).unwrap_or(0.05);
+            if d < least.0 {
+                least = (d, p.y);
+            }
+        }
+    }
+    (least.0 * 1000.0, least.1)
+}
+
+/// Shadow strokes over the shoulders: in a close-up of the shoulders from the front and from
+/// behind (the sheet's light), the shaded pixels that lie in a narrow run (under 24 px, about
+/// 26 mm) with lit skin on both sides along the row. A rounded cap shades from the lit side
+/// out to its outline; a groove where the arm meets the chest shades as a stroke with lit skin
+/// beyond it. Front and back counts.
+pub fn shoulder_strokes(made: &Made) -> [usize; 2] {
+    let s = &made.body.spec;
+    strokes_of(&made.drawn, s.height, made.body.skeleton.joints["UpperArm"].y, s.trunk["chest"].y * s.height)
+}
+
+/// `shoulder_strokes` of any surface: its height, the shoulder joints' and the armpit's.
+pub fn strokes_of(faces: &[Face], height: f32, shoulder: f32, armpit: f32) -> [usize; 2] {
+    let half = 0.13 * height / 1.62;
+    let c = vec3(0.0, shoulder - 0.04, 0.0);
+    let ua = vec3(0.0, shoulder, 0.0);
+    [0.0f32, 180.0].map(|yaw| {
+        let p = picture(faces, c - vec3(2.0 * half, half, 2.0 * half), c + vec3(2.0 * half, half, 2.0 * half), yaw, 480, 240, "");
+        let lit = [214.0f32, 204.0, 196.0];
+        let near = |px: [u8; 3], to: [f32; 3], by: f32| (0..3).map(|k| (px[k] as f32 - to[k]).powi(2)).sum::<f32>().sqrt() < by;
+        let class = |x: usize, y: usize| {
+            let px = p.get(x, y);
+            if near(px, lit, 22.0) { 1 } else if near(px, lit.map(|v| v * 0.68), 22.0) { 2 } else { 0 }
+        };
+        // Rows from the armpit to the top of the shoulder (the picture is 2 * half tall).
+        let row_of = |y: f32| ((c.y + half - y) / (2.0 * half) * 240.0).clamp(0.0, 239.0) as usize;
+        let (top, bottom) = (row_of(ua.y + 0.05), row_of(armpit));
+        let mut stroke = vec![false; 480 * 240];
+        // Along rows, and down columns so that a stroke running across the shoulder (wide
+        // along a row) is found too.
+        for (across, len, other) in [(true, 480usize, top..bottom), (false, 240, 0..480)] {
+            for j in other {
+                let at = |i: usize| if across { (i, j) } else { (j, i) };
+                let shaded = |i: usize| { let (x, y) = at(i); class(x, y) == 2 };
+                let litp = |i: usize| { let (x, y) = at(i); class(x, y) == 1 };
+                let mut i = 0;
+                while i < len {
+                    if !shaded(i) {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i;
+                    while i < len && shaded(i) {
+                        i += 1;
+                    }
+                    let lit_before = (start.saturating_sub(4)..start).any(litp);
+                    let lit_after = (i..(i + 4).min(len)).any(litp);
+                    if i - start < 24 && lit_before && lit_after {
+                        for m in start..i {
+                            let (x, y) = at(m);
+                            if (top..bottom).contains(&y) {
+                                stroke[y * 480 + x] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        stroke.iter().filter(|s| **s).count()
+    })
+}
+
+/// The room `hip_clearance` must leave, millimetres.
+pub const HIP_CLEARANCE: f32 = 25.0;
+
+/// The most `shoulder_strokes` pixels a view may hold. The armpit's own hollow leaves a few
+/// tens; a groove round the armhole leaves 150 to 280 (the round-2 cage), and the body the
+/// cage replaced reaches 130 on one preset.
+pub const SHOULDER_STROKES: usize = 80;
+
 /// The cage as the motion tool reads it, and the surface posed by its own skin weights.
 pub fn skinning(made: &Made) -> (Value, Vec<Face>, f32) {
     use crate::body::{Pose, Rig, Surface, sidecar, skinned};
@@ -2366,6 +2616,7 @@ pub fn run(names: &[&str], out: &std::path::Path) -> Result<Value, String> {
             "cage_quads": made.body.cage.faces.len(),
             "cage_open_edges": made.body.cage.open_edges(),
             "arm_clearance_mm": crate::thousandths(arm_clearance(&made)),
+            "hip_clearance_mm": crate::thousandths(hip_clearance(&made).0),
             "measured": measured(&f, spec, &made.body.skeleton),
             "posed_worst_stretch": crate::thousandths(stretch),
             "body_json": table,
@@ -2432,7 +2683,9 @@ mod tests {
         let p = figure::preset("standard").expect("standard");
         let f = |q: Vec3| m.field(q, 3);
         let probe = Probe::new(&f, &m, p.height / p.heads);
-        let (mine, theirs) = (probe.proportions(), m.proportions());
+        // The probe also measures the foot and ankle, which the figure does not.
+        let theirs = m.proportions();
+        let mine: Vec<_> = probe.proportions().into_iter().filter(|(a, _)| theirs.iter().any(|(b, _)| a == b)).collect();
         assert_eq!(mine.len(), theirs.len());
         for ((a, x), (b, y)) in mine.iter().zip(&theirs) {
             assert_eq!(a, b);
@@ -2461,6 +2714,10 @@ mod tests {
             let failed: Vec<_> = figure::check_proportions(&s.name, &probe.proportions()).into_iter().filter(|c| c.gated && !c.ok()).map(|c| (c.name, c.value)).collect();
             assert!(failed.is_empty(), "{}: {failed:?}", s.name);
             assert!(arm_clearance(&made) > 0.0, "{}: arm in the trunk", s.name);
+            let (room, at) = hip_clearance(&made);
+            assert!(room >= HIP_CLEARANCE, "{}: the hanging arm is {room:.1} mm from the hip at {at:.3} m (at least {HIP_CLEARANCE})", s.name);
+            let strokes = shoulder_strokes(&made);
+            assert!(strokes.iter().all(|&n| n <= SHOULDER_STROKES), "{}: shadow strokes over the shoulders {strokes:?} (front, back; at most {SHOULDER_STROKES} px)", s.name);
             let (low, high) = chest_box(s.height, s.trunk["waist"].y, s.trunk["shoulder"].y, s.trunk["shoulder"].width / 2000.0);
             let body = made.full.triangles();
             for yaw in [0.0f32, 40.0] {
@@ -2482,6 +2739,76 @@ mod tests {
             let (table, _, stretch) = skinning(&made);
             assert!(table["total_mass_kg"].as_f64().unwrap_or(0.0) > 20.0, "{}: {table}", s.name);
             assert!(stretch < 12.0, "{}: stretch {stretch}", s.name);
+        }
+    }
+
+    /// Close-ups of the shoulders (front, 40 degrees, side, back) and of the left wrist (outer
+    /// side, front, inner side, back) for every preset, into `out/cage/`.
+    #[test]
+    #[ignore]
+    fn print_closeups() {
+        let only = std::env::var("CAGE_PRESET").ok();
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/cage");
+        std::fs::create_dir_all(&out).expect("out");
+        for s in specs().iter().filter(|s| only.as_deref().is_none_or(|n| n == s.name)) {
+            let made = make(s, 3);
+            let (ua, hand) = (made.body.skeleton.joints["UpperArm"], made.body.skeleton.joints["Hand"]);
+            let half = 0.13 * s.height / 1.62;
+            let c = vec3(0.0, ua.y - 0.04, 0.0);
+            let mut cells = Vec::new();
+            for yaw in [0.0f32, 40.0, 90.0, 180.0] {
+                cells.push(picture(&made.drawn, c - vec3(2.0 * half, half, 2.0 * half), c + vec3(2.0 * half, half, 2.0 * half), yaw, 480, 240, &format!("{} {yaw:.0}", s.name)));
+            }
+            let w = hand;
+            let r = 0.06 * s.height / 1.62;
+            for yaw in [-90.0f32, 0.0, 90.0, 180.0] {
+                cells.push(picture(&made.drawn, w - Vec3::splat(r), w + Vec3::splat(r), yaw, 240, 240, &format!("WRIST {yaw:.0}")));
+            }
+            let top: Vec<&Image> = cells[..4].iter().collect();
+            let bottom: Vec<&Image> = cells[4..].iter().collect();
+            let sheet = stack(&[&stack(&top[..2], 2, false), &stack(&top[2..], 2, false), &stack(&bottom, 2, false)], 2, true);
+            std::fs::write(out.join(format!("close_{}.png", s.name)), sheet.png().expect("png")).expect("write");
+        }
+    }
+
+    /// The outline flaws of a preset (CAGE_PRESET) and its side outline over the chest, for
+    /// smoothing the trunk loops.
+    #[test]
+    #[ignore]
+    fn print_side_outline() {
+        let name = std::env::var("CAGE_PRESET").unwrap_or_else(|_| "standard".into());
+        let s = spec(&name).expect("preset");
+        let made = make(s, 3);
+        let bare_field = MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect());
+        let f = |p: Vec3| bare_field.distance(p);
+        let probe = Probe::new(&f, &made.mannequin, made.body.head);
+        for fl in probe.flaws() {
+            println!("flaw {} {} {} {}", fl.edge, fl.place, fl.kind, fl.height_m);
+        }
+        for o in probe.outlines() {
+            if o.0 == "side" {
+                let line: Vec<String> = o.2.iter().enumerate().map(|(i, v)| (o.1 + i as f32 * ROW, v)).filter(|(y, _)| (0.68 * s.height..0.84 * s.height).contains(y)).map(|(y, v)| format!("{y:.3}:{:.1}", v * 1000.0)).collect();
+                println!("{}", line.join(" "));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn print_hip_clearance() {
+        let only = std::env::var("CAGE_PRESET").ok();
+        for s in specs().iter().filter(|s| only.as_deref().is_none_or(|n| n == s.name)) {
+            let made = make(s, 3);
+            let (room, at) = hip_clearance(&made);
+            let strokes = shoulder_strokes(&made);
+            let current = if std::env::var("CAGE_CURRENT").is_ok() {
+                let (m, faces, _) = current(&s.name, 0.004);
+                let p = figure::preset(&s.name).expect("figure preset");
+                format!("{:?}", strokes_of(&faces, p.height, m.skeleton.joints["UpperArm"].y, s.trunk["chest"].y * p.height))
+            } else {
+                String::new()
+            };
+            println!("{} arms_out {} hip clearance {room:.1} mm at {at:.3} m, armpit {:.1}, strokes {strokes:?} current {current}", s.name, s.arms_out, arm_clearance(&made));
         }
     }
 

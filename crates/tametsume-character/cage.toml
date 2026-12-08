@@ -41,7 +41,7 @@ shoulders = 1.0
 hips = 1.0
 arm = 1.0
 neck = 1.0
-arms_out = 0.03
+arms_out = 0.035
 hand_size = 1.0
 foot_size = 1.0
 square = 2.2
@@ -155,6 +155,7 @@ height = 1.66
 heads = 7.3
 hip_joint = 0.557
 knee_joint = 0.325
+arms_out = 0.045
 
 [preset.trunk]
 seat = { y = 0.561, width = 312, front = 84, back = 118 }
@@ -242,3 +243,228 @@ length = 80
 heel = 48
 instep = 60
 width = 100
+
+# A fit woman: broad shoulders, a waist that tapers less, firm limbs with a squarer section.
+[[preset]]
+name = "athletic"
+base = "standard"
+height = 1.69
+heads = 7.3
+hip_joint = 0.555
+knee_joint = 0.32
+shoulders = 1.07
+hips = 0.95
+square = 2.35
+
+[preset.trunk]
+seat = { y = 0.558, width = 282, front = 80, back = 104 }
+hip = { y = 0.585, width = 264, front = 78, back = 94 }
+waist_low = { y = 0.618, width = 238, front = 72, back = 70 }
+waist = { y = 0.659, width = 204, front = 66, back = 62 }
+underbust = { y = 0.714, width = 212, front = 80, back = 76 }
+bust = { y = 0.749, width = 220, front = 86, back = 80 }
+chest = { y = 0.771, width = 226, front = 82, back = 76 }
+shoulder = { y = 0.809, width = 366, front = 58, back = 66 }
+neck_base = { y = 0.837, width = 108, front = 48, back = 52 }
+neck = { y = 0.863, width = 94, front = 48, back = 48 }
+
+[preset.leg]
+thigh_top = { front = 84, back = 94, inner = 66, outer = 70 }
+thigh = { front = 84, back = 82, inner = 63, outer = 68 }
+thigh_low = { front = 72, back = 64, inner = 62, outer = 68 }
+above_knee = { front = 54, back = 48, inner = 58, outer = 46 }
+knee = { front = 50, back = 44, inner = 48, outer = 45 }
+calf = { front = 42, back = 70, inner = 58, outer = 56 }
+shin = { front = 30, back = 41, inner = 32, outer = 31 }
+ankle = { front = 27, back = 24, inner = 25, outer = 23 }
+
+[preset.arm_loop]
+upper_arm = { front = 42, back = 43, inner = 35, outer = 52 }
+arm_low = { front = 37, back = 35, inner = 32, outer = 35 }
+elbow = { front = 31, back = 35, inner = 30, outer = 30 }
+forearm = { front = 38, back = 34, inner = 35, outer = 37 }
+forearm_low = { front = 30, back = 28, inner = 29, outer = 26 }
+wrist = { front = 23, back = 23, inner = 17, outer = 18 }
+
+[preset.bust]
+spacing = 65
+projection = 30
+size = 58
+
+[preset.crotch]
+y = 0.512
+mound = 50
+cleft = 36
+length = 92
+
+# Soft and round: a full belly and hips, thick upper arms and thighs, a shorter neck.
+[[preset]]
+name = "soft"
+base = "standard"
+height = 1.60
+heads = 7.0
+hip_joint = 0.545
+knee_joint = 0.315
+shoulders = 0.97
+hips = 1.08
+arms_out = 0.09
+square = 2.0
+
+[preset.trunk]
+seat = { y = 0.548, width = 334, front = 98, back = 122 }
+hip = { y = 0.577, width = 318, front = 104, back = 112 }
+waist_low = { y = 0.612, width = 296, front = 118, back = 94 }
+waist = { y = 0.655, width = 262, front = 112, back = 82 }
+underbust = { y = 0.710, width = 240, front = 98, back = 84 }
+bust = { y = 0.746, width = 236, front = 100, back = 88 }
+chest = { y = 0.769, width = 222, front = 92, back = 82 }
+shoulder = { y = 0.807, width = 348, front = 62, back = 70 }
+neck_base = { y = 0.834, width = 114, front = 52, back = 56 }
+neck = { y = 0.860, width = 100, front = 52, back = 52 }
+
+[preset.leg]
+thigh_top = { front = 98, back = 110, inner = 79, outer = 82 }
+thigh = { front = 92, back = 96, inner = 78, outer = 80 }
+thigh_low = { front = 80, back = 74, inner = 75, outer = 78 }
+above_knee = { front = 62, back = 56, inner = 68, outer = 56 }
+knee = { front = 58, back = 50, inner = 56, outer = 52 }
+calf = { front = 46, back = 76, inner = 64, outer = 62 }
+shin = { front = 34, back = 46, inner = 36, outer = 35 }
+ankle = { front = 31, back = 28, inner = 29, outer = 27 }
+
+[preset.arm_loop]
+upper_arm = { front = 48, back = 52, inner = 42, outer = 54 }
+arm_low = { front = 42, back = 42, inner = 38, outer = 40 }
+elbow = { front = 35, back = 39, inner = 34, outer = 34 }
+forearm = { front = 41, back = 37, inner = 39, outer = 40 }
+forearm_low = { front = 33, back = 31, inner = 32, outer = 29 }
+wrist = { front = 25, back = 25, inner = 19, outer = 20 }
+
+[preset.bust]
+spacing = 64
+projection = 42
+size = 68
+
+[preset.crotch]
+y = 0.500
+mound = 58
+cleft = 40
+length = 104
+
+[preset.foot]
+heel = 42
+instep = 53
+width = 92
+
+# A lean young man: broad shoulders on a narrow frame, flat chest, long shins.
+[[preset]]
+name = "slim_male"
+base = "muscular_male"
+height = 1.77
+heads = 8.0
+hip_joint = 0.57
+knee_joint = 0.30
+shoulders = 1.25
+hips = 0.88
+neck = 1.08
+arm = 0.99
+square = 2.4
+
+[preset.trunk]
+seat = { y = 0.574, width = 258, front = 80, back = 90 }
+hip = { y = 0.601, width = 254, front = 78, back = 86 }
+waist_low = { y = 0.640, width = 244, front = 74, back = 70 }
+waist = { y = 0.668, width = 236, front = 72, back = 70 }
+underbust = { y = 0.728, width = 262, front = 86, back = 80 }
+bust = { y = 0.757, width = 274, front = 90, back = 84 }
+chest = { y = 0.781, width = 270, front = 88, back = 82 }
+shoulder = { y = 0.821, width = 360, front = 62, back = 74 }
+neck_base = { y = 0.849, width = 124, front = 54, back = 60 }
+neck = { y = 0.877, width = 110, front = 52, back = 54 }
+
+[preset.leg]
+thigh_top = { front = 84, back = 92, inner = 66, outer = 68 }
+thigh = { front = 86, back = 80, inner = 62, outer = 72 }
+thigh_low = { front = 76, back = 64, inner = 66, outer = 64 }
+above_knee = { front = 54, back = 46, inner = 60, outer = 44 }
+knee = { front = 54, back = 46, inner = 50, outer = 48 }
+calf = { front = 44, back = 76, inner = 60, outer = 58 }
+shin = { front = 32, back = 44, inner = 33, outer = 32 }
+ankle = { front = 31, back = 26, inner = 31, outer = 28 }
+
+[preset.arm_loop]
+upper_arm = { front = 44, back = 48, inner = 38, outer = 50 }
+arm_low = { front = 39, back = 37, inner = 34, outer = 37 }
+elbow = { front = 34, back = 39, inner = 34, outer = 34 }
+forearm = { front = 44, back = 39, inner = 41, outer = 44 }
+forearm_low = { front = 34, back = 31, inner = 32, outer = 30 }
+wrist = { front = 29, back = 29, inner = 20, outer = 20 }
+
+[preset.crotch]
+y = 0.522
+mound = 62
+cleft = 62
+length = 76
+
+[preset.foot]
+heel = 45
+instep = 56
+width = 94
+
+# A tall fashion model: long legs, narrow everywhere, small bust.
+[[preset]]
+name = "tall_model"
+base = "slender"
+height = 1.80
+heads = 8.0
+hip_joint = 0.59
+knee_joint = 0.33
+shoulders = 1.0
+hips = 0.96
+arm = 0.99
+
+[preset.trunk]
+seat = { y = 0.590, width = 276, front = 72, back = 94 }
+hip = { y = 0.616, width = 254, front = 70, back = 86 }
+waist_low = { y = 0.645, width = 222, front = 66, back = 62 }
+waist = { y = 0.681, width = 180, front = 60, back = 53 }
+underbust = { y = 0.731, width = 176, front = 70, back = 62 }
+bust = { y = 0.762, width = 178, front = 75, back = 68 }
+chest = { y = 0.782, width = 186, front = 68, back = 62 }
+shoulder = { y = 0.817, width = 320, front = 48, back = 53 }
+neck_base = { y = 0.844, width = 90, front = 40, back = 43 }
+neck = { y = 0.870, width = 80, front = 42, back = 42 }
+
+[preset.leg]
+thigh_top = { front = 72, back = 84, inner = 62, outer = 60 }
+thigh = { front = 70, back = 72, inner = 58, outer = 64 }
+thigh_low = { front = 60, back = 55, inner = 56, outer = 58 }
+above_knee = { front = 46, back = 41, inner = 52, outer = 41 }
+knee = { front = 44, back = 38, inner = 42, outer = 40 }
+calf = { front = 35, back = 58, inner = 48, outer = 46 }
+shin = { front = 26, back = 36, inner = 28, outer = 27 }
+ankle = { front = 24, back = 21, inner = 22, outer = 20 }
+
+[preset.arm_loop]
+upper_arm = { front = 33, back = 34, inner = 29, outer = 36 }
+arm_low = { front = 29, back = 28, inner = 27, outer = 28 }
+elbow = { front = 26, back = 29, inner = 26, outer = 26 }
+forearm = { front = 31, back = 28, inner = 29, outer = 30 }
+forearm_low = { front = 26, back = 24, inner = 25, outer = 23 }
+wrist = { front = 21, back = 21, inner = 16, outer = 16 }
+
+[preset.bust]
+spacing = 54
+projection = 28
+size = 50
+
+[preset.crotch]
+y = 0.540
+mound = 46
+cleft = 30
+length = 82
+
+[preset.foot]
+heel = 38
+instep = 48
+width = 82
