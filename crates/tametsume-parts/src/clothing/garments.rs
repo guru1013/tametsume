@@ -619,16 +619,27 @@ impl Tailor<'_> {
         let form = self.form.clone();
         let coat = spec.kind == Kind::Coat;
         let base = match spec.kind {
-            Kind::Shirt => 0.0045,
+            Kind::Shirt => 0.002,
             Kind::Jacket => 0.0075,
             _ => 0.009,
         };
         let off = base + spec.looseness * 0.016;
         // A coat's skirt is separate, and covers where its body is cut off.
         let hem = if coat { form.spine.y - 0.055 } else { self.down(spec.length) };
+        // Ease in cm round the chest, waist and hips: a fitted shirt 2-4 at the chest and 3-6 at the
+        // waist, a tailored jacket 6-10 at the chest and a shaped waist (circumference is 2 pi times this).
+        let waist_cut = match spec.kind {
+            Kind::Jacket => 0.45,
+            Kind::Shirt => 0.3,
+            _ => 0.0,
+        };
+        let waist_y = form.spine.y;
         let skin: Field = {
             let form = form.clone();
-            Arc::new(move |p| form.body(p) - off - form.ease(p))
+            Arc::new(move |p| {
+                let at = smooth(0.1, 0.0, (p.y - waist_y).abs());
+                form.body(p) - off * (1.0 - waist_cut * at) - form.ease(p)
+            })
         };
         let close = over(skin, &self.layers, false);
         let chest = form.chest_joint.y + 0.10;
@@ -637,7 +648,7 @@ impl Tailor<'_> {
         let fitted = hanging.clone();
         hanging.taut_around();
         hanging.taut_down();
-        let drape = (spec.looseness * 1.25).min(0.92);
+        let drape = if coat { (spec.looseness * 1.25).min(0.92) } else { (spec.looseness * 0.6).min(0.6) };
         let hips = form.leg_line[0].y + 0.02;
         let field: Field = Arc::new(move |p| {
             let d = close(p);

@@ -54,6 +54,8 @@ Issues (error unless marked warning; each message says what to change):
   cloth_unstable       the cloth simulation blew up (not finite, or its energy ran away): stiffer fabric or fewer details
   cloth_frozen         (warning) hanging cloth did not move at all when the body did: pinned or inside the body
   arm_in_cloth         (warning) a hanging hem reaches the arms at rest
+  body_hidden          a fitted shirt, jacket or bodysuit stands off the waist by more than its cut allows (plus what is worn beneath):
+                       it bridges chest to hip; lower `looseness`
   hidden               a garment is mostly inside the body and never shows
   covered_up           (warning) a garment lies wholly under the ones over it
   too_many_triangles   over 14000 for one garment or 40000 in all: lower detail

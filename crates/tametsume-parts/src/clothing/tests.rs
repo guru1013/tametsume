@@ -423,3 +423,21 @@ fn weights_are_whole_and_the_part_describes_what_it_covers() {
     assert!(garments.iter().all(|g| g["shade"] != g["color"]));
     assert!(part.meta["colliders"].as_array().unwrap().len() >= 4);
 }
+
+#[test]
+fn body_hidden_fires_when_a_fitted_jacket_bridges_chest_to_hip() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"shirt\"\nlooseness = 0.3\n[[garment]]\ntype = \"jacket\"\nlooseness = 0.4\n", "standard");
+    let v = verdict(&outfit, &w, &[]);
+    assert!(!v.issues.iter().any(|i| i.code == "body_hidden"), "a shaped jacket is fine: {:?}", v.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    // Straighten the waist out to the width of the chest, as a box does.
+    let waist = outfit.form.spine.y;
+    for s in outfit.sheets.iter_mut().filter(|s| s.garment == 1 && !s.drape) {
+        for p in s.mesh.positions.iter_mut() {
+            let near = ((p.y - waist).abs() < 0.09) as u8 as f32;
+            let out = glam::vec3(p.x, 0.0, p.z).normalize_or_zero();
+            *p += out * 0.035 * near;
+        }
+    }
+    let v = verdict(&outfit, &w, &[]);
+    assert!(v.issues.iter().any(|i| i.code == "body_hidden" && i.level == "error"));
+}

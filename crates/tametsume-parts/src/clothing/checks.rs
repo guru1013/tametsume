@@ -307,9 +307,9 @@ pub struct Verdict {
 }
 
 /// Every code this harness can report; the guide lists each.
-pub const CODES: [&str; 15] = [
+pub const CODES: [&str; 16] = [
     "skin_through", "bare_skin", "skin_posed", "fold_pinch", "layers_cross", "layers_cross_posed", "open_seam", "tears", "hem_in_legs",
-    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen",
+    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen", "body_hidden",
 ];
 
 fn issue(level: &'static str, code: &'static str, message: String) -> Issue {
@@ -718,6 +718,23 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
         }
     }
 
+    // A fitted garment follows the waist: its ease there stays within the cut's own.
+    for g in 0..outfit.garments.len() {
+        if let Some((chest, waist, allowed)) = waist_gaps(outfit, g) {
+            metrics.insert(format!("waist_gap_{}", g + 1), json!({ "chest_cm": chest * 100.0, "waist_cm": waist * 100.0, "allowed_cm": allowed * 100.0 }));
+            if waist > allowed {
+                issues.push(issue(
+                    "error",
+                    "body_hidden",
+                    format!(
+                        "{} stands {:.1} cm off the waist (the cut allows {:.1}, the chest is {:.1}): it bridges chest to hip and hides the body's curve; lower `looseness` or add waist suppression",
+                        label(outfit, g as u32), waist * 100.0, allowed * 100.0, chest * 100.0
+                    ),
+                ));
+            }
+        }
+    }
+
     // An arm in a hanging hem.
     for g in 0..outfit.garments.len() {
         let hanging = cloth_tris(outfit, None, |s| s.drape && s.garment == g);
@@ -751,6 +768,48 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
     Ok(Verdict { issues, metrics: Value::Object(metrics), covers })
 }
 
+
+/// For a fitted shirt, jacket or bodysuit: how far its cloth stands off the body at the chest and at
+/// the waist (the 80th percentile of the corners in a thin band, sleeves left out), and how far the
+/// cut allows at the waist. None for loose garments and other kinds.
+pub fn waist_gaps(outfit: &Outfit, g: usize) -> Option<(f32, f32, f32)> {
+    use super::spec::Kind;
+    let spec = &outfit.garments[g];
+    let (base, fitted) = match spec.kind {
+        Kind::Shirt => (0.002, spec.looseness <= 0.55),
+        Kind::Jacket => (0.0075, spec.looseness <= 0.55),
+        Kind::Bodysuit => (0.0045, true),
+        _ => return None,
+    };
+    let form = &outfit.form;
+    if !fitted {
+        return None;
+    }
+    let gap = |y: f32| band_gap(outfit, g, y);
+    let chest = gap(form.chest_joint.y - 0.03)?;
+    let waist = gap(form.spine.y)?;
+    // What is worn beneath stands off the body too, and holds this one out by as much.
+    let under = (0..g).filter_map(|h| band_gap(outfit, h, form.spine.y)).fold(0.0, f32::max);
+    Some((chest, waist, base + spec.looseness * 0.016 + 0.012 + under))
+}
+
+/// The 80th percentile of the distance from the body of one garment's trunk cloth in a thin band.
+fn band_gap(outfit: &Outfit, g: usize, y: f32) -> Option<f32> {
+    let form = &outfit.form;
+    let mut near: Vec<f32> = Vec::new();
+    for s in outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth && !s.drape && !s.arm) {
+        for p in &s.mesh.positions {
+            if (p.y - y).abs() < 0.012 && form.arm(*p) > 0.05 {
+                near.push(form.body(*p));
+            }
+        }
+    }
+    if near.len() < 12 {
+        return None;
+    }
+    near.sort_by(|a, b| a.total_cmp(b));
+    Some(near[near.len() * 4 / 5])
+}
 
 /// Open and unusual edges of a garment's cloth, welded by position.
 pub fn open_edges(outfit: &Outfit, g: usize) -> (usize, usize, usize, Option<Vec3>) {
