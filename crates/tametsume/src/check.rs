@@ -927,7 +927,8 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     }
 
     let chained = chain(clip);
-    for c in chained.iter().filter(|_| clip.windup) {
+    // Weightless, the hips swing back against a blow by design: the ground-driven chain is moot.
+    for c in chained.iter().filter(|_| clip.windup && !clip.floating) {
         for (level, code, message) in chain_issues(c) {
             issue(level, code, c.t, message);
         }

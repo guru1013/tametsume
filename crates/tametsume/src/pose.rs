@@ -108,6 +108,12 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
         Kind::Empty => pose.fingers[1] = Hand::RELAX,
         _ => {}
     }
+    if spec.float.is_some() {
+        // Legs left to hang: knees soft, toes pointed, one a little higher and further back.
+        pose.air = 1.0;
+        pose.feet = [model([-0.08, 0.34, -0.17]), model([0.08, 0.27, -0.07])];
+        pose.foot_turn = [Vec2::new(-6.0, 50.0), Vec2::new(8.0, 40.0)];
+    }
     for p in chain.iter().rev() {
         apply(&mut pose, p)?;
     }

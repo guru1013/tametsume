@@ -63,6 +63,7 @@ it keeps creeping (`drift`).
 - Flips use `flip` (head over heels, negative for a back flip) and cartwheels `tumble`, both
   about the pelvis and counting past 360. Tuck the feet toward the hips while upside down and
   key `air = true` from take-off to landing; the pelvis stays put and the game carries the body.
+- A character that hovers or floats the whole motion gets `[float]` (docs/motion-file.md): no floor, hanging legs that trail the pelvis, and a body that turns back against its own blows. Write the legs only where they act (a kick, a tuck); the hang is supplied. Exaggerate the reaction for anime: a big swing should fold the whole body round it.
 - Off the ground (jumps, dives) set `air = true` on those poses. The game moves the body, so keep
   the hips at standing height and tuck or trail the feet; the floor checks and foot planting are
   off there. Drop it again on the landing pose.

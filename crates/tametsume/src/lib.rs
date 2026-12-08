@@ -89,7 +89,9 @@ pub fn build(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(Str
     let Loaded { clip, previous, next, table } = load(path, skeleton, set)?;
     safe_name(&clip.name)?;
     let mut report = check::check(&clip, previous.as_ref());
-    report.issues.extend(advise::advise(&table, skeleton, previous.as_ref(), &clip));
+    if !clip.floating {
+        report.issues.extend(advise::advise(&table, skeleton, previous.as_ref(), &clip));
+    }
     report.issues.extend(next.and_then(|n| check::handover(&clip, &n)));
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));

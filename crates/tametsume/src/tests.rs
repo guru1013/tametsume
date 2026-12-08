@@ -1620,3 +1620,31 @@ fn anime_spacing_lingers_on_the_poses_and_hands_the_crossing_to_the_game() {
     let report = crate::check::check(&drawn, None);
     assert!(report.issues.iter().all(|i| !matches!(i.code.as_ref(), "blink_swing" | "hand_jump") || i.level == "hint"));
 }
+
+#[test]
+fn a_floating_body_trails_its_legs_and_turns_back_against_a_blow() {
+    let motion = |float: &str| format!(
+        "name = \"f\"\n[weapon]\nkind = \"empty\"\n{float}\n[poses.a]\nchest_turn = [-30, 0, 0]\n\
+         [poses.b]\nhips = [0.0, 0.0, 0.4]\nchest_turn = [40, 0, 0]\nright_hand = [0.1, 1.3, 0.6]\n\
+         [[keys]]\nt = 0\npose = \"a\"\n[[keys]]\nt = 0.5\npose = \"b\"\nhit = true\n[[keys]]\nt = 1.0\npose = \"b\"\n");
+    let clip = |float: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&motion(float)).unwrap();
+        crate::compile::compile(&spec, &Skeleton::default(), None).unwrap()
+    };
+    let (floating, standing) = (clip("[float]"), clip(""));
+    let at = |c: &crate::compile::Clip, t: f32, b: Bone| c.frames[(t * 60.0).round() as usize].position[b as usize];
+    // Off the floor, legs hanging: the feet are well above it.
+    assert!(at(&floating, 0.0, Bone::LFoot).y > at(&standing, 0.0, Bone::LFoot).y + 0.1);
+    // The feet go where the pelvis goes, a moment later.
+    let travel = |t: f32, b: Bone| at(&floating, t, b).z - at(&floating, 0.0, b).z;
+    assert!(travel(1.0, Bone::LFoot).abs() > 0.3, "{}", travel(1.0, Bone::LFoot));
+    assert!(travel(0.25, Bone::LFoot).abs() < travel(0.25, Bone::Hips).abs());
+    // Turning the chest one way turns the hips the other: no ground to push from.
+    let facing = |c: &crate::compile::Clip, t: f32, b: Bone| (c.frames[(t * 60.0).round() as usize].rotation[b as usize] * glam::Vec3::NEG_Z).x;
+    let chest = facing(&standing, 0.5, Bone::UpperChest) - facing(&standing, 0.0, Bone::UpperChest);
+    let hips_back = facing(&floating, 0.5, Bone::Hips) - facing(&standing, 0.5, Bone::Hips);
+    assert!(chest.abs() > 0.3 && hips_back * chest < 0.0 && hips_back.abs() > 0.1, "chest {chest} hips {hips_back}");
+    let report = crate::check::check(&floating, None);
+    assert!(report.issues.iter().all(|i| !matches!(i.code.as_ref(), "foot_slide" | "stiff_hit" | "trunk_against")), "{:?}",
+        report.issues.iter().map(|i| &i.code).collect::<Vec<_>>());
+}

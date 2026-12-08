@@ -184,6 +184,16 @@ not a ragdoll: it moves the hips, chest, hands and weapon, and the solver keeps 
 anatomical. It does not model balance or falling, and momentum does not carry into an `after`
 attack.
 
+`[float]`: the character hovers, floats or drifts weightless for the whole motion (a flying
+caster, a ghost, a fighter in zero gravity). Every pose is off the ground unless it says
+`air = false`. Legs left unwritten hang relaxed (knees soft, toes pointed, one higher than the
+other); feet are measured from the pelvis and trail it by `dangle` seconds (0.1), turned as the
+pelvis was then. Twisting the chest turns the hips and legs back by `reaction` of that twist
+(0.35), since there is no floor to push from: a blow swings the legs the other way. The body
+rises and sinks by `bob` metres (0.02) `rate` times a second (0.45; a loop gets a whole number).
+Ground-driven measures are off: foot slide, the floor, `stiff_hit`, and the trunk chain and its
+advice. An empty `[float]` table takes all the defaults.
+
 `[feel]`: `tsume` (0 to 1, anime spacing, 溜め・詰め: the in-betweens are packed toward the keys, so the body lingers on each strong pose and crosses to the next in a few frames; a move eased `in` still arrives at speed, and a move under about 0.1 s is left as written so its crossing keeps two or three frames. From 0.5 up the fast crossings are hints rather than `limb_snap`, `blink_swing` and `hand_jump` warnings, and clip.json's `smears` lists each frame where a hand, foot or the weapon tip crosses more than 10 cm, with where it was before and after, for the game to draw a smear or speed lines), `weight` (0 anime, 1 physical), `punch` (exaggerate wind-up and follow-through),
 `drift` (how much a held pose keeps creeping), `step_fps` (12 for "on twos"), `breath`,
 `hips_lead`, `chest_lead`, `blade_drag`, `head_drag`, `follow_hz`, `follow_decay`, and `chain`

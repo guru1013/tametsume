@@ -221,6 +221,9 @@ fn after_holds(keys: &[Key], t: f32, offset: f32) -> f32 {
     offset.max(0.0)
 }
 
+/// Pelvis height of the body positions are written for.
+const STANDING_HIPS: f32 = 0.91;
+
 /// Shoulder height used as the pivot for hand arcs.
 const PIVOT: Vec3 = Vec3::new(0.0, 1.22, 0.0);
 
@@ -322,6 +325,30 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     }
     for (a, b, k) in overshoot(keys, t - 0.07, hz, decay) {
         out.head_turn += (b.head_turn - a.head_turn) * k * 0.7;
+    }
+
+    if let Some(fl) = &spec.float {
+        // With nothing to push from, twisting the chest against the pelvis turns both: the
+        // chest goes less far than written and the hips and legs swing the other way.
+        let back = (out.chest_turn - keys[0].pose.chest_turn) * fl.reaction.clamp(0.0, 1.0);
+        out.hips_turn -= back;
+        // The legs hang from the pelvis and trail it: they are carried by where the pelvis was a
+        // moment ago, turned as it was then.
+        let (a, b, x) = at(t - fl.dangle);
+        let (was, was_turn) = (v(a.hips, b.hips, x), v(a.hips_turn, b.hips_turn, x) - back);
+        let pelvis = Vec3::new(0.0, STANDING_HIPS, 0.0);
+        let swing = crate::pose::turn(was_turn);
+        for s in 0..2 {
+            out.feet[s] = was + pelvis + swing * (out.feet[s] - pelvis);
+        }
+        let rate = cycle.map_or(fl.rate, |c| (c * fl.rate).round().max(1.0) / c);
+        let bob = (t * TAU * rate).sin() * fl.bob;
+        out.hips.y += bob;
+        out.right_hand.y += bob;
+        out.left_hand.y += bob;
+        for s in 0..2 {
+            out.feet[s].y += bob;
+        }
     }
 
     // Breathing, faded in only while the keys are holding still. A loop breathes throughout, a

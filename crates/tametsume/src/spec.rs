@@ -282,6 +282,11 @@ pub struct MotionSpec {
     pub keys: Vec<KeySpec>,
     /// Mass, gravity and strength. Absent, the poses are played as written.
     pub physics: Option<Physics>,
+    /// Hovering, floating or drifting weightless for the whole motion. There is no floor:
+    /// every pose is off the ground unless it says `air = false`, unwritten legs hang relaxed,
+    /// the feet are measured from the pelvis and trail it, and a blow turns the hips and legs
+    /// back against it, since nothing pushes from the ground.
+    pub float: Option<Float>,
     /// Expressions over time.
     #[serde(default)]
     pub face: Vec<FaceKey>,
@@ -306,6 +311,26 @@ pub struct Physics {
     pub right_hand: f32,
     pub left_hand: f32,
     pub torso: f32,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(default, deny_unknown_fields)]
+pub struct Float {
+    /// Metres the body rises and sinks while hovering.
+    pub bob: f32,
+    /// Rises per second (a loop gets a whole number of them).
+    pub rate: f32,
+    /// Seconds the hanging legs trail the pelvis.
+    pub dangle: f32,
+    /// How far the hips and legs turn back against the chest's turn, 0..1. With nothing to
+    /// push from, a swing one way turns the rest of the body the other.
+    pub reaction: f32,
+}
+
+impl Default for Float {
+    fn default() -> Self {
+        Self { bob: 0.02, rate: 0.45, dangle: 0.1, reaction: 0.35 }
+    }
 }
 
 impl Default for Physics {

@@ -45,6 +45,8 @@ pub struct Clip {
     pub weapon_mass: f32,
     /// Anime spacing (`[feel] tsume`): fast crossings are smears to draw, not snaps.
     pub tsume: f32,
+    /// `[float]`: weightless the whole motion, so ground-driven measures do not apply.
+    pub floating: bool,
 }
 
 pub const TAIL: usize = 7;
@@ -177,6 +179,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
             _ => crate::physics::weapon_mass(&spec.weapon),
         },
         tsume: spec.feel.tsume,
+        floating: spec.float.is_some(),
     })
 }
 
@@ -256,6 +259,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         fires: None,
         weapon_mass: clips.first().map_or(1.1, |c| c.weapon_mass),
         tsume: clips.iter().map(|c| c.tsume).fold(0.0, f32::max),
+        floating: clips.iter().all(|c| c.floating),
     };
     for (i, clip) in clips.iter().enumerate() {
         // The cancel frame itself is dropped: it is the next clip's first frame.

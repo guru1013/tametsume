@@ -1,0 +1,40 @@
+# Hovering idle: no floor. The body rises and sinks, the hips shift slowly against the chest,
+# and the hanging legs trail the pelvis.
+name = "hover_idle"
+loop = true
+
+[weapon]
+kind = "empty"
+
+[float]
+
+[poses.hang]
+hips = [0.0, 0.0, 0.0]
+hips_turn = [6, 4, -3]
+chest_turn = [-8, -6, 4]
+head_turn = [4, -4, 0]
+right_hand = [0.34, 0.92, 0.10]
+right_elbow = [0.7, -0.7, -0.2]
+left_hand = [-0.36, 0.98, 0.04]
+left_elbow = [-0.7, -0.6, -0.3]
+right_fingers = "open"
+left_fingers = "spread"
+
+[poses.drift]
+from = "hang"
+hips = [0.02, 0.01, 0.0]
+hips_turn = [-6, 6, 3]
+chest_turn = [8, -4, -4]
+head_turn = [-4, -6, 0]
+right_hand = [0.38, 1.0, 0.06]
+left_hand = [-0.32, 0.9, 0.10]
+
+[[keys]]
+t = 0.0
+pose = "hang"
+[[keys]]
+t = 1.6
+pose = "drift"
+[[keys]]
+t = 3.2
+pose = "hang"
