@@ -38,6 +38,8 @@ foot_head = [0.81, 0.87]
 shoulder_height = [0.795, 0.81]
 waist_height = [0.65, 0.69]
 torso_leg = [0.52, 0.61]
+instep = [0.21, 0.27]
+ankle_calf = [0.50, 0.62]
 
 [[row]]
 preset = "slender"
@@ -57,6 +59,8 @@ foot_head = [0.81, 0.87]
 shoulder_height = [0.795, 0.81]
 waist_height = [0.65, 0.69]
 torso_leg = [0.52, 0.61]
+instep = [0.21, 0.27]
+ankle_calf = [0.50, 0.62]
 
 [[row]]
 preset = "glamorous"
@@ -76,6 +80,8 @@ foot_head = [0.81, 0.87]
 shoulder_height = [0.795, 0.81]
 waist_height = [0.65, 0.69]
 torso_leg = [0.52, 0.61]
+instep = [0.21, 0.27]
+ankle_calf = [0.50, 0.62]
 
 [[row]]
 preset = "athletic"
@@ -95,6 +101,8 @@ foot_head = [0.85, 0.90]
 shoulder_height = [0.795, 0.81]
 waist_height = [0.65, 0.69]
 torso_leg = [0.52, 0.61]
+instep = [0.21, 0.27]
+ankle_calf = [0.50, 0.62]
 
 [[row]]
 preset = "soft"
@@ -114,6 +122,8 @@ foot_head = [0.80, 0.85]
 shoulder_height = [0.795, 0.81]
 waist_height = [0.65, 0.69]
 torso_leg = [0.52, 0.61]
+instep = [0.21, 0.27]
+ankle_calf = [0.50, 0.62]
 
 [[row]]
 preset = "tall_model"
@@ -133,6 +143,8 @@ foot_head = [0.81, 0.87]
 shoulder_height = [0.79, 0.82]
 waist_height = [0.64, 0.7]
 torso_leg = [0.5, 0.62]
+instep = [0.21, 0.27]
+ankle_calf = [0.50, 0.62]
 
 [[row]]
 preset = "slim_male"
@@ -152,6 +164,8 @@ foot_head = [0.81, 0.90]
 shoulder_height = [0.79, 0.82]
 waist_height = [0.64, 0.7]
 torso_leg = [0.5, 0.62]
+instep = [0.21, 0.27]
+ankle_calf = [0.50, 0.62]
 
 [[row]]
 preset = "muscular_male"
@@ -171,4 +185,6 @@ foot_head = [0.81, 0.90]
 shoulder_height = [0.79, 0.82]
 waist_height = [0.64, 0.7]
 torso_leg = [0.5, 0.62]
+instep = [0.21, 0.27]
+ankle_calf = [0.50, 0.62]
 

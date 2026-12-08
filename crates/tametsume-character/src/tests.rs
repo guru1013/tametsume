@@ -1121,7 +1121,7 @@ fn the_outline_check_flags_a_ledge_and_leaves_the_presets_quiet() {
         let flaws = m.flaws();
         // Two shallow ripples on the muscular build are known and reported, not hidden: no corner is allowed anywhere.
         // Reported, not yet fixed: the thigh's edges are straighter than they should be, and two shallow ripples on the muscular build.
-        let blocking: Vec<_> = flaws.iter().filter(|f| !f.kind.starts_with("thigh edge") && !(name == "muscular_male" && (f.kind == "ripple" || f.kind == "hip hollow"))).collect();
+        let blocking: Vec<_> = flaws.iter().filter(|f| !f.kind.starts_with("outline_") && !(name == "muscular_male" && (f.kind == "ripple" || f.kind == "hip hollow"))).collect();
         assert!(blocking.is_empty(), "{name}: {flaws:?}");
     }
 }
@@ -1177,6 +1177,14 @@ fn dump_proportions() {
         for f in crate::figure::check_proportions(name, &m.proportions()) {
             println!("prop {name} {} {:.3} {:?} {} {}", f.name, f.value, f.range, if f.ok() { "ok" } else { "OUT" }, if f.gated { "gate" } else { "guide" });
         }
+        let outlines = m.outlines();
+        for (edge, from, to, _) in m.smooth_spans() {
+            let (_, low, values) = outlines.iter().find(|o| o.0 == edge).unwrap();
+            let k = m.curvature(*low, values, from, to);
+            let signs: String = k.iter().map(|v| if *v > 1.5 { '+' } else if *v < -1.5 { '-' } else { '.' }).collect();
+            let at: Vec<String> = k.iter().enumerate().filter(|(_, v)| v.abs() > 14.0).map(|(i, v)| format!("{:.3}:{:.0}", from.max(*low + 3.0 * 0.004) + i as f32 * 0.004, v)).collect();
+            println!("span {name} {edge} {from:.2} max {:.1} {} {:?}", k.iter().fold(0.0f32, |a, v| a.max(v.abs())), signs, at);
+        }
         if std::env::var("OUTLINE").is_ok_and(|v| v == *name) {
             println!("gaps {:?}", m.crotch_gaps());
             for t in [0.3, 0.55, 0.8] {
@@ -1188,4 +1196,19 @@ fn dump_proportions() {
             }
         }
     }
+}
+
+#[test]
+fn outline_wobble_sees_ripples_and_kinks_and_leaves_a_smooth_line_alone() {
+    use crate::figure::{outline_curvature, wobble};
+    // Half widths every 4 mm: a smooth S from waist to hip, then the same with a dent and a kink.
+    let smooth: Vec<f32> = (0..90).map(|i| 0.10 + 0.05 * (i as f32 / 89.0 * std::f32::consts::PI).sin().powi(2) * if i < 45 { 1.0 } else { 1.0 }).collect();
+    let (changes, spike) = wobble(&outline_curvature(0.0, &smooth, 0.02, 0.33));
+    assert!(changes <= 2 && spike < 30.0, "{changes} {spike}");
+    let rippled: Vec<f32> = smooth.iter().enumerate().map(|(i, v)| v + 0.003 * (i as f32 * 0.55).sin()).collect();
+    let (changes, _) = wobble(&outline_curvature(0.0, &rippled, 0.02, 0.33));
+    assert!(changes > 4, "{changes}");
+    let kinked: Vec<f32> = smooth.iter().enumerate().map(|(i, v)| if i > 50 { v + 0.012 } else { *v }).collect();
+    let (_, spike) = wobble(&outline_curvature(0.0, &kinked, 0.02, 0.33));
+    assert!(spike > 30.0, "{spike}");
 }

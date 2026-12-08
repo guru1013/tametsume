@@ -24,7 +24,7 @@ hip_joint = 0.557
 shoulders = 0.95
 hips = 0.9
 chest = [0.72, 0.72, 0.62]
-scale = { neck = 0.86, ribcage = [0.86, 0.86, 0.87, 0.87], waist = [0.84, 0.84, 0.88, 0.88], pelvis = [0.84, 0.76, 0.83, 0.83], shoulder = 0.8, upper_arm = 0.76, elbow = 0.84, forearm = 0.8, wrist = 0.84, hand = 0.92, thigh = 0.76, knee = 0.84, calf = 0.78, ankle = 0.84, foot = 0.94 }
+scale = { neck = 0.86, ribcage = [0.86, 0.86, 0.87, 0.87], waist = [0.84, 0.84, 0.88, 0.88], pelvis = [0.84, 0.76, 0.83, 0.83], shoulder = 0.8, upper_arm = 0.76, elbow = 0.84, forearm = 0.8, wrist = 0.84, hand = 0.92, thigh = [0.76, 0.76, 0.86, 0.76], knee = 0.84, calf = 0.78, ankle = 0.84, foot = 0.94 }
 
 [[preset]]
 name = "glamorous"
@@ -116,7 +116,7 @@ form = [
   { name = "calf inner", on = "calf", at = 0.32, toward = [-1.0, -0.6], size = [144, 48, 48], out = 7 },
   { name = "pectoral", on = "ribcage", at = 0.5, toward = [1.0, 0.5], size = [72, 105, 65], out = 15, under = 0.5 },
 ]
-scale = { neck = 1.42, ribcage = [1.12, 1.22, 1.24, 1.24], waist = [1.06, 1.08, 1.16, 1.16], pelvis = [0.98, 0.9, 0.9, 0.9], shoulder = 1.45, upper_arm = 1.42, elbow = 1.22, forearm = 1.32, wrist = 1.24, hand = 1.2, thigh = [1.1, 1.0, 1.0, 0.92], knee = 1.12, calf = 1.08, ankle = 1.12, foot = 1.1 }
+scale = { neck = 1.42, ribcage = [1.12, 1.22, 1.24, 1.24], waist = [1.06, 1.08, 1.16, 1.16], pelvis = [0.98, 0.9, 0.9, 0.9], shoulder = 1.45, upper_arm = 1.42, elbow = 1.22, forearm = 1.32, wrist = 1.24, hand = 1.2, thigh = [1.1, 1.0, 1.05, 0.92], knee = 1.12, calf = 1.08, ankle = 1.12, foot = 1.1 }
 
 [preset.point]
 waistline = { outer = 126, inner = 126 }
@@ -141,7 +141,7 @@ shoulders = 1.25
 hips = 0.88
 chest = [1.05, 0.85, 0.35]
 exponent = 2.4
-scale = { neck = 1.18, ribcage = [0.98, 1.0, 1.07, 1.07], waist = [0.96, 0.98, 0.97, 0.97], pelvis = [0.88, 0.74, 0.83, 0.83], shoulder = 1.06, upper_arm = 1.0, elbow = 1.04, forearm = 1.04, wrist = 1.12, hand = 1.12, thigh = [0.88, 0.84, 0.84, 0.78], knee = 0.98, calf = 0.92, ankle = 1.02, foot = 1.06 }
+scale = { neck = 1.18, ribcage = [0.98, 1.0, 1.07, 1.07], waist = [0.96, 0.98, 0.97, 0.97], pelvis = [0.88, 0.74, 0.83, 0.83], shoulder = 1.06, upper_arm = 1.0, elbow = 1.04, forearm = 1.04, wrist = 1.12, hand = 1.12, thigh = [0.88, 0.84, 0.92, 0.78], knee = 0.98, calf = 0.92, ankle = 1.02, foot = 1.06 }
 
 [preset.point]
 waistline = { outer = 126, inner = 126 }
@@ -158,7 +158,7 @@ shoulders = 1.0
 hips = 0.96
 neck = 1.0
 chest = [0.9, 0.9, 0.85]
-scale = { neck = [0.84, 0.84, 0.84, 0.84], ribcage = [0.88, 0.88, 0.93, 0.93], waist = [0.9, 0.9, 0.98, 0.98], pelvis = [0.9, 0.92, 0.89, 0.89], shoulder = 0.86, upper_arm = 0.8, elbow = 0.86, forearm = 0.82, wrist = 0.86, thigh = [0.86, 0.9, 0.86, 0.88], knee = 0.86, calf = 0.84, ankle = 0.82 }
+scale = { neck = [0.84, 0.84, 0.84, 0.84], ribcage = [0.88, 0.88, 0.93, 0.93], waist = [0.9, 0.9, 0.98, 0.98], pelvis = [0.9, 0.92, 0.89, 0.89], shoulder = 0.86, upper_arm = 0.8, elbow = 0.86, forearm = 0.82, wrist = 0.86, thigh = [0.86, 0.9, 0.96, 0.88], knee = 0.86, calf = 0.84, ankle = 0.82 }
 
 [[preset]]
 name = "robot"

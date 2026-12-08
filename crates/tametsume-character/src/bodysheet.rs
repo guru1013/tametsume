@@ -762,6 +762,29 @@ fn foot_closeup() -> Image {
     sheet
 }
 
+/// The standard body's hips and chest at a large crop under the toon shading: front, three-quarter
+/// and side, hips on the top row and chest below.
+fn torso_closeups() -> Image {
+    const W: usize = 420;
+    const H: usize = 420;
+    let (_, preset) = figure::presets().into_iter().find(|p| p.0 == "standard").expect("the standard preset");
+    let points = figure::resolve(preset, &BTreeMap::new()).expect("a preset");
+    let (triangles, _) = Mannequin::new(preset, &points).mesh(0.003);
+    let model = mesh_model(&triangles);
+    let renderer = Renderer::new(&model);
+    let mut sheet = Image::new(3 * (W + 2), 2 * (H + 2), [196, 199, 210]);
+    for (row, (low, high, text)) in [(0.62, 1.12, "HIPS"), (1.0, 1.42, "CHEST")].into_iter().enumerate() {
+        for (i, yaw) in [0.0, 40.0, 90.0].into_iter().enumerate() {
+            let centre = (low + high) / 2.0;
+            let half = (high - low) / 2.0;
+            let mut picture = renderer.picture(&look(vec3(-half, centre - half, -half), vec3(half, centre + half, half), yaw, W, H));
+            crate::sheet::label(&mut picture, 10, 10, &format!("{text} {yaw:.0}"));
+            sheet.blit(&picture, i * (W + 2), row * (H + 2));
+        }
+    }
+    sheet
+}
+
 /// The test limb's skin, old and new: front, outer side, and sections down it.
 fn thigh_profile() -> Result<Image, String> {
     const W: usize = 440;
@@ -834,6 +857,7 @@ pub fn mannequins(out: &Path) -> Result<(Vec<PathBuf>, Value), String> {
     save("body_presets.png", presets)?;
     save("thigh_profile.png", thigh_profile()?)?;
     save("feet.png", foot_closeup())?;
+    save("torso.png", torso_closeups())?;
     // Row A the physics alone, row B its swell drawn larger.
     let row = |name: &str, times: f32| {
         let cases: Vec<(String, String)> = [(0.3, "03"), (0.7, "07"), (1.0, "10")]

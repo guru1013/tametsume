@@ -1019,7 +1019,7 @@ impl Mannequin {
         vec![
             ("side", low, rows(low, shoulder - 0.06, &|y| reach(y, -Vec3::X, Vec3::Z))),
             // Up to where the legs meet.
-            ("inner_leg", low, rows(low, hip - 0.22 * self.skeleton.height / 1.6, &inner)),
+            ("inner_leg", low, rows(low, self.crotch_ratio() * self.skeleton.height - 0.03, &inner)),
             ("back", low, rows(low, shoulder, &|y| reach(y, Vec3::Z, Vec3::X))),
             ("front", low, rows(low, shoulder, &|y| reach(y, -Vec3::Z, Vec3::X))),
         ]
@@ -1070,7 +1070,27 @@ impl Mannequin {
         let toes = self.toes();
         let heel = j["Foot"].z + 0.34 * FOOT * scale;
         let foot = heel - (self.ball_line() - 0.065 * toes.scale);
+        // The instep: the top of the foot just in front of the ankle, over the foot's length.
+        let top_at = |z: f32| {
+            let mut y = 0.16 * scale;
+            while y > 0.0 && self.field(vec3(j["Foot"].x, y, z), 3) >= 0.0 {
+                y -= 0.001;
+            }
+            y
+        };
+        let instep = (0..8).map(|i| top_at(j["Foot"].z - (0.04 + 0.008 * i as f32) * scale)).fold(0.0f32, f32::max);
+        // Ankle width over calf width from the front: the outer edge less the inner edge.
+        let inner = self.outlines().into_iter().find(|o| o.0 == "inner_leg").expect("an inner outline");
+        let width = |y: f32| {
+            let i = (((y - inner.1) / ROW).round() as usize).min(inner.2.len() - 1);
+            let o = (((y - side.1) / ROW).round() as usize).min(side.2.len() - 1);
+            side.2[o] - inner.2[i]
+        };
+        let calf_w = (0..20).map(|i| width(ankle + 0.12 * scale + i as f32 * ROW)).fold(0.0f32, f32::max);
+        let ankle_w = (0..12).map(|i| width(ankle + 0.02 * scale + i as f32 * ROW)).fold(f32::MAX, f32::min);
         vec![
+            ("instep", instep / foot),
+            ("ankle_calf", ankle_w / calf_w),
             ("heads", h / head),
             ("crotch", self.crotch_ratio()),
             ("hip", hip / h),
@@ -1191,6 +1211,42 @@ impl Mannequin {
         }
         out.extend(self.crotch_flaws());
         out.extend(self.thigh_flaws());
+        out.extend(self.wobble_flaws());
+        out
+    }
+
+    /// The spans the eye follows as one line: `(outline, from, to, most sign changes of curvature)`
+    /// as heights. The front view goes waist, hip, outer thigh to the knee; the side and back
+    /// views go under the bust over it, and from the waist over the buttock to the knee.
+    pub fn smooth_spans(&self) -> Vec<(&'static str, f32, f32, usize)> {
+        let j = &self.skeleton.joints;
+        let (chest, knee, hip) = (j["chest"].y, j["LowerLeg"].y, j["UpperLeg"].y);
+        let waist = hip + 0.19 * self.skeleton.height / 1.6;
+        vec![("side", knee, waist, 9), ("front", chest - 0.06, chest + 0.2, 3), ("back", knee, waist, 8), ("front", knee, waist, 7)]
+    }
+
+    /// Curvature along an outline between two heights, in 1/m: the signed bend of the line of
+    /// half widths, from points 12 mm apart.
+    pub fn curvature(&self, low: f32, values: &[f32], from: f32, to: f32) -> Vec<f32> {
+        outline_curvature(low, values, from, to)
+    }
+
+    /// `outline_wobble`: the curvature along a smooth span changes sign more often than the
+    /// shape needs (a ripple), or spikes (a kink or a facet's edge).
+    fn wobble_flaws(&self) -> Vec<Flaw> {
+        let mut out = Vec::new();
+        let outlines = self.outlines();
+        for (edge, from, to, allowed) in self.smooth_spans() {
+            let Some((_, low, values)) = outlines.iter().find(|o| o.0 == edge) else { continue };
+            let k = self.curvature(*low, values, from, to);
+            let (changes, spike) = wobble(&k);
+            if changes > allowed {
+                out.push(Flaw { edge, place: "outline_wobble", height_m: (from * 1000.0).round() / 1000.0, kind: "outline_wobble", degrees: changes as f32 });
+            }
+            if spike > 30.0 {
+                out.push(Flaw { edge, place: "outline_wobble", height_m: (from * 1000.0).round() / 1000.0, kind: "outline_spike", degrees: spike.round() });
+            }
+        }
         out
     }
 
@@ -1239,10 +1295,13 @@ impl Mannequin {
             if b <= a + 14 {
                 continue;
             }
-            let convex = (a + 5..b - 5).filter(|&i| sign * (values[i - 5] + values[i + 5] - 2.0 * values[i]) > 0.0003).count();
-            let share = convex as f32 / (b - a - 10) as f32;
-            if share < 0.5 {
-                flaw(edge, "thigh edge straight", low + a as f32 * ROW, (share * 100.0).round());
+            let bend = |i: usize| sign * (values[i - 5] + values[i + 5] - 2.0 * values[i]);
+            let rows = (b - a - 10) as f32;
+            let convex = (a + 5..b - 5).filter(|&i| bend(i) > 0.0003).count() as f32 / rows;
+            let not_hollow = (a + 5..b - 5).filter(|&i| bend(i) > -0.0002).count() as f32 / rows;
+            // Bulging over a good part of its length and not dipping the other way over most of it.
+            if convex < 0.2 || not_hollow < 0.6 {
+                flaw(edge, "thigh edge straight", low + a as f32 * ROW, (convex * 100.0).round());
             }
         }
         for t in [0.3, 0.55, 0.8] {
@@ -1326,6 +1385,39 @@ impl Mannequin {
         }
         out
     }
+}
+
+/// Curvature along an outline between two heights, in 1/m: the signed bend of the line of
+/// half widths, from points 12 mm apart.
+pub fn outline_curvature(low: f32, values: &[f32], from: f32, to: f32) -> Vec<f32> {
+    let n = values.len();
+    let smooth: Vec<f32> = (0..n).map(|i| (values[i.saturating_sub(1)] + 2.0 * values[i] + values[(i + 1).min(n - 1)]) / 4.0).collect();
+    let (a, b) = (((from - low) / ROW).max(3.0) as usize, (((to - low) / ROW) as usize).min(n.saturating_sub(4)));
+    (a..b)
+        .map(|i| {
+            let slope = (smooth[i + 3] - smooth[i - 3]) / (6.0 * ROW);
+            let bend = (smooth[i + 3] + smooth[i - 3] - 2.0 * smooth[i]) / (9.0 * ROW * ROW);
+            bend / (1.0 + slope * slope).powf(1.5)
+        })
+        .collect()
+}
+
+/// How often a curvature changes sign (runs of four rows, 16 mm, or more of one sign) and its
+/// largest size: the measures of `outline_wobble`.
+pub fn wobble(k: &[f32]) -> (usize, f32) {
+    let sign = |v: f32| if v.abs() > 1.5 { v.signum() } else { 0.0 };
+    let (mut changes, mut last, mut run) = (0usize, 0.0f32, 0usize);
+    for (i, v) in k.iter().enumerate() {
+        let s = sign(*v);
+        run = if i > 0 && s == sign(k[i - 1]) { run + 1 } else { 1 };
+        if s != 0.0 && run == 4 {
+            if last != 0.0 && s != last {
+                changes += 1;
+            }
+            last = s;
+        }
+    }
+    (changes, k.iter().fold(0.0f32, |a, v| a.max(v.abs())))
 }
 
 /// Corners and ripples of one outline, as `(row, kind, degrees)`.
