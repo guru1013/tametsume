@@ -374,8 +374,11 @@ fn staging(clip: &Clip) -> Vec<Staging> {
     };
     // The spine's curve as an axis scaled by its angle: pelvis up turned onto upper chest up.
     let bend = |f: &Solved| {
-        let (a, b) = (f.rotation[Hips as usize] * Vec3::Y, f.rotation[UpperChest as usize] * Vec3::Y);
-        a.cross(b).normalize_or_zero() * a.angle_between(b)
+        // Measured from the pelvis, so that turning the hips round between the gather and the
+        // hit does not swing the axis and hide a curve that reverses.
+        let hips = f.rotation[Hips as usize];
+        let b = hips.inverse() * (f.rotation[UpperChest as usize] * Vec3::Y);
+        Vec3::Y.cross(b).normalize_or_zero() * Vec3::Y.angle_between(b)
     };
     let lean = |f: &Solved| (f.position[Neck as usize] - f.position[Hips as usize]).angle_between(Vec3::Y).to_degrees();
     clip.hits
@@ -383,16 +386,21 @@ fn staging(clip: &Clip) -> Vec<Staging> {
         .filter_map(|&hit| {
             let at = ((hit * FPS as f32).round() as usize).min(frames.len().checked_sub(1)?);
             let from = at.saturating_sub(FPS as usize / 2);
-            // The gather is the key the blow starts from, not the idle before it, which is
-            // compact too but is not a pose the attack shows.
-            let key = clip.key_times.iter().rev().find(|&&k| k < hit - 0.02).copied()?;
-            let gather = ((key * FPS as f32).round() as usize).min(at);
             // Still: no body point moves more than 8 mm in a frame.
             let still = |i: usize| {
                 i > 0 && points(&frames[i]).iter().zip(points(&frames[i - 1])).all(|(a, b)| a.distance(b) < 0.008)
             };
             let burst = (from..at).rev().find(|&i| still(i)).unwrap_or(at);
             let held = (from..=burst).rev().take_while(|&i| still(i)).count() as u32;
+            // The gather is the held pose the burst leaves from. With no hold, the key the blow
+            // starts from: not the idle before it, compact too but not a pose the attack shows,
+            // and not a key passed through on the way (a dash before a lunging cut).
+            let gather = if held >= 3 {
+                burst
+            } else {
+                let key = clip.key_times.iter().rev().find(|&&k| k < hit - 0.02).copied()?;
+                ((key * FPS as f32).round() as usize).min(at)
+            };
             let round = |v: f32, k: f32| (v * k).round() / k;
             Some(Staging {
                 t: hit,
