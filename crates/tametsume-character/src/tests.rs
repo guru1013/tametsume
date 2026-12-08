@@ -232,6 +232,7 @@ fn every_check_catches_a_broken_file() {
         ("face_proportions", &[("eyes.line", "0.42")]),
         ("jaw_corner", &[("face.jaw_width", "1.0")]),
         ("expressions_alike", &[("expressions.relaxed.eye_close", "1.0"), ("expressions.relaxed.brow_y", "0.0"), ("expressions.relaxed.brow_inner", "0.0"), ("expressions.relaxed.mouth_corner", "0.0"), ("expressions.relaxed.mouth_wide", "0.0")]),
+        ("faint_in_play", &[("expressions.sad.brow_inner", "0.0"), ("expressions.sad.brow_outer", "0.0"), ("expressions.sad.eye_close", "0.0"), ("expressions.sad.eye_slant", "0.0"), ("expressions.sad.gaze_y", "0.0"), ("expressions.sad.mouth_open", "0.0"), ("expressions.sad.mouth_wide", "0.0"), ("expressions.sad.mouth_corner", "-0.3")]),
         ("weak_expression", &[("expressions.angry.brow_inner", "-0.2"), ("expressions.angry.brow_outer", "0.0")]),
         ("eyes_washed_out", &[("eyes.iris.top_color", "\"#cfe8ff\"")]),
         ("hair_blends_with_skin", &[("hair.color", "\"#f8ddcc\"")]),
@@ -1333,5 +1334,29 @@ fn partial_expressions_keep_strokes_off_open_eyes() {
             .filter(|x| x.2 > 200)
             .collect();
         assert!(found.is_empty(), "{} strokes over open eyes: {found:?}", c.name);
+    }
+}
+
+/// Every expression reads at the size a game draws the face: against the resting face it
+/// changes a 50-pixel face plainly, at least `GAME_SHARE` of what a blink does (`faint_in_play`).
+#[test]
+fn expressions_read_at_game_size() {
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        let shares = check::faint_shares(&c, &model::build_expressive(&c));
+        let faint: Vec<_> = shares.into_iter().filter(|g| g.1 < check::GAME_SHARE).collect();
+        assert!(faint.is_empty(), "{} faint in play: {faint:?}", c.name);
+    }
+}
+
+/// A widened eye or a raised brow lifts the lash whole: stretched, it drew as a thick dark
+/// clump under a low brow (Ren's surprised covered 1.40 times the lash pixels at rest, and every
+/// stretch_hit 1.20 to 1.44).
+#[test]
+fn raised_lids_keep_a_thin_lash() {
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        let thick: Vec<(String, f32)> = check::lash_spread(&c, &model::build_expressive(&c)).into_iter().filter(|x| x.1 > 1.15).collect();
+        assert!(thick.is_empty(), "{} lash clumps: {thick:?}", c.name);
     }
 }

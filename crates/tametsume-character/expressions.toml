@@ -7,21 +7,21 @@ parts = { eye_close = 1.0, eye_curve = 1.0, brow_y = 0.3, mouth_open = 0.45, mou
 
 [[expression]]
 name = "angry"
-parts = { brow_inner = -1.0, brow_outer = 0.6, brow_pinch = 0.85, brow_y = -0.3, eye_close = 0.26, eye_lower = 0.45, iris_size = -0.2, mouth_open = 0.28, mouth_wide = 0.1, mouth_corner = -0.75, mouth_teeth = 1.0 }
+parts = { brow_inner = -1.0, brow_outer = 0.6, brow_pinch = 0.85, brow_y = -0.3, eye_close = 0.3, eye_slant = 1.0, eye_lower = 0.45, iris_size = -0.2, mouth_open = 0.28, mouth_wide = 0.1, mouth_corner = -0.75, mouth_teeth = 1.0 }
 
 [[expression]]
 name = "sad"
-parts = { brow_inner = 0.9, brow_outer = -0.55, eye_close = 0.24, gaze_y = -0.5, mouth_wide = -0.25, mouth_corner = -0.8 }
+parts = { brow_inner = 1.0, brow_outer = -0.55, eye_close = 0.36, eye_slant = -1.0, gaze_y = -0.8, mouth_open = 0.3, mouth_wide = -0.25, mouth_corner = -0.8 }
 
 [[expression]]
 name = "relaxed"
 # Half-lidded and at ease: the upper lid about half down with the iris still showing, brows
 # eased up, a soft closed smile. Not a shut eye, or it reads as asleep (blink).
-parts = { eye_close = 0.5, brow_y = 0.3, brow_inner = 0.15, mouth_corner = 0.6, mouth_wide = 0.1 }
+parts = { eye_close = 0.6, eye_slant = -0.3, brow_y = 0.3, brow_inner = 0.15, mouth_corner = 0.6, mouth_wide = 0.1 }
 
 [[expression]]
 name = "surprised"
-parts = { eye_wide = 1.0, iris_size = -0.35, brow_y = 0.9, brow_arch = 0.5, mouth_open = 0.4, mouth_wide = -0.3, mouth_round = 1.0 }
+parts = { eye_wide = 1.0, iris_size = -0.3, brow_y = 1.0, brow_arch = 0.5, mouth_open = 0.6, mouth_wide = -0.3, mouth_round = 1.0 }
 
 [[expression]]
 name = "aa"
@@ -79,4 +79,4 @@ parts = { squash = 0.8, eye_close = 1.0, eye_squeeze = 1.0, brow_inner = -1.0, b
 name = "stretch_hit"
 # The rebound of a blow, not wonder: pinpoint irises under worried brows and a wide yell with the
 # teeth bared. Surprised keeps the raised arch and the small round mouth.
-parts = { squash = -0.8, eye_wide = 0.8, iris_size = -1.0, brow_inner = 0.9, brow_outer = -0.3, brow_y = 0.3, mouth_open = 0.6, mouth_wide = 0.3, mouth_teeth = 0.8 }
+parts = { squash = -0.8, eye_wide = 1.0, iris_size = -1.0, brow_inner = 1.0, brow_outer = -0.4, brow_y = 0.3, mouth_open = 1.0, mouth_wide = 0.1, mouth_round = 0.35, mouth_teeth = 0.3 }

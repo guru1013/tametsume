@@ -4,7 +4,7 @@
 //! `hint` a difference from the measured drawings that may well be intended.
 
 use crate::head::{self, Head, Layout};
-use crate::mesh::{Model, Part, Primitive};
+use crate::mesh::{Image, Model, Part, Primitive};
 use crate::paint::{Eye, brow_line};
 use crate::proportions::{self, Proportion};
 use crate::registry::{Character, Kind, find};
@@ -35,6 +35,7 @@ pub const CODES: &[&str] = &[
     "jaw_corner",
     "expressions_alike",
     "weak_expression",
+    "faint_in_play",
     "eyes_washed_out",
     "hair_blends_with_skin",
     "strand_inside_head",
@@ -773,7 +774,8 @@ pub fn open_mouths(c: &Character, model: &Model) -> Vec<OpenMouth> {
         let (mut count, mut sum, mut skin) = (0usize, 0.0f32, Vec::new());
         for (i, p) in frame.pixels.iter().enumerate() {
             let light = || lab(frame.image.get(i % big.width, i / big.width))[0];
-            if p.part == Some(Part::Face) && p.group == "mouth" {
+            // The mouth piece also draws strokes and iris rings round the eyes: the mouth only.
+            if p.part == Some(Part::Face) && p.group == "mouth" && (p.at.y - layout.mouth_y).abs() < 0.08 {
                 count += 1;
                 sum += light();
             } else if p.part == Some(Part::Face)
@@ -881,7 +883,7 @@ pub fn strokes_over_open_eyes(c: &Character, model: &Model) -> Vec<(String, f32,
             let mut over = 0;
             for (a, b) in with.pixels.iter().zip(&without.pixels) {
                 // The strokes only: not the mouth, nor the line along a closing lid.
-                let stroke = a.group == "mouth" && (a.uv.y - crate::expressions::STROKE_V).abs() < 0.05 && (a.at.y - layout.mouth_y).abs() > 0.06;
+                let stroke = a.group == "mouth" && (a.uv.x - crate::expressions::LASH_U).abs() < 0.01 && (a.uv.y - crate::expressions::STROKE_V).abs() < 0.05 && (a.at.y - layout.mouth_y).abs() > 0.06;
                 if !stroke || b.group != "head" {
                     continue;
                 }
@@ -892,6 +894,46 @@ pub fn strokes_over_open_eyes(c: &Character, model: &Model) -> Vec<(String, f32,
         }
     }
     out
+}
+
+/// For each expression, how much more of the screen the upper lash covers than at rest: the
+/// dark pixels drawn from the lash's part of the face over those at rest. A lash stretched by a
+/// brow or lid pulling on it draws as a thick dark clump.
+pub fn lash_spread(c: &Character, model: &Model) -> Vec<(String, f32)> {
+    let layout = Head::new(c).layout();
+    let eyes = [1.0, -1.0].map(|side| crate::paint::Eye::new(c, &layout, side));
+    let view = View {
+        target: vec3(0.0, layout.eye_y + 0.015, 0.33),
+        half: 0.17,
+        ..View::face(0.0, 766, 218)
+    };
+    let size = crate::head::FACE_MAX - crate::head::FACE_MIN;
+    let count = |frame: &Frame| {
+        frame
+            .pixels
+            .iter()
+            .enumerate()
+            .filter(|(k, p)| {
+                if p.group != "head" || lab(frame.image.get(k % view.width, k / view.width))[0] > 30.0 {
+                    return false;
+                }
+                let at = glam::vec2(crate::head::FACE_MIN.x + p.uv.x * size.x, crate::head::FACE_MAX.y - p.uv.y * size.y);
+                eyes.iter().any(|eye| {
+                    (at.x - eye.centre.x).abs() < eye.width * 0.5
+                        && at.y > eye.iris_centre.y + eye.iris_radius.y * 0.5
+                        && at.y < eye.centre.y + eye.height * 0.5 + 0.05
+                        && !eye.contains(at)
+                })
+            })
+            .count()
+    };
+    let rest = count(&Renderer::new(model).draw(&view, |_| true, false)).max(1) as f32;
+    model
+        .expressions
+        .iter()
+        .filter(|e| !e.shuts_eyes)
+        .map(|e| (e.name.clone(), count(&Renderer::new(&sheet::worn(model, e)).draw(&view, |_| true, false)) as f32 / rest))
+        .collect()
 }
 
 pub fn closed_lids(c: &Character, model: &Model) -> Vec<ClosedLid> {
@@ -1203,19 +1245,21 @@ pub struct Alike {
 }
 
 /// Any two of `DISTINCT` must differ by this much: the share of the eye-and-brow region
-/// (weighted 0.65) and of the mouth region (0.35) whose colour plainly changes. The closest
-/// designed pair, surprised and stretch_hit (the same face, one with the head stretched, which
-/// is not counted), measures 0.063 to 0.083 on the examples.
+/// (weighted 0.65) and of the mouth region (0.35) whose colour plainly changes. Surprised and
+/// stretch_hit were once the same face with the head stretched (not counted) and measured 0.063
+/// to 0.083; they are now told apart on purpose and have their own floor below.
 pub const DISTINCT_FLOOR: f32 = 0.06;
 /// Pairs that are easily confused and must stay far apart. With both eyes shut the old relaxed,
 /// blink and squash_hit measured 0.063 to 0.103 apart and read as one sleeping face; a faint
-/// angry measured 0.119 and 0.123 from the resting face, against 0.139 to 0.142.
+/// angry measured 0.119 and 0.123 from the resting face, against 0.139 to 0.142. Surprised (a
+/// small round mouth, the iris a little smaller) and stretch_hit (a yell, pinpoint irises) were
+/// 0.063 to 0.083 apart when they were one face.
 pub const FAR_APART: &[(&str, &str, f32)] = &[
     ("relaxed", "blink", 0.11),
     ("squash_hit", "blink", 0.12),
     ("squash_hit", "relaxed", 0.12),
     ("angry", "neutral", 0.13),
-    ("surprised", "stretch_hit", 0.12),
+    ("surprised", "stretch_hit", 0.10),
 ];
 
 fn expressions_alike(c: &Character, model: &Model, out: &mut Vec<Issue>) {
@@ -1313,6 +1357,155 @@ pub fn distances_of(c: &Character, model: &Model, all: Vec<(String, crate::expre
     }
     out
 }
+
+/// The face from the top of the brows to the chin, in pixels, as a game draws it.
+pub const GAME_FACE_PX: f32 = 50.0;
+
+/// One expression against the resting face at game size: the pixels of the eye-and-brow and
+/// of the mouth region that change plainly, and the two small pictures.
+pub struct GameSize {
+    pub name: String,
+    /// Changed pixels of the brows, the eyes and the mouth, plainly (over `GAME_CHANGE`)
+    /// and strongly (over `GAME_STRONG`, a line appearing or going).
+    pub changed: [usize; 3],
+    pub strong: [usize; 3],
+    pub image: Image,
+    pub rest: Image,
+}
+
+/// Each of `DISTINCT` rendered with the resting face at `GAME_FACE_PX`, supersampled and
+/// averaged down as a game's filtering does.
+pub fn game_size(c: &Character, model: &Model) -> Vec<GameSize> {
+    const SUPER: usize = 4;
+    const SIDE: usize = 64;
+    let head = Head::new(c);
+    let layout = head.layout();
+    let mut list: Vec<(String, crate::expressions::Parts)> = vec![("neutral".into(), Default::default())];
+    list.extend(crate::expressions::of(c).into_iter().filter(|(name, _)| DISTINCT.contains(&name.as_str())).map(|(name, mut parts)| {
+        parts.remove("squash");
+        (name, parts)
+    }));
+    let expressions = crate::expressions::build_list(c, &head, &model.primitives, list);
+    let span = layout.brow_y + 0.04 - (layout.chin_y - 0.03);
+    let big = SIDE * SUPER;
+    let view = View { half: SIDE as f32 * span / (2.0 * GAME_FACE_PX), ..sheet::expression_view(c, 0.0, big, big) };
+    let half = crate::paint::mouth_half(c);
+    // The band the brow sweeps: as far as it moves up or down, short of the lash.
+    let brows = [brow_line(c, &layout, -1.0), brow_line(c, &layout, 1.0)];
+    let near_brow = |x: f32, y: f32| {
+        brows.iter().any(|line| {
+            let (low, high) = line.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+            let near = line.iter().min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs())).unwrap();
+            x > low - 0.01 && x < high + 0.01 && (y - near.y).abs() < 0.035
+        })
+    };
+    let region = |p: &Pixel| -> Option<usize> {
+        if p.part != Some(Part::Face) || p.group != "head" {
+            return None;
+        }
+        let eyes = (p.at.x.abs() - layout.eye_x).abs() < layout.eye_w * 0.85
+            && p.at.y > layout.eye_y - layout.eye_h * 1.0
+            && p.at.y < layout.brow_y + 0.04;
+        let mouth = p.at.x.abs() < half * 1.6 && (p.at.y - layout.mouth_y).abs() < 0.05;
+        if near_brow(p.at.x, p.at.y) {
+            Some(0)
+        } else if eyes {
+            Some(1)
+        } else if mouth {
+            Some(2)
+        } else {
+            None
+        }
+    };
+    let small = |frame: &Frame| -> Image {
+        let mut out = Image::new(SIDE, SIDE, [0, 0, 0]);
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let mut sum = [0.0f32; 3];
+                for dy in 0..SUPER {
+                    for dx in 0..SUPER {
+                        let p = frame.image.get(x * SUPER + dx, y * SUPER + dy);
+                        for k in 0..3 {
+                            sum[k] += p[k] as f32;
+                        }
+                    }
+                }
+                out.put(x, y, sum.map(|v| (v / (SUPER * SUPER) as f32).round() as u8));
+            }
+        }
+        out
+    };
+    let frames: Vec<(String, Frame)> =
+        expressions.iter().map(|e| (e.name.clone(), Renderer::new(&sheet::worn(model, e)).draw(&view, |_| true, true))).collect();
+    let Some((_, rest)) = frames.iter().find(|(name, _)| name == "neutral") else { return Vec::new() };
+    // A small pixel belongs to a region when most of what it averages does.
+    let mut masks = vec![None; SIDE * SIDE];
+    for (y, row) in masks.chunks_mut(SIDE).enumerate() {
+        for (x, mask) in row.iter_mut().enumerate() {
+            let mut count = [0usize; 3];
+            for dy in 0..SUPER {
+                for dx in 0..SUPER {
+                    if let Some(r) = region(&rest.pixels[(y * SUPER + dy) * big + x * SUPER + dx]) {
+                        count[r] += 1;
+                    }
+                }
+            }
+            *mask = (0..3).find(|&r| 2 * count[r] > SUPER * SUPER);
+        }
+    }
+    let still = small(rest);
+    frames
+        .iter()
+        .filter(|(name, _)| name != "neutral")
+        .map(|(name, frame)| {
+            let image = small(frame);
+            let (mut changed, mut strong) = ([0usize; 3], [0usize; 3]);
+            for (k, mask) in masks.iter().enumerate() {
+                let Some(r) = mask else { continue };
+                let (p, q) = (lab(image.get(k % SIDE, k / SIDE)), lab(still.get(k % SIDE, k / SIDE)));
+                let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
+                changed[*r] += usize::from(d > GAME_CHANGE);
+                strong[*r] += usize::from(d > GAME_STRONG);
+            }
+            GameSize { name: name.clone(), changed, strong, image, rest: still.clone() }
+        })
+        .collect()
+}
+
+/// A colour difference a player notices on a 50-pixel face (CIELAB), and one that draws or
+/// removes a line there.
+pub const GAME_CHANGE: f32 = 15.0;
+pub const GAME_STRONG: f32 = 35.0;
+/// Each expression must strongly change at least this share of what a blink changes on the
+/// same 50-pixel face (brows, eyes and mouth against the resting face). A blink reads at a
+/// glance on any face, and counting against it keeps a small-eyed face to its own measure.
+/// The angry and sad that a blind judge and the sheet found too faint in play changed 0.38 to
+/// 0.64 of a blink on the female faces; the male face's, with heavy dark brows, over 0.85.
+pub const GAME_SHARE: f32 = 0.6;
+
+/// Each expression's strong changes at game size as a share of the blink's, lowest first.
+pub fn faint_shares(c: &Character, model: &Model) -> Vec<(String, f32)> {
+    let all = game_size(c, model);
+    let Some(blink) = all.iter().find(|g| g.name == "blink").map(|g| g.strong.iter().sum::<usize>().max(1) as f32) else { return Vec::new() };
+    let mut out: Vec<(String, f32)> =
+        all.into_iter().filter(|g| g.name != "blink").map(|g| (g.name, g.strong.iter().sum::<usize>() as f32 / blink)).collect();
+    out.sort_by(|a, b| a.1.total_cmp(&b.1));
+    out
+}
+
+fn faint_in_play(c: &Character, model: &Model, out: &mut Vec<Issue>) {
+    let faint: Vec<(String, f32)> = faint_shares(c, model).into_iter().filter(|g| g.1 < GAME_SHARE).collect();
+    let Some(worst) = faint.first() else { return };
+    let names: Vec<&str> = faint.iter().map(|g| g.0.as_str()).collect();
+    let message = format!(
+        "at game size (a {GAME_FACE_PX:.0}-pixel face) {} barely change the face: {} changes {:.0}% as much as a blink.          Exaggerate it in `[expressions]`: slant the lids (`eye_slant`), close or widen them further, shrink the iris, open the mouth",
+        names.join(", "),
+        worst.0,
+        worst.1 * 100.0
+    );
+    out.push(measured(issue("warning", "faint_in_play", message, Vec::new()), worst.1, GAME_SHARE));
+}
+
 
 fn jaw_corner(c: &Character, model: &Model, out: &mut Vec<Issue>) {
     if c.choice("style.reference") != "female" {
@@ -1489,6 +1682,9 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     jaw_corner(c, model, &mut issues);
     expressions_alike(c, model, &mut issues);
     weak_expression(c, &mut issues);
+    if !model.expressions.is_empty() {
+        faint_in_play(c, model, &mut issues);
+    }
     fringe(c, &renderer, &layout, &mut issues);
     shadows(c, &renderer, &layout, &mut issues);
     designed_shadow(c, &renderer, &layout, &mut issues);

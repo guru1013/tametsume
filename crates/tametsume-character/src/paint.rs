@@ -21,7 +21,7 @@ pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
 }
 
-fn scale(a: Rgb, f: f32) -> Rgb {
+pub fn scale(a: Rgb, f: f32) -> Rgb {
     a.map(|v| (v * f).clamp(0.0, 1.0))
 }
 
