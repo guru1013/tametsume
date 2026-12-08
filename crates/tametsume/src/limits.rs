@@ -5,7 +5,8 @@
 //! stylised action pushes them a little. The slack was checked against a library of
 //! professionally made clips: a range that library breaks all the time is a wrong range.
 
-use crate::skeleton::{BODY, Bone};
+use crate::check::segment_distance;
+use crate::skeleton::{finger, Bone, Skeleton, BODY, PARENTS};
 use glam::{Quat, Vec3};
 use serde::Serialize;
 
@@ -272,5 +273,63 @@ pub fn wings<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
         }
     }
     found.retain(|v| v.frames >= 3);
+    found
+}
+
+/// How deep an arm may reach into the head or the trunk before it is reported, in metres of
+/// a 40 cm trunk. The deepest professional clip tried crosses the trunk by 2.4 cm.
+const BURIED: [(&str, f32); 2] = [("head", 0.01), ("trunk", 0.03)];
+
+/// Joint positions of a body of `skeleton`'s shape holding these world rotations.
+pub fn pose(skeleton: &Skeleton, rotations: &[Quat]) -> Vec<Vec3> {
+    let mut at = vec![skeleton.rest[0]];
+    for i in 1..BODY {
+        let parent = PARENTS[i] as usize;
+        at.push(at[parent] + rotations[parent] * skeleton.offset(i));
+    }
+    at
+}
+
+/// Forearms and hands passing through the head or the trunk. Each frame gives joint
+/// positions and rotations; `angle` and `limit` of a violation are depths in centimetres.
+pub fn buried<'a>(skeleton: &Skeleton, frames: impl Iterator<Item = (&'a [Vec3], &'a [Quat])>) -> Vec<Violation> {
+    use Bone::*;
+    let rest = &skeleton.rest;
+    let size = rest[Neck as usize].distance(rest[Hips as usize]) / 0.40;
+    let mut found: Vec<Violation> = Vec::new();
+    for (frame, (p, r)) in frames.enumerate() {
+        let at = |b: Bone| p[b as usize];
+        let head = at(Head) + r[Head as usize] * Vec3::new(0.0, 0.08 * size, 0.0);
+        for (side, name, elbow, hand) in [(0, "left", LLowerArm, LHand), (1, "right", RLowerArm, RHand)] {
+            let knuckle = at(hand) + r[hand as usize] * (rest[finger(side, 2, 0)] - rest[hand as usize]);
+            let arm = [(at(elbow), at(hand)), (at(hand), knuckle)];
+            // The core of each part: an arm line this close to its middle is well inside.
+            let cores: [(&[(Vec3, Vec3)], f32); 2] = [
+                (&[(head, head)], 0.08),
+                (&[(at(Hips), at(UpperChest)), (at(UpperChest), at(Neck))], 0.085),
+            ];
+            for ((part, allowed), (core, radius)) in BURIED.into_iter().zip(cores) {
+                let near = arm
+                    .iter()
+                    .flat_map(|&(a, b)| core.iter().map(move |&(c, d)| segment_distance(a, b, c, d)))
+                    .fold(f32::MAX, f32::min);
+                let (depth, limit) = ((radius * size - near) * 100.0, allowed * size * 100.0);
+                if depth <= limit {
+                    continue;
+                }
+                let joint = format!("{name} arm in {part}");
+                match found.iter_mut().find(|v| v.joint == joint) {
+                    Some(v) => {
+                        v.frames += 1;
+                        if depth > v.angle {
+                            (v.angle, v.frame) = (depth, frame);
+                        }
+                    }
+                    None => found.push(Violation { joint, angle: depth, limit, frame, frames: 1 }),
+                }
+            }
+        }
+    }
+    found.retain(|v| v.frames >= 2);
     found
 }

@@ -285,3 +285,28 @@ fn joint_limits_pass_the_rest_pose_and_catch_a_wrung_wrist() {
     let found = crate::limits::scan([&wrung[..]; 5].into_iter());
     assert!(found.iter().any(|v| v.joint == "right forearm roll"));
 }
+
+#[test]
+fn an_arm_through_the_head_or_trunk_is_reported() {
+    let held = |hand: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&format!(
+            "name='s'
+[poses.a]
+left_hand={hand}
+[[keys]]
+t=0.0
+pose='a'
+[[keys]]
+t=0.2
+pose='a'"
+        ))
+        .unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        check(&clip, None).issues.into_iter().filter(|i| i.code == "arm_in_body").map(|i| i.message).collect::<Vec<_>>()
+    };
+    let head = held("[0.0, 1.45, 0.0]");
+    assert!(head.iter().any(|m| m.contains("left arm passes into the head")), "{head:?}");
+    let trunk = held("[0.0, 1.1, 0.0]");
+    assert!(trunk.iter().any(|m| m.contains("left arm passes into the trunk")), "{trunk:?}");
+    assert!(held("[-0.3, 1.0, 0.3]").is_empty());
+}

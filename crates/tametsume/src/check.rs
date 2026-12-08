@@ -36,7 +36,7 @@ pub struct Report {
     pub issues: Vec<Issue>,
 }
 
-fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
+pub(crate) fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
     // Sampled: plenty for a centimetre-level report on short segments.
     let mut best = f32::MAX;
     for i in 0..=24 {
@@ -340,6 +340,13 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     for v in broken.iter().take(4) {
         issue("warning", "joint_limit", v.frame as f32 * dt, format!(
             "{} reaches {:.0} degrees, past {:.0}, for {} frames", v.joint, v.angle, v.limit, v.frames));
+    }
+
+    let body = frames.iter().map(|f| (&f.position[..], &f.rotation[..]));
+    for v in crate::limits::buried(&clip.skeleton, body) {
+        issue("warning", "arm_in_body", v.frame as f32 * dt, format!(
+            "the {}, {:.0} cm deep, for {} frames; move that elbow hint outward or the hand away from the body",
+            v.joint.replace(" in ", " passes into the "), v.angle, v.frames));
     }
 
     // A sword cuts with its edge, which faces the way the knuckles do.

@@ -74,6 +74,10 @@ pub fn judge(text: &str) -> Result<Vec<limits::Violation>, String> {
     let mut found = limits::scan(frames.iter().map(Vec::as_slice));
     found.extend(limits::snaps(frames.iter().map(Vec::as_slice)));
     found.extend(limits::wings(frames.iter().map(Vec::as_slice)));
+    // The file holds no body, so its rotations are tried on the built-in one.
+    let body = skeleton::Skeleton::default();
+    let places: Vec<_> = frames.iter().map(|f| limits::pose(&body, f)).collect();
+    found.extend(limits::buried(&body, places.iter().map(Vec::as_slice).zip(frames.iter().map(Vec::as_slice))));
     Ok(found)
 }
 

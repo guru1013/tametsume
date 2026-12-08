@@ -20,6 +20,9 @@ Judging (the weakest part today):
   jumps are the solver switching how the arm is rolled; a price on that in the solver traded them
   for joint-limit and blade-clipping cases and was left out. Open: re-time
   the shipped examples and compare them in motion, which still frames cannot do
+- Arms through the body: `arm_in_body` reports a forearm or hand deep inside the head or trunk
+  (no professional clip tried breaks it). Only the core of each part counts, so shallow
+  overlaps pass; arm through arm and arm through leg are not checked
 - Weapon handling: the edge now leads most cuts and `flat_cut` reports the rest (professional
   sword clips are 6 to 13 degrees off; two-handed backhands are still 80 or more, so the
   shipped `slash_b` was redesigned as a rising cut instead). The second
@@ -36,7 +39,7 @@ Motion quality:
 
 1. Smear frames: stretch weapon and arm on the fastest frames (clip data, not shaders)
 2. Preview: game-style quarter camera, onion skin, weapon path line
-3. Checks: centre of mass over the support foot, silhouette readability, arm through torso
+3. Checks: centre of mass over the support foot, silhouette readability
 4. Read an existing animation back as key poses, to edit instead of starting over
 5. Export to glTF / VRMA
 

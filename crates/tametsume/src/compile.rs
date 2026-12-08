@@ -19,6 +19,8 @@ pub struct Clip {
     pub stepped: bool,
     /// Ankle height of a foot standing on the floor.
     pub ankle: f32,
+    /// The body the clip was solved for.
+    pub skeleton: Skeleton,
     pub poses: Vec<Pose>,
     pub frames: Vec<Solved>,
     pub hits: Vec<f32>,
@@ -77,6 +79,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         stops: spec.keys.iter().filter(|k| k.hit).map(|k| k.stop).collect(),
         stepped: spec.feel.step_fps > 0.0,
         ankle: skeleton.rest[Bone::LFoot as usize].y,
+        skeleton: skeleton.clone(),
         poses,
         tail,
         frames,
@@ -115,6 +118,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         stops: Vec::new(),
         stepped: false,
         ankle: clips.first().map_or(0.0, |c| c.ankle),
+        skeleton: clips.first().map_or_else(Skeleton::default, |c| c.skeleton.clone()),
         poses: Vec::new(),
         frames: Vec::new(),
         hits: Vec::new(),
