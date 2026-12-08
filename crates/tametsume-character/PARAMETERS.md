@@ -341,7 +341,7 @@ Each expression is amounts of the parts below and is exported as a VRM expressio
 
 ## [body]: regions of a full-body avatar
 
-Only a `[base]` avatar has a body; a generated head and shoulders takes none of this. `[body.region.<name>]` takes `volume` (-1..1), `softness` (0..1; 0, the default, adds no spring), `material`, `detail` (0..3 times split) and `stiffness` / `damping` / `travel` to override the material. `[body] material` sets one for the whole figure. `[[body.band]]` (`region`, `at` 0..1 along the bone, `width_mm`, `depth_mm`, `bulge`) presses a strap or stocking top into a limb.
+Only a `[base]` avatar has a body; a generated head and shoulders takes none of this. `[body.region.<name>]` takes `volume` (-1..1), `softness` (0..1; 0, the default, adds no spring), `material`, `detail` (0..3 times split) and `stiffness` / `damping` / `travel` to override the material. `[body] material` sets one for the whole figure. `[[body.band]]` presses a strap or stocking top into a limb, drawn as anime draws it: flat under the band, one round lip on the bare side. It takes `region`, `at` (0..1 along the bone), `width_mm`, `depth_mm` (3..8 reads well), and optionally `open` (`"start"` or `"end"`: which side is bare), `lip_mm` (0.8 of the depth), `lip_peak_mm` (8), `lip_width_mm` (35), `overhang_mm` (2), `covered_swell` (0.1), `uneven` (0.35), `exaggerate` (1.5, times lip and overhang) and `contact_mm` (2, the line of shade under the lip).
 
 | region | volume | spring |
 |---|---|---|

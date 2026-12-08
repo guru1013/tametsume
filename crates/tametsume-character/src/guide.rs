@@ -88,15 +88,15 @@ softness = 0.5      # a spring bone; left out, nothing swings
 region = "thigh"
 at = 0.35
 width_mm = 30
-depth_mm = 6
+depth_mm = 5        # the lip, overhang and how much they are exaggerated have defaults
 ```
 
 `material = "rigid"` (on `[body]` or a region) is for robots and armour: no springs, and the
 avatar's own are removed. The report's `body` gives cracks, normal jumps, texture stretch and
 what bending each joint does; `<name>.body.json` lists the volumes and masses.
 `test_clip = "x.clip.json"` under `[body]` bends the joints as that motion does, and
-`tametsume-character body <character.toml> --out dir` draws the layers, one thigh and upper arm
-on a checker and in two tones, and volume and band comparisons.
+`tametsume-character body <character.toml> --out dir` draws the layers, one upper arm on a
+checker and in two tones, volume comparisons, and a band on a limb made in code.
 
 ## Reading the report
 

@@ -17,7 +17,7 @@ fn round(v: f32) -> f64 {
 
 /// Total length of edges used by one triangle only, with vertices welded by place. A split
 /// that leaves a vertex on a neighbour's side shows up here as new open edges.
-fn open_mm(surface: &Surface) -> f32 {
+pub fn open_mm(surface: &Surface) -> f32 {
     let mut edges: HashMap<[[i64; 3]; 2], (i32, f32)> = HashMap::new();
     for (piece, t) in surface.triangles() {
         let p = surface.corners(piece, t);
@@ -34,17 +34,20 @@ fn open_mm(surface: &Surface) -> f32 {
     edges.values().filter(|e| e.0 == 1).map(|e| e.1).sum::<f32>() * 1000.0
 }
 
+/// A vertex now, its normal at rest and now, and where it was.
+type Twin = (Vec3, Vec3, Vec3, Vec3);
+
 /// For vertices that were in one place: the widest gap between them now, the angle between
 /// their normals at rest (99th percentile: the file's own hard edges) and the most any such
 /// angle grew.
 fn splits(rest: &Surface, now: &Surface) -> (f32, f32, f32) {
-    let mut at: HashMap<[i64; 3], Vec<(Vec3, Vec3, Vec3)>> = HashMap::new();
+    let mut at: HashMap<[i64; 3], Vec<Twin>> = HashMap::new();
     for (b, (was, is)) in rest.buffers.iter().zip(&now.buffers).enumerate() {
         let used: std::collections::BTreeSet<u32> = rest.pieces.iter().filter(|p| p.buffer == b).flat_map(|p| p.indices.iter().copied()).collect();
         for i in used {
             let i = i as usize;
             if was.moves[i] {
-                at.entry(key(was.positions[i])).or_default().push((is.positions[i], was.normals[i], is.normals[i]));
+                at.entry(key(was.positions[i])).or_default().push((is.positions[i], was.normals[i], is.normals[i], was.positions[i]));
             }
         }
     }
@@ -52,7 +55,7 @@ fn splits(rest: &Surface, now: &Surface) -> (f32, f32, f32) {
     for group in at.values() {
         for (i, a) in group.iter().enumerate() {
             for b in &group[i + 1..] {
-                crack = crack.max(a.0.distance(b.0));
+                crack = crack.max(a.0.distance(b.0) - a.3.distance(b.3));
                 let before = a.1.angle_between(b.1).to_degrees();
                 // Opposite sides of a thin sheet are not one surface.
                 if before < 90.0 {
@@ -65,6 +68,21 @@ fn splits(rest: &Surface, now: &Surface) -> (f32, f32, f32) {
     jumps.sort_by(f32::total_cmp);
     let p99 = jumps.get(jumps.len().saturating_sub(1) * 99 / 100).copied().unwrap_or(0.0);
     (crack * 1000.0, p99, added)
+}
+
+/// A band's cross-section as `[mm past the open edge, mm out of the resting surface]`.
+pub fn profile(band: &crate::body::Band, give: f32) -> Value {
+    let width = band.width_mm / 1000.0;
+    let mut at = vec![-width - 0.06, -width - 0.04, -width - 0.025, -width - 0.018, -width - 0.01, -width - 0.005, -width, -width / 2.0, 0.0];
+    at.extend([0.0005, 0.001, 0.002, 0.003, 0.004, 0.006, 0.008, 0.012, 0.016, 0.02, 0.025, 0.03, 0.035, 0.045].map(|u| u + 0.0));
+    let points: Vec<[f64; 2]> = at
+        .into_iter()
+        .map(|u| {
+            let (past, out) = band.profile(u, give, 1.0);
+            [round(past * 1000.0), round(out * 1000.0)]
+        })
+        .collect();
+    json!({ "region": band.region, "points_mm": points })
 }
 
 /// Singular values of the change of a triangle from `a` to `b`, in its own plane.
@@ -92,13 +110,22 @@ fn stretch(a: [Vec3; 3], b: [Vec3; 3]) -> Option<(f32, f32)> {
     Some((((sum + spread) / 2.0).sqrt(), ((sum - spread) / 2.0).max(0.0).sqrt()))
 }
 
-/// `(95th percentile, worst)` of how far from unchanged a set of triangles is: the larger of
-/// the greatest stretch and the greatest squeeze, as a factor.
-fn summary(values: Vec<(f32, f32)>) -> Value {
-    let mut worst: Vec<f32> = values.iter().map(|(hi, lo)| hi.max(1.0 / lo.max(1e-3))).collect();
-    worst.sort_by(f32::total_cmp);
-    let at = |q: f32| worst.get(((worst.len() as f32 - 1.0) * q) as usize).copied().unwrap_or(1.0);
-    json!({ "triangles": worst.len(), "p95": round(at(0.95)), "worst": round(at(1.0)) })
+/// How far from unchanged a set of triangles is: the larger of the greatest stretch and the
+/// greatest squeeze, as a factor. The 95th percentile is by resting area.
+fn summary(values: Vec<(f32, f32, f32)>) -> Value {
+    let mut worst: Vec<(f32, f32)> = values.iter().map(|(hi, lo, area)| (hi.max(1.0 / lo.max(1e-3)), *area)).collect();
+    worst.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let total: f32 = worst.iter().map(|w| w.1).sum();
+    let mut seen = 0.0;
+    let p95 = worst.iter().find(|w| {
+        seen += w.1;
+        seen >= 0.95 * total
+    });
+    json!({ "triangles": worst.len(), "p95": round(p95.map_or(1.0, |w| w.0)), "worst": round(worst.last().map_or(1.0, |w| w.0)) })
+}
+
+fn area(p: [Vec3; 3]) -> f32 {
+    (p[1] - p[0]).cross(p[2] - p[0]).length() / 2.0
 }
 
 fn inside(v: &Placed, p: Vec3) -> bool {
@@ -120,15 +147,16 @@ pub fn continuity(untouched: &Surface, split: &Surface, shaped: &Surface, volume
     let mut names: Vec<&str> = volumes.iter().map(|v| v.name).collect();
     names.dedup();
     for name in names {
-        let values: Vec<(f32, f32)> = split
+        let values: Vec<(f32, f32, f32)> = split
             .triangles()
             .filter_map(|(piece, t)| {
                 let a = split.corners(piece, t);
                 let centre = (a[0] + a[1] + a[2]) / 3.0;
-                volumes.iter().any(|v| v.name == name && inside(v, centre)).then(|| stretch(a, shaped.corners(piece, t))).flatten()
+                let (hi, lo) = volumes.iter().any(|v| v.name == name && inside(v, centre)).then(|| stretch(a, shaped.corners(piece, t))).flatten()?;
+                Some((hi, lo, area(a)))
             })
             .collect();
-        if values.iter().any(|(hi, lo)| (hi - 1.0).abs() > 0.005 || (lo - 1.0).abs() > 0.005) {
+        if values.iter().any(|(hi, lo, _)| (hi - 1.0).abs() > 0.005 || (lo - 1.0).abs() > 0.005) {
             regions.insert(name.to_string(), summary(values));
         }
     }
@@ -304,7 +332,14 @@ pub fn posed(rig: &Rig, glb: &Glb, split: &Surface, shaped: &Surface, volumes: &
                     }
                 }
             }
-            let change: Vec<(f32, f32)> = both.iter().filter_map(|&(piece, t)| stretch(surface.corners(piece, t), bent.corners(piece, t))).collect();
+            let change: Vec<(f32, f32, f32)> = both
+                .iter()
+                .filter_map(|&(piece, t)| {
+                    let a = surface.corners(piece, t);
+                    let (hi, lo) = stretch(a, bent.corners(piece, t))?;
+                    Some((hi, lo, area(a)))
+                })
+                .collect();
             (1.0 - after / before.max(1e-9), hits, summary(change))
         };
         let (loss0, hits0, stretch0) = measure(split);

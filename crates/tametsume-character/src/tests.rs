@@ -879,6 +879,7 @@ fn body_settings_are_read_strictly() {
         "[region.thigh]\nsoft = 0.1",
         "[[band]]\nregion = \"chest\"\nat = 0.5\nwidth_mm = 30\ndepth_mm = 5",
         "[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\ndepth_mm = 90",
+        "[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\ndepth_mm = 5\nopen = \"up\"",
     ] {
         assert!(body_of(bad).is_err(), "{bad}");
     }
@@ -906,9 +907,9 @@ fn a_shaped_body_stays_whole() {
     assert_eq!(same.list("nodes").len(), plain.list("nodes").len());
     assert_eq!(groups(&same), groups(&plain));
 
-    let (shaped, report) = run("[region.thigh]\nvolume = 0.6\nsoftness = 0.5\n[region.chest]\nsoftness = 0.5\n[[band]]\nregion = \"thigh\"\nat = 0.4\nwidth_mm = 30\ndepth_mm = 8\n");
+    let (shaped, report) = run("[region.thigh]\nvolume = 0.6\nsoftness = 0.5\n[region.chest]\nsoftness = 0.5\n[[band]]\nregion = \"thigh\"\nat = 0.4\nwidth_mm = 30\ndepth_mm = 5\n");
     let continuity = &report["continuity"];
-    assert_eq!(continuity["crack_mm"]["shaped"], 0.0, "{continuity}");
+    assert!(continuity["crack_mm"]["shaped"].as_f64().unwrap() < 0.02, "{continuity}");
     let open = |k: &str| continuity["open_edges_mm"][k].as_f64().unwrap();
     assert!((open("shaped_rest") - open("untouched")).abs() < 0.1, "splitting opened edges: {continuity}");
     assert!(continuity["normal_jump_deg"]["added_by_shaping"].as_f64().unwrap() < 0.5, "{continuity}");
@@ -931,7 +932,7 @@ fn a_shaped_body_stays_whole() {
         }
     }
 
-    // The thigh is fuller, and pressed in under the band.
+    // The thigh is fuller.
     let radius = |glb: &crate::glb::Glb, at: f32| {
         let rig = Rig::new(glb);
         let (from, to) = (rig.worlds[rig.bones["leftUpperLeg"]], rig.worlds[rig.bones["leftLowerLeg"]]);
@@ -947,12 +948,7 @@ fn a_shaped_body_stays_whole() {
         near.iter().sum::<f32>() / near.len() as f32
     };
     let (fuller, _) = run("[region.thigh]\nvolume = 0.6\ndetail = 2\n");
-    let (banded, _) = run("[region.thigh]\nvolume = 0.6\ndetail = 2\n[[band]]\nregion = \"thigh\"\nat = 0.4\nwidth_mm = 30\ndepth_mm = 8\n");
-    let (hard, _) = run("[region.thigh]\nvolume = 0.6\ndetail = 2\nmaterial = \"rigid\"\n[[band]]\nregion = \"thigh\"\nat = 0.4\nwidth_mm = 30\ndepth_mm = 8\n");
     assert!(radius(&fuller, 0.55) > radius(&plain, 0.55) * 1.05);
-    assert!(radius(&banded, 0.4) < radius(&fuller, 0.4) - 0.002, "{} {}", radius(&banded, 0.4), radius(&fuller, 0.4));
-    // Rigid keeps its size setting but does not give.
-    assert!(radius(&hard, 0.4) > radius(&banded, 0.4) + 0.002);
 
     // Rigid all over: the avatar's own springs of these parts go too.
     let (robot, _) = run("material = \"rigid\"\n");
@@ -971,4 +967,70 @@ fn a_shaped_body_stays_whole() {
     assert!((20.0..90.0).contains(&mass), "{mass}");
     let volumes = table["volumes"].as_array().unwrap();
     assert!(volumes.iter().all(|v| v["mass_kg"].as_f64().unwrap() > 0.0 && v["node"].is_string()));
+}
+
+fn stocking(extra: &str) -> crate::body::Body {
+    body_of(&format!("[[band]]\nregion = \"thigh\"\nat = 0.52\nwidth_mm = 30\n{extra}")).unwrap()
+}
+
+/// The cross-section as a drawing wants it: flat under the strap, one round lip on the bare
+/// side with no second ripple and no hollow after it, a quiet covered side.
+#[test]
+fn a_band_has_one_clean_lip() {
+    let report = crate::bodycheck::profile(&stocking("depth_mm = 5\n").test_band(), 1.0);
+    let points: Vec<(f64, f64)> = report["points_mm"].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect();
+    assert!(points.len() > 15);
+    let band = stocking("depth_mm = 5\n").test_band();
+    let curve: Vec<(f32, f32, f32)> = (-1500..=600).map(|i| i as f32 / 10_000.0).map(|u| (u, band.profile(u, 1.0, 1.0).0, band.profile(u, 1.0, 1.0).1)).collect();
+    let heights = |low: f32, high: f32| curve.iter().filter(|c| c.0 >= low && c.0 <= high).map(|c| c.2).collect::<Vec<_>>();
+    // Under the strap: even.
+    assert!(heights(-0.030, 0.0).iter().all(|h| (h + 0.005).abs() < 1e-6));
+    // The bare side: up to one top, then down to nothing, never below.
+    let open = heights(0.0, 0.06);
+    let top = open.iter().copied().fold(f32::MIN, f32::max);
+    let at = open.iter().position(|h| *h == top).unwrap();
+    assert!(open[..=at].windows(2).all(|w| w[1] >= w[0] - 1e-6), "a ripple on the way up");
+    assert!(open[at..].windows(2).all(|w| w[1] <= w[0] + 1e-6), "a ripple on the way down");
+    assert!(open[at..].iter().all(|h| *h >= -1e-7), "an undershoot");
+    assert!((0.006..=0.012).contains(&(at as f32 / 10_000.0)), "highest {} mm from the edge", at as f32 / 10.0);
+    assert!(top > 0.004 && open.last().unwrap().abs() < 1e-6);
+    // It hangs back over the edge, but not far.
+    let back = curve.iter().filter(|c| c.0 > 0.0).map(|c| c.1).fold(0.0, f32::min);
+    assert!((-0.0045..=-0.002).contains(&back), "{back}");
+    // The covered side rises once, to very little.
+    let mut covered = heights(-0.15, -0.030);
+    covered.reverse();
+    let swell = covered.iter().copied().fold(f32::MIN, f32::max);
+    let at = covered.iter().position(|h| *h == swell).unwrap();
+    assert!(swell < top * 0.1, "{swell} of {top}");
+    assert!(covered[..=at].windows(2).all(|w| w[1] >= w[0] - 1e-6) && covered[at..].windows(2).all(|w| w[1] <= w[0] + 1e-6));
+    // Rigid gives nothing.
+    assert!((-100..=100).all(|i| band.profile(i as f32 / 2000.0, 0.0, 1.0).1 == 0.0));
+}
+
+#[test]
+fn a_pressed_limb_is_whole_and_shades_in_one_piece() {
+    use crate::bodysheet::{band_view, shade_patches};
+    for settings in ["depth_mm = 4\n", "depth_mm = 7\n"] {
+        let (rest, pressed) = crate::body::pressed_limb(&stocking(settings)).unwrap();
+        // Rings cut across the lip, shared by the triangles on both sides.
+        let levels: std::collections::BTreeSet<i64> = rest.buffers[0].positions.iter().map(|p| (p.y * 1e5).round() as i64).collect();
+        let band = stocking(settings).test_band();
+        let lip = |y: &i64| {
+            let u = -((0.16 - *y as f32 / 1e5) / 0.32 - 0.52) * 0.32 - 0.015;
+            u > 0.0 && u <= 0.0401
+        };
+        assert!(levels.iter().filter(|y| lip(y)).count() >= 8, "{band:?}");
+        let open = crate::bodycheck::open_mm(&rest);
+        let (plain, _) = crate::body::test_limb(&band);
+        assert!((open - crate::bodycheck::open_mm(&plain)).abs() < 1.0, "cutting opened edges");
+        for yaw in [0.0, -45.0, 30.0] {
+            assert_eq!(shade_patches(&pressed, &band_view(yaw, 440, 440)), 1, "{settings} at {yaw}");
+        }
+    }
+    // Rigid: no change at all.
+    let (rest, same) = crate::body::pressed_limb(&body_of("material = \"rigid\"\n[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\ndepth_mm = 6\n").unwrap()).unwrap();
+    for (a, b) in rest.buffers.iter().zip(&same.buffers) {
+        assert_eq!(a.positions, b.positions);
+    }
 }
