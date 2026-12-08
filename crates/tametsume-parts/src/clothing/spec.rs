@@ -346,3 +346,14 @@ pub fn parse(spec: &toml::Table) -> Result<Spec, String> {
     let garments = tables.iter().map(parse_garment).collect::<Result<Vec<_>, _>>()?;
     Ok(Spec { garments, detail })
 }
+
+impl Garment {
+    /// The cloth it is cut from. Pleats are pressed in, so a pleated skirt resists bending along them.
+    pub fn cloth(&self) -> Option<super::cloth::Fabric> {
+        let mut f = super::cloth::fabric(self.fabric)?;
+        if self.kind == Kind::Skirt && self.pleats > 0 {
+            f.bend *= 0.02;
+        }
+        Some(f)
+    }
+}

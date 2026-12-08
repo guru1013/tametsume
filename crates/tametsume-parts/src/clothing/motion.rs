@@ -5,7 +5,7 @@
 //! its bone (a leg by the thigh above the knee and by the shin below it).
 
 use super::checks::{Pose, Rig, skin};
-use super::cloth::{Cloth, fabric};
+use super::cloth::Cloth;
 use super::garments::{Outfit, Role, weld_pieces};
 use crate::{BONES, Wearer};
 use glam::{Mat4, Vec3};
@@ -60,7 +60,7 @@ pub fn simulate(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold
     let mut out = Vec::new();
     for g in 0..outfit.garments.len() {
         let pieces: Vec<usize> = (0..outfit.sheets.len()).filter(|&i| outfit.sheets[i].garment == g && outfit.sheets[i].drape && outfit.sheets[i].role == Role::Cloth).collect();
-        let Some(fab) = fabric(outfit.garments[g].fabric) else { continue };
+        let Some(fab) = outfit.garments[g].cloth() else { continue };
         if pieces.is_empty() {
             continue;
         }
@@ -87,7 +87,11 @@ pub fn simulate(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold
             let t = ((f + 1) as f32 / ramp as f32).min(1.0);
             let moved = Pose { name: pose.name, turns: pose.turns.iter().map(|&(b, a, d)| (b, a, d * t)).collect() };
             let m = rig.matrices(&moved);
+            let pleated = outfit.garments[g].kind == super::spec::Kind::Skirt && outfit.garments[g].pleats > 0;
             for (i, &h) in held.iter().enumerate() {
+                if pleated && !h {
+                    cloth.anchor[i] = Some((skin(&m, &weights[i], rest[i], Vec3::Y).0, super::garments::PLEAT_MEMORY));
+                }
                 if h {
                     let to = skin(&m, &weights[i], rest[i], Vec3::Y).0;
                     cloth.anchor[i] = Some((to, 0.0));

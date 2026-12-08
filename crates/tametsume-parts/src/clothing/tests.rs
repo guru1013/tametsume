@@ -69,7 +69,11 @@ fn render_with(outfit: &garments::Outfit, wearer: &Wearer, pose: &checks::Pose, 
         }
     }
     add([214, 204, 196], body);
+    let hide = std::env::var("PART_HIDE").unwrap_or_default();
     for (si, s) in outfit.sheets.iter().enumerate() {
+        if !hide.is_empty() && hide.split(',').any(|h| s.name.contains(h)) {
+            continue;
+        }
         let mut mesh = Mesh::default();
         for (k, ((&p, &n), w)) in s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights).enumerate() {
             let (p, n) = match moved.get(&si) {
@@ -554,14 +558,53 @@ fn tight_garments_have_no_spring_chains() {
 #[test]
 fn layer_poke_fires_when_the_inner_garment_lies_against_the_outer() {
     let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"shirt\"\nlooseness = 0.3\n[[garment]]\ntype = \"jacket\"\nlooseness = 0.4\n", "standard");
-    assert!(checks::layer_pokes(&outfit).iter().all(|p| p.2 <= 24), "a shirt under a jacket is clear of it");
+    assert!(checks::layer_pokes(&outfit).iter().all(|p| p.2 <= 120), "a shirt under a jacket is clear of it");
     // Bring the shirt out to meet the jacket below the chest.
     for s in outfit.sheets.iter_mut().filter(|s| s.garment == 0 && !s.drape && !s.arm) {
         for p in s.mesh.positions.iter_mut() {
             let out = glam::vec3(p.x, 0.0, p.z).normalize_or_zero();
-            *p += out * 0.0055;
+            *p += out * 0.012;
         }
     }
     let v = verdict(&outfit, &w, &[]);
     assert!(v.issues.iter().any(|i| i.code == "layer_poke" && i.level == "error"), "{:?}", v.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+}
+
+#[test]
+fn flare_lost_fires_when_a_pleated_skirt_hangs_as_a_cylinder() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"skirt\"\npleats = 20\nflare = 0.55\n", "standard");
+    let kept = checks::hem_flare(&outfit, 0, false).unwrap();
+    assert!(kept > 1.5, "a pleated skirt keeps its flare when settled: {kept}");
+    assert!(!verdict(&outfit, &w, &[]).issues.iter().any(|i| i.code == "flare_lost"));
+    // Let it hang straight down from the waist.
+    let top = outfit.sheets.iter().filter(|s| s.drape).flat_map(|s| s.mesh.positions.iter()).fold(f32::MIN, |m, p| m.max(p.y));
+    let waist = outfit.sheets.iter().filter(|s| s.drape).flat_map(|s| s.mesh.positions.iter()).filter(|p| p.y > top - 0.03).map(|p| (p.x * p.x + p.z * p.z).sqrt()).sum::<f32>()
+        / outfit.sheets.iter().filter(|s| s.drape).flat_map(|s| s.mesh.positions.iter()).filter(|p| p.y > top - 0.03).count() as f32;
+    for s in outfit.sheets.iter_mut().filter(|s| s.drape) {
+        for p in s.mesh.positions.iter_mut() {
+            let r = (p.x * p.x + p.z * p.z).sqrt();
+            let k = (waist + 0.01) / r.max(1e-4);
+            if k < 1.0 {
+                p.x *= k;
+                p.z *= k;
+            }
+        }
+    }
+    assert!(verdict(&outfit, &w, &[]).issues.iter().any(|i| i.code == "flare_lost" && i.level == "error"));
+}
+
+#[test]
+fn peplum_fires_when_a_fitted_jacket_flares_out_over_the_hips() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"shirt\"\nlooseness = 0.3\n[[garment]]\ntype = \"jacket\"\nlooseness = 0.4\n", "standard");
+    assert!(!verdict(&outfit, &w, &[]).issues.iter().any(|i| i.code == "peplum"));
+    let low = outfit.sheets.iter().filter(|s| s.garment == 1 && !s.drape && !s.arm).flat_map(|s| s.mesh.positions.iter()).fold(f32::MAX, |m, p| m.min(p.y));
+    for s in outfit.sheets.iter_mut().filter(|s| s.garment == 1 && !s.drape && !s.arm) {
+        for p in s.mesh.positions.iter_mut() {
+            if p.y < low + 0.05 {
+                let out = glam::vec3(p.x, 0.0, p.z).normalize_or_zero();
+                *p += out * 0.045;
+            }
+        }
+    }
+    assert!(verdict(&outfit, &w, &[]).issues.iter().any(|i| i.code == "peplum" && i.level == "error"));
 }

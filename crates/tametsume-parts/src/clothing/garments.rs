@@ -88,7 +88,7 @@ fn heading(theta: f32) -> Vec3 {
     vec3(theta.sin(), 0.0, -theta.cos())
 }
 
-fn theta_of(p: Vec3) -> f32 {
+pub fn theta_of(p: Vec3) -> f32 {
     p.x.atan2(-p.z).rem_euclid(TAU)
 }
 
@@ -650,6 +650,8 @@ impl Tailor<'_> {
         hanging.taut_down();
         let drape = if coat { (spec.looseness * 1.25).min(0.92) } else { (spec.looseness * 0.3).min(0.3) };
         let hips = form.leg_line[0].y + 0.02;
+        // A hem that stays above the crotch is not carried round the legs: it follows the body.
+        let round_legs = if hem < form.crotch + 0.05 || coat { 1.0 } else { 0.0 };
         let field: Field = Arc::new(move |p| {
             let d = close(p);
             if p.y >= chest || p.y <= bottom - 0.01 {
@@ -657,9 +659,9 @@ impl Tailor<'_> {
             }
             let theta = theta_of(p);
             // Below the hips the hem goes round both legs, however close the cloth.
-            let how = drape.max(smooth(hips + 0.03, hips - 0.03, p.y));
+            let how = drape.max(smooth(hips + 0.03, hips - 0.03, p.y) * round_legs);
             let r = fitted.at(theta, p.y) * (1.0 - how) + hanging.at(theta, p.y) * how;
-            if r <= 0.0 { d } else { d.min((p.x * p.x + p.z * p.z).sqrt() - r) }
+            if r <= 0.0 { d } else if coat { d.min((p.x * p.x + p.z * p.z).sqrt() - r) } else { smin(d, (p.x * p.x + p.z * p.z).sqrt() - r, 0.02) }
         });
 
         let (line, drop) = self.neckline();
@@ -943,14 +945,22 @@ impl Tailor<'_> {
     // ---- What hangs: skirts and coat tails ------------------------------------------------------
 
     /// The shape of something hanging from `top` to `hem` round everything worn so far.
-    fn hung(&self, off: f32, top: f32, hem: f32, slope: f32) -> Radial {
+    fn hung(&self, off: f32, top: f32, hem: f32, slope: f32, yoke: f32) -> Radial {
         let form = self.form.clone();
         let own: Field = Arc::new(move |p| form.body(p) - off - form.ease(p));
         let close = over(own, &self.layers, false);
         let mut r = Radial::of(&close, top, hem, 28);
         r.taut_around();
+        let tight = r.clone();
         r.hang(slope);
         r.taut_around();
+        // A yoke: the top of the skirt keeps to the hips before the pleats open.
+        for i in 0..r.rows.len() {
+            let t = smooth(0.0, yoke.max(1e-4), i as f32 * r.step);
+            for k in 0..AROUND {
+                r.rows[i][k] = tight.rows[i][k] * (1.0 - t) + r.rows[i][k] * t;
+            }
+        }
         r
     }
 
@@ -987,7 +997,7 @@ impl Tailor<'_> {
         let top = self.waist(spec.rise);
         let hem = self.down(spec.length).min(top - 0.1);
         let off = 0.0065 + spec.looseness * 0.014;
-        let radial = self.hung(off, top, hem, spec.flare * 0.5);
+        let radial = self.hung(off, top, hem, spec.flare * 0.5, 0.2);
         let pleats = spec.pleats as usize;
         const ROWS: usize = 18;
         let y = |row: usize| top + (hem - top) * row as f32 / ROWS as f32;
@@ -1066,7 +1076,7 @@ impl Tailor<'_> {
         let hem = self.down(spec.length);
         // The coat's own body is already a layer: the tails go just outside it.
         let off = 0.009 + spec.looseness * 0.016;
-        let radial = self.hung(off + 0.002, top, hem, 0.03 + spec.flare * 0.2);
+        let radial = self.hung(off + 0.002, top, hem, 0.03 + spec.flare * 0.2, 0.0);
         let width = self.front_width();
         let open = spec.open;
         let shape = radial.clone();
@@ -1278,8 +1288,11 @@ pub fn weld_pieces(sheets: &[Sheet], pieces: &[usize]) -> (Vec<Vec3>, Vec<u32>, 
 /// Hanging cloth is let go at the waist and falls under gravity on the body and what is
 /// worn under it (see `cloth.rs`); what it settles to is the rest shape. Trims and drawn
 /// folds of the same garment follow the cloth they lie on.
+/// Compliance (m/N) of the hold that pressed pleats keep to their cut shape: a few millimetres under their own weight.
+pub const PLEAT_MEMORY: f32 = 3.0;
+
 fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garment: usize, spec: &Garment) -> Option<Field> {
-    let fabric = super::cloth::fabric(spec.fabric)?;
+    let fabric = spec.cloth()?;
     let hung: Vec<usize> = (0..sheets.len()).filter(|&i| sheets[i].garment == garment && sheets[i].drape).collect();
     if hung.is_empty() {
         return None;
@@ -1300,6 +1313,9 @@ fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garmen
     for (k, p) in unique.iter().enumerate() {
         if p.y > top - 0.004 {
             cloth.pin(k);
+        } else if spec.pleats > 0 && spec.kind == Kind::Skirt {
+            // Pressed pleats remember their shape: a soft hold to where they were cut.
+            cloth.anchor[k] = Some((*p, PLEAT_MEMORY));
         }
     }
     super::cloth::settle(&mut cloth, &body, 0.009, 90);
@@ -1330,7 +1346,25 @@ fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garmen
             num[k] += 1;
         }
     }
-    let table: Vec<f32> = (0..NT * NY).map(|k| if num[k] > 0 { sum[k] / num[k] as f32 } else { 0.0 }).collect();
+    let mut table: Vec<f32> = (0..NT * NY).map(|k| if num[k] > 0 { sum[k] / num[k] as f32 } else { 0.0 }).collect();
+    // Smoothed, so that what lies over the cloth rides its swell and not its pleats and wrinkles.
+    for _ in 0..4 {
+        let before = table.clone();
+        for t in 0..NT {
+            for y in 0..NY {
+                let mut acc = 0.0;
+                let mut w = 0.0;
+                for dt in [NT - 1, 0, 1] {
+                    for dy in [-1i32, 0, 1] {
+                        let yy = (y as i32 + dy).clamp(0, NY as i32 - 1) as usize;
+                        acc += before[(t + dt) % NT * NY + yy];
+                        w += 1.0;
+                    }
+                }
+                table[t * NY + y] = acc / w;
+            }
+        }
+    }
     let delta: Field = Arc::new(move |p: Vec3| if p.y < lo - 0.02 || p.y > hi + 0.02 { 0.0 } else { table[bin(p)] });
     for &i in &hung {
         if sheets[i].role == Role::Cloth {

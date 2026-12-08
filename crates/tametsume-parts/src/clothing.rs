@@ -49,6 +49,8 @@ Issues (error unless marked warning; each message says what to change):
   fold_pinch           (warning) the fold of a bent hip or knee presses cloth into skin (or skin through cloth), as it does the skin onto itself
   layers_cross         one garment comes out through the one over it at rest: reorder or loosen the outer one
   layer_poke           an inner garment lies against the outer one below the chest (within 1.5 mm or outside it): the two fight for the pixel
+  flare_lost           a pleated skirt hangs with under 80 percent of the hem flare it was cut with: the pleats went slack
+  peplum               a fitted shirt or jacket stands over 2.5 cm further from the body above its hem than at the waist
   layers_cross_posed   (warning) the same in a pose
   open_seam            an open edge that is not a hem, cuff, neck or front, or a stray triangle: a hole
   tears                skin weights stretch cloth to over three times its length in a pose (a warning when the body's own skin stretches as much)

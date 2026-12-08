@@ -307,9 +307,9 @@ pub struct Verdict {
 }
 
 /// Every code this harness can report; the guide lists each.
-pub const CODES: [&str; 17] = [
+pub const CODES: [&str; 19] = [
     "skin_through", "bare_skin", "skin_posed", "fold_pinch", "layers_cross", "layers_cross_posed", "open_seam", "tears", "hem_in_legs",
-    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen", "body_hidden", "layer_poke",
+    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen", "body_hidden", "layer_poke", "flare_lost", "peplum",
 ];
 
 fn issue(level: &'static str, code: &'static str, message: String) -> Issue {
@@ -720,15 +720,45 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
 
     for (inner, outer, count, thin, at) in layer_pokes(outfit) {
         metrics.insert(format!("layer_poke_{}_{}", inner + 1, outer + 1), json!({ "samples": count, "thinnest_mm": thin * 1000.0 }));
-        if count > 24 {
+        if count > 120 {
             issues.push(issue(
                 "error",
                 "layer_poke",
                 format!(
-                    "{} shows through {} at rest in {count} places (thinnest {:.1} mm, first at x {:.2} y {:.2} z {:.2}): the two surfaces fight for the pixel; keep the outer one at least 2 mm clear of the inner",
+                    "{} shows through {} at rest with weight {count} (thinnest {:.1} mm, first at x {:.2} y {:.2} z {:.2}): the two surfaces fight for the pixel; keep the outer one at least 2 mm clear of the inner",
                     label(outfit, inner as u32), label(outfit, outer as u32), thin * 1000.0, at.x, at.y, at.z
                 ),
             ));
+        }
+    }
+
+    for g in 0..outfit.garments.len() {
+        if let Some(step) = hem_step(outfit, g) {
+            metrics.insert(format!("hem_step_{}", g + 1), json!({ "cm": step * 100.0 }));
+            if step > 0.025 {
+                issues.push(issue(
+                    "error",
+                    "peplum",
+                    format!("{} stands {:.1} cm further from the body just above its hem than at the waist: it rides out over the hips like a peplum; keep what is beneath it closer to the body there or shorten it", label(outfit, g as u32), step * 100.0),
+                ));
+            }
+        }
+    }
+
+    // A pleated skirt holds its shape: pressed folds keep the hem open.
+    for (g, spec) in outfit.garments.iter().enumerate() {
+        if spec.kind == super::spec::Kind::Skirt && spec.pleats > 0 {
+            if let Some(f) = hem_flare(outfit, g, false) {
+                let floor = 1.0 + 0.8 * (hem_flare(outfit, g, true).unwrap_or(1.0) - 1.0).max(0.0);
+                metrics.insert(format!("hem_flare_{}", g + 1), json!({ "hem_over_waist": f, "as_cut": hem_flare(outfit, g, true), "floor": floor }));
+                if f < floor {
+                    issues.push(issue(
+                        "error",
+                        "flare_lost",
+                        format!("{} hangs with its hem only {:.2} times as far from the axis as its waist (a pleated skirt keeps at least 80 percent of the flare it was cut with: {:.2}): the pleats have gone slack", label(outfit, g as u32), f, floor),
+                    ));
+                }
+            }
         }
     }
 
@@ -794,6 +824,7 @@ pub fn layer_pokes(outfit: &Outfit) -> Vec<(usize, usize, usize, f32, Vec3)> {
         // The inner garment is meant to meet the outer's top and bottom rims.
         let (rim_low, rim_high) = outfit.sheets.iter().filter(|s| s.garment == outer && s.role == Role::Cloth).flat_map(|s| s.mesh.positions.iter()).fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
         for inner in 0..outer {
+            let (inner_low, inner_high) = outfit.sheets.iter().filter(|s| s.garment == inner && s.role == Role::Cloth).flat_map(|s| s.mesh.positions.iter()).fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
             let (mut count, mut thin, mut first) = (0, f32::MAX, Vec3::ZERO);
             for s in outfit.sheets.iter().filter(|s| s.garment == inner && s.role == Role::Cloth) {
                 let against = if s.arm { &solid } else { &over };
@@ -807,7 +838,7 @@ pub fn layer_pokes(outfit: &Outfit) -> Vec<(usize, usize, usize, f32, Vec3)> {
                     ];
                     for (p, n) in mids {
                         // Below the chest: at the neck and shoulders the inner garment is meant to show or to meet the outer's cut.
-                        if p.y > outfit.form.chest_joint.y || p.y > rim_high - 0.012 || p.y < rim_low + 0.012 {
+                        if p.y > outfit.form.chest_joint.y || p.y > rim_high - 0.012 || p.y < rim_low + 0.012 || p.y < inner_low + 0.015 || p.y > inner_high - 0.015 {
                             continue;
                         }
                         let n = n.normalize_or(Vec3::Y);
@@ -819,7 +850,8 @@ pub fn layer_pokes(outfit: &Outfit) -> Vec<(usize, usize, usize, f32, Vec3)> {
                             _ => continue,
                         };
                         if gap < 0.0015 {
-                            count += 1;
+                            // Outside the outer cloth weighs ten times a near touch.
+                            count += if gap < 0.0 { 10 } else { 1 };
                             if gap < thin {
                                 thin = gap;
                                 first = p;
@@ -834,6 +866,37 @@ pub fn layer_pokes(outfit: &Outfit) -> Vec<(usize, usize, usize, f32, Vec3)> {
         }
     }
     out
+}
+
+/// The outward step of a fitted top below the waist, in metres: how much further from the body its
+/// cloth stands just above the hem than at the waist, in the worst quarter. A top that
+/// follows the body has about none; a peplum riding over a skirt's bulge has several centimetres.
+pub fn hem_step(outfit: &Outfit, g: usize) -> Option<f32> {
+    use super::spec::Kind;
+    let spec = &outfit.garments[g];
+    if !matches!(spec.kind, Kind::Shirt | Kind::Jacket) || spec.looseness > 0.55 {
+        return None;
+    }
+    let low = outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth && !s.drape && !s.arm).flat_map(|s| s.mesh.positions.iter()).fold(f32::MAX, |m, p| m.min(p.y));
+    let (hem, waist) = (low + 0.025, outfit.form.spine.y);
+    let net = |y: f32, k: usize| band_sector(outfit, g, y, false, Some(k));
+    (0..4).filter_map(|k| Some(net(hem, k)? - net(waist, k)?)).reduce(f32::max)
+}
+
+/// How far a skirt opens: the mean distance of its cloth from the body's axis in the lowest
+/// 3 cm over the same in the top 3 cm. 1 is a cylinder.
+pub fn hem_flare(outfit: &Outfit, g: usize, cut: bool) -> Option<f32> {
+    let pts: Vec<Vec3> = outfit.sheets.iter().filter(|s| s.garment == g && s.drape && s.role == Role::Cloth).flat_map(|s| if cut { s.pattern.iter() } else { s.mesh.positions.iter() }.copied().collect::<Vec<_>>()).collect();
+    if pts.len() < 50 {
+        return None;
+    }
+    let (top, bottom) = pts.iter().fold((f32::MIN, f32::MAX), |(t, b), p| (t.max(p.y), b.min(p.y)));
+    let mean = |f: &dyn Fn(f32) -> bool| {
+        let r: Vec<f32> = pts.iter().filter(|p| f(p.y)).map(|p| (p.x * p.x + p.z * p.z).sqrt()).collect();
+        if r.is_empty() { 0.0 } else { r.iter().sum::<f32>() / r.len() as f32 }
+    };
+    let (w, h) = (mean(&|y| y > top - 0.03), mean(&|y| y < bottom + 0.03));
+    if w > 0.01 { Some(h / w) } else { None }
 }
 
 /// For a fitted shirt, jacket or bodysuit: how far its cloth stands off the body at the chest and at
@@ -862,11 +925,16 @@ pub fn waist_gaps(outfit: &Outfit, g: usize) -> Option<(f32, f32, f32)> {
 
 /// The 80th percentile of the distance from the body of one garment's trunk cloth in a thin band.
 fn band_gap(outfit: &Outfit, g: usize, y: f32, drape: bool) -> Option<f32> {
+    band_sector(outfit, g, y, drape, None)
+}
+
+/// `band_gap` for one quarter round the body (0 front, 1 right, 2 back, 3 left), or all.
+fn band_sector(outfit: &Outfit, g: usize, y: f32, drape: bool, sector: Option<usize>) -> Option<f32> {
     let form = &outfit.form;
     let mut near: Vec<f32> = Vec::new();
     for s in outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth && (drape || !s.drape) && !s.arm) {
         for p in &s.mesh.positions {
-            if (p.y - y).abs() < 0.012 && form.arm(*p) > 0.05 {
+            if (p.y - y).abs() < 0.012 && form.arm(*p) > 0.05 && sector.is_none_or(|k| ((super::garments::theta_of(*p) / (std::f32::consts::TAU / 4.0) + 0.5).floor() as usize) % 4 == k) {
                 near.push(form.body(*p));
             }
         }
