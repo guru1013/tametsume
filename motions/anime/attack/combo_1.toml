@@ -1,0 +1,105 @@
+# Combo 1/3, light: a fast diagonal cut from over the right shoulder down to the left hip.
+# Short wind-up, one held frame, a snap through, and a brief pose-stop on the follow-through.
+name = "anime_combo_1"
+cancel = 0.45
+then = "idle.toml"
+
+[weapon]
+lean = 15
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.windup]
+from = "stance"
+hips = [0.04, -0.13, -0.08]
+hips_turn = [48, -2, 0]
+chest_turn = [26, -10, 0]
+head_turn = [0, 6, 0]
+right_hand = [0.22, 1.42, -0.02]
+right_elbow = [1.0, -0.1, 0.1]
+blade = [0.25, 0.15, -0.95]
+left_elbow = [-0.4, -0.7, 0.4]
+
+[poses.impact]
+from = "stance"
+hips = [-0.02, -0.22, 0.20]
+hips_turn = [-6, 12, 0]
+chest_turn = [-16, 16, 0]
+head_turn = [0, 8, 0]
+left_foot = [-0.18, 0.101, 0.48]
+right_foot_turn = [30, 30]
+right_hand = [0.03, 0.86, 0.52]
+right_elbow = [0.8, -0.5, -0.2]
+blade = [-0.25, 0.2, 0.95]
+
+[poses.follow]
+from = "impact"
+hips = [-0.06, -0.26, 0.20]
+hips_turn = [-26, 14, 0]
+chest_turn = [-28, 18, -6]
+head_turn = [-6, 10, 0]
+right_hand = [-0.26, 0.84, 0.38]
+right_elbow = [0.5, -0.8, 0.1]
+blade = [-0.85, -0.35, -0.4]
+left_elbow = [-1.0, 0.1, -0.3]
+
+[poses.zanshin]
+from = "follow"
+hips = [-0.07, -0.28, 0.20]
+right_hand = [-0.27, 0.80, 0.37]
+right_elbow = [0.8, -0.6, 0.0]
+blade = [-0.82, -0.42, -0.38]
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.14
+pose = "windup"
+ease = "out"
+follow = 0.06
+[[keys]]
+t = 0.18
+pose = "windup"
+[[keys]]
+t = 0.28
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.05
+[[keys]]
+t = 0.35
+pose = "follow"
+ease = "snap"
+follow = 0.12
+[[keys]]
+t = 0.55
+pose = "zanshin"
+[[keys]]
+t = 0.88
+pose = "stance"
+ease = "out"
+
+[[face]]
+t = 0.12
+set = { angry = 0.6 }
+[[face]]
+t = 0.28
+over = 0.04
+set = { angry = 0.9, aa = 0.6 }
+[[face]]
+t = 0.6
+over = 0.2

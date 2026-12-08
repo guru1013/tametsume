@@ -1,0 +1,179 @@
+# Aerial downward slash, following the launcher: a tucked front flip at the top of the
+# jump, the blade comes out of it overhead, one straight downward cut on the way down,
+# and a hard landing that buckles the knees and drives the point into the floor line.
+name = "anime_aerial"
+after = "launcher.toml"
+then = "idle.toml"
+
+[weapon]
+lean = 15
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+# Where the launcher hands over: in the air, knees tucked, blade cocked over the head.
+[poses.handover]
+from = "stance"
+air = true
+hips = [0.0, 0.0, 0.08]
+hips_turn = [10, 10, 0]
+chest_turn = [6, -4, 0]
+head_turn = [0, 4, 0]
+left_foot = [-0.14, 0.45, 0.28]
+left_foot_turn = [-8, 50]
+right_foot = [0.14, 0.38, 0.02]
+right_foot_turn = [20, 60]
+right_hand = [0.22, 1.55, 0.05]
+right_elbow = [0.9, -0.35, 0.25]
+blade = [0.1, 0.3, -0.95]
+two_handed = false
+left_hand = [-0.30, 1.10, 0.20]
+left_elbow = [-0.8, -0.5, 0.0]
+left_fingers = "fist"
+
+# Balled up, halfway round the flip, blade tucked along the back.
+[poses.tuck]
+from = "handover"
+flip = 180
+hips_turn = [0, 30, 0]
+chest_turn = [0, 30, 0]
+left_foot = [-0.12, 0.50, 0.34]
+right_foot = [0.12, 0.50, 0.28]
+right_hand = [0.20, 1.20, 0.30]
+right_elbow = [0.9, -0.4, -0.1]
+blade = [0.1, 0.6, -0.8]
+left_hand = [-0.20, 1.10, 0.36]
+
+# Out of the flip, opened up: blade raised high behind the head, back arched, legs trailing.
+[poses.top]
+from = "handover"
+flip = 360
+hips_turn = [0, -10, 0]
+chest_turn = [0, -18, 0]
+head_turn = [0, 6, 0]
+left_foot = [-0.14, 0.30, -0.10]
+right_foot = [0.14, 0.40, -0.30]
+right_hand = [0.10, 1.62, -0.02]
+right_elbow = [0.8, 0.2, 0.5]
+blade = [0.0, 0.2, -0.98]
+two_handed = true
+left_elbow = [-0.8, -0.2, 0.5]
+
+# The blow lands on the way down: arms driven long in front, body jack-knifed forward.
+[poses.impact]
+from = "top"
+hips_turn = [0, 26, 0]
+chest_turn = [0, 26, 0]
+head_turn = [0, 16, 0]
+left_foot = [-0.16, 0.30, 0.30]
+right_foot = [0.24, 0.26, -0.24]
+right_hand = [0.02, 0.98, 0.52]
+right_elbow = [0.5, -0.85, -0.1]
+blade = [0.0, -0.15, 0.99]
+left_elbow = [-0.7, -0.6, 0.2]
+
+# Hard landing: the knees buckle deep, the free hand thrown out for balance, the blade
+# carried on down and out to the right, point low.
+[poses.land]
+from = "stance"
+# The flip is counted on: a pose without it would unwind the somersault backwards.
+flip = 360
+hips = [0.0, -0.50, 0.10]
+hips_turn = [10, 28, 0]
+chest_turn = [-6, 20, 0]
+head_turn = [0, 8, 0]
+left_foot = [-0.22, 0.101, 0.36]
+left_foot_turn = [-12, 0]
+right_foot = [0.24, 0.101, -0.24]
+right_foot_turn = [35, 40]
+right_hand = [0.40, 0.64, 0.32]
+right_elbow = [0.6, -0.8, -0.1]
+blade = [0.2, -0.2, 0.96]
+two_handed = false
+left_hand = [-0.44, 0.64, 0.16]
+left_elbow = [-0.6, -0.6, -0.5]
+left_fingers = "spread"
+
+[poses.land_hold]
+from = "land"
+hips = [0.0, -0.48, 0.10]
+
+[poses.recover]
+from = "end"
+hips = [0.0, -0.20, 0.06]
+right_foot = [0.21, 0.16, -0.22]
+right_hand = [0.14, 0.90, 0.34]
+right_elbow = [0.8, -0.6, -0.3]
+blade = [0.2, 0.15, 0.97]
+two_handed = false
+left_hand = [0.0, 0.88, 0.30]
+left_fingers = "relax"
+
+[poses.end]
+from = "stance"
+flip = 360
+
+[[keys]]
+t = 0.0
+pose = "handover"
+[[keys]]
+t = 0.14
+pose = "tuck"
+ease = "out"
+[[keys]]
+t = 0.30
+pose = "top"
+ease = "smooth"
+[[keys]]
+t = 0.36
+pose = "top"
+[[keys]]
+t = 0.46
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.12
+[[keys]]
+t = 0.60
+pose = "land"
+ease = "out"
+follow = 0.15
+[[keys]]
+t = 0.70
+pose = "land_hold"
+hold = 0.25
+[[keys]]
+t = 1.05
+pose = "recover"
+[[keys]]
+t = 1.30
+pose = "end"
+ease = "smooth"
+
+[[face]]
+t = 0.30
+over = 0.1
+set = { angry = 0.8 }
+[[face]]
+t = 0.46
+over = 0.04
+set = { angry = 1.0, aa = 1.0 }
+[[face]]
+t = 0.9
+over = 0.3
+set = { angry = 0.4 }
+[[face]]
+t = 1.30
+over = 0.3

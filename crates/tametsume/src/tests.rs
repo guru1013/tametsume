@@ -1451,3 +1451,43 @@ pose = "ready"
     assert!(events[0]["hands_velocity"][2].as_f64().unwrap() > 0.5, "{}", events[0]["hands_velocity"]);
     assert!(toml::from_str::<crate::spec::MotionSpec>(&motion.replace("hold = 0.1", "hold = -0.1")).is_err());
 }
+
+#[test]
+fn a_slow_turn_moves_the_arms_and_legs_without_stairs() {
+    // The elbow is searched in 5 degree steps and a short back leg lifted its heel in 2 degree
+    // ones; both showed as a joint ticking over now and then in a slow move (`limb_pop`).
+    let sword = "name = \"v\"\n[poses.a]\nright_hand = [0.15, 0.95, 0.35]\nright_elbow = [0.8, -0.6, 0.0]\nblade = [0.45, -0.9, 0.0]\n\
+        [poses.b]\nfrom = \"a\"\nblade = [-0.45, -0.9, 0.0]\n[[keys]]\nt = 0\npose = \"a\"\n[[keys]]\nt = 0.5\npose = \"b\"\nease = \"smooth\"\n";
+    // A bare hand hangs off its forearm, so it has to turn with the smoothed elbow.
+    let bare = "name = \"v\"
+[weapon]
+kind = \"empty\"
+[poses.a]
+right_hand = [0.22, 0.82, -0.22]
+left_hand = [-0.22, 0.82, -0.22]
+        right_elbow = [0.3, 0.2, -0.9]
+left_elbow = [-0.3, 0.2, -0.9]
+[poses.b]
+right_hand = [0.22, 0.82, 0.04]
+left_hand = [-0.22, 0.82, 0.04]
+        right_elbow = [0.5, -0.8, -0.3]
+left_elbow = [-0.5, -0.8, -0.3]
+[[keys]]
+t = 0
+pose = \"a\"
+[[keys]]
+t = 0.6
+pose = \"b\"
+ease = \"smooth\"
+";
+    // A jump's landing, where the bare hands settle while the elbows creep round.
+    let jump = include_str!("../../../motions/anime/air/jump.toml");
+    for motion in [sword, bare, jump] {
+        let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        let report = crate::check::check(&clip, None);
+        let pops: Vec<_> = report.issues.iter().filter(|i| i.code == "limb_pop").map(|i| i.message.clone()).collect();
+        assert!(pops.is_empty(), "{pops:?}");
+    }
+}
+

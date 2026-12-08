@@ -1,0 +1,212 @@
+# Double jump: a quick first jump, a gather at its top, a second kick off thin air (one leg
+# stamping down, both arms thrown up), a forward tuck somersault on the second rise, and a
+# landing. Both rises are the game's to carry; the hips stay at standing height in the air.
+name = "double_jump"
+
+[weapon]
+kind = "empty"
+
+[poses.stand]
+hips = [0.0, -0.02, 0.0]
+left_foot = [-0.11, 0.101, 0.02]
+right_foot = [0.11, 0.101, -0.02]
+left_foot_turn = [-6, 0]
+right_foot_turn = [6, 0]
+right_hand = [0.22, 0.82, 0.04]
+left_hand = [-0.22, 0.82, 0.04]
+right_elbow = [0.5, -0.8, -0.3]
+left_elbow = [-0.5, -0.8, -0.3]
+two_handed = false
+
+[poses.crouch]
+from = "stand"
+hips = [0.0, -0.22, -0.04]
+hips_turn = [0, 22, 0]
+chest_turn = [0, 10, 0]
+left_foot = [-0.13, 0.101, 0.03]
+right_foot = [0.13, 0.101, -0.01]
+right_hand = [0.22, 0.86, -0.16]
+left_hand = [-0.22, 0.86, -0.16]
+right_elbow = [0.3, 0.2, -0.9]
+left_elbow = [-0.3, 0.2, -0.9]
+
+[poses.launch]
+from = "stand"
+hips = [0.0, 0.0, 0.02]
+hips_turn = [0, -2, 0]
+chest_turn = [0, -6, 0]
+head_turn = [0, -10, 0]
+left_foot = [-0.13, 0.101, 0.03]
+right_foot = [0.13, 0.101, -0.01]
+left_foot_turn = [-6, 55]
+right_foot_turn = [6, 55]
+right_hand = [0.24, 1.50, 0.24]
+left_hand = [-0.24, 1.50, 0.24]
+right_elbow = [0.6, -0.6, -0.5]
+left_elbow = [-0.6, -0.6, -0.5]
+right_fingers = "spread"
+left_fingers = "spread"
+
+# Top of the first jump: gathering, both knees up, arms dropped to swing again.
+[poses.gather]
+from = "stand"
+air = true
+hips = [0.0, 0.0, 0.0]
+hips_turn = [0, 14, 0]
+chest_turn = [0, 10, 0]
+head_turn = [0, -6, 0]
+left_foot = [-0.12, 0.46, 0.04]
+right_foot = [0.12, 0.40, 0.08]
+left_foot_turn = [-6, 30]
+right_foot_turn = [6, 30]
+right_hand = [0.26, 0.92, -0.14]
+left_hand = [-0.26, 0.92, -0.14]
+right_elbow = [0.3, 0.1, -0.9]
+left_elbow = [-0.3, 0.1, -0.9]
+right_fingers = "claw"
+left_fingers = "claw"
+
+# The air kick: the right leg stamps straight down on nothing, the left knee drives up, the
+# arms fling up: the stretch that sells the second push.
+[poses.kick]
+from = "stand"
+air = true
+hips = [0.0, 0.0, 0.0]
+hips_turn = [0, -6, 0]
+chest_turn = [0, -10, 0]
+head_turn = [0, -16, 0]
+right_foot = [0.12, 0.04, -0.08]
+left_foot = [-0.12, 0.48, 0.20]
+right_foot_turn = [6, 40]
+left_foot_turn = [-6, 20]
+right_hand = [0.26, 1.66, 0.10]
+left_hand = [-0.26, 1.66, 0.10]
+right_elbow = [0.7, -0.3, -0.6]
+left_elbow = [-0.7, -0.3, -0.6]
+right_fingers = "spread"
+left_fingers = "spread"
+
+# Balled up and turning forward.
+[poses.tuck]
+from = "stand"
+air = true
+flip = 140
+hips = [0.0, 0.0, 0.0]
+hips_turn = [0, 14, 0]
+chest_turn = [0, 30, 0]
+head_turn = [0, 34, 0]
+left_foot = [-0.12, 0.62, 0.02]
+right_foot = [0.12, 0.62, 0.02]
+left_foot_turn = [-4, 40]
+right_foot_turn = [4, 40]
+right_hand = [0.17, 0.84, 0.30]
+left_hand = [-0.17, 0.84, 0.30]
+right_elbow = [0.6, -0.6, -0.5]
+left_elbow = [-0.6, -0.6, -0.5]
+right_fingers = "grip"
+left_fingers = "grip"
+
+[poses.tuck_over]
+from = "tuck"
+flip = 270
+
+[poses.open]
+from = "stand"
+air = true
+flip = 335
+hips = [0.0, 0.0, 0.0]
+hips_turn = [0, 14, 0]
+chest_turn = [0, 6, 0]
+head_turn = [0, 10, 0]
+left_foot = [-0.13, 0.22, 0.10]
+right_foot = [0.13, 0.22, 0.06]
+left_foot_turn = [-6, 20]
+right_foot_turn = [6, 20]
+right_hand = [0.40, 1.10, 0.22]
+left_hand = [-0.40, 1.10, 0.22]
+right_elbow = [0.6, -0.6, -0.5]
+left_elbow = [-0.6, -0.6, -0.5]
+right_fingers = "spread"
+left_fingers = "spread"
+
+[poses.open_late]
+from = "open"
+flip = 352
+left_foot = [-0.13, 0.16, 0.08]
+right_foot = [0.13, 0.16, 0.04]
+
+[poses.land]
+from = "crouch"
+flip = 360
+hips = [0.0, -0.36, -0.04]
+hips_turn = [0, 32, 0]
+chest_turn = [0, 16, 0]
+head_turn = [0, 6, 0]
+left_foot = [-0.15, 0.101, 0.04]
+right_foot = [0.15, 0.101, 0.0]
+right_hand = [0.40, 0.86, 0.30]
+left_hand = [-0.40, 0.86, 0.30]
+right_elbow = [0.8, -0.5, -0.2]
+left_elbow = [-0.8, -0.5, -0.2]
+right_fingers = "spread"
+left_fingers = "spread"
+
+[poses.absorbed]
+from = "land"
+hips = [0.0, -0.32, -0.04]
+hips_turn = [0, 26, 0]
+right_hand = [0.34, 0.84, 0.24]
+left_hand = [-0.34, 0.84, 0.24]
+right_fingers = "relax"
+left_fingers = "relax"
+
+[poses.done]
+from = "stand"
+flip = 360
+
+[[keys]]
+t = 0.0
+pose = "stand"
+[[keys]]
+t = 0.16
+pose = "crouch"
+[[keys]]
+t = 0.25
+pose = "launch"
+ease = "out"
+[[keys]]
+t = 0.44
+pose = "gather"
+ease = "out"
+[[keys]]
+t = 0.54
+pose = "gather"
+[[keys]]
+t = 0.63
+pose = "kick"
+[[keys]]
+t = 0.72
+pose = "tuck"
+ease = "linear"
+[[keys]]
+t = 0.84
+pose = "tuck_over"
+ease = "linear"
+[[keys]]
+t = 0.94
+pose = "open"
+ease = "linear"
+[[keys]]
+t = 1.12
+pose = "open_late"
+ease = "linear"
+[[keys]]
+t = 1.20
+pose = "land"
+ease = "out"
+[[keys]]
+t = 1.50
+pose = "absorbed"
+[[keys]]
+t = 1.90
+pose = "done"

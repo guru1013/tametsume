@@ -1,0 +1,37 @@
+# Ready stance the attacks start and end on: a low, wide two-handed guard.
+name = "anime_idle"
+loop = true
+
+[weapon]
+lean = 15
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.shift]
+from = "stance"
+hips = [0.01, -0.11, 0.01]
+hips_turn = [24, 5, 0]
+chest_turn = [-8, 3, 0]
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 1.5
+pose = "shift"
+[[keys]]
+t = 3.0
+pose = "stance"

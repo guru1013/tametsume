@@ -1,0 +1,196 @@
+# Cartwheel to the right, facing the camera the whole way: lunge, right hand, left hand,
+# straddle handstand, left foot, right foot. The body really travels about 1.9 m to the right
+# here (the hips' `right` goes from 0 to 1.9), because it stays on the ground.
+#
+# `tumble` turns everything about the pelvis, but hands and feet are written before that turn.
+# The floor contacts below were computed by rotating the wanted floor points back by the tumble
+# angle (each pose notes where its hand or foot lands in the world). Arms written overhead are
+# relative to how low the hips are.
+name = "cartwheel"
+
+[weapon]
+kind = "empty"
+
+[poses.stand]
+hips = [0.0, -0.02, 0.0]
+left_foot = [-0.11, 0.101, 0.02]
+right_foot = [0.11, 0.101, -0.02]
+left_foot_turn = [-6, 0]
+right_foot_turn = [6, 0]
+right_hand = [0.22, 0.82, 0.04]
+left_hand = [-0.22, 0.82, 0.04]
+right_elbow = [0.5, -0.8, -0.3]
+left_elbow = [-0.5, -0.8, -0.3]
+two_handed = false
+
+# Arms up in a V, weight shifting right.
+[poses.ready]
+from = "stand"
+hips = [0.04, -0.04, 0.0]
+right_hand = [0.30, 1.62, 0.04]
+left_hand = [-0.30, 1.62, 0.04]
+right_elbow = [0.9, 0.0, -0.4]
+left_elbow = [-0.9, 0.0, -0.4]
+right_fingers = "open"
+left_fingers = "open"
+
+# Lunge onto the right foot, leaning into the turn. World: right foot at 0.55, left at -0.11.
+[poses.lunge]
+from = "ready"
+tumble = 15
+hips = [0.26, -0.11, 0.0]
+right_hand = [0.27, 1.50, 0.04]
+left_hand = [-0.27, 1.50, 0.04]
+right_foot = [0.721, 0.20, 0.0]
+left_foot = [0.084, 0.029, 0.0]
+right_foot_turn = [20, 0]
+left_foot_turn = [-6, 30]
+
+# Right hand down at world 0.80; left leg kicked up over the head.
+[poses.reach]
+from = "lunge"
+tumble = 110
+hips = [0.56, -0.208, 0.0]
+right_hand = [0.512, 1.144, 0.0]
+left_hand = [-0.27, 1.402, 0.04]
+right_foot = [1.128, 0.898, 0.0]
+left_foot = [0.16, 0.102, 0.0]
+right_foot_turn = [0, 20]
+left_foot_turn = [-6, 40]
+right_fingers = "spread"
+
+# Right hand still at 0.80, right leg off the floor, left hand reaching.
+[poses.plant]
+from = "reach"
+tumble = 145
+hips = [0.80, -0.099, 0.0]
+right_hand = [0.425, 1.418, 0.0]
+left_hand = [-0.21, 1.571, 0.0]
+right_foot = [1.10, 0.161, 0.0]
+left_foot = [0.35, 0.261, 0.0]
+right_foot_turn = [0, 40]
+
+# Straddle handstand: right hand at 0.80, left at 1.25, legs in a wide V.
+[poses.handstand]
+from = "reach"
+tumble = 180
+hips = [1.02, -0.07, 0.0]
+right_hand = [0.22, 1.61, 0.0]
+left_hand = [-0.23, 1.61, 0.0]
+right_foot = [1.47, 0.24, 0.0]
+left_foot = [0.57, 0.24, 0.0]
+right_foot_turn = [0, 40]
+left_foot_turn = [0, 40]
+left_fingers = "spread"
+
+# Past vertical: the right hand leaves, the left hand at 1.25 carries the body.
+[poses.pass]
+from = "handstand"
+tumble = 215
+hips = [1.24, -0.103, 0.0]
+right_hand = [0.21, 1.567, 0.0]
+left_hand = [-0.431, 1.405, 0.0]
+right_foot = [1.69, 0.257, 0.0]
+left_foot = [0.84, 0.257, 0.0]
+
+# Left foot lands at 1.70 while the left hand is still down at 1.25.
+[poses.second]
+from = "handstand"
+tumble = 250
+hips = [1.46, -0.214, 0.0]
+right_hand = [0.27, 1.396, 0.04]
+left_hand = [-0.516, 1.107, 0.0]
+right_foot = [1.86, 0.096, 0.0]
+left_foot = [0.819, 0.674, 0.0]
+right_foot_turn = [0, 40]
+left_foot_turn = [0, 0]
+right_fingers = "open"
+
+# Standing up over the left foot (still at 1.70).
+[poses.step]
+from = "second"
+tumble = 300
+hips = [1.62, -0.17, 0.0]
+right_hand = [0.27, 1.44, 0.04]
+left_hand = [-0.21, 1.50, 0.04]
+right_foot = [2.02, 0.19, 0.0]
+left_foot = [1.107, 0.351, 0.0]
+
+[poses.rise]
+from = "step"
+tumble = 325
+hips = [1.74, -0.13, 0.0]
+right_hand = [0.27, 1.48, 0.04]
+left_hand = [-0.25, 1.50, 0.04]
+right_foot = [2.10, 0.16, 0.0]
+left_foot = [1.318, 0.247, 0.0]
+
+# Right foot down at 2.10, arms up again: the finishing V.
+[poses.finish]
+from = "second"
+tumble = 345
+hips = [1.86, -0.11, 0.0]
+right_hand = [0.27, 1.50, 0.04]
+left_hand = [-0.27, 1.50, 0.04]
+right_foot = [1.911, 0.063, 0.0]
+left_foot = [1.525, 0.166, 0.0]
+right_foot_turn = [6, 0]
+left_foot_turn = [0, 20]
+right_elbow = [0.9, 0.0, -0.4]
+left_elbow = [-0.9, 0.0, -0.4]
+left_fingers = "open"
+
+[poses.done]
+from = "ready"
+tumble = 360
+hips = [1.90, -0.03, 0.0]
+left_foot = [1.79, 0.101, 0.02]
+right_foot = [2.01, 0.101, -0.02]
+right_fingers = "spread"
+left_fingers = "spread"
+
+[[keys]]
+t = 0.0
+pose = "stand"
+[[keys]]
+t = 0.22
+pose = "ready"
+[[keys]]
+t = 0.42
+pose = "lunge"
+ease = "in"
+[[keys]]
+t = 0.60
+pose = "reach"
+ease = "linear"
+[[keys]]
+t = 0.68
+pose = "plant"
+ease = "linear"
+[[keys]]
+t = 0.76
+pose = "handstand"
+ease = "linear"
+[[keys]]
+t = 0.84
+pose = "pass"
+ease = "linear"
+[[keys]]
+t = 0.92
+pose = "second"
+ease = "linear"
+[[keys]]
+t = 1.01
+pose = "step"
+ease = "linear"
+[[keys]]
+t = 1.07
+pose = "rise"
+ease = "linear"
+[[keys]]
+t = 1.14
+pose = "finish"
+ease = "out"
+[[keys]]
+t = 1.45
+pose = "done"

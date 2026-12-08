@@ -1,0 +1,145 @@
+# Unarmed: spinning back kick. Weight onto the front foot, turn the back to the target,
+# and drive the right heel straight back at chest height; land the leg and finish the turn
+# into a guard. Bare hands (`kind = "empty"`).
+name = "anime_back_kick"
+
+[weapon]
+kind = "empty"
+
+[poses.guard]
+hips = [0.0, -0.10, 0.0]
+hips_turn = [30, 4, 0]
+chest_turn = [-14, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.14, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.22]
+left_foot_turn = [10, 0]
+right_foot_turn = [45, 0]
+right_hand = [0.10, 1.30, 0.16]
+right_elbow = [0.6, -0.8, 0.0]
+right_fingers = "fist"
+left_hand = [-0.04, 1.32, 0.32]
+left_elbow = [-0.5, -0.8, 0.2]
+left_fingers = "fist"
+
+# Load: weight forward onto the left foot, hips already turning, eyes on the target.
+[poses.load]
+from = "guard"
+hips = [-0.08, -0.16, 0.18]
+hips_turn = [-10, 8, 0]
+chest_turn = [-20, 6, 0]
+left_foot_turn = [40, 20]
+right_foot_turn = [45, 40]
+
+# A quarter round: heel up on the standing foot, the right knee starting to rise.
+[poses.pivot]
+from = "load"
+spin = 80
+hips = [-0.15, -0.14, -0.04]
+head_turn = [60, 0, 0]
+left_foot = [-0.26, 0.101, -0.10]
+left_foot_turn = [0, 20]
+right_foot = [0.10, 0.30, -0.10]
+right_foot_turn = [0, 40]
+
+# Halfway round: back to the target, kicking knee chambered up to the chest.
+[poses.chamber]
+from = "load"
+spin = 160
+hips = [0.04, -0.12, -0.22]
+hips_turn = [0, 20, 0]
+chest_turn = [0, 16, 0]
+head_turn = [70, 0, 0]
+# Spin turns the pose's own frame, so a standing foot that must stay put on the floor at
+# [-0.14, 0.24] is written turned back by the spin (and keyed every quarter turn or so).
+left_foot = [0.05, 0.101, -0.27]
+
+left_foot_turn = [0, 20]
+right_foot = [0.16, 0.50, -0.30]
+right_foot_turn = [0, -30]
+right_hand = [0.24, 1.24, 0.20]
+left_hand = [-0.12, 1.30, 0.24]
+
+# The heel lands: leg driven straight back at the target, body tipped forward over the
+# standing foot to balance it, arms flung forward for counterweight.
+[poses.impact]
+from = "chamber"
+spin = 180
+hips = [0.12, -0.14, -0.14]
+hips_turn = [0, 55, 0]
+chest_turn = [0, 10, 0]
+head_turn = [80, 10, 0]
+left_foot = [0.14, 0.101, -0.24]
+right_foot = [0.12, 0.92, -0.90]
+right_foot_turn = [-40, 80]
+right_hand = [0.26, 1.10, 0.36]
+right_elbow = [0.7, -0.6, -0.3]
+right_fingers = "fist"
+left_hand = [-0.24, 1.18, 0.40]
+left_fingers = "spread"
+
+[poses.extend]
+from = "impact"
+hips = [0.12, -0.15, -0.14]
+right_foot = [0.12, 0.92, -0.89]
+
+# Re-chamber and put the foot down, still turning.
+[poses.retract]
+from = "chamber"
+spin = 270
+hips = [0.16, -0.12, 0.10]
+head_turn = [40, 0, 0]
+left_foot = [0.24, 0.101, 0.14]
+right_foot = [0.10, 0.40, -0.10]
+right_foot_turn = [0, 50]
+
+[poses.end]
+from = "guard"
+spin = 360
+
+[[keys]]
+t = 0.0
+pose = "guard"
+[[keys]]
+t = 0.14
+pose = "load"
+ease = "out"
+[[keys]]
+t = 0.20
+pose = "pivot"
+ease = "linear"
+[[keys]]
+t = 0.26
+pose = "chamber"
+ease = "linear"
+[[keys]]
+t = 0.34
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.1
+[[keys]]
+t = 0.40
+pose = "extend"
+ease = "snap"
+[[keys]]
+t = 0.62
+pose = "extend"
+[[keys]]
+t = 0.78
+pose = "retract"
+[[keys]]
+t = 1.05
+pose = "end"
+ease = "out"
+
+[[face]]
+t = 0.14
+set = { angry = 0.6 }
+[[face]]
+t = 0.34
+over = 0.04
+set = { angry = 1.0, ee = 0.7 }
+[[face]]
+t = 0.8
+over = 0.2

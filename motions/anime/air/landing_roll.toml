@@ -1,0 +1,178 @@
+# Landing roll: come down from a jump, touch with both feet, reach the hands forward, tuck the
+# chin and roll forward over the shoulders and back, come up onto the feet and stand.
+# The roll is a forward `flip` with the pelvis lowered to ball height (hips `up` about -0.55)
+# and carried forward along the ground. While balled, `air = true` frees the feet from the
+# floor rules: the body is on the floor, but on its back, which nothing else can say.
+name = "landing_roll"
+
+[weapon]
+kind = "empty"
+
+[poses.stand]
+hips = [0.0, -0.02, 0.0]
+left_foot = [-0.11, 0.101, 0.02]
+right_foot = [0.11, 0.101, -0.02]
+left_foot_turn = [-6, 0]
+right_foot_turn = [6, 0]
+right_hand = [0.22, 0.82, 0.04]
+left_hand = [-0.22, 0.82, 0.04]
+right_elbow = [0.5, -0.8, -0.3]
+left_elbow = [-0.5, -0.8, -0.3]
+two_handed = false
+
+# Coming down from a jump: legs reaching, arms up for balance.
+[poses.fall]
+from = "stand"
+air = true
+hips = [0.0, 0.0, 0.0]
+hips_turn = [0, 8, 0]
+left_foot = [-0.13, 0.18, 0.08]
+right_foot = [0.13, 0.18, 0.04]
+left_foot_turn = [-6, 25]
+right_foot_turn = [6, 25]
+right_hand = [0.40, 1.18, 0.24]
+left_hand = [-0.40, 1.18, 0.24]
+right_elbow = [0.6, -0.6, -0.5]
+left_elbow = [-0.6, -0.6, -0.5]
+right_fingers = "spread"
+left_fingers = "spread"
+
+# Touchdown: sink, fold forward, hands already going for the floor ahead.
+[poses.touch]
+from = "stand"
+hips = [0.0, -0.34, 0.04]
+hips_turn = [0, 36, 0]
+chest_turn = [0, 20, 0]
+head_turn = [0, 20, 0]
+left_foot = [-0.13, 0.101, 0.08]
+right_foot = [0.13, 0.101, 0.04]
+left_foot_turn = [-6, 25]
+right_foot_turn = [6, 25]
+right_hand = [0.26, 0.56, 0.40]
+left_hand = [-0.26, 0.56, 0.40]
+right_elbow = [0.6, -0.7, -0.3]
+left_elbow = [-0.6, -0.7, -0.3]
+right_fingers = "spread"
+left_fingers = "spread"
+
+# Hands on the floor ahead, chin tucked, hips rising over them.
+[poses.dip]
+from = "touch"
+air = true
+flip = 60
+hips = [0.0, -0.40, 0.26]
+hips_turn = [0, 20, 0]
+chest_turn = [0, 30, 0]
+head_turn = [0, 60, 0]
+left_foot = [-0.13, 0.12, 0.10]
+right_foot = [0.13, 0.12, 0.06]
+left_foot_turn = [-6, 40]
+right_foot_turn = [6, 40]
+right_hand = [0.24, 0.70, 0.40]
+left_hand = [-0.24, 0.70, 0.40]
+
+# Balled up and rolling on the back: everything gathered round the pelvis.
+[poses.ball]
+from = "stand"
+air = true
+flip = 150
+hips = [0.0, -0.22, 0.60]
+hips_turn = [0, -10, 0]
+chest_turn = [0, 60, 0]
+head_turn = [0, 80, 0]
+left_foot = [-0.12, 0.40, 0.98]
+right_foot = [0.12, 0.40, 0.98]
+left_foot_turn = [-4, 40]
+right_foot_turn = [4, 40]
+right_hand = [0.17, 0.76, 0.30]
+left_hand = [-0.17, 0.76, 0.30]
+right_elbow = [0.6, -0.6, -0.5]
+left_elbow = [-0.6, -0.6, -0.5]
+right_fingers = "grip"
+left_fingers = "grip"
+
+[poses.ball_over]
+from = "ball"
+flip = 260
+hips = [0.0, -0.50, 0.95]
+left_foot = [-0.12, 0.06, 1.21]
+right_foot = [0.12, 0.06, 1.21]
+right_hand = [0.17, 0.48, 0.30]
+left_hand = [-0.17, 0.48, 0.30]
+
+# Feet coming under: the roll turns into a squat.
+[poses.come_up]
+from = "ball_over"
+flip = 330
+hips = [0.0, -0.44, 1.18]
+left_foot = [-0.13, 0.12, 1.34]
+right_foot = [0.13, 0.12, 1.30]
+right_hand = [0.30, 0.60, 0.30]
+left_hand = [-0.30, 0.60, 0.30]
+right_fingers = "spread"
+left_fingers = "spread"
+
+[poses.squat]
+from = "touch"
+flip = 360
+hips = [0.0, -0.36, 1.30]
+hips_turn = [0, 34, 0]
+chest_turn = [0, 16, 0]
+head_turn = [0, 0, 0]
+left_foot = [-0.14, 0.101, 1.36]
+right_foot = [0.14, 0.101, 1.32]
+right_hand = [0.36, 0.70, 0.30]
+left_hand = [-0.36, 0.70, 0.30]
+right_elbow = [0.8, -0.5, -0.2]
+left_elbow = [-0.8, -0.5, -0.2]
+
+[poses.ready]
+from = "squat"
+hips = [0.0, -0.20, 1.32]
+hips_turn = [0, 16, 0]
+chest_turn = [0, 6, 0]
+right_hand = [0.30, 0.78, 0.20]
+left_hand = [-0.30, 0.78, 0.20]
+right_fingers = "relax"
+left_fingers = "relax"
+
+[poses.done]
+from = "stand"
+flip = 360
+hips = [0.0, -0.02, 1.34]
+left_foot = [-0.11, 0.101, 1.36]
+right_foot = [0.11, 0.101, 1.32]
+
+[[keys]]
+t = 0.0
+pose = "fall"
+[[keys]]
+t = 0.10
+pose = "touch"
+ease = "in"
+[[keys]]
+t = 0.22
+pose = "dip"
+ease = "smooth"
+[[keys]]
+t = 0.38
+pose = "ball"
+ease = "linear"
+[[keys]]
+t = 0.52
+pose = "ball_over"
+ease = "linear"
+[[keys]]
+t = 0.64
+pose = "come_up"
+ease = "linear"
+[[keys]]
+t = 0.74
+pose = "squat"
+ease = "out"
+[[keys]]
+t = 1.00
+pose = "ready"
+[[keys]]
+t = 1.35
+pose = "done"

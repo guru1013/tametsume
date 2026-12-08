@@ -593,9 +593,12 @@ pub fn solve(
         .collect();
     let mut left = path(&options, seed.map(|s| s[0]));
     let mut right = right;
-    for (arms, bone) in [(&mut left, Bone::LUpperArm), (&mut right, Bone::RUpperArm)] {
-        even_out(arms, pinned, |i| frames[i].position[bone as usize]);
-    }
+    // A hand holding nothing hangs off its forearm and turns with it; a hand on a weapon is
+    // placed by the weapon and stays.
+    let free_left = |i: usize| poses[i].two_handed < 0.01 && weapon.kind != Kind::Dual;
+    let free_right = |_: usize| weapon.kind == Kind::Empty;
+    even_out(&mut left, pinned, |i| frames[i].position[Bone::LUpperArm as usize], free_left);
+    even_out(&mut right, pinned, |i| frames[i].position[Bone::RUpperArm as usize], free_right);
     frames
         .into_iter()
         .enumerate()
@@ -606,7 +609,7 @@ pub fn solve(
 /// The elbow is chosen in steps of a few degrees, and a step taken in one frame of a slow
 /// motion shows as a twitch. Spread it over the frames around: the elbow turns about the line
 /// from shoulder to wrist, so the hand and the weapon stay exactly where they were.
-fn even_out(arms: &mut [Arm], pinned: Option<usize>, shoulder: impl Fn(usize) -> Vec3) {
+fn even_out(arms: &mut [Arm], pinned: Option<usize>, shoulder: impl Fn(usize) -> Vec3, free: impl Fn(usize) -> bool) {
     const SPAN: usize = 6;
     let swivel: Vec<f32> = arms.iter().map(|a| a.memory.swivel).collect();
     for (i, arm) in arms.iter_mut().enumerate() {
@@ -616,9 +619,10 @@ fn even_out(arms: &mut [Arm], pinned: Option<usize>, shoulder: impl Fn(usize) ->
             reach = reach.min(pin.abs_diff(i));
         }
         let window = &swivel[i - reach..=i + reach];
-        // An elbow travelling further than a couple of steps is moving, or was moved on purpose.
-        let (low, high) = window.iter().fold((f32::MAX, f32::MIN), |(l, h), &s| (l.min(s), h.max(s)));
-        if high - low > 10.0 {
+        // An elbow that jumps more than a couple of steps between two frames was moved on
+        // purpose. One that travels a step at a time is turning, and the average over the
+        // window is the same turn without the stairs.
+        if window.windows(2).any(|w| (w[1] - w[0]).abs() > 10.0) {
             continue;
         }
         let by = (window.iter().sum::<f32>() / window.len() as f32 - swivel[i]).clamp(-5.0, 5.0);
@@ -628,6 +632,9 @@ fn even_out(arms: &mut [Arm], pinned: Option<usize>, shoulder: impl Fn(usize) ->
         arm.upper = turn * arm.upper;
         arm.lower = turn * arm.lower;
         arm.elbow = root + turn * (arm.elbow - root);
+        if free(i) {
+            arm.hand = turn * arm.hand;
+        }
     }
 }
 
@@ -694,6 +701,16 @@ fn finish(
         let limit = pitch + 40.0;
         while airborne < 0.5 && pitch < limit && short(pitch) > 0.0 && short(pitch + 2.0) < short(pitch) {
             pitch += 2.0;
+        }
+        // Only as far as the leg needs: whole steps made the heel, and the knee with it, tick up
+        // a few degrees in one frame as the hips sank past each one.
+        if pitch > pose.foot_turn[s].y && short(pitch) <= 0.0 {
+            let (mut lo, mut hi) = (pitch - 2.0, pitch);
+            for _ in 0..12 {
+                let mid = (lo + hi) * 0.5;
+                if short(mid) > 0.0 { lo = mid } else { hi = mid }
+            }
+            pitch = hi;
         }
         let sole = turn(Vec3::new(yaw, pitch, 0.0));
         let target = step.ankle_at(pitch);

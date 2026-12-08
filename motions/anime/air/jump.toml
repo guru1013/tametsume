@@ -1,0 +1,177 @@
+# A plain jump, staged the anime way: a deep, slow load, a snapped take-off, a hang with the
+# knees tucked, and a landing that sinks and holds before standing up.
+# The game carries the body up and down; the hips stay at standing height while `air = true`.
+name = "jump"
+
+[weapon]
+kind = "empty"
+
+[poses.stand]
+hips = [0.0, -0.02, 0.0]
+left_foot = [-0.11, 0.101, 0.02]
+right_foot = [0.11, 0.101, -0.02]
+left_foot_turn = [-6, 0]
+right_foot_turn = [6, 0]
+right_hand = [0.22, 0.82, 0.04]
+left_hand = [-0.22, 0.82, 0.04]
+right_elbow = [0.5, -0.8, -0.3]
+left_elbow = [-0.5, -0.8, -0.3]
+two_handed = false
+
+# Load: sink low, fold forward, swing both arms back.
+[poses.crouch]
+from = "stand"
+hips = [0.0, -0.30, -0.06]
+hips_turn = [0, 28, 0]
+chest_turn = [0, 14, 0]
+head_turn = [0, -6, 0]
+left_foot = [-0.14, 0.101, 0.04]
+right_foot = [0.14, 0.101, 0.0]
+right_hand = [0.22, 0.82, -0.22]
+left_hand = [-0.22, 0.82, -0.22]
+right_elbow = [0.3, 0.2, -0.9]
+left_elbow = [-0.3, 0.2, -0.9]
+right_fingers = "open"
+left_fingers = "open"
+
+# Driving up: legs straightening, arms swinging through in front, not out to the sides.
+[poses.drive]
+from = "crouch"
+hips = [0.0, -0.14, 0.0]
+hips_turn = [0, 10, 0]
+chest_turn = [0, 0, 0]
+head_turn = [0, -8, 0]
+left_foot_turn = [-6, 20]
+right_foot_turn = [6, 20]
+right_hand = [0.22, 1.12, 0.34]
+left_hand = [-0.22, 1.12, 0.34]
+right_elbow = [0.5, -0.8, 0.0]
+left_elbow = [-0.5, -0.8, 0.0]
+
+# The last frame on the ground: fully stretched, up on the toes, arms flung up.
+[poses.launch]
+from = "stand"
+hips = [0.0, 0.02, 0.04]
+hips_turn = [0, -4, 0]
+chest_turn = [0, -10, 0]
+head_turn = [0, -14, 0]
+left_foot = [-0.14, 0.101, 0.04]
+right_foot = [0.14, 0.101, 0.0]
+left_foot_turn = [-6, 55]
+right_foot_turn = [6, 55]
+right_hand = [0.24, 1.68, 0.12]
+left_hand = [-0.24, 1.68, 0.12]
+right_elbow = [0.7, -0.3, -0.6]
+left_elbow = [-0.7, -0.3, -0.6]
+right_fingers = "spread"
+left_fingers = "spread"
+
+# Rising: the feet leave the floor toes last, pointed.
+[poses.rise]
+from = "launch"
+air = true
+left_foot = [-0.14, 0.24, 0.11]
+right_foot = [0.14, 0.20, 0.07]
+left_foot_turn = [-6, 50]
+right_foot_turn = [6, 50]
+
+# Apex: knees tucked up, arms opening out for balance.
+[poses.tuck]
+from = "stand"
+air = true
+hips = [0.0, 0.0, 0.0]
+hips_turn = [0, 10, 0]
+chest_turn = [0, 6, 0]
+head_turn = [0, 6, 0]
+left_foot = [-0.12, 0.50, -0.10]
+right_foot = [0.12, 0.44, -0.12]
+left_foot_turn = [-6, 30]
+right_foot_turn = [6, 30]
+right_hand = [0.46, 1.20, 0.10]
+left_hand = [-0.46, 1.20, 0.10]
+right_elbow = [0.6, -0.7, -0.4]
+left_elbow = [-0.6, -0.7, -0.4]
+right_fingers = "spread"
+left_fingers = "spread"
+
+# Reaching for the floor: legs down and long, toes first.
+[poses.reach]
+from = "tuck"
+hips_turn = [0, 4, 0]
+left_foot = [-0.13, 0.16, 0.06]
+right_foot = [0.13, 0.16, 0.02]
+left_foot_turn = [-6, 25]
+right_foot_turn = [6, 25]
+right_hand = [0.42, 1.10, 0.22]
+left_hand = [-0.42, 1.10, 0.22]
+
+# Impact: deep sink, chest folded over the knees, arms thrown forward and out.
+[poses.land]
+from = "crouch"
+hips = [0.0, -0.38, -0.04]
+hips_turn = [0, 34, 0]
+chest_turn = [0, 16, 0]
+head_turn = [0, 4, 0]
+left_foot = [-0.15, 0.101, 0.06]
+right_foot = [0.15, 0.101, 0.02]
+right_hand = [0.40, 0.80, 0.30]
+left_hand = [-0.40, 0.80, 0.30]
+right_elbow = [0.8, -0.5, -0.2]
+left_elbow = [-0.8, -0.5, -0.2]
+right_fingers = "spread"
+left_fingers = "spread"
+
+[poses.absorbed]
+from = "land"
+hips = [0.0, -0.34, -0.04]
+hips_turn = [0, 30, 0]
+right_hand = [0.36, 0.78, 0.26]
+left_hand = [-0.36, 0.78, 0.26]
+right_elbow = [0.7, -0.7, 0.0]
+left_elbow = [-0.7, -0.7, 0.0]
+right_fingers = "relax"
+left_fingers = "relax"
+
+[[keys]]
+t = 0.0
+pose = "stand"
+[[keys]]
+t = 0.26
+pose = "crouch"
+ease = "out"
+[[keys]]
+t = 0.34
+pose = "crouch"
+[[keys]]
+t = 0.40
+pose = "drive"
+ease = "in"
+[[keys]]
+t = 0.46
+pose = "launch"
+ease = "out"
+[[keys]]
+t = 0.54
+pose = "rise"
+[[keys]]
+t = 0.64
+pose = "tuck"
+ease = "out"
+[[keys]]
+t = 0.86
+pose = "tuck"
+[[keys]]
+t = 0.98
+pose = "reach"
+[[keys]]
+t = 1.08
+pose = "land"
+ease = "snap"
+follow = 0.12
+[[keys]]
+t = 1.40
+pose = "absorbed"
+[[keys]]
+t = 1.80
+pose = "stand"
+ease = "smooth"

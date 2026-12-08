@@ -51,8 +51,24 @@ fn arc(a: Vec3, b: Vec3, pivot: Vec3, x: f32) -> Vec3 {
     if lu < 1e-4 || lv < 1e-4 {
         return a.lerp(b, x);
     }
-    let q = Quat::from_rotation_arc(u / lu, v / lv);
+    let q = turn_between(u, v);
     pivot + Quat::IDENTITY.slerp(q, x) * (u / lu) * (lu + (lv - lu) * x)
+}
+
+/// The turn that takes direction `a` to `b`. For nearly opposite directions any axis would do,
+/// and picking one per frame made a weapon flip between the over and the under path; this one
+/// always goes over the top (or, for a vertical weapon, round through the front).
+fn turn_between(a: Vec3, b: Vec3) -> Quat {
+    let (a, b) = (a.normalize_or_zero(), b.normalize_or_zero());
+    if a == Vec3::ZERO || b == Vec3::ZERO {
+        return Quat::IDENTITY;
+    }
+    if a.dot(b) > -0.995 {
+        return Quat::from_rotation_arc(a, b);
+    }
+    let side = if a.y.abs() < 0.9 { Vec3::Y } else { Vec3::Z };
+    let axis = a.cross(side).normalize();
+    Quat::from_axis_angle(axis, a.angle_between(b))
 }
 
 /// Segment index and eased progress at time `t`.
@@ -146,7 +162,8 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     };
     let v = |a: Vec3, b: Vec3, x: f32| a.lerp(b, x);
     let dir = |a: Vec3, b: Vec3, x: f32| {
-        (Quat::IDENTITY.slerp(Quat::from_rotation_arc(a, b), x) * a).normalize()
+        let (axis, angle) = turn_between(a, b).to_axis_angle();
+        (Quat::from_axis_angle(axis, angle * x) * a).normalize()
     };
 
     // The pelvis leads, the chest follows, then the hands, then blade and head.
@@ -222,8 +239,15 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
         out.left_hand += (b.left_hand - a.left_hand) * k * 0.6;
     }
     for (a, b, k) in overshoot(keys, t - 0.055, hz, decay) {
-        out.blade = (out.blade + (b.blade - a.blade) * k).normalize();
-        out.left_blade = (out.left_blade + (b.left_blade - a.left_blade) * k).normalize();
+        // Turned on through the same arc, not added: a sum of directions can cancel and flip.
+        let on = |d: Vec3, from: Vec3, to: Vec3| {
+            let (axis, angle) = turn_between(from, to).to_axis_angle();
+            // As far as the old sum went, so the feel of follow-through is unchanged.
+            let chord = 2.0 * (angle * 0.5).sin();
+            (Quat::from_axis_angle(axis, (chord * k).atan()) * d).normalize()
+        };
+        out.blade = on(out.blade, a.blade, b.blade);
+        out.left_blade = on(out.left_blade, a.left_blade, b.left_blade);
     }
     for (a, b, k) in overshoot(keys, t - 0.07, hz, decay) {
         out.head_turn += (b.head_turn - a.head_turn) * k * 0.7;
@@ -241,4 +265,24 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
         out.left_hand.y += breath;
     }
     out
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+
+    #[test]
+    fn opposite_directions_always_turn_the_same_way_round() {
+        // Nearly opposite: from_rotation_arc alone picks some axis, and a hair's change in the
+        // keys sent the weapon under instead of over.
+        for wobble in [-0.004f32, 0.0, 0.004] {
+            let (a, b) = (Vec3::new(wobble, 0.0, 1.0).normalize(), Vec3::new(-wobble, 0.0, -1.0).normalize());
+            let (axis, angle) = turn_between(a, b).to_axis_angle();
+            let middle = Quat::from_axis_angle(axis, angle * 0.5) * a;
+            assert!(middle.y > 0.99, "{wobble}: {middle}");
+        }
+        // Vertical ones go round through the front.
+        let (axis, angle) = turn_between(Vec3::Y, Vec3::NEG_Y).to_axis_angle();
+        assert!((Quat::from_axis_angle(axis, angle * 0.5) * Vec3::Y).z.abs() > 0.99);
+    }
 }

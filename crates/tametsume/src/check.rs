@@ -871,8 +871,19 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             } else {
                 ("limb_snap", "give that change more time, move less between these keys, or add a pose halfway; `snap` and `in` crowd the travel into few frames")
             };
+            // Through straight up or down there is no telling which way round to hold a weapon,
+            // and the arm takes the other way from one frame to the next.
+            let near = v.frame.saturating_sub(3)..(v.frame + 3).min(clip.poses.len());
+            let vertical = frames[0].kind != Kind::Empty
+                && (v.joint.starts_with("right") || clip.poses[near.clone()].iter().any(|p| p.two_handed > 0.5))
+                && clip.poses[near].iter().any(|p| p.blade.normalize_or_zero().y.abs() > 0.94);
+            let why = if vertical {
+                "; the weapon passes vertical here, where the hand can hold it either way round: add a key between with `blade` tipped out to one side"
+            } else {
+                ""
+            };
             issue("warning", code, v.frame as f32 * dt, format!(
-                "{} turns {:.0} degrees in one frame ({} such frames); {remedy}",
+                "{} turns {:.0} degrees in one frame ({} such frames); {remedy}{why}",
                 v.joint.trim_end_matches(" speed"), v.angle, v.frames));
         }
     }

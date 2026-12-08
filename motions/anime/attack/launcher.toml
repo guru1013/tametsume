@@ -1,0 +1,129 @@
+# Rising launcher: sink low with the blade trailing low on the right, then one rising cut
+# that carries the whole body up off the floor. It ends in the air, blade overhead, feet
+# tucked; the game moves the body up and plays an aerial follow-up (aerial.toml).
+name = "anime_launcher"
+cancel = 0.66
+
+[weapon]
+lean = 15
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+# Loaded: very low, trunk folded forward and wound right, blade low and back past the
+# right knee, the point near the floor.
+[poses.load]
+from = "stance"
+hips = [0.04, -0.36, 0.02]
+hips_turn = [40, 20, 0]
+chest_turn = [16, 24, 0]
+head_turn = [0, 14, 0]
+left_foot = [-0.20, 0.101, 0.32]
+right_foot_turn = [40, 20]
+right_hand = [0.36, 0.62, 0.04]
+right_elbow = [0.9, -0.3, -0.3]
+blade = [0.32, -0.17, -0.93]
+two_handed = false
+left_hand = [-0.18, 0.80, 0.36]
+left_elbow = [-0.8, -0.6, -0.1]
+left_fingers = "claw"
+
+# The cut lands rising: the body uncoils upward and forward, heels coming up.
+[poses.impact]
+from = "load"
+hips = [0.0, -0.12, 0.22]
+hips_turn = [4, 0, 0]
+chest_turn = [-4, -8, 0]
+head_turn = [0, -4, 0]
+left_foot_turn = [-8, 30]
+right_foot_turn = [35, 50]
+right_hand = [0.10, 1.17, 0.39]
+right_elbow = [0.8, -0.6, -0.1]
+blade = [0.4, 0.7, 0.6]
+left_hand = [-0.34, 0.92, 0.10]
+left_elbow = [-0.7, -0.7, -0.2]
+left_fingers = "spread"
+
+# Off the floor: the arm thrown straight up, the body arched, feet trailing under.
+[poses.rise]
+from = "impact"
+air = true
+hips = [0.0, 0.0, 0.12]
+hips_turn = [0, -6, 0]
+chest_turn = [-4, -14, 0]
+head_turn = [0, -14, 0]
+left_foot = [-0.14, 0.30, 0.16]
+left_foot_turn = [-8, 50]
+right_foot = [0.14, 0.20, -0.18]
+right_foot_turn = [20, 60]
+right_hand = [0.22, 1.55, 0.05]
+right_elbow = [0.9, -0.35, 0.25]
+blade = [0.0, 0.95, -0.3]
+left_hand = [-0.40, 1.10, 0.0]
+left_elbow = [-0.8, -0.5, 0.0]
+
+# Airborne hold: knees tucked, blade cocked over the head for the next blow.
+[poses.air_ready]
+from = "rise"
+hips = [0.0, 0.0, 0.08]
+hips_turn = [10, 10, 0]
+chest_turn = [6, -4, 0]
+head_turn = [0, 4, 0]
+left_foot = [-0.14, 0.45, 0.28]
+right_foot = [0.14, 0.38, 0.02]
+right_hand = [0.18, 1.50, 0.02]
+right_elbow = [0.9, 0.0, 0.4]
+blade = [0.1, 0.3, -0.95]
+left_hand = [-0.30, 1.10, 0.20]
+left_fingers = "fist"
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.18
+pose = "load"
+ease = "out"
+follow = 0.05
+[[keys]]
+t = 0.26
+pose = "load"
+[[keys]]
+t = 0.36
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.08
+[[keys]]
+t = 0.46
+pose = "rise"
+ease = "snap"
+follow = 0.1
+[[keys]]
+t = 0.70
+pose = "air_ready"
+ease = "smooth"
+
+[[face]]
+t = 0.18
+set = { angry = 0.7 }
+[[face]]
+t = 0.36
+over = 0.04
+set = { angry = 1.0, aa = 0.8 }
+[[face]]
+t = 0.70
+over = 0.2
+set = { angry = 0.6 }

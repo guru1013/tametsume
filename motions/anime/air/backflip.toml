@@ -1,0 +1,181 @@
+# Standing back tuck: sink and swing the arms, throw them up and back with the chest, snap
+# the knees to the chest, spot the floor, open out and land in a deep absorb.
+# `flip` turns the whole body about the pelvis; the game carries the pelvis up and back down.
+name = "backflip"
+
+[weapon]
+kind = "empty"
+
+[poses.stand]
+hips = [0.0, -0.02, 0.0]
+left_foot = [-0.11, 0.101, 0.02]
+right_foot = [0.11, 0.101, -0.02]
+left_foot_turn = [-6, 0]
+right_foot_turn = [6, 0]
+right_hand = [0.22, 0.82, 0.04]
+left_hand = [-0.22, 0.82, 0.04]
+right_elbow = [0.5, -0.8, -0.3]
+left_elbow = [-0.5, -0.8, -0.3]
+two_handed = false
+
+[poses.crouch]
+from = "stand"
+hips = [0.0, -0.28, -0.04]
+hips_turn = [0, 26, 0]
+chest_turn = [0, 10, 0]
+head_turn = [0, 4, 0]
+left_foot = [-0.13, 0.101, 0.03]
+right_foot = [0.13, 0.101, -0.01]
+right_hand = [0.22, 0.84, -0.20]
+left_hand = [-0.22, 0.84, -0.20]
+right_elbow = [0.3, 0.2, -0.9]
+left_elbow = [-0.3, 0.2, -0.9]
+right_fingers = "open"
+left_fingers = "open"
+
+[poses.drive]
+from = "crouch"
+hips = [0.0, -0.12, 0.0]
+hips_turn = [0, 8, 0]
+chest_turn = [0, -4, 0]
+head_turn = [0, -10, 0]
+left_foot_turn = [-6, 25]
+right_foot_turn = [6, 25]
+right_hand = [0.22, 1.10, 0.28]
+left_hand = [-0.22, 1.10, 0.28]
+right_elbow = [0.5, -0.8, 0.0]
+left_elbow = [-0.5, -0.8, 0.0]
+
+# Last contact: stretched, toes pushing, arms up and back, chest opening, already tipping.
+[poses.set]
+from = "stand"
+flip = -15
+hips = [0.0, 0.0, 0.0]
+hips_turn = [0, -10, 0]
+chest_turn = [0, -16, 0]
+head_turn = [0, -30, 0]
+left_foot = [-0.13, 0.101, 0.03]
+right_foot = [0.13, 0.101, -0.01]
+left_foot_turn = [-6, 55]
+right_foot_turn = [6, 55]
+right_hand = [0.24, 1.66, 0.0]
+left_hand = [-0.24, 1.66, 0.0]
+right_elbow = [0.7, -0.2, -0.6]
+left_elbow = [-0.7, -0.2, -0.6]
+right_fingers = "spread"
+left_fingers = "spread"
+
+# Knees snap to the chest, hands grab the shins: the tightest, fastest picture.
+[poses.tuck]
+from = "stand"
+air = true
+flip = -130
+hips = [0.0, 0.0, 0.0]
+hips_turn = [0, 10, 0]
+chest_turn = [0, 24, 0]
+head_turn = [0, 20, 0]
+left_foot = [-0.12, 0.62, 0.02]
+right_foot = [0.12, 0.62, 0.02]
+left_foot_turn = [-4, 40]
+right_foot_turn = [4, 40]
+right_hand = [0.17, 0.84, 0.30]
+left_hand = [-0.17, 0.84, 0.30]
+right_elbow = [0.6, -0.6, -0.5]
+left_elbow = [-0.6, -0.6, -0.5]
+right_fingers = "grip"
+left_fingers = "grip"
+
+# Opening out to spot the floor: legs reaching down, arms out to slow the turn.
+[poses.tuck_over]
+from = "tuck"
+flip = -260
+
+[poses.open]
+from = "stand"
+air = true
+flip = -330
+hips = [0.0, 0.0, 0.0]
+hips_turn = [0, 14, 0]
+chest_turn = [0, 6, 0]
+head_turn = [0, 10, 0]
+left_foot = [-0.13, 0.22, 0.10]
+right_foot = [0.13, 0.22, 0.06]
+left_foot_turn = [-6, 20]
+right_foot_turn = [6, 20]
+right_hand = [0.40, 1.10, 0.22]
+left_hand = [-0.40, 1.10, 0.22]
+right_elbow = [0.6, -0.6, -0.5]
+left_elbow = [-0.6, -0.6, -0.5]
+right_fingers = "spread"
+left_fingers = "spread"
+
+[poses.land]
+from = "crouch"
+flip = -360
+hips = [0.0, -0.36, -0.04]
+hips_turn = [0, 32, 0]
+chest_turn = [0, 16, 0]
+head_turn = [0, 6, 0]
+left_foot = [-0.15, 0.101, 0.04]
+right_foot = [0.15, 0.101, 0.0]
+right_hand = [0.40, 0.86, 0.30]
+left_hand = [-0.40, 0.86, 0.30]
+right_elbow = [0.8, -0.5, -0.2]
+left_elbow = [-0.8, -0.5, -0.2]
+right_fingers = "spread"
+left_fingers = "spread"
+
+[poses.absorbed]
+from = "land"
+hips = [0.0, -0.32, -0.04]
+hips_turn = [0, 26, 0]
+right_hand = [0.34, 0.84, 0.24]
+left_hand = [-0.34, 0.84, 0.24]
+right_fingers = "relax"
+left_fingers = "relax"
+
+[poses.done]
+from = "stand"
+flip = -360
+
+[[keys]]
+t = 0.0
+pose = "stand"
+[[keys]]
+t = 0.24
+pose = "crouch"
+ease = "out"
+[[keys]]
+t = 0.30
+pose = "crouch"
+[[keys]]
+t = 0.36
+pose = "drive"
+ease = "in"
+[[keys]]
+t = 0.42
+pose = "set"
+ease = "out"
+# The turn runs on through the air keys: `linear` keeps the rotation from stalling at each.
+[[keys]]
+t = 0.52
+pose = "tuck"
+ease = "linear"
+[[keys]]
+t = 0.66
+pose = "tuck_over"
+ease = "linear"
+[[keys]]
+t = 0.76
+pose = "open"
+ease = "linear"
+[[keys]]
+t = 0.86
+pose = "land"
+ease = "out"
+[[keys]]
+t = 1.20
+pose = "absorbed"
+[[keys]]
+t = 1.60
+pose = "done"

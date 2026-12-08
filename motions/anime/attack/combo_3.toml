@@ -1,0 +1,192 @@
+# Combo 3/3, heavy finisher: gather low with the blade cocked behind the right hip, then a
+# full turn to the left that ends in a long, flat one-handed sweep across the front. Stepped
+# on twos so the turn reads as drawn frames, a long hit-stop, and a held pose (pose-stop)
+# before the recovery.
+name = "anime_combo_3"
+after = "combo_2.toml"
+then = "idle.toml"
+
+[weapon]
+lean = 15
+
+[feel]
+step_fps = 12
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+# Where combo 2 hands over: sword arm up and out to the right, left hand open.
+[poses.handover]
+from = "stance"
+hips = [0.06, -0.20, 0.24]
+hips_turn = [32, 2, 0]
+chest_turn = [30, -6, 4]
+head_turn = [0, 2, 0]
+left_foot = [-0.18, 0.101, 0.48]
+right_foot_turn = [28, 24]
+right_hand = [0.24, 1.25, 0.08]
+right_elbow = [0.9, -0.3, 0.1]
+blade = [0.8, 0.55, -0.1]
+two_handed = false
+left_hand = [-0.40, 1.00, 0.0]
+left_elbow = [-0.6, -0.7, -0.3]
+left_fingers = "spread"
+
+# Gathered: sunk low, trunk wound to the right, blade laid back behind the right hip,
+# the free hand clawing forward as a counterweight.
+[poses.gather]
+from = "handover"
+hips = [0.04, -0.32, 0.16]
+hips_turn = [50, 10, 0]
+chest_turn = [30, 14, 0]
+head_turn = [15, 8, 0]
+right_hand = [0.38, 0.82, -0.12]
+right_elbow = [0.6, -0.7, -0.4]
+blade = [0.3, 0.05, -0.95]
+left_hand = [-0.12, 1.05, 0.38]
+left_elbow = [-0.8, -0.5, -0.2]
+left_fingers = "claw"
+
+# Take-off: the feet leave the floor before the body starts to turn.
+[poses.hop]
+from = "gather"
+spin = 0
+hips = [0.04, -0.24, 0.16]
+left_foot = [-0.16, 0.20, 0.36]
+left_foot_turn = [-8, 40]
+right_foot = [0.18, 0.24, -0.16]
+right_foot_turn = [35, 50]
+
+# Halfway: back to the target, right foot off the floor, blade trailing.
+[poses.turn]
+from = "gather"
+spin = -180
+hips = [0.0, -0.18, 0.16]
+hips_turn = [20, 4, 0]
+chest_turn = [20, 4, 0]
+head_turn = [-60, 4, 0]
+left_foot = [-0.10, 0.22, 0.10]
+left_foot_turn = [0, 40]
+right_foot = [0.16, 0.36, -0.10]
+right_foot_turn = [0, 60]
+right_hand = [0.42, 1.00, -0.18]
+blade = [0.5, 0.05, -0.85]
+left_hand = [-0.30, 1.10, 0.10]
+
+[poses.impact]
+from = "gather"
+spin = -360
+hips = [-0.04, -0.34, 0.20]
+hips_turn = [-10, 12, 0]
+chest_turn = [-14, 12, 0]
+head_turn = [0, 8, 0]
+left_foot = [-0.22, 0.101, 0.40]
+right_foot = [0.26, 0.101, -0.30]
+right_foot_turn = [30, 30]
+right_hand = [0.10, 1.02, 0.56]
+right_elbow = [0.8, -0.6, -0.1]
+blade = [-0.55, -0.25, 0.80]
+left_hand = [-0.40, 0.90, -0.05]
+left_elbow = [-0.6, -0.6, -0.4]
+left_fingers = "spread"
+
+# Pose-stop: arm and blade carried on far left, held.
+[poses.finish]
+from = "impact"
+spin = -370
+hips = [-0.06, -0.38, 0.22]
+hips_turn = [-28, 14, 0]
+chest_turn = [-26, 14, 0]
+right_hand = [-0.22, 1.00, 0.36]
+right_elbow = [0.5, -0.8, 0.2]
+blade = [-0.7, -0.3, -0.65]
+left_hand = [-0.40, 1.10, -0.25]
+left_fingers = "fist"
+
+[poses.hold]
+from = "finish"
+hips = [-0.06, -0.39, 0.22]
+
+[poses.recover]
+from = "hold"
+hips = [-0.02, -0.22, 0.10]
+right_foot = [0.22, 0.20, -0.25]
+right_foot_turn = [30, 30]
+right_hand = [0.02, 0.96, 0.32]
+right_elbow = [0.8, -0.6, -0.3]
+blade = [-0.6, 0.35, 0.7]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.end]
+from = "stance"
+spin = -360
+
+[[keys]]
+t = 0.0
+pose = "handover"
+[[keys]]
+t = 0.22
+pose = "gather"
+ease = "out"
+follow = 0.06
+[[keys]]
+t = 0.36
+pose = "gather"
+[[keys]]
+t = 0.42
+pose = "hop"
+ease = "out"
+[[keys]]
+t = 0.52
+pose = "turn"
+ease = "linear"
+[[keys]]
+t = 0.62
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.2
+[[keys]]
+t = 0.72
+pose = "finish"
+ease = "snap"
+follow = 0.15
+[[keys]]
+t = 1.10
+pose = "hold"
+[[keys]]
+t = 1.30
+pose = "recover"
+[[keys]]
+t = 1.50
+pose = "end"
+ease = "out"
+
+[[face]]
+t = 0.22
+over = 0.15
+set = { angry = 0.8 }
+[[face]]
+t = 0.62
+over = 0.05
+set = { angry = 1.0, aa = 1.0 }
+[[face]]
+t = 1.10
+over = 0.2
+set = { angry = 0.5 }
+[[face]]
+t = 1.50
+over = 0.3

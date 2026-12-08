@@ -1,0 +1,129 @@
+# Combo 2/3, light: from where the first cut left the blade (low on the left), a rising
+# reverse cut across to the upper right. The left hand lets go on the follow-through and
+# opens, so the sword arm finishes long and the outline widens.
+name = "anime_combo_2"
+after = "combo_1.toml"
+cancel = 0.42
+then = "idle.toml"
+
+[weapon]
+lean = 15
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+# Where combo 1 hands over: its follow-through, deep on the front foot.
+[poses.handover]
+from = "stance"
+hips = [-0.06, -0.26, 0.20]
+hips_turn = [-26, 14, 0]
+chest_turn = [-28, 18, -6]
+head_turn = [-6, 10, 0]
+left_foot = [-0.18, 0.101, 0.48]
+right_foot_turn = [30, 30]
+right_hand = [-0.26, 0.84, 0.38]
+right_elbow = [0.5, -0.8, 0.1]
+blade = [-0.85, -0.35, -0.4]
+left_elbow = [-0.9, -0.4, -0.3]
+
+# Coiled further left and lower: the blade trails behind the left hip.
+[poses.coil]
+from = "handover"
+hips = [-0.08, -0.30, 0.18]
+hips_turn = [-36, 14, 0]
+chest_turn = [-34, 16, 0]
+head_turn = [0, 8, 0]
+right_hand = [-0.30, 0.82, 0.14]
+right_elbow = [0.3, -0.9, -0.3]
+blade = [-0.41, -0.11, -0.91]
+two_handed = false
+left_hand = [-0.20, 1.00, 0.25]
+left_elbow = [-0.8, -0.6, -0.2]
+left_fingers = "claw"
+
+[poses.impact]
+from = "handover"
+hips = [0.02, -0.27, 0.26]
+hips_turn = [8, 10, 0]
+chest_turn = [4, 8, 0]
+head_turn = [0, 6, 0]
+right_foot_turn = [28, 24]
+right_hand = [0.06, 1.00, 0.48]
+right_elbow = [0.85, -0.5, -0.1]
+blade = [-0.3, 0.6, 0.72]
+two_handed = false
+left_hand = [-0.30, 1.00, 0.05]
+left_elbow = [-0.7, -0.7, -0.2]
+left_fingers = "spread"
+
+# Released: the sword arm carries on up and out to the right, the left hand flung open.
+[poses.follow]
+from = "impact"
+hips = [0.06, -0.20, 0.24]
+hips_turn = [32, 2, 0]
+chest_turn = [30, -6, 4]
+head_turn = [0, 2, 0]
+right_hand = [0.33, 1.31, 0.14]
+right_elbow = [0.9, -0.3, 0.1]
+blade = [0.8, 0.55, -0.1]
+left_hand = [-0.40, 1.00, 0.0]
+left_elbow = [-0.6, -0.7, -0.3]
+left_fingers = "spread"
+
+[poses.zanshin]
+from = "follow"
+hips = [0.06, -0.22, 0.24]
+right_hand = [0.34, 1.29, 0.14]
+
+[[keys]]
+t = 0.0
+pose = "handover"
+[[keys]]
+t = 0.12
+pose = "coil"
+ease = "smooth"
+follow = 0.05
+[[keys]]
+t = 0.16
+pose = "coil"
+[[keys]]
+t = 0.25
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.05
+[[keys]]
+t = 0.37
+pose = "follow"
+ease = "out"
+follow = 0.12
+[[keys]]
+t = 0.55
+pose = "zanshin"
+[[keys]]
+t = 0.90
+pose = "stance"
+ease = "out"
+
+[[face]]
+t = 0.10
+set = { angry = 0.6 }
+[[face]]
+t = 0.25
+over = 0.04
+set = { angry = 0.9, ee = 0.5 }
+[[face]]
+t = 0.65
+over = 0.2
