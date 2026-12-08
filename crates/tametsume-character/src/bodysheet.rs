@@ -468,33 +468,34 @@ pub fn band_view(yaw: f32, width: usize, height: usize) -> View {
     look(centre - reach, centre + reach, yaw, width, height)
 }
 
-/// The cross-section drawn, bare side up, out to the right, both to the same scale.
+/// The silhouette drawn: the limb's own outline, resting in grey and pressed in dark, bare
+/// side up and stretched sideways three times so that a dip would show.
 fn plot(body: &Body, width: usize, height: usize) -> Result<Image, String> {
     let (rest, pressed) = body::pressed_limb(body)?;
     let mut image = Image::new(width, height, [236, 237, 241]);
-    // One column of the limb: where each of its vertices went.
-    let section = |surface: &Surface| -> Vec<(f32, f32)> {
+    // The side of the limb at +X: one column of the skin.
+    let outline = |surface: &Surface| -> Vec<(f32, f32)> {
         let mut points: Vec<(f32, f32, f32)> = rest.buffers[0]
             .positions
             .iter()
             .zip(&surface.buffers[0].positions)
             .filter(|(r, _)| r.z.abs() < 1e-4 && r.x > 0.0)
-            .map(|(r, p)| (r.y, p.y, p.x - (0.085 + (0.056 - 0.085) * (0.16 - p.y) / 0.32)))
+            .map(|(r, p)| (r.y, p.x, p.y))
             .collect();
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
-        points.iter().map(|p| (p.2, p.1)).collect()
+        points.iter().map(|p| (p.1, p.2)).collect()
     };
-    // Pixels per metre, about the band's middle.
-    let scale = height as f32 / 0.12;
-    let pixel = |out: f32, up: f32| (width as f32 * 0.5 + out * scale, height as f32 * 0.5 - up * scale);
-    for (line, color) in [(section(&rest), [170, 172, 182]), (section(&pressed), [60, 50, 70])] {
+    // Pixels per metre upward, about the band.
+    let scale = height as f32 / 0.17;
+    let pixel = |radius: f32, up: f32| (width as f32 * 0.5 + (radius - 0.0695) * scale * 3.0, height as f32 * 0.58 - up * scale);
+    for (line, color) in [(outline(&rest), [170, 172, 182]), (outline(&pressed), [60, 50, 70])] {
         for pair in line.windows(2) {
             let (a, b) = (pixel(pair[0].0, pair[0].1), pixel(pair[1].0, pair[1].1));
             let steps = ((a.0 - b.0).abs().max((a.1 - b.1).abs()) as usize + 1) * 2;
             for i in 0..=steps {
                 let k = i as f32 / steps as f32;
                 let (x, y) = (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
-                if x >= 1.0 && y >= 1.0 && (x as usize) < width - 1 && (y as usize) < height - 1 {
+                if x >= 1.0 && y >= 1.0 && (x as usize) < width - 2 && (y as usize) < height - 2 {
                     for (dx, dy) in [(0, 0), (1, 0), (0, 1)] {
                         image.put(x as usize + dx, y as usize + dy, color);
                     }
@@ -502,15 +503,16 @@ fn plot(body: &Body, width: usize, height: usize) -> Result<Image, String> {
             }
         }
     }
-    crate::sheet::label(&mut image, 10, 10, "SECTION");
+    crate::sheet::label(&mut image, 10, 10, "SILHOUETTE WIDE 3");
     Ok(image)
 }
 
-/// A band on the limb made in code: off, shallow and deep; close, turned, and small.
+/// A band on the limb made in code at the default depth, loose to taut: close, turned, on a
+/// checker, its outline, and small.
 pub fn band_sheet() -> Result<Image, String> {
     const W: usize = 440;
     const H: usize = 440;
-    let cases = [("OFF", "depth_mm = 0.01\noverhang_mm = 0\nlip_mm = 0\n"), ("4 MM", "depth_mm = 4\n"), ("7 MM", "depth_mm = 7\n")];
+    let cases = [("FIRM 03", "firmness = 0.3\n"), ("FIRM 07", "firmness = 0.7\n"), ("FIRM 10", "firmness = 1.0\n")];
     let mut cells = Vec::new();
     let mut plots = Vec::new();
     let mut surfaces = Vec::new();
@@ -526,7 +528,7 @@ pub fn band_sheet() -> Result<Image, String> {
         }
     }
     let close = grid(3, W, H, cells);
-    // Section curves, then the whole limb as small as a game shows it.
+    // Outlines, then the whole limb as small as a game shows it.
     let mut sheet = Image::new(close.width, close.height + (H + 2) * 2, [255; 3]);
     sheet.blit(&close, 0, 0);
     for (i, picture) in plots.iter().enumerate() {

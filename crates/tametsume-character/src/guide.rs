@@ -88,7 +88,8 @@ softness = 0.5      # a spring bone; left out, nothing swings
 region = "thigh"
 at = 0.35
 width_mm = 30
-depth_mm = 5        # the lip, overhang and how much they are exaggerated have defaults
+depth_mm = 5
+firmness = 0.9      # 1 taut and elastic, 0 loose; left out, the material decides
 ```
 
 `material = "rigid"` (on `[body]` or a region) is for robots and armour: no springs, and the

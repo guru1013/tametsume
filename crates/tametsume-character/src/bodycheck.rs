@@ -71,18 +71,18 @@ fn splits(rest: &Surface, now: &Surface) -> (f32, f32, f32) {
 }
 
 /// A band's cross-section as `[mm past the open edge, mm out of the resting surface]`.
-pub fn profile(band: &crate::body::Band, give: f32) -> Value {
+pub fn profile(band: &crate::body::Band, lip: &crate::body::Lip) -> Value {
     let width = band.width_mm / 1000.0;
-    let mut at = vec![-width - 0.06, -width - 0.04, -width - 0.025, -width - 0.018, -width - 0.01, -width - 0.005, -width, -width / 2.0, 0.0];
-    at.extend([0.0005, 0.001, 0.002, 0.003, 0.004, 0.006, 0.008, 0.012, 0.016, 0.02, 0.025, 0.03, 0.035, 0.045].map(|u| u + 0.0));
+    let mut at = vec![-width - 0.06, -width - 0.04, -width - 0.025, -width - 0.01, -width, -width / 2.0, 0.0];
+    at.extend([0.0005, 0.001, 0.002, 0.003, 0.004, 0.006, 0.008, 0.012, 0.018, 0.025, 0.035, 0.045, 0.055, 0.065, 0.08]);
     let points: Vec<[f64; 2]> = at
         .into_iter()
         .map(|u| {
-            let (past, out) = band.profile(u, give, 1.0);
+            let (past, out) = lip.at(u, 1.0);
             [round(past * 1000.0), round(out * 1000.0)]
         })
         .collect();
-    json!({ "region": band.region, "points_mm": points })
+    json!({ "region": band.region, "firmness": round(lip.firmness), "points_mm": points })
 }
 
 /// Singular values of the change of a triangle from `a` to `b`, in its own plane.

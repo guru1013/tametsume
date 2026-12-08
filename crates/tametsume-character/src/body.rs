@@ -27,6 +27,7 @@ pub struct Material {
     damping: f32,
     travel: f32,
     press: f32,
+    firmness: f32,
 }
 
 #[derive(Deserialize)]
@@ -88,90 +89,104 @@ pub struct Band {
     /// Centre of the band, along the bone, 0 at its start.
     pub at: f32,
     pub width_mm: f32,
+    #[serde(default = "depth")]
     pub depth_mm: f32,
     /// Which edge has bare skin beside it, where the flesh spills: toward the bone's `start`
     /// (a stocking top, a thigh strap) or its `end` (a long glove or sleeve cuff).
     #[serde(default = "open_start")]
     open: String,
-    /// Height of the lip over the resting surface; 0.8 of the depth if not given.
+    /// 1 taut and elastic .. 0 loose, hanging over the edge. The material's if not given. It
+    /// sets the five below together; each can still be given on its own.
+    firmness: Option<f32>,
+    /// Height of the lip over the resting surface, at the depth of 5 mm.
     lip_mm: Option<f32>,
     /// How far from the edge the lip is highest.
-    #[serde(default = "peak")]
-    lip_peak_mm: f32,
+    lip_peak_mm: Option<f32>,
     /// From the edge to where the skin is as it was.
-    #[serde(default = "reach")]
-    lip_width_mm: f32,
+    lip_width_mm: Option<f32>,
     /// How far the lip hangs back over the edge.
-    #[serde(default = "overhang")]
-    overhang_mm: f32,
-    /// Swell on the covered side as a part of the lip: how lopsided the spill is.
+    overhang_mm: Option<f32>,
+    /// How much fuller the lip is on the limb's soft side than opposite it.
+    uneven: Option<f32>,
+    /// Swell on the covered side as a part of the lip.
     #[serde(default = "covered")]
     covered_swell: f32,
-    /// How much fuller the lip is on the limb's soft side than opposite it.
-    #[serde(default = "uneven")]
-    uneven: f32,
-    /// Drawn larger than life, so that it reads on screen: times the lip and overhang.
-    #[serde(default = "exaggerate")]
+    /// Times the lip and overhang, to draw them larger than life.
+    #[serde(default = "one")]
     exaggerate: f32,
     /// Height of the line of shade drawn under the lip, whatever the light; 0 for none.
-    #[serde(default = "contact")]
-    contact_mm: f32,
+    contact_mm: Option<f32>,
+}
+
+fn depth() -> f32 {
+    5.0
 }
 
 fn open_start() -> String {
     "start".into()
 }
 
-fn peak() -> f32 {
-    8.0
-}
-
-fn reach() -> f32 {
-    40.0
-}
-
-fn overhang() -> f32 {
-    2.0
-}
-
 fn covered() -> f32 {
     0.05
 }
 
-fn contact() -> f32 {
-    2.0
+fn one() -> f32 {
+    1.0
 }
 
-fn exaggerate() -> f32 {
-    1.5
-}
-
-fn uneven() -> f32 {
-    0.35
-}
-
-/// Metres over which the covered side comes back from under the band, and over which its
-/// swell then dies away.
-const RELEASE: f32 = 0.055;
+/// Metres over which the covered side's swell dies away.
 const SETTLE: f32 = 0.045;
 
-impl Band {
-    /// The cross-section of a band: where skin that rested `u` metres past the open edge goes,
-    /// as `(past the edge, out of the resting surface)`. `u` is negative under the band
-    /// (down to `-width`) and beyond it on the covered side. `give` is the material's, and
-    /// `full` how full the limb is on this side (1 on average).
-    pub fn profile(&self, u: f32, give: f32, full: f32) -> (f32, f32) {
-        let width = self.width_mm / 1000.0;
-        let depth = self.depth_mm / 1000.0 * give;
-        let lip = self.lip_mm.unwrap_or(0.8 * self.depth_mm) / 1000.0 * give * full * self.exaggerate;
-        if u < -width {
-            let v = -width - u;
-            // The covered side is not exaggerated.
-            let swell = self.covered_swell * lip / self.exaggerate;
-            let out = if v < RELEASE {
-                -depth + (depth + swell) * smooth(0.0, RELEASE, v)
+/// A band's cross-section, settled: metres.
+#[derive(Clone, Copy, Debug)]
+pub struct Lip {
+    width: f32,
+    depth: f32,
+    height: f32,
+    peak: f32,
+    /// How long the fade from the top is, for the lip of average height.
+    fade: f32,
+    /// How far the covered side takes to come back from under the band: long enough that a
+    /// tapering limb's outline never turns out again.
+    release: f32,
+    back: f32,
+    covered: f32,
+    uneven: f32,
+    contact: f32,
+    /// 0 the loose shape .. 1 the taut one.
+    taut: f32,
+    pub firmness: f32,
+}
+
+/// A fall from 0 to 1: rounded for the first 35%, straight, rounded for the last 25%.
+fn ramp(x: f32) -> f32 {
+    const A: f32 = 0.35;
+    const B: f32 = 0.25;
+    let slope = 1.0 / (1.0 - (A + B) / 2.0);
+    let x = x.clamp(0.0, 1.0);
+    if x < A {
+        slope * x * x / (2.0 * A)
+    } else if x < 1.0 - B {
+        slope * (x - A / 2.0)
+    } else {
+        1.0 - slope * (1.0 - x) * (1.0 - x) / (2.0 * B)
+    }
+}
+
+impl Lip {
+    /// Where skin that rested `u` metres past the open edge goes, as `(past the edge, out of
+    /// the resting surface)`. `u` is negative under the band (down to `-width`) and beyond it
+    /// on the covered side. `full` is how full the limb is on this side (1 on average).
+    pub fn at(&self, u: f32, full: f32) -> (f32, f32) {
+        let (depth, height) = (self.depth, self.height * full);
+        if u < -self.width {
+            let v = -self.width - u;
+            let swell = self.covered * height;
+            let release = self.release;
+            let out = if v < release {
+                -depth + (depth + swell) * ramp(v / release)
             } else {
-                swell * (1.0 - smooth(RELEASE, RELEASE + SETTLE, v))
+                swell * (1.0 - smooth(release, release + SETTLE, v))
             };
             return (u, out);
         }
@@ -179,15 +194,19 @@ impl Band {
             // Held flat and even.
             return (u, if u <= 0.0 { -depth } else { 0.0 });
         }
-        let top = self.lip_peak_mm / 1000.0;
-        let end = self.lip_width_mm / 1000.0;
+        let top = self.peak;
         if u >= top {
-            return (u, lip * (1.0 - smooth(top, end, u)));
+            // A fuller side fades over a longer way, so its slope is no steeper.
+            let x = (u - top) / (self.fade * full).max(1e-4);
+            let fall = smooth(0.0, 1.0, x) * (1.0 - self.taut) + ramp(x) * self.taut;
+            return (u, height * (1.0 - fall));
         }
-        // A round shoulder from the edge to the top, leaning back over the band: a cubic
-        // Bezier that leaves the edge backwards and arrives level.
-        let back = self.overhang_mm / 1000.0 * give * full * self.exaggerate;
-        let along = |k: f32, t: f32| 3.0 * (1.0 - t) * (1.0 - t) * t * -k + 3.0 * (1.0 - t) * t * t * 0.15 * top + t * t * t * top;
+        // The shoulder: a cubic Bezier from the edge to the top, arriving level. Taut, it
+        // leaves the edge straight out; loose, it leaves backward and hangs over.
+        let mix = |loose: f32, taut: f32| loose + (taut - loose) * self.taut;
+        let (leave, arrive) = (mix(0.2, 0.6), mix(0.15, 0.3) * top);
+        let back = self.back * full;
+        let along = |k: f32, t: f32| 3.0 * (1.0 - t) * (1.0 - t) * t * -k + 3.0 * (1.0 - t) * t * t * arrive + t * t * t * top;
         let lowest = |k: f32| (0..=40).map(|i| along(k, i as f32 / 40.0)).fold(0.0, f32::min);
         let (mut low, mut high) = (0.0, 4.0 * back + top);
         for _ in 0..20 {
@@ -195,42 +214,72 @@ impl Band {
             if -lowest(k) < back { low = k } else { high = k }
         }
         let t = u / top;
-        let rise = lip + depth;
         let s = 1.0 - t;
-        let out = -depth * s * s * s + (-depth + 0.2 * rise) * 3.0 * s * s * t + lip * (3.0 * s * t * t + t * t * t);
+        let rise = height + depth;
+        let out = -depth * s * s * s + (-depth + leave * rise) * 3.0 * s * s * t + height * (3.0 * s * t * t + t * t * t);
         (along(low, t), out)
     }
 
-    /// Up to which `u` the lip is drawn in shade: its lowest `contact_mm`. One level for the
+    /// Up to which `u` the lip is drawn in shade: its lowest `contact`. One level for the
     /// whole way round, so the line has no steps.
-    fn shaded_to(&self, give: f32) -> f32 {
-        let top = self.lip_peak_mm / 1000.0;
-        let points: Vec<(f32, f32)> = (1..=60).map(|i| top * i as f32 / 60.0).map(|u| (u, self.profile(u, give, 1.0).0)).collect();
-        let lowest = points.iter().fold(0.0f32, |a, p| a.min(p.1));
-        let below = lowest + self.contact_mm / 1000.0;
-        if self.contact_mm <= 0.0 {
+    fn shaded_to(&self) -> f32 {
+        if self.contact <= 0.0 || self.depth < 0.0005 {
             return 0.0;
         }
+        // Heights along the limb, which is what a level view sees: the foot of the shoulder.
+        let points: Vec<(f32, f32)> = (1..=45).map(|i| self.peak * i as f32 / 60.0).map(|u| (u, self.at(u, 1.0).0)).collect();
+        let below = points.iter().fold(0.0f32, |a, p| a.min(p.1)) + self.contact;
         points.iter().rev().find(|p| p.1 <= below).map_or(0.0, |p| p.0)
     }
 
     /// Where, in `u`, the mesh needs a ring of vertices for the profile to be round.
-    fn rings(&self, give: f32) -> Vec<f32> {
-        let width = self.width_mm / 1000.0;
-        let (top, end) = (self.lip_peak_mm / 1000.0, self.lip_width_mm / 1000.0);
+    fn rings(&self) -> Vec<f32> {
+        let (width, top) = (self.width, self.peak);
         let mut at = Vec::new();
-        at.extend([0.33, 0.66, 1.0].map(|k| -width - RELEASE - SETTLE * k));
-        at.extend([0.2, 0.4, 0.6, 0.8, 1.0].map(|k| -width - RELEASE * k));
+        at.extend([0.33, 0.66, 1.0].map(|k| -width - self.release - SETTLE * k));
+        at.extend([0.12, 0.25, 0.38, 0.52, 0.66, 0.78, 0.9, 1.0].map(|k| -width - self.release * k));
         // Two close together at the open edge, so the contact stays a crisp line.
         at.extend([-width, -width / 2.0, -0.0001, 0.0001]);
-        at.extend([0.07, 0.16, 0.27, 0.4, 0.54, 0.69, 0.84, 1.0].map(|k| top * k));
-        at.extend([0.1, 0.22, 0.36, 0.52, 0.68, 0.84, 1.0].map(|k| top + (end - top) * k));
+        at.extend([0.06, 0.13, 0.22, 0.33, 0.46, 0.61, 0.79, 1.0].map(|k| top * k));
+        at.extend([0.07, 0.15, 0.25, 0.36, 0.48, 0.6, 0.72, 0.84, 0.94, 1.04, 1.18].map(|k| top + self.fade * k));
         // And a close pair where the line under the lip ends, to keep its edge clean.
-        let line = self.shaded_to(give);
+        let line = self.shaded_to();
         if line > 0.0003 {
             at.extend([line - 0.0001, line + 0.0001]);
         }
         at
+    }
+}
+
+impl Band {
+    /// The settled cross-section on a material that gives `give` and is `firmness` taut.
+    pub fn lip(&self, give: f32, firmness: f32) -> Lip {
+        let firmness = self.firmness.unwrap_or(firmness);
+        // Most of the way to taut by 0.7.
+        let taut = 1.0 - (1.0 - firmness) * (1.0 - firmness);
+        let mix = |loose: f32, firm: f32| loose + (firm - loose) * taut;
+        let deep = self.depth_mm / 5.0;
+        let height = self.lip_mm.unwrap_or(mix(6.0, 3.5)) * deep * self.exaggerate * give / 1000.0;
+        let peak = self.lip_peak_mm.unwrap_or(mix(8.0, 7.0)) / 1000.0;
+        // The fade is as long as the lip is high, so its slope stays the same at any depth.
+        let fade = match self.lip_width_mm {
+            Some(reach) => reach / 1000.0 - peak,
+            None => (height * mix(32.0 / 6.0, 18.5)).clamp(0.012, 0.11),
+        };
+        Lip {
+            width: self.width_mm / 1000.0,
+            depth: self.depth_mm / 1000.0 * give,
+            height,
+            peak,
+            fade,
+            release: (19.0 * self.depth_mm / 1000.0 * give).clamp(0.02, 0.13),
+            back: self.overhang_mm.unwrap_or(mix(3.0, 0.0) * deep.min(1.4)) * self.exaggerate * give / 1000.0,
+            covered: self.covered_swell,
+            uneven: self.uneven.unwrap_or(mix(0.35, 0.2)),
+            contact: self.contact_mm.unwrap_or(mix(2.0, 1.6)) / 1000.0,
+            taut,
+            firmness,
+        }
     }
 
     fn sign(&self) -> f32 {
@@ -292,27 +341,36 @@ pub fn parse(table: &toml::Value) -> Result<Body, String> {
 
 fn check_band(band: &Band) -> Result<(), String> {
     let inside = |v: f32, low: f32, high: f32| (low..=high).contains(&v);
+    let given = |v: Option<f32>, low: f32, high: f32| v.is_none_or(|v| inside(v, low, high));
     let ok = inside(band.at, 0.0, 1.0)
         && inside(band.width_mm, 3.0, 200.0)
         && inside(band.depth_mm, 0.0, 15.0)
-        && band.lip_mm.is_none_or(|v| inside(v, 0.0, 15.0))
-        && inside(band.lip_peak_mm, 4.0, 20.0)
-        && inside(band.lip_width_mm, band.lip_peak_mm + 8.0, 80.0)
-        && inside(band.overhang_mm, 0.0, 4.0)
+        && given(band.firmness, 0.0, 1.0)
+        && given(band.lip_mm, 0.0, 15.0)
+        && given(band.lip_peak_mm, 4.0, 20.0)
+        && given(band.lip_width_mm, band.lip_peak_mm.unwrap_or(8.0) + 8.0, 150.0)
+        && given(band.overhang_mm, 0.0, 4.0)
+        && given(band.uneven, 0.0, 0.8)
+        && given(band.contact_mm, 0.0, 5.0)
         && inside(band.covered_swell, 0.0, 0.4)
-        && inside(band.uneven, 0.0, 0.8)
         && inside(band.exaggerate, 0.5, 2.5)
-        && inside(band.contact_mm, 0.0, 5.0)
         && matches!(band.open.as_str(), "start" | "end");
     if ok {
         return Ok(());
     }
-    Err("[[body.band]]: at 0..1, width_mm 3..200, depth_mm 0..15, lip_mm 0..15, lip_peak_mm 4..20, lip_width_mm peak+8..80, \
-         overhang_mm 0..4, covered_swell 0..0.4, uneven 0..0.8, exaggerate 0.5..2.5, contact_mm 0..5, open \"start\" or \"end\""
+    Err("[[body.band]]: at 0..1, width_mm 3..200, depth_mm 0..15, firmness 0..1, lip_mm 0..15, lip_peak_mm 4..20, \
+         lip_width_mm peak+8..150, overhang_mm 0..4, uneven 0..0.8, contact_mm 0..5, covered_swell 0..0.4, exaggerate 0.5..2.5, \
+         open \"start\" or \"end\""
         .into())
 }
 
 impl Body {
+    /// A band's cross-section on the material of its region.
+    pub fn lip_of(&self, band: &Band) -> Lip {
+        let material = self.material_of(&band.region);
+        band.lip(material.press, material.firmness)
+    }
+
     /// The first band, for checks on the limb made in code.
     #[cfg(test)]
     pub fn test_band(&self) -> Band {
@@ -805,27 +863,25 @@ fn moved(body: &Body, volumes: &[Placed], p: Vec3) -> Vec3 {
 }
 
 /// How full the limb is on the side `outward` points to: more on its soft side.
-fn fullness(placed: &Placed, band: &Band, outward: Vec3) -> f32 {
+fn fullness(placed: &Placed, lip: &Lip, outward: Vec3) -> f32 {
     match volume_named(placed.name).and_then(|v| v.soft_at) {
-        Some([_, out, up, front]) => 1.0 + band.uneven * outward.dot(vec3(-(placed.side as f32) * out, up, -front).normalize_or_zero()),
+        Some([_, out, up, front]) => 1.0 + lip.uneven * outward.dot(vec3(-(placed.side as f32) * out, up, -front).normalize_or_zero()),
         None => 1.0,
     }
 }
 
-/// Where the bands take a position, by volume `placed`'s band.
-fn pressed_by(body: &Body, placed: &Placed, band: &Band, p: Vec3) -> Vec3 {
+/// Where a band takes a position.
+fn pressed_by(placed: &Placed, band: &Band, lip: &Lip, p: Vec3) -> Vec3 {
     let Shape::Capsule { from, to, radius, .. } = placed.shape else { return p };
     let (_, rho, on) = axial(p, from, to);
     let beside = if placed.side == 0 { 1.0 } else { smooth(-0.004, 0.022, p.x * -(placed.side as f32)) };
     let near = beside * (1.0 - smooth(1.5 * radius, 2.1 * radius, rho));
-    let give = body.material_of(&band.region).press;
-    if near <= 0.0 || give <= 0.0 || rho < 1e-4 {
+    if near <= 0.0 || lip.depth <= 0.0 || rho < 1e-4 {
         return p;
     }
     let outward = (p - on) / rho;
-    let full = fullness(placed, band, outward);
     let u = band.past(p, from, to);
-    let (past, out) = band.profile(u, give, full);
+    let (past, out) = lip.at(u, fullness(placed, lip, outward));
     let axis = (to - from).normalize_or(Vec3::Y) * band.sign();
     p + (axis * (past - u) + outward * out) * near
 }
@@ -836,10 +892,12 @@ pub fn press(surface: &mut Surface, body: &Body, volumes: &[Placed]) {
     for placed in volumes {
         let Shape::Capsule { from, to, ends, .. } = placed.shape else { continue };
         for band in body.band.iter().filter(|b| b.region == placed.name) {
+            let lip = body.lip_of(band);
             let length = from.distance(to).max(1e-3);
             let axis = (to - from) / length * band.sign();
             let taper = (ends[1] - ends[0]) / length * band.sign();
-            let go = |p: Vec3| pressed_by(body, placed, band, p);
+            let line = lip.shaded_to();
+            let go = |p: Vec3| pressed_by(placed, band, &lip, p);
             for b in &mut surface.buffers {
                 for ((p, n), moves) in b.positions.iter_mut().zip(&mut b.normals).zip(&b.moves) {
                     let (_, rho, on) = axial(*p, from, to);
@@ -857,12 +915,14 @@ pub fn press(surface: &mut Surface, body: &Body, volumes: &[Placed]) {
                     let was = around.cross(along).normalize_or(outward);
                     let flip = if was.dot(outward) < 0.0 { -1.0 } else { 1.0 };
                     let now = (go(*p + around) - to_now).cross(go(*p + along) - to_now).normalize_or(was);
-                    *n = Quat::from_rotation_arc(was * flip, now * flip) * *n;
-                    // Drawn, not lit: the foot of the lip faces the band, so it is in
-                    // shade from wherever the light is above.
+                    let turn = Quat::from_rotation_arc(was * flip, now * flip);
+                    // Drawn, not lit: the shade sees a smoother limb than the outline does,
+                    // so its edge crosses the lip as one gentle curve ...
+                    *n = Quat::IDENTITY.slerp(turn, 1.0 - 0.7 * lip.taut) * *n;
+                    // ... and the foot of the lip faces the band, in shade wherever the
+                    // light is above.
                     let u = band.past(*p, from, to);
-                    let give = body.material_of(&band.region).press;
-                    if u > 0.0 && give > 0.0 && band.depth_mm > 0.5 && u < band.shaded_to(give) {
+                    if u > 0.0 && u < line {
                         *n = (outward * 0.15 - axis).normalize();
                     }
                     *p = to_now;
@@ -950,11 +1010,11 @@ pub fn ring(surface: &mut Surface, body: &Body, volumes: &[Placed]) {
     for placed in volumes {
         let Shape::Capsule { from, to, radius, .. } = placed.shape else { continue };
         for band in body.band.iter().filter(|b| b.region == placed.name && b.depth_mm > 0.0) {
-            let give = body.material_of(&band.region).press;
-            if give <= 0.0 {
+            let lip = body.lip_of(band);
+            if lip.depth <= 0.0 {
                 continue;
             }
-            for level in band.rings(give) {
+            for level in lip.rings() {
                 surface.cut(|p| {
                     let (_, rho, _) = axial(p, from, to);
                     let side = placed.side == 0 || p.x * -(placed.side as f32) > -0.004;
@@ -1130,7 +1190,7 @@ pub fn apply(glb: &mut Glb, body: &Body) -> Value {
         "triangles": [untouched.triangles().count(), surface.triangles().count()],
         "springs": springs,
         "volume_fit": fit,
-        "band_profiles": body.band.iter().map(|b| crate::bodycheck::profile(b, body.material_of(&b.region).press)).collect::<Vec<_>>(),
+        "band_profiles": body.band.iter().map(|b| crate::bodycheck::profile(b, &body.lip_of(b))).collect::<Vec<_>>(),
         "continuity": continuity,
         "posed": posed,
         "test_clip_error": clip_error,
@@ -1206,9 +1266,10 @@ pub fn document() -> String {
         "\n## [body]: regions of a full-body avatar\n\nOnly a `[base]` avatar has a body; a generated head and shoulders takes none of this. \
          `[body.region.<name>]` takes `volume` (-1..1), `softness` (0..1; 0, the default, adds no spring), `material`, `detail` (0..3 times split) \
          and `stiffness` / `damping` / `travel` to override the material. `[body] material` sets one for the whole figure. \
-         `[[body.band]]` presses a strap or stocking top into a limb, drawn as anime draws it: flat under the band, one round lip on the bare side. \
-         It takes `region`, `at` (0..1 along the bone), `width_mm`, `depth_mm` (3..8 reads well), and optionally `open` (`\"start\"` or `\"end\"`: which side is bare), \
-         `lip_mm` (0.8 of the depth), `lip_peak_mm` (8), `lip_width_mm` (35), `overhang_mm` (2), `covered_swell` (0.1), `uneven` (0.35), `exaggerate` (1.5, times lip and overhang) and `contact_mm` (2, the line of shade under the lip).\n\n\
+         `[[body.band]]` presses a strap or stocking top into a limb, drawn as anime draws it: flat under a crisp edge, one tight rounded shoulder on the bare side and a long fade into the limb. \
+         It takes `region`, `at` (0..1 along the bone), `width_mm`, and optionally `depth_mm` (5), `open` (`\"start\"` or `\"end\"`: which side is bare) and \
+         `firmness` (0..1: 1 taut and elastic, 0 loose and hanging over; soft material 0.8, firm 1). Firmness sets `lip_mm`, `lip_peak_mm`, `lip_width_mm`, `overhang_mm` and `uneven` \
+         together; each can also be given. Further: `covered_swell` (0.05), `exaggerate` (1, times lip and overhang), `contact_mm` (the line of shade under the lip).\n\n\
          | region | volume | spring |\n|---|---|---|\n",
     );
     for v in c.volume.iter().filter(|v| v.region) {

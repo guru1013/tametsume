@@ -973,30 +973,33 @@ fn stocking(extra: &str) -> crate::body::Body {
     body_of(&format!("[[band]]\nregion = \"thigh\"\nat = 0.52\nwidth_mm = 30\n{extra}")).unwrap()
 }
 
-/// The cross-section as a drawing wants it: flat under the strap, one round lip on the bare
-/// side with no second ripple and no hollow after it, a quiet covered side.
+/// The cross-section as a drawing wants taut flesh: flat under the strap, one tight shoulder
+/// leaving the edge outward with no droop, low and full, a long fade with no second ripple.
 #[test]
 fn a_band_has_one_clean_lip() {
-    let report = crate::bodycheck::profile(&stocking("depth_mm = 5\n").test_band(), 1.0);
-    let points: Vec<(f64, f64)> = report["points_mm"].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect();
-    assert!(points.len() > 15);
-    let band = stocking("depth_mm = 5\n").test_band();
-    let curve: Vec<(f32, f32, f32)> = (-1500..=600).map(|i| i as f32 / 10_000.0).map(|u| (u, band.profile(u, 1.0, 1.0).0, band.profile(u, 1.0, 1.0).1)).collect();
+    let body = stocking("");
+    let lip = body.lip_of(&body.test_band());
+    assert_eq!(lip.firmness, 0.8, "the soft material's");
+    let report = crate::bodycheck::profile(&body.test_band(), &lip);
+    assert!(report["points_mm"].as_array().unwrap().len() > 15);
+    let curve: Vec<(f32, f32, f32)> = (-1500..=1200).map(|i| i as f32 / 10_000.0).map(|u| (u, lip.at(u, 1.0).0, lip.at(u, 1.0).1)).collect();
     let heights = |low: f32, high: f32| curve.iter().filter(|c| c.0 >= low && c.0 <= high).map(|c| c.2).collect::<Vec<_>>();
     // Under the strap: even.
     assert!(heights(-0.030, 0.0).iter().all(|h| (h + 0.005).abs() < 1e-6));
     // The bare side: up to one top, then down to nothing, never below.
-    let open = heights(0.0, 0.06);
+    let open = heights(0.0, 0.12);
     let top = open.iter().copied().fold(f32::MIN, f32::max);
     let at = open.iter().position(|h| *h == top).unwrap();
     assert!(open[..=at].windows(2).all(|w| w[1] >= w[0] - 1e-6), "a ripple on the way up");
     assert!(open[at..].windows(2).all(|w| w[1] <= w[0] + 1e-6), "a ripple on the way down");
     assert!(open[at..].iter().all(|h| *h >= -1e-7), "an undershoot");
-    assert!((0.006..=0.012).contains(&(at as f32 / 10_000.0)), "highest {} mm from the edge", at as f32 / 10.0);
-    assert!(top > 0.004 && open.last().unwrap().abs() < 1e-6);
-    // It hangs back over the edge, but not far.
+    assert!((0.003..=0.004).contains(&top), "{top}");
+    assert!((0.006..=0.009).contains(&(at as f32 / 10_000.0)), "highest {} mm from the edge", at as f32 / 10.0);
+    // A long fade, and no droop to speak of.
+    let end = curve.iter().filter(|c| c.0 > 0.01 && c.2 > 1e-5).map(|c| c.0).fold(0.0, f32::max);
+    assert!((0.05..=0.08).contains(&end), "{end}");
     let back = curve.iter().filter(|c| c.0 > 0.0).map(|c| c.1).fold(0.0, f32::min);
-    assert!((-0.0045..=-0.002).contains(&back), "{back}");
+    assert!(back > -0.0003, "{back}");
     // The covered side rises once, to very little.
     let mut covered = heights(-0.15, -0.030);
     covered.reverse();
@@ -1004,28 +1007,63 @@ fn a_band_has_one_clean_lip() {
     let at = covered.iter().position(|h| *h == swell).unwrap();
     assert!(swell < top * 0.1, "{swell} of {top}");
     assert!(covered[..=at].windows(2).all(|w| w[1] >= w[0] - 1e-6) && covered[at..].windows(2).all(|w| w[1] <= w[0] + 1e-6));
-    // Rigid gives nothing.
-    assert!((-100..=100).all(|i| band.profile(i as f32 / 2000.0, 0.0, 1.0).1 == 0.0));
+    // Loose is higher and hangs over; the firm material is taut; rigid gives nothing.
+    let loose = body.test_band().lip(1.0, 0.0);
+    assert!((1..80).map(|i| loose.at(i as f32 / 10_000.0, 1.0).0).fold(0.0, f32::min) < -0.002);
+    assert_eq!(body_of("material = \"firm\"\n[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\n").map(|b| b.lip_of(&b.test_band()).firmness), Ok(1.0));
+    let rigid = body.test_band().lip(0.0, 1.0);
+    assert!((-100..=100).all(|i| rigid.at(i as f32 / 2000.0, 1.0).1 == 0.0));
+}
+
+/// The outline itself, limb and lip together: from the edge of a taut band upward along a
+/// tapering limb it never turns back in, so nothing reads as a neck above the lip; nor does
+/// the covered side below pinch and widen again.
+#[test]
+fn a_taut_lip_leaves_no_waist_in_the_silhouette() {
+    for (firmness, depth) in [(0.7, 3), (0.7, 5), (0.7, 8), (0.85, 5), (1.0, 5), (1.0, 8)] {
+        let (rest, pressed) = crate::body::pressed_limb(&stocking(&format!("firmness = {firmness:.2}\ndepth_mm = {depth}\n"))).unwrap();
+        // The open edge is at height u = 0; every column of skin, bottom to top above it.
+        let edge = 0.16 - 0.32 * 0.52 + 0.015;
+        let mut columns: std::collections::BTreeMap<(i64, bool), Vec<(f32, f32)>> = Default::default();
+        for (r, p) in rest.buffers[0].positions.iter().zip(&pressed.buffers[0].positions) {
+            let (above, below) = (r.y > edge + 0.00005, r.y < edge - 0.03005);
+            if above || below {
+                let angle = (r.z.atan2(r.x) * 1000.0).round() as i64;
+                columns.entry((angle, above)).or_default().push((r.y, vec2(p.x, p.z).length()));
+            }
+        }
+        assert!(columns.len() > 80);
+        for ((angle, _), column) in &mut columns {
+            column.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // No local minimum: after the radius has fallen it never rises again.
+            let mut fallen = false;
+            for pair in column.windows(2) {
+                fallen |= pair[1].1 < pair[0].1 - 2e-5;
+                assert!(!(fallen && pair[1].1 > pair[0].1 + 2e-5), "firmness {firmness}, {depth} mm, column {angle}: a dip at height {}", pair[0].0);
+            }
+        }
+    }
 }
 
 #[test]
 fn a_pressed_limb_is_whole_and_shades_in_one_piece() {
     use crate::bodysheet::{band_view, shade_patches};
-    for settings in ["depth_mm = 4\n", "depth_mm = 7\n"] {
+    for settings in ["depth_mm = 4\n", "depth_mm = 7\n", "firmness = 0.3\n", "firmness = 1.0\n"] {
         let (rest, pressed) = crate::body::pressed_limb(&stocking(settings)).unwrap();
         // Rings cut across the lip, shared by the triangles on both sides.
         let levels: std::collections::BTreeSet<i64> = rest.buffers[0].positions.iter().map(|p| (p.y * 1e5).round() as i64).collect();
         let band = stocking(settings).test_band();
         let lip = |y: &i64| {
             let u = -((0.16 - *y as f32 / 1e5) / 0.32 - 0.52) * 0.32 - 0.015;
-            u > 0.0 && u <= 0.0401
+            u > 0.0 && u <= 0.08
         };
         assert!(levels.iter().filter(|y| lip(y)).count() >= 8, "{band:?}");
         let open = crate::bodycheck::open_mm(&rest);
         let (plain, _) = crate::body::test_limb(&band);
         assert!((open - crate::bodycheck::open_mm(&plain)).abs() < 1.0, "cutting opened edges");
         for yaw in [0.0, -45.0, 30.0] {
-            assert_eq!(shade_patches(&pressed, &band_view(yaw, 440, 440)), 1, "{settings} at {yaw}");
+            let patches = shade_patches(&pressed, &band_view(yaw, 440, 440));
+            assert_eq!(patches, 1, "{settings} at {yaw}");
         }
     }
     // Rigid: no change at all.
