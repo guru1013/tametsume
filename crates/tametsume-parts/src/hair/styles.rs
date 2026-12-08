@@ -87,11 +87,15 @@ fn path(head: &Head, f: &Fall) -> Path {
         *at -= flat(*out) * (f.curl * 0.12 * whole.min(1.0) * t);
         at.y += f.curl.abs() * 0.05 * whole.min(1.0) * t * t;
     }
+    // The way each point faces is its own radial way and the body's, once: blended again on
+    // every pass it would end up facing wherever the shoulder does, and a wide lock would lie
+    // flat across the back instead of round it.
+    let radial: Vec<Vec3> = dense.iter().map(|p| p.1).collect();
     for pass in 0..3 {
-        for (at, out) in dense.iter_mut().skip(1) {
+        for ((at, out), own) in dense.iter_mut().zip(&radial).skip(1) {
             *at = head.clear(*at, f.room, f.toward);
             if at.y < -0.5 {
-                *out = flat(head.out(*at)).lerp(*out, 0.5).normalize_or(*out);
+                *out = flat(head.out(*at)).lerp(*own, 0.7).normalize_or(*own);
             }
         }
         if pass < 2 {
