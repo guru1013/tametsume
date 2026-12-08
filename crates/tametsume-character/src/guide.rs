@@ -132,6 +132,8 @@ read from anime drawings.
 | `lash_noise` | with the eyes shut, the lash is hair-fine scratches instead of a few bold strokes |
 | `face_proportions` | eye line, nose tip or mouth sit too high up the head, or the philtrum is long, against the VRoid sample avatars: the middle of the face reads realistic |
 | `jaw_corner` | a female face keeps its width down to the mouth and ends in a square jaw (the inverted pentagon). Narrow `face.jaw_width` |
+| `expressions_alike` | two expressions look nearly the same from the front, as a shut-eye relaxed beside blink. Change the lids, brows or mouth of one in `[expressions]` |
+| `weak_expression` | angry leaves the brows nearly level. Lower `brow_inner` and raise `brow_outer`, or give the resting brow less droop |
 | `eyes_washed_out` | the iris is too pale to read at a distance |
 | `hair_blends_with_skin` | hair and skin are the same lightness |
 | `strand_inside_head` | a hand-placed lock goes into the skull |

@@ -7,7 +7,7 @@ parts = { eye_close = 1.0, eye_curve = 1.0, brow_y = 0.3, mouth_open = 0.45, mou
 
 [[expression]]
 name = "angry"
-parts = { brow_inner = -1.0, brow_outer = 0.45, brow_pinch = 0.7, brow_y = -0.2, eye_close = 0.16, eye_lower = 0.25, iris_size = -0.2, mouth_open = 0.28, mouth_wide = 0.1, mouth_corner = -0.75, mouth_teeth = 1.0 }
+parts = { brow_inner = -1.0, brow_outer = 0.6, brow_pinch = 0.85, brow_y = -0.3, eye_close = 0.26, eye_lower = 0.45, iris_size = -0.2, mouth_open = 0.28, mouth_wide = 0.1, mouth_corner = -0.75, mouth_teeth = 1.0 }
 
 [[expression]]
 name = "sad"
@@ -15,7 +15,9 @@ parts = { brow_inner = 0.9, brow_outer = -0.55, eye_close = 0.24, gaze_y = -0.5,
 
 [[expression]]
 name = "relaxed"
-parts = { eye_close = 1.0, eye_curve = 0.25, brow_y = -0.1, brow_outer = -0.15, mouth_corner = 0.55 }
+# Half-lidded and at ease: the upper lid about half down with the iris still showing, brows
+# eased up, a soft closed smile. Not a shut eye, or it reads as asleep (blink).
+parts = { eye_close = 0.5, brow_y = 0.3, brow_inner = 0.15, mouth_corner = 0.6, mouth_wide = 0.1 }
 
 [[expression]]
 name = "surprised"
@@ -69,7 +71,9 @@ parts = { cheek_press_r = 1.0, eye_lower_r = 0.5 }
 
 [[expression]]
 name = "squash_hit"
-parts = { squash = 0.8, eye_close = 1.0, mouth_open = 0.3, mouth_wide = 0.3, brow_inner = -0.4 }
+# Strain: eyes squeezed shut into > <, brows pulled down and together, the nose creased, teeth
+# clenched in a wide grimace.
+parts = { squash = 0.8, eye_close = 1.0, eye_squeeze = 1.0, brow_inner = -1.0, brow_pinch = 0.25, brow_y = -0.45, nose_wrinkle = 1.0, mouth_grit = 1.0, mouth_wide = 0.6, mouth_corner = -0.6 }
 
 [[expression]]
 name = "stretch_hit"

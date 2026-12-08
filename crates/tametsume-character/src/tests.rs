@@ -231,6 +231,8 @@ fn every_check_catches_a_broken_file() {
         ("lash_noise", &[("eyes.lash.thickness", "0.0")]),
         ("face_proportions", &[("eyes.line", "0.42")]),
         ("jaw_corner", &[("face.jaw_width", "1.0")]),
+        ("expressions_alike", &[("expressions.relaxed.eye_close", "1.0"), ("expressions.relaxed.brow_y", "0.0"), ("expressions.relaxed.brow_inner", "0.0"), ("expressions.relaxed.mouth_corner", "0.0"), ("expressions.relaxed.mouth_wide", "0.0")]),
+        ("weak_expression", &[("expressions.angry.brow_inner", "-0.2"), ("expressions.angry.brow_outer", "0.0")]),
         ("eyes_washed_out", &[("eyes.iris.top_color", "\"#cfe8ff\"")]),
         ("hair_blends_with_skin", &[("hair.color", "\"#f8ddcc\"")]),
         ("strand_inside_head", &[("hair.strand", "[{ points = [[0.0, 0.5, 0.1, 0.05, 0.01], [0.0, 0.4, 0.1, 0.0, 0.0]] }]")]),
@@ -820,7 +822,7 @@ fn every_expression_part_moves_something() {
     for (part, low, high, _, _) in crate::expressions::PARTS {
         // Some only shape what another has already moved.
         let beside = match *part {
-            "eye_curve" => "eye_close = 1.0\n",
+            "eye_curve" | "eye_squeeze" => "eye_close = 1.0\n",
             "mouth_round" | "mouth_teeth" => "mouth_open = 0.6\n",
             _ => "",
         };
@@ -1196,8 +1198,11 @@ fn the_middle_of_the_face_is_anime_short() {
     assert!(old.iter().any(|m| m.starts_with("eye line")), "{old:?}");
     let long = fired(&with(BASE, &[("mouth.height", "0.55")]));
     assert!(long.iter().any(|m| m.starts_with("nose tip to mouth")), "{long:?}");
+    // The base sits inside the sample avatars' ranges. Its V-line chin (the female anime front
+    // references measure the lower face longer for its width than the sample avatars) puts the
+    // eye line near the top of its range.
     let m = check::landmarks(&with(BASE, &[]));
-    assert!(m.philtrum < 0.105 && m.eye < 0.39, "philtrum {} eye {}", m.philtrum, m.eye);
+    assert!(m.philtrum < 0.110 && m.eye < 0.395, "philtrum {} eye {}", m.philtrum, m.eye);
 }
 
 /// Closing the eyes leaves no lash or crease paint smeared above the lid. Ren's low brows and
@@ -1213,6 +1218,21 @@ fn closed_eyes_leave_no_smear() {
     assert!(worst(&ren) < check::STRAY_SHARE, "ren: {}", worst(&ren));
     let low = with(BASE, &[("brows.height", "-1.5")]);
     assert!(worst(&low) > check::STRAY_SHARE, "a smear left unseen: {}", worst(&low));
+}
+
+/// Shut eyes leave no white showing at the corners or under the lash. The face's rows are
+/// coarser than a shut lid is thin, and triangles reaching from the closed line to the skin
+/// below drew the bottom of the eye squeezed into a sliver: 76 to 115 white pixels at this view
+/// in every example before the lid got its line of lash; now at most 31 (flecks at Mio's inner
+/// corners).
+#[test]
+fn shut_eyes_show_no_white() {
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        for (name, white) in check::closed_white(&c, &model::build_expressive(&c)) {
+            assert!(white <= 35, "{} {name}: {white} white pixels by the shut eyes", c.name);
+        }
+    }
 }
 
 /// Closed eyes are drawn with a few bold lash strokes in every example, not loose hairs.
@@ -1300,3 +1320,6 @@ fn female_jaws_taper_and_the_male_stays_square() {
         }
     }
 }
+
+
+

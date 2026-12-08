@@ -33,6 +33,8 @@ pub const CODES: &[&str] = &[
     "lash_noise",
     "face_proportions",
     "jaw_corner",
+    "expressions_alike",
+    "weak_expression",
     "eyes_washed_out",
     "hair_blends_with_skin",
     "strand_inside_head",
@@ -824,6 +826,39 @@ pub struct ClosedLid {
 const STRAY_DARKER: f32 = 18.0;
 pub const STRAY_SHARE: f32 = 0.02;
 
+/// For each expression that shuts the eyes, the pixels near the eyes that still show the eye's
+/// white: near-white, colourless, and lighter than any skin. A sliver left at a corner under
+/// the closed lash reads as an eye peeking open.
+pub fn closed_white(c: &Character, model: &Model) -> Vec<(String, usize)> {
+    let layout = Head::new(c).layout();
+    let view = View {
+        target: vec3(0.0, layout.eye_y + 0.015, 0.33),
+        half: 0.17,
+        ..View::face(0.0, 766, 218)
+    };
+    let mut out = Vec::new();
+    for (name, parts) in crate::expressions::of(c) {
+        if parts.get("eye_close").copied().unwrap_or(0.0) < 0.9 {
+            continue;
+        }
+        let Some(worn) = sheet::wearing(model, &name) else { continue };
+        let frame = Renderer::new(&worn).draw(&view, |_| true, false);
+        let mut white = 0;
+        for (i, p) in frame.pixels.iter().enumerate() {
+            if p.part != Some(Part::Face) || p.group != "head" {
+                continue;
+            }
+            if (p.at.x.abs() - layout.eye_x).abs() > layout.eye_w * 0.8 || (p.at.y - layout.eye_y).abs() > layout.eye_h * 1.2 {
+                continue;
+            }
+            let [l, a, b] = lab(frame.image.get(i % view.width, i / view.width));
+            white += usize::from(l > 90.0 && a.hypot(b) < 6.5);
+        }
+        out.push((name, white));
+    }
+    out
+}
+
 pub fn closed_lids(c: &Character, model: &Model) -> Vec<ClosedLid> {
     let layout = Head::new(c).layout();
     let view = View {
@@ -1132,23 +1167,65 @@ pub struct Alike {
     pub floor: f32,
 }
 
-/// Any two of `DISTINCT` must differ by this much.
-pub const DISTINCT_FLOOR: f32 = 0.0;
-/// Pairs that are easily confused and must stay far apart.
+/// Any two of `DISTINCT` must differ by this much: the share of the eye-and-brow region
+/// (weighted 0.65) and of the mouth region (0.35) whose colour plainly changes. The closest
+/// designed pair, surprised and stretch_hit (the same face, one with the head stretched, which
+/// is not counted), measures 0.063 to 0.083 on the examples.
+pub const DISTINCT_FLOOR: f32 = 0.06;
+/// Pairs that are easily confused and must stay far apart. With both eyes shut the old relaxed,
+/// blink and squash_hit measured 0.063 to 0.103 apart and read as one sleeping face; a faint
+/// angry measured 0.119 and 0.123 from the resting face, against 0.139 to 0.142.
 pub const FAR_APART: &[(&str, &str, f32)] = &[
-    ("relaxed", "blink", 0.0),
-    ("squash_hit", "blink", 0.0),
-    ("squash_hit", "relaxed", 0.0),
-    ("angry", "neutral", 0.0),
+    ("relaxed", "blink", 0.11),
+    ("squash_hit", "blink", 0.12),
+    ("squash_hit", "relaxed", 0.12),
+    ("angry", "neutral", 0.13),
 ];
 
+fn expressions_alike(c: &Character, model: &Model, out: &mut Vec<Issue>) {
+    let alike: Vec<Alike> = expression_distances(c, model).into_iter().filter(|a| a.distance < a.floor).collect();
+    let Some(worst) = alike.iter().min_by(|a, b| (a.distance - a.floor).total_cmp(&(b.distance - b.floor))) else { return };
+    let message = format!(
+        "{} and {} look alike from the front: {:.0}% of the eyes and brows and {:.0}% of the mouth change between them{}. Make them differ where the face says most: the lids (half shut against shut), the brows (up against down and together) and the mouth",
+        worst.a,
+        worst.b,
+        worst.eyes * 100.0,
+        worst.mouth * 100.0,
+        if alike.len() > 1 { format!(", and {} more pairs", alike.len() - 1) } else { String::new() }
+    );
+    out.push(measured(issue("warning", "expressions_alike", message, Vec::new()), worst.distance, worst.floor));
+}
+
+/// An angry brow, after the expression, rises at least this many degrees from its inner end
+/// to its outer. The examples' angry brows measure 13 to 22; a brow that droops at rest and
+/// is only slanted the usual amount stays near level (4.8) and reads as worried, not angry.
+pub const ANGRY_BROW_DEG: f32 = 12.0;
+
+fn weak_expression(c: &Character, out: &mut Vec<Issue>) {
+    let Some((_, parts)) = crate::expressions::of(c).into_iter().find(|(name, _)| name == "angry") else { return };
+    let s = crate::expressions::strength(c, &parts);
+    if s.brow_angle_deg >= ANGRY_BROW_DEG {
+        return;
+    }
+    let message = format!(
+        "angry leaves the brows nearly level ({:.0} degrees from the inner end up to the outer): it reads as worried or blank. Lower the inner ends more (`brow_inner`) and raise the outer (`brow_outer`) in `[expressions.angry]`, or give the resting brow less droop (`brows.angle_deg`)",
+        s.brow_angle_deg
+    );
+    out.push(measured(issue("warning", "weak_expression", message, vec![nudge(c, "brows.angle_deg", ANGRY_BROW_DEG - s.brow_angle_deg)]), s.brow_angle_deg, ANGRY_BROW_DEG));
+}
+
 pub fn expression_distances(c: &Character, model: &Model) -> Vec<Alike> {
+    distances_of(c, model, crate::expressions::of(c))
+}
+
+/// The same for any list of expressions.
+pub fn distances_of(c: &Character, model: &Model, all: Vec<(String, crate::expressions::Parts)>) -> Vec<Alike> {
     let head = Head::new(c);
     let layout = head.layout();
     // Squash and stretch scale the whole head: not something the face says, and it would
     // count every moved pixel as a difference.
     let mut list: Vec<(String, crate::expressions::Parts)> = vec![("neutral".into(), Default::default())];
-    list.extend(crate::expressions::of(c).into_iter().filter(|(name, _)| DISTINCT.contains(&name.as_str())).map(|(name, mut parts)| {
+    list.extend(all.into_iter().filter(|(name, _)| DISTINCT.contains(&name.as_str())).map(|(name, mut parts)| {
         parts.remove("squash");
         (name, parts)
     }));
@@ -1374,6 +1451,8 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     let eyes = [Eye::new(c, &layout, 1.0), Eye::new(c, &layout, -1.0)];
     eye_visibility(c, &renderer, &eyes, &mut issues);
     jaw_corner(c, model, &mut issues);
+    expressions_alike(c, model, &mut issues);
+    weak_expression(c, &mut issues);
     fringe(c, &renderer, &layout, &mut issues);
     shadows(c, &renderer, &layout, &mut issues);
     designed_shadow(c, &renderer, &layout, &mut issues);

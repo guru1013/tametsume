@@ -30,6 +30,7 @@ pub const PARTS: &[(&str, f32, f32, bool, &str)] = &[
     ("eye_curve", 0.0, 1.0, true, "the shut line arches upward, as smiling eyes do"),
     ("eye_wide", 0.0, 1.0, true, "upper lid raised"),
     ("eye_lower", 0.0, 1.0, true, "lower lid raised"),
+    ("eye_squeeze", 0.0, 1.0, true, "a shut eye squeezed into a > < shape: the lid line slants down to the nose over a second stroke"),
     ("iris_size", -1.0, 1.0, true, "iris larger or smaller (shock)"),
     ("gaze_x", -1.0, 1.0, true, "look toward the character's left (+) or right"),
     ("gaze_y", -1.0, 1.0, true, "look up (+) or down"),
@@ -39,8 +40,10 @@ pub const PARTS: &[(&str, f32, f32, bool, &str)] = &[
     ("mouth_corner", -1.0, 1.0, false, "corners up (+) or down"),
     ("mouth_y", -1.0, 1.0, false, "mouth up or down"),
     ("mouth_teeth", 0.0, 1.0, false, "upper teeth showing in an open mouth"),
+    ("mouth_grit", 0.0, 1.0, false, "teeth clenched and bared across the mouth, as in strain"),
     ("cheek_puff", 0.0, 1.0, true, "cheeks blown out"),
     ("cheek_press", 0.0, 1.0, true, "cheek pushed in, bulging round the spot, as by a finger or hand"),
+    ("nose_wrinkle", 0.0, 1.0, false, "creases across the bridge of the nose, as in strain"),
     ("squash", -1.0, 1.0, false, "the whole head squashed (+) or stretched (-)"),
 ];
 
@@ -156,13 +159,32 @@ fn height_at(line: &[Vec2], x: f32) -> f32 {
 }
 
 impl Lids {
+    /// The top and bottom of the drawn opening at each x. Taken from the outline, not from the
+    /// two lid lines sorted by x: on a tilted eye a line turns back on itself at a corner, and
+    /// the sorted points then zig-zag, leaving a sliver of the white outside the closed lid.
     fn new(eye: &Eye) -> Lids {
-        let sorted = |mut line: Vec<Vec2>| {
-            line.sort_by(|a, b| a.x.total_cmp(&b.x));
-            line
-        };
-        let (upper, lower) = (sorted(eye.upper_line(0.0, 1.0)), sorted(eye.lower_line(0.0, 1.0)));
-        let (from, to) = (upper[0].x, upper[upper.len() - 1].x);
+        let outline = &eye.opening;
+        let (from, to) = outline.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+        let (mut upper, mut lower) = (Vec::new(), Vec::new());
+        const STEPS: usize = 64;
+        for k in 0..=STEPS {
+            let x = lerp(from, to, k as f32 / STEPS as f32);
+            let (mut high, mut low) = (f32::MIN, f32::MAX);
+            for (i, &a) in outline.iter().enumerate() {
+                let b = outline[(i + 1) % outline.len()];
+                if (a.x - x) * (b.x - x) > 0.0 {
+                    continue;
+                }
+                let y = if (b.x - a.x).abs() < 1e-9 { a.y.max(b.y) } else { lerp(a.y, b.y, (x - a.x) / (b.x - a.x)) };
+                let y_low = if (b.x - a.x).abs() < 1e-9 { a.y.min(b.y) } else { y };
+                high = high.max(y);
+                low = low.min(y_low);
+            }
+            if high >= low {
+                upper.push(vec2(x, high));
+                lower.push(vec2(x, low));
+            }
+        }
         Lids { upper, lower, from, to }
     }
 }
@@ -180,6 +202,9 @@ struct Face {
     half: f32,
     cheek: Vec3,
     brow_weight: f32,
+    /// How far each resting brow falls from its inner end to its outer, 0 for level or rising
+    /// up to 1 for ten degrees down or more.
+    droop: [f32; 2],
 }
 
 /// Where the lids of one eye end up at `x`.
@@ -206,6 +231,10 @@ impl Face {
         });
         let line = Box::new(mouth_line(c, &layout));
         let cheek = sliders::anchor(head, "cheek").expect("cheek anchor").0;
+        let droop = [&brows[0], &brows[1]].map(|(inner, outer, _)| {
+            let deg = ((outer.y - inner.y) / (outer.x - inner.x).abs().max(1e-6)).atan().to_degrees();
+            (-deg / 10.0).clamp(0.0, 1.0)
+        });
         Face {
             head_y: (layout.chin_y, head.y(1.0)),
             layout,
@@ -217,6 +246,7 @@ impl Face {
             half: mouth_half(c),
             cheek,
             brow_weight: crate::paint::brow_weight(c),
+            droop,
         }
     }
 
@@ -231,12 +261,31 @@ impl Face {
         let shut = low + 0.22 * (up - low);
         let arched = eye.centre.y + eye.height * (0.30 * bow - 0.20);
         let line = lerp(shut, arched, s.n("eye_curve"));
+        // Squeezed: the shut line runs from the inner corner up to the outer end, the upper
+        // stroke of a `>` whose lower stroke is drawn by the mouth piece (`squeeze_stroke`).
+        let line = lerp(line, squeeze_line(eye, lids, x, 1.0), s.n("eye_squeeze"));
         let close = s.n("eye_close");
         let upper = lerp(up + 0.17 * eye.height * s.n("eye_wide") * bow.sqrt(), line, close);
         let lower = lerp(low + 0.36 * eye.height * s.n("eye_lower") * bow, line, close);
         Opening { upper, lower: lower.min(upper), was_upper: up, was_lower: low }
     }
 
+}
+
+/// Where `x` lies across the eye, 0 at the inner corner and 1 at the outer.
+fn along(lids: &Lids, x: f32) -> f32 {
+    let (inner, outer) = if lids.from.abs() < lids.to.abs() { (lids.from, lids.to) } else { (lids.to, lids.from) };
+    ((x - inner) / (outer - inner)).clamp(0.0, 1.0)
+}
+
+/// The strokes of a squeezed shut eye, `>` or `<` pointing at the nose: `up` 1 for the upper
+/// one, the lid line, and -1 for the lower one.
+fn squeeze_line(eye: &Eye, lids: &Lids, x: f32, up: f32) -> f32 {
+    let t = along(lids, x);
+    eye.centre.y + eye.height * (-0.08 + up * 0.36 * t.powf(0.9))
+}
+
+impl Face {
     /// The eye: first what it looks at, then what the lids leave of it.
     fn eye(&self, i: usize, p: Vec2, s: &Side) -> Vec2 {
         let (lids, eye) = (&self.lids[i], &self.eyes[i]);
@@ -252,6 +301,7 @@ impl Face {
         // take without folding over (see `brow`).
         if o.upper > o.was_upper {
             o.upper = o.was_upper + (o.upper - o.was_upper).min(brow / 2.5);
+            o.lower = o.lower.min(o.upper);
         }
         let mut q = p;
         // Inside the opening the iris slides and resizes; the white around it takes up the
@@ -301,9 +351,12 @@ impl Face {
         let t = ((p.x - inner.x) / (outer.x - inner.x)).clamp(0.0, 1.0);
         let by_x = height_at(by_x, p.x);
         let beyond = (inner.x.min(outer.x) - p.x).max(p.x - inner.x.max(outer.x)).max(0.0);
+        // A brow that droops at rest reads as worried, and an angry slant only levels it: the
+        // slant asked for raises its outer end further.
+        let slant = (0.032 * s.n("brow_outer") - 0.040 * s.n("brow_inner")).max(0.0);
         let mut up = 0.034 * s.n("brow_y")
             + 0.040 * s.n("brow_inner") * (1.0 - t).powf(1.3)
-            + 0.032 * s.n("brow_outer") * t
+            + (0.032 * s.n("brow_outer") + 0.7 * slant * self.droop[i]) * t
             + 0.022 * s.n("brow_arch") * 4.0 * t * (1.0 - t);
         // The skin the brow moves toward is squeezed over the fall-off: a fall-off shorter than
         // about two and a half times the move folds it over, and the brow smears into a dark
@@ -458,6 +511,83 @@ fn mouth_points(face: &Face, head: &Head, parts: &Parts) -> Vec<Vec3> {
             out.push(vec3(line.x, y, head.depth_at(line.x, y).max(head.depth_at(line.x, y + 0.024 * open)) + 0.0065));
         }
     }
+    out.extend(strokes(face, head, parts));
+    out
+}
+
+/// The strokes after the mouth, as the points along each: the lower stroke of each squeezed
+/// eye, two creases on the nose, a line along each shut lid, then the clenched teeth.
+const STROKES: [usize; 7] = [3, 3, 5, 5, 9, 9, 9];
+/// Texture u of the mouth's bands, the lash colour and the clenched teeth.
+const MOUTH_U: f32 = 4.0 / 24.0;
+const LASH_U: f32 = 12.0 / 24.0;
+const GRIT_U: f32 = 20.0 / 24.0;
+
+/// Lines the face does not draw at rest, each a strip folded flat to nothing until its part is
+/// set: per strip a bottom row and a top row of points.
+fn strokes(face: &Face, head: &Head, parts: &Parts) -> Vec<Vec3> {
+    let mut out = Vec::with_capacity(2 * STROKES.iter().sum::<usize>());
+    let mut count = STROKES.iter();
+    let mut strip = |centre: &dyn Fn(f32) -> Vec2, thick: &dyn Fn(f32) -> (f32, f32)| {
+        let n = *count.next().expect("a strip too many");
+        for row in [0, 1] {
+            for k in 0..n {
+                let u = k as f32 / (n - 1) as f32;
+                let (below, above) = thick(u);
+                let p = centre(u) + vec2(0.0, if row == 0 { -below } else { above });
+                out.push(vec3(p.x, p.y, head.depth_at(p.x, p.y) + 0.003));
+            }
+        }
+    };
+    let even = |t: f32| (t / 2.0, t / 2.0);
+    for i in 0..2 {
+        let (eye, lids) = (&face.eyes[i], &face.lids[i]);
+        let s = Side(parts, i);
+        let amount = s.n("eye_squeeze") * s.n("eye_close");
+        let (inner, outer) = if lids.from.abs() < lids.to.abs() { (lids.from, lids.to) } else { (lids.to, lids.from) };
+        let x = |u: f32| lerp(inner, outer, 0.04 + 0.90 * u);
+        strip(&|u| vec2(x(u), squeeze_line(eye, lids, x(u), -1.0)), &|u| even(face.lash * 1.8 * (1.0 - 0.7 * u) * amount));
+    }
+    let wrinkle = Side(parts, 0).n("nose_wrinkle");
+    let eye = &face.eyes[0];
+    let lids = &face.lids[0];
+    // Short and fine, low on the bridge between the inner corners.
+    let half = 0.32 * lids.from.abs().min(lids.to.abs());
+    for (level, arch, long) in [(-0.12, 0.06, 1.0), (0.14, 0.07, 0.8)] {
+        let y = eye.centre.y + eye.height * level;
+        strip(
+            &|u| vec2(long * half * (2.0 * u - 1.0), y + eye.height * arch * (1.0 - (2.0 * u - 1.0).powi(2))),
+            &|u| even(face.lash * 0.75 * (1.0 - (2.0 * u - 1.0).powi(2)).sqrt() * wrinkle),
+        );
+    }
+    // The face's rows are coarser than a shut lid is thin: a triangle reaching from the closed
+    // line to the skin below shows the bottom of the eye squeezed into it, a sliver of white
+    // under the lash, worst at the corners where the lids run steeply across the rows. A line of
+    // lash along the bottom of the shut lid covers it.
+    for i in 0..2 {
+        let s = Side(parts, i);
+        let shut = smooth(0.75, 1.0, s.n("eye_close"));
+        let lids = &face.lids[i];
+        let x = |u: f32| lerp(lids.from, lids.to, u);
+        strip(&|u| vec2(x(u), face.opening(i, x(u), &s).upper), &|u| {
+            // Deeper toward the corners, where the lids cross the rows steeply.
+            let w = (2.0 * u - 1.0).abs();
+            let ends = (1.0 - w.powi(16)).sqrt();
+            (face.lash * (0.3 + 0.85 * w.powi(3)) * ends * shut, face.lash * (0.12 + 0.45 * w.powi(4)) * ends * shut)
+        });
+    }
+    // Clenched teeth, the whole picture (lip, upper teeth, bite, lower teeth, lip) drawn across
+    // one strip in front of the mouth.
+    let grit = Side(parts, 0).n("mouth_grit");
+    strip(&|u| face.mouth_at(2.0 * u - 1.0, parts) * vec2(1.0 + 0.25 * grit, 1.0), &|u| {
+        let across = (1.0 - (2.0 * u - 1.0).powi(2)).max(0.0).powf(0.3);
+        (0.028 * across * grit, 0.015 * across * grit)
+    });
+    // In front of the inside of the mouth, should that be open too.
+    let teeth = out.len() - 2 * STROKES[STROKES.len() - 1];
+    for p in &mut out[teeth..] {
+        p.z += 0.005;
+    }
     out
 }
 
@@ -471,7 +601,8 @@ pub fn mouth_texture(c: &Character, shaded: bool) -> Image {
     let tongue = crate::paint::mix(lip, [0.80, 0.36, 0.40], 0.55);
     let tooth = [0.99, 0.97, 0.96];
     let dim = |color: [f32; 3]| if shaded { crate::paint::mix(color, [0.35, 0.18, 0.22], 0.22) } else { color };
-    let mut image = Image::new(8, 64, [0; 3]);
+    let lash = dim(crate::paint::rgb(c.color("eyes.lash.color")));
+    let mut image = Image::new(24, 64, [0; 3]);
     for y in 0..64 {
         let v = (y as f32 + 0.5) / 64.0;
         let color = match v {
@@ -481,8 +612,20 @@ pub fn mouth_texture(c: &Character, shaded: bool) -> Image {
             v if v < 0.875 => crate::paint::mix(dark, tongue, smooth(0.66, 0.76, v)),
             _ => ink,
         };
+        // Clenched teeth: lip line, upper teeth, the bite, lower teeth, lip line.
+        let shade = crate::paint::mix(tooth, [0.70, 0.62, 0.66], 0.5);
+        let grit = match v {
+            v if v < 0.15 => ink,
+            v if v < 0.20 => shade,
+            v if v < 0.45 => tooth,
+            v if v < 0.55 => ink,
+            v if v < 0.85 => tooth,
+            _ => ink,
+        };
         for x in 0..8 {
             image.put(x, y, crate::paint::bytes(dim(color)));
+            image.put(x + 8, y, crate::paint::bytes(lash));
+            image.put(x + 16, y, crate::paint::bytes(dim(grit)));
         }
     }
     image
@@ -496,9 +639,19 @@ pub fn mouth_mesh(c: &Character, head: &Head) -> Mesh {
     let face = Face::new(c, head);
     let warp = Warp::new(c);
     let mut mesh = Mesh::default();
-    for (i, p) in mouth_points(&face, head, &Parts::new()).into_iter().enumerate() {
-        let r = ROWS - 1 - i / COLUMNS;
-        mesh.push(warp.point(Part::Face, p), vec2(0.5, ROW_V[r]), 0.0);
+    let points = mouth_points(&face, head, &Parts::new());
+    let grit = points.len() - 2 * STROKES[STROKES.len() - 1];
+    let last = STROKES[STROKES.len() - 1];
+    for (i, p) in points.into_iter().enumerate() {
+        let uv = if i < ROWS * COLUMNS {
+            vec2(MOUTH_U, ROW_V[ROWS - 1 - i / COLUMNS])
+        } else if i >= grit {
+            // Bottom row, then top.
+            vec2(GRIT_U, if i - grit < last { 0.985 } else { 0.015 })
+        } else {
+            vec2(LASH_U, 0.5)
+        };
+        mesh.push(warp.point(Part::Face, p), uv, 0.0);
     }
     // `Mesh::grid` would drop the folded triangles.
     for r in 0..ROWS - 1 {
@@ -507,6 +660,14 @@ pub fn mouth_mesh(c: &Character, head: &Head) -> Mesh {
             let [a, b, d, e] = [at(r, c), at(r, c + 1), at(r + 1, c + 1), at(r + 1, c)];
             mesh.indices.extend([a, b, d, a, d, e]);
         }
+    }
+    let mut first = (ROWS * COLUMNS) as u32;
+    for n in STROKES.map(|n| n as u32) {
+        for k in 0..n - 1 {
+            let [a, b, d, e] = [first + k, first + k + 1, first + n + k + 1, first + n + k];
+            mesh.indices.extend([a, b, d, a, d, e]);
+        }
+        first += 2 * n;
     }
     mesh
 }
