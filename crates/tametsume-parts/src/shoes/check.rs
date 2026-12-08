@@ -9,7 +9,7 @@ use tametsume_character::mesh::{Image, Material, Mesh as Surface, Model, Part as
 use tametsume_character::render::{Renderer, View};
 
 /// Every code this harness can report, for the guide and its test.
-pub const CODES: [&str; 11] = ["foot_through", "ankle_cut", "toes_cut", "sole_floor", "not_mirrored", "too_small", "too_large", "unreadable", "steep_foot", "toe_split", "heel_post"];
+pub const CODES: [&str; 13] = ["foot_through", "ankle_cut", "toes_cut", "sole_floor", "not_mirrored", "too_small", "too_large", "unreadable", "steep_foot", "toe_split", "heel_post", "heel_hollow", "flat_instep"];
 
 /// One side's mesh in the left foot's frame.
 pub struct Side {
@@ -189,6 +189,100 @@ fn cuts(skin: &Skin, shoe: &[Side], rig: &Rig, pose: Pose, toes_only: bool, spli
         }
     }
     (deepest, count, at)
+}
+
+struct Shape {
+    /// How far the back of the shoe retreats above its bulge, at the Achilles.
+    hollow: f32,
+    corner: f32,
+    /// Where the bulge is, above the sole's bottom.
+    bulge_y: f32,
+    /// The height of the top at the middle of the foot over the foot's length.
+    instep_ratio: f32,
+    /// How far the top line at the middle of the foot rises over the straight line between
+    /// the ball and the front of the ankle.
+    dome: f32,
+    /// Whether the shoe covers the top of the foot at the middle (a pump or loafer opens it).
+    covered: bool,
+    skin_ratio: f32,
+    /// How far in front of the ankle the top line is highest.
+    peak_ahead: f32,
+}
+
+/// The silhouette of a closed shoe from the side. None for sandals and geta.
+fn profile(left: &[Side], rig: &Rig, skin: &Skin) -> Option<Shape> {
+    let k = rig.scale;
+    let skipped = ["strap", "buckle", "laces", "trim", "rim", "seam", "plate", "cuff", "thong"];
+    let upper: Vec<&Side> = left.iter().filter(|s| !s.is_sole && !skipped.iter().any(|w| s.name.contains(w))).collect();
+    if !upper.iter().any(|s| s.name.ends_with("_upper")) {
+        return None;
+    }
+    // Heights are above the foot's own sole, which lies on y = 0 in the bind pose.
+    let floor = 0.0f32;
+    let toe = skin.faces.iter().flat_map(|f| f.iter().map(|p| p.z)).fold(f32::MAX, f32::min);
+    let back = skin.faces.iter().filter(|f| f[0].y < 0.07).flat_map(|f| f.iter().map(|p| p.z)).fold(f32::MIN, f32::max);
+    let length = back - toe;
+    let tris = Triangles::new(
+        upper.iter().flat_map(|s| s.indices.chunks(3).map(move |t| [t[0], t[1], t[2]].map(|i| s.positions[i as usize]))).collect(),
+    );
+    // Along the middle of the foot, from behind and from above.
+    let mid = rig.ankle.x;
+    let behind = |y: f32| tris.hit(vec3(mid, y, 0.4), -Vec3::Z, 0.8, Vec3::Z).map(|d| 0.4 - d);
+    let above = |z: f32| tris.hit(vec3(mid, 0.3, z), -Vec3::Y, 0.6, Vec3::Y).map(|d| 0.3 - d);
+    // The back: the rearmost point at each height, from the sole up to the top of the heel.
+    let ceiling = upper.iter().flat_map(|s| s.positions.iter().map(|p| p.y)).fold(f32::MIN, f32::max).min(rig.ankle.y + 0.07 * k);
+    let mut rows = Vec::new();
+    let mut y = floor + 0.012 * k;
+    while y < ceiling {
+        if let Some(z) = behind(y) {
+            // The edge of the collar ends the back: past a jump the ray is on something else.
+            if rows.last().is_some_and(|r: &(f32, f32)| (r.1 - z).abs() > 0.012 * k) {
+                break;
+            }
+            rows.push((y, z));
+        }
+        y += 0.003 * k;
+    }
+    let (bulge_y, bulge) = rows.iter().filter(|r| r.0 <= rig.ankle.y).cloned().fold((0.0, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
+    let hollow = rows.iter().filter(|r| r.0 > bulge_y).map(|r| bulge - r.1).fold(0.0f32, f32::max);
+    // A corner is a bend sharper than the profile of a leg and heel ever has: how far a row
+    // departs from the line through its neighbours, over the rows below the top edge.
+    let corner = if rows.len() > 6 {
+        let n = rows.len() - 2;
+        (1..n).map(|i| (rows[i - 1].1 - 2.0 * rows[i].1 + rows[i + 1].1).abs()).fold(0.0f32, f32::max)
+    } else {
+        0.0
+    };
+    // The top line along the foot.
+    let top_at = |frac: f32| {
+        let cap = rig.ankle.y + 0.01 * k;
+        above(toe + frac * length).filter(|&h| h < cap).unwrap_or(f32::MIN)
+    };
+    let (t1, t2, t3) = (top_at(0.28), top_at(0.40), top_at(0.52));
+    let mut peak = (f32::MIN, 0.0f32);
+    for i in 0..=40 {
+        let frac = 0.25 + 0.5 * i as f32 / 40.0;
+        let h = top_at(frac);
+        if h > peak.0 {
+            peak = (h, frac);
+        }
+    }
+    let skin_top = {
+        let z = toe + 0.5 * length;
+        let cap = rig.ankle.y + 0.01 * k;
+        skin.faces.iter().filter(|f| (f[0].z - z).abs() < 0.003 && (f[0].x - mid).abs() < 0.02).flat_map(|f| f.iter().map(|p| p.y)).filter(|&y| y < cap).fold(f32::MIN, f32::max)
+    };
+    let ankle_frac = (rig.ankle.z - toe) / length;
+    Some(Shape {
+        hollow,
+        corner,
+        bulge_y: bulge_y - floor,
+        instep_ratio: (top_at(0.5) - floor) / length,
+        dome: if [t1, t2, t3].contains(&f32::MIN) || t3 - t1 < 0.004 * k { f32::NAN } else { (t2 - t1) / (t3 - t1) },
+        covered: top_at(0.5) > skin_top + 0.002 * k,
+        skin_ratio: (skin_top - floor) / length,
+        peak_ahead: (ankle_frac - peak.1) * length,
+    })
 }
 
 // ---- the checks ----------------------------------------------------------------------------
@@ -441,6 +535,36 @@ pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin, split: 
             issues.push(issue("error", "toe_split", format!(
                 "the gap between the big toe and the others is only {:.1} mm deep from above at the close-up size (6 mm needed): a tabi's split must be cut through the shoe, not drawn on it. Keep the notch at the tip of the toe section",
                 if judged > 0 { least * 1000.0 } else { 0.0 })));
+        }
+    }
+
+    // The profile: the back of the ankle and the dome of the instep, seen from the side.
+    let shape = profile(&left, &rig, skin);
+    if let Some(sh) = &shape {
+        metrics["corner_mm"] = json!(r3(sh.corner * 1000.0));
+        metrics["hollow_mm"] = json!(r3(sh.hollow * 1000.0));
+        metrics["bulge_height_mm"] = json!(r3(sh.bulge_y * 1000.0));
+        metrics["instep_ratio"] = json!(r3(sh.instep_ratio));
+        metrics["covered"] = json!(sh.covered);
+        metrics["skin_ratio"] = json!(r3(sh.skin_ratio));
+        metrics["dome_share"] = json!(r3(sh.dome));
+        metrics["dome_peak_ahead_of_ankle_mm"] = json!(r3(sh.peak_ahead * 1000.0));
+        if sh.hollow < 0.006 * k || sh.corner > 0.004 * k {
+            issues.push(issue("error", "heel_hollow", format!(
+                "seen from the side the back of the shoe retreats only {:.0} mm above the heel and has a bend of {:.1} mm between rows (at least 6 mm of hollow behind the ankle and at most 4 mm of bend): the ankle drops into the heel with a corner. Give the heel a rounded bulge below the ankle and let the back curve in over it",
+                sh.hollow * 1000.0, sh.corner * 1000.0)));
+        }
+        // Real feet: the height of the instep at half the foot's length is about a quarter to
+        // three tenths of its length (anthropometric surveys of adult feet, recalled from
+        // memory, not re-read here); a shoe holds it with ease, a tabi hugs it.
+        let least = if split.is_some() { 0.245 } else { 0.275 };
+        if sh.covered {
+            let flat_top = sh.dome.is_finite() && sh.dome < 0.44;
+            if sh.instep_ratio < least || sh.instep_ratio > 0.40 || flat_top {
+                issues.push(issue("error", "flat_instep", format!(
+                    "the instep is {:.2} of the foot's length high at the middle of the foot (between {least:.3} and 0.40 wanted) and only {:.0} percent of the rise from the toe joints to the ankle is made by the middle of the way (a dome makes 44 or more, a ramp that steepens toward the ankle less): the top is a flat ramp. Raise `toe_depth` or lift the instep dome",
+                    sh.instep_ratio, sh.dome * 100.0)));
+            }
         }
     }
 

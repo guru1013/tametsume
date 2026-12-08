@@ -44,6 +44,9 @@ pub struct Design {
     pub color: [u8; 3],
     pub sole_color: [u8; 3],
     pub accent: [u8; 3],
+    /// Not a key of the file: the old boxy heel and flat ramp of an instep, which the tests
+    /// build to see that the profile check catches them.
+    pub flat_profile: bool,
 }
 
 enum Kind {
@@ -142,6 +145,7 @@ impl Design {
         let tone = |k: &str| all[k].as_str().and_then(color).unwrap_or([0; 3]);
         let text = |k: &str| all[k].as_str().unwrap_or("");
         let d = Design {
+            flat_profile: false,
             upper: match text("upper") {
                 "sandal" => Upper::Sandal,
                 "geta" => Upper::Geta,

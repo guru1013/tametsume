@@ -119,7 +119,7 @@ impl Last {
             let height = lerp(tall(at_ball) + depth, tip, smooth(0.0, 1.0, t));
             ((at_ball[2] + ease) * plan, (at_ball[3] + ease) * plan, 0.006 + (height - 0.006) * up)
         } else {
-            let mut height = tall(here) + depth;
+            let mut height = tall(here) + depth + self.dome(z);
             // The heel's counter stands up to the collar and closes round behind.
             let heel = smooth(-0.045 * k, 0.0, z);
             height = lerp(height, height.max(d.collar * k / 1000.0), heel);
@@ -143,10 +143,36 @@ impl Last {
         let dx = p.x - self.axis(z);
         let middle = top * 0.4;
         let rx = (if dx > 0.0 { inner } else { outer }).max(1e-4);
-        let (ry, n) = if p.y > middle { ((top - middle).max(1e-4), 2.3) } else { (middle + 0.0022, 4.5) };
+        let (ry, n) = if p.y > middle { ((top - middle).max(1e-4), if self.d.flat_profile { 2.3 } else { 2.1 }) } else { (middle + 0.0022, 4.5) };
         let u = (dx.abs() / rx).powf(n) + ((p.y - middle).abs() / ry).powf(n);
         let d = (u.powf(1.0 / n) - 1.0) * rx.min(ry);
-        d.max(self.front - p.z).max(p.z - self.rear)
+        d.max(self.front - p.z).max(p.z - self.rear_at(p.y))
+    }
+
+    /// How far back the last reaches at height `y` above the foot's sole: a rounded heel
+    /// bulge low down, then the hollow behind the ankle where the Achilles tendon runs.
+    pub fn rear_at(&self, y: f32) -> f32 {
+        let k = self.rig.scale;
+        if self.d.flat_profile {
+            return self.rear;
+        }
+        let low = 0.003 * k * (1.0 - smooth(0.0, 0.034 * k, y));
+        let hollow = 0.013 * k * smooth(0.040 * k, 0.085 * k, y);
+        self.rear - low - hollow
+    }
+
+    /// The rise of the instep over the straight ramp from the ball to the shin: a dome that
+    /// climbs fast off the toe joints, is highest just in front of the ankle and gives way
+    /// behind it.
+    pub fn dome(&self, z: f32) -> f32 {
+        let k = self.rig.scale;
+        if self.d.flat_profile {
+            return 0.0;
+        }
+        let ball = self.rig.ball.z;
+        let peak = -0.045 * k;
+        let t = ((z - ball) / (peak - ball)).clamp(0.0, 1.0);
+        0.016 * k * (1.0 - (1.0 - t).powi(2)) * (1.0 - smooth(peak, 0.012 * k, z))
     }
 
     /// The leg's centre at height `y` and the shaft's radii there: front, back, inner, outer.
@@ -176,7 +202,7 @@ impl Last {
         let mut d = self.foot_part(p);
         if self.top > 0.0 {
             let s = self.shaft_part(p);
-            let blend = 0.028;
+            let blend = 0.036;
             let h = (blend - (d - s).abs()).max(0.0) / blend;
             d = d.min(s) - h * h * blend * 0.25;
         }

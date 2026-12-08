@@ -691,7 +691,7 @@ fn sole(last: &Last, d: &Design, pose: Pose) -> Vec<(&'static str, [u8; 3], Mesh
         let w = weights(0.0, 0.0);
         let (r_top, r_tip) = (mm(14.5), mm(6.0));
         // The post stands under the back of the counter: its back face is the counter's.
-        let rear_worn = [0.0f32, 0.02, 0.04, 0.06].iter().map(|&y| rig.posed(vec3(rig.ankle.x, y * k, last.rear), &w, pose).z).fold(f32::MIN, f32::max);
+        let rear_worn = [0.0f32, 0.02, 0.04, 0.06].iter().map(|&y| rig.posed(vec3(rig.ankle.x, y * k, last.rear_at(y * k)), &w, pose).z).fold(f32::MIN, f32::max);
         let z_centre = rear_worn - r_top * 1.1;
         let z0 = last.rear - (rear_worn - z_centre);
         let mut at = rig.posed(vec3(rig.ankle.x, 0.0, z0), &w, pose);

@@ -62,7 +62,10 @@ sized: over 1.34 times the foot's length, 1.5 its width, or standing off the ski
 `unreadable` (at game size almost nothing of the shoes differs from skin: colour or size),\n\
 `steep_foot` (warning: pitched over 30 degrees), `toe_split` (a tabi's gap between the big\n\
 toe and the rest is under 6 mm deep seen from above: it is drawn, not cut), `heel_post` (a\n\
-heel post whose back face is not in line with the counter, or that leans forward over 8 mm).\n\
+heel post whose back face is not in line with the counter, or that leans forward over 8 mm),\n\
+`heel_hollow` (seen from the side the back of the ankle must curve in over a rounded heel,\n\
+not drop in a corner) and `flat_instep` (the instep at mid-foot is a quarter to a third of\n\
+the foot's length high and its top line domes, not a flat ramp).\n\
 \n\
 What the checks cannot see: whether it reads well, hidden faces inside the shoe, and any\n\
 wearer but the mannequin presets.\n";
@@ -72,12 +75,13 @@ fn shade_tone(c: [u8; 3]) -> [u8; 3] {
 }
 
 pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
-    build_with(spec, wearer, make::Notch::Open)
+    build_with(spec, wearer, make::Notch::Open, false)
 }
 
 /// `notch` picks the tabi's toe: the tests use the other shapes to see that they are caught.
-fn build_with(spec: &toml::Table, wearer: &Wearer, notch: make::Notch) -> Result<Part, String> {
-    let d = design::Design::new(spec)?;
+fn build_with(spec: &toml::Table, wearer: &Wearer, notch: make::Notch, flat: bool) -> Result<Part, String> {
+    let mut d = design::Design::new(spec)?;
+    d.flat_profile = flat;
     let shoe = make::make_with(wearer, &d, notch);
     let rig = shoe.last.rig;
     let mut pieces: Vec<Piece> = Vec::new();

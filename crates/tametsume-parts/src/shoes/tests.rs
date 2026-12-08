@@ -335,7 +335,7 @@ fn pictures() {
     let wearer = Wearer::new(&body).unwrap();
     let out = std::env::var("OUT").unwrap();
     for name in std::env::var("P").unwrap().split(',') {
-        let part = build(&spec(name, ""), &wearer).unwrap();
+        let part = build_with(&spec(name, ""), &wearer, make::Notch::Open, std::env::var("FLAT").is_ok()).unwrap();
         for i in &part.issues {
             println!("{name}: {} {}", i.code, i.message);
         }
@@ -375,7 +375,7 @@ fn a_tabi_split_that_is_only_drawn_is_caught() {
     assert!(!judged(&part, &wearer).contains(&"toe_split"), "{:?}", part.issues.iter().map(|i| i.message.clone()).collect::<Vec<_>>());
     assert!(part.meta["toe_split"]["x"].is_number());
     // The same shoe with a whole toe: the split would be a seam and a colour at most.
-    let whole = build_with(&spec("tabi", ""), &wearer, make::Notch::Whole).unwrap();
+    let whole = build_with(&spec("tabi", ""), &wearer, make::Notch::Whole, false).unwrap();
     assert!(codes(&whole.issues).contains(&"toe_split"), "{:?}", codes(&whole.issues));
 }
 
@@ -394,9 +394,29 @@ fn a_heel_post_under_the_arch_is_caught() {
 #[test]
 fn a_tabi_toe_closed_across_the_tip_is_caught() {
     let wearer = Wearer::new("standard").unwrap();
-    let closed = build_with(&spec("tabi", ""), &wearer, make::Notch::Closed).unwrap();
+    let closed = build_with(&spec("tabi", ""), &wearer, make::Notch::Closed, false).unwrap();
     let said: Vec<String> = closed.issues.iter().filter(|i| i.code == "toe_split").map(|i| i.message.clone()).collect();
     assert!(said.iter().any(|m| m.contains("closed across the tip")), "{said:?}");
     let (open, _) = made("tabi", "standard");
     assert!(!codes(&open.issues).contains(&"toe_split"));
+}
+
+#[test]
+fn a_boxy_heel_and_a_flat_instep_are_caught() {
+    let wearer = Wearer::new("standard").unwrap();
+    let flat = |preset: &str| build_with(&spec(preset, ""), &wearer, make::Notch::Open, true).unwrap();
+    let said = |part: &Part, code: &str| part.issues.iter().any(|i| i.code == code);
+    // The straight wall behind the ankle drops into the heel with a corner.
+    assert!(said(&flat("sneaker"), "heel_hollow"));
+    // A pump with a back that hardly retreats above its heel.
+    assert!(said(&flat("heels"), "heel_hollow"));
+    // The instep a ramp from toe to shin.
+    for preset in ["sneaker", "knee_boot", "armoured_boot"] {
+        assert!(said(&flat(preset), "flat_instep"), "{preset}");
+    }
+    // And the shipped shapes pass.
+    for preset in ["sneaker", "knee_boot", "heels", "tabi"] {
+        let (part, _) = made(preset, "standard");
+        assert!(!said(&part, "heel_hollow") && !said(&part, "flat_instep"), "{preset}");
+    }
 }
