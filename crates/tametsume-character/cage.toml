@@ -1,0 +1,244 @@
+# Body types as a quad cage (src/cage.rs): named loops round the trunk and limbs, smoothed by
+# Catmull-Clark subdivision. The topology is fixed; every value below moves vertices only, and
+# the built surface passes through each loop where it is written (`measured` in the report
+# gives [written, measured] for every loop).
+#
+# Units: heights `y` are parts of the figure's height H (floor 0, top of the skull 1); sizes are
+# millimetres on the built figure. Trunk loops: `width` is the full width through the midline,
+# `front` and `back` the depth before and behind it. Limb loops: `at` along the bone (0 the
+# upper joint, 1 the lower), then reach from the bone to front, back, inner and outer side.
+# A preset with `base` takes everything from that one and sets only what it names.
+#
+# From anime proportion terms to the controls (H the height, h = H / heads one head):
+#
+#   頭身 (heads tall)            heads: the head scale. Drawn adult 素体 run 7.8 (women) and 8.3
+#                               (men); game models carry bigger heads to read at a distance,
+#                               so the women here are 7.3 to 7.5 and the man 8
+#   shoulder width in heads     trunk.shoulder.width = that x h (deltoid to deltoid)
+#   shoulder joint spacing      shoulders (times 0.135 H)
+#   crotch height               crotch.y (a part of H; drawn figures 0.50 to 0.53)
+#   leg length (hip joint)      hip_joint (part of H); knee_joint likewise
+#   waist / hip ratio           trunk.waist.width / trunk.hip.width
+#   hip width in heads          trunk.hip.width (or seat, if fuller) / h
+#   bust                        bust.projection (cup) at the height of trunk.bust; bust.size, spacing
+#   buttock                     trunk.seat.back, and leg.thigh_top.back for the crease below it
+#   thigh gap                   leg.thigh_top.inner and crotch.y: lower inner reach opens it
+#   pubic mound / groin line    crotch.mound (front of the leg loop), crotch.cleft (back)
+#   neck                        trunk.neck.width; neck (length, times standard)
+#   arm thickness               arm_loop.*; the arm hangs from the skeleton (arms_out)
+#   squarer (male) build        square 2.4 to 2.6; rounder (female) 2.0 to 2.2
+#
+# Rules the builder keeps: the trunk loops rise in the order written; `chest` is the armpit, so
+# the arm's inner side must clear `bust` and `underbust` below it (the report's arm_clearance_mm).
+
+[[preset]]
+name = "standard"
+height = 1.62
+heads = 7.4
+hip_joint = 0.55
+knee_joint = 0.32
+shoulders = 1.0
+hips = 1.0
+arm = 1.0
+neck = 1.0
+arms_out = 0.03
+hand_size = 1.0
+foot_size = 1.0
+square = 2.2
+
+[preset.trunk]
+seat = { y = 0.556, width = 290, front = 80, back = 104 }
+hip = { y = 0.583, width = 268, front = 79, back = 96 }
+waist_low = { y = 0.616, width = 236, front = 74, back = 70 }
+waist = { y = 0.657, width = 188, front = 67, back = 59 }
+underbust = { y = 0.712, width = 196, front = 77, back = 70 }
+bust = { y = 0.748, width = 198, front = 84, back = 76 }
+chest = { y = 0.770, width = 190, front = 74, back = 70 }
+shoulder = { y = 0.808, width = 334, front = 54, back = 60 }
+neck_base = { y = 0.836, width = 100, front = 44, back = 48 }
+neck = { y = 0.862, width = 88, front = 46, back = 46 }
+
+[preset.leg]
+thigh_top = { at = 0.22, front = 80, back = 92, inner = 66, outer = 68 }
+thigh = { at = 0.38, front = 78, back = 82, inner = 63, outer = 66 }
+thigh_low = { at = 0.6, front = 68, back = 63, inner = 62, outer = 68 }
+above_knee = { at = 0.85, front = 52, back = 47, inner = 58, outer = 47 }
+knee = { at = 0.0, front = 50, back = 43, inner = 48, outer = 45 }
+calf = { at = 0.3, front = 40, back = 66, inner = 55, outer = 53 }
+shin = { at = 0.62, front = 29, back = 40, inner = 31, outer = 30 }
+ankle = { at = 0.9, front = 27, back = 24, inner = 25, outer = 23 }
+
+[preset.arm_loop]
+upper_arm = { at = 0.4, front = 38, back = 39, inner = 33, outer = 46 }
+arm_low = { at = 0.75, front = 33, back = 32, inner = 30, outer = 32 }
+elbow = { at = 0.0, front = 29, back = 33, inner = 29, outer = 29 }
+forearm = { at = 0.22, front = 35, back = 31, inner = 33, outer = 34 }
+forearm_low = { at = 0.6, front = 29, back = 27, inner = 28, outer = 25 }
+wrist = { at = 0.97, front = 23, back = 23, inner = 17, outer = 18 }
+
+[preset.bust]
+spacing = 58
+projection = 36
+size = 58
+
+[preset.crotch]
+y = 0.510
+mound = 50
+cleft = 34
+length = 92
+
+[preset.foot]
+heel = 40
+instep = 50
+width = 86
+
+# A taller, narrower girl: 7.2 heads, small bust, slim limbs.
+[[preset]]
+name = "slender"
+base = "standard"
+height = 1.57
+heads = 7.5
+hip_joint = 0.557
+knee_joint = 0.325
+
+[preset.trunk]
+seat = { y = 0.562, width = 254, front = 68, back = 86 }
+hip = { y = 0.589, width = 232, front = 66, back = 80 }
+waist_low = { y = 0.620, width = 202, front = 62, back = 58 }
+waist = { y = 0.660, width = 166, front = 57, back = 50 }
+underbust = { y = 0.719, width = 168, front = 66, back = 58 }
+bust = { y = 0.754, width = 170, front = 70, back = 63 }
+chest = { y = 0.776, width = 164, front = 62, back = 58 }
+shoulder = { y = 0.814, width = 290, front = 44, back = 49 }
+neck_base = { y = 0.842, width = 84, front = 37, back = 40 }
+neck = { y = 0.868, width = 76, front = 40, back = 40 }
+
+[preset.leg]
+thigh_top = { front = 66, back = 76, inner = 62, outer = 56 }
+thigh = { front = 64, back = 67, inner = 58, outer = 61 }
+thigh_low = { front = 55, back = 51, inner = 55, outer = 55 }
+above_knee = { front = 42, back = 38, inner = 49, outer = 38 }
+knee = { front = 41, back = 35, inner = 40, outer = 37 }
+calf = { front = 32, back = 54, inner = 45, outer = 43 }
+shin = { front = 24, back = 33, inner = 26, outer = 25 }
+ankle = { front = 23, back = 20, inner = 21, outer = 19 }
+
+[preset.arm_loop]
+upper_arm = { front = 31, back = 32, inner = 27, outer = 33 }
+arm_low = { front = 27, back = 26, inner = 25, outer = 26 }
+elbow = { front = 24, back = 27, inner = 24, outer = 24 }
+forearm = { front = 29, back = 26, inner = 27, outer = 28 }
+forearm_low = { front = 24, back = 22, inner = 23, outer = 21 }
+wrist = { front = 20, back = 20, inner = 15, outer = 15 }
+
+[preset.bust]
+spacing = 50
+projection = 28
+size = 46
+
+[preset.crotch]
+y = 0.519
+mound = 42
+cleft = 28
+length = 78
+
+[preset.foot]
+heel = 35
+instep = 45
+width = 76
+
+# Full bust and hips on a narrow waist.
+[[preset]]
+name = "glamorous"
+base = "standard"
+height = 1.66
+heads = 7.3
+hip_joint = 0.557
+knee_joint = 0.325
+
+[preset.trunk]
+seat = { y = 0.561, width = 312, front = 84, back = 118 }
+hip = { y = 0.589, width = 290, front = 82, back = 108 }
+waist_low = { y = 0.620, width = 246, front = 76, back = 72 }
+waist = { y = 0.660, width = 192, front = 68, back = 58 }
+underbust = { y = 0.714, width = 200, front = 82, back = 70 }
+bust = { y = 0.750, width = 204, front = 90, back = 77 }
+chest = { y = 0.773, width = 196, front = 78, back = 71 }
+shoulder = { y = 0.811, width = 344, front = 54, back = 60 }
+
+[preset.leg]
+thigh_top = { front = 88, back = 102, inner = 72, outer = 80 }
+thigh = { front = 86, back = 90, inner = 68, outer = 76 }
+thigh_low = { front = 74, back = 70, inner = 72, outer = 74 }
+above_knee = { front = 56, back = 50, inner = 62, outer = 50 }
+calf = { front = 42, back = 70, inner = 58, outer = 56 }
+
+[preset.bust]
+spacing = 64
+projection = 46
+size = 70
+
+[preset.crotch]
+y = 0.516
+mound = 54
+cleft = 38
+length = 98
+
+# A tall, broad man: 8 heads, square sections, a V from shoulders to waist, flat pectorals.
+[[preset]]
+name = "muscular_male"
+base = "standard"
+height = 1.83
+heads = 8.0
+hip_joint = 0.575
+knee_joint = 0.31
+square = 2.5
+neck = 1.1
+shoulders = 1.4
+hips = 0.96
+
+[preset.trunk]
+seat = { y = 0.579, width = 292, front = 92, back = 104 }
+hip = { y = 0.606, width = 286, front = 90, back = 98 }
+waist_low = { y = 0.645, width = 280, front = 86, back = 82 }
+waist = { y = 0.672, width = 272, front = 84, back = 82 }
+underbust = { y = 0.731, width = 304, front = 98, back = 94 }
+bust = { y = 0.760, width = 322, front = 106, back = 100 }
+chest = { y = 0.784, width = 318, front = 100, back = 98 }
+shoulder = { y = 0.824, width = 440, front = 76, back = 90 }
+neck_base = { y = 0.852, width = 150, front = 66, back = 74 }
+neck = { y = 0.880, width = 130, front = 62, back = 66 }
+
+[preset.leg]
+thigh_top = { front = 100, back = 112, inner = 72, outer = 82 }
+thigh = { front = 104, back = 96, inner = 74, outer = 90 }
+thigh_low = { front = 92, back = 76, inner = 80, outer = 76 }
+above_knee = { front = 64, back = 54, inner = 72, outer = 50 }
+knee = { front = 62, back = 52, inner = 58, outer = 56 }
+calf = { front = 52, back = 92, inner = 72, outer = 70 }
+shin = { front = 36, back = 50, inner = 38, outer = 36 }
+ankle = { front = 34, back = 28, inner = 34, outer = 30 }
+
+[preset.arm_loop]
+upper_arm = { front = 58, back = 62, inner = 48, outer = 62 }
+arm_low = { front = 50, back = 46, inner = 42, outer = 46 }
+elbow = { front = 40, back = 46, inner = 40, outer = 40 }
+forearm = { front = 54, back = 48, inner = 50, outer = 54 }
+forearm_low = { front = 40, back = 36, inner = 38, outer = 36 }
+wrist = { front = 32, back = 32, inner = 22, outer = 22 }
+
+[preset.bust]
+spacing = 70
+projection = 14
+size = 72
+
+[preset.crotch]
+y = 0.518
+mound = 40
+cleft = 40
+length = 110
+
+[preset.foot]
+heel = 48
+instep = 60
+width = 100

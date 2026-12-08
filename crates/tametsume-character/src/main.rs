@@ -16,7 +16,7 @@ const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir] 
     tametsume-character marks <picture.ref.toml> <out.png>\n       \
     tametsume-character mcp | guide | params\n       \
     tametsume-character body <character.toml> [--out dir]\n       \
-    tametsume-character mannequins [--out dir]\n       \
+    tametsume-character mannequins [--out dir] [--surface points|cage] [--preset name]...\n       \
     tametsume-character shot <character.toml> <out.png> [--yaw deg] [--pitch deg] [--size px] [--chin x,y] [--eye-chin px] [--no-hair] [--still] [--expression name[=weight]]...";
 
 /// One view framed by landmarks, to lay beside a drawing: the chin lands on `chin` and the
@@ -144,11 +144,29 @@ fn run() -> Result<bool, String> {
         Some("shot") => return shot(&args[1..]).map(|()| true),
         Some("body") => return body_sheets(&args[1..]).map(|()| true),
         Some("mannequins") => {
-            let out = match &args[1..] {
-                [] => "out",
-                [flag, out] if flag == "--out" => out.as_str(),
-                _ => return Err(USAGE.into()),
-            };
+            let (mut out, mut cage, mut names) = ("out", false, Vec::new());
+            let mut rest = args[1..].iter();
+            while let Some(arg) = rest.next() {
+                match arg.as_str() {
+                    "--out" => out = rest.next().ok_or(USAGE)?,
+                    "--surface" => match rest.next().map(String::as_str) {
+                        Some("cage") => cage = true,
+                        Some("points") => cage = false,
+                        _ => return Err(USAGE.into()),
+                    },
+                    "--preset" => names.push(rest.next().ok_or(USAGE)?.as_str()),
+                    _ => return Err(USAGE.into()),
+                }
+            }
+            if cage {
+                // The quad-cage body: sheets, checks against the volume-point body, blind pairs.
+                if names.is_empty() {
+                    names = vec!["standard", "slender", "glamorous", "muscular_male"];
+                }
+                let report = tametsume_character::cage::run(&names, Path::new(out))?;
+                println!("{report}");
+                return Ok(true);
+            }
             let (written, figures) = tametsume_character::bodysheet::mannequins(Path::new(out))?;
             written.iter().for_each(|p| eprintln!("{}", p.display()));
             println!("{figures}");

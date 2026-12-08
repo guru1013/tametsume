@@ -1,0 +1,2267 @@
+//! The body as a quad cage: a few hundred quads with named edge loops (`cage.toml`), smoothed by
+//! Catmull-Clark subdivision into a surface with no seams by construction.
+//!
+//! Every control is a named loop or a named group (`waist.width`, `bust.projection`,
+//! `crotch.y`) with one meaning, read back from the built surface in the same terms
+//! (`measured`). The topology never changes: values move vertices only, so the surface depends
+//! smoothly on them. The skeleton is the figure's (`figure::Skeleton`); hands and toes are the
+//! figure's own small meshes, set on the cage's wrists and balls.
+//!
+//! Coordinates are the VRM 0.x file's: metres, facing -Z, the character's left toward -X.
+
+use crate::figure::{self, Face, Mannequin, Skeleton};
+use glam::{Vec3, vec3};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
+
+// ---- Bones and weights ------------------------------------------------------------------------
+
+/// The bones the cage is skinned to, in the order of a vertex's weights.
+pub const BONES: [&str; 17] = [
+    "hips", "spine", "chest", "neck", "head",
+    "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftUpperArm", "leftLowerArm", "leftHand",
+    "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightUpperArm", "rightLowerArm", "rightHand",
+];
+const NB: usize = BONES.len();
+const HIPS: usize = 0;
+const CHEST: usize = 2;
+const NECK: usize = 3;
+const HEAD: usize = 4;
+const UPPER_LEG: usize = 5;
+const LOWER_LEG: usize = 6;
+const FOOT_BONE: usize = 7;
+const UPPER_ARM: usize = 8;
+const LOWER_ARM: usize = 9;
+const HAND: usize = 10;
+
+type Weights = [f32; NB];
+
+fn only(bone: usize) -> Weights {
+    let mut w = [0.0; NB];
+    w[bone] = 1.0;
+    w
+}
+
+fn mix(a: usize, b: usize, k: f32) -> Weights {
+    let mut w = [0.0; NB];
+    w[a] += 1.0 - k;
+    w[b] += k;
+    w
+}
+
+/// The same weights on the other side.
+fn mirrored(w: &Weights) -> Weights {
+    let mut out = *w;
+    for i in 5..11 {
+        out.swap(i, i + 6);
+    }
+    out
+}
+
+// ---- The written form -------------------------------------------------------------------------
+
+/// A loop round the trunk: its height as a part of the figure's height, its full width and its
+/// depth in front of and behind the midline, millimetres.
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Ring {
+    pub y: f32,
+    pub width: f32,
+    pub front: f32,
+    pub back: f32,
+}
+
+/// A loop round a limb: where along its bone (0 the upper joint, 1 the lower) and its reach
+/// from the bone to the front, back, inner and outer side, millimetres.
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Limb {
+    pub at: f32,
+    pub front: f32,
+    pub back: f32,
+    pub inner: f32,
+    pub outer: f32,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Bust {
+    /// Millimetres from the midline to each apex.
+    pub spacing: f32,
+    /// How far the apex stands in front of the `bust` loop, millimetres; the apex is at the
+    /// height of the `bust` loop.
+    pub projection: f32,
+    /// Half width of the mound across, millimetres.
+    pub size: f32,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Crotch {
+    /// The lowest point of the trunk between the legs, part of the height.
+    pub y: f32,
+    /// How far the front of the leg loop (the pubic mound) rises above it, millimetres.
+    pub mound: f32,
+    /// How far the back of the leg loop (the top of the buttock cleft) rises above it.
+    pub cleft: f32,
+    /// Front to back along the underside, millimetres.
+    pub length: f32,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Foot {
+    /// Millimetres the heel reaches behind the ankle joint.
+    pub heel: f32,
+    /// Height of the instep over the floor, and the width across the ball, millimetres.
+    pub instep: f32,
+    pub width: f32,
+}
+
+/// A body type as `cage.toml` writes it, after `base` is followed.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Spec {
+    pub name: String,
+    #[serde(default)]
+    pub base: Option<String>,
+    // The skeleton, as presets.toml has it.
+    pub height: f32,
+    pub heads: f32,
+    pub hip_joint: f32,
+    pub knee_joint: f32,
+    pub shoulders: f32,
+    pub hips: f32,
+    pub arm: f32,
+    pub neck: f32,
+    pub arms_out: f32,
+    /// Hands and feet (toes) as times the standard's.
+    pub hand_size: f32,
+    pub foot_size: f32,
+    /// Squareness of the trunk's loops: 2 an ellipse, higher harder.
+    pub square: f32,
+    pub trunk: BTreeMap<String, Ring>,
+    pub leg: BTreeMap<String, Limb>,
+    pub arm_loop: BTreeMap<String, Limb>,
+    pub bust: Bust,
+    pub crotch: Crotch,
+    pub foot: Foot,
+}
+
+/// The trunk's loops from the bottom up. `upper_chest` is not written: it lies half way
+/// between `chest` and `shoulder`.
+pub const TRUNK: [&str; 10] = ["seat", "hip", "waist_low", "waist", "underbust", "bust", "chest", "shoulder", "neck_base", "neck"];
+/// The leg's loops from the hip down: the first four on the thigh bone, the rest on the shin.
+pub const LEG: [&str; 8] = ["thigh_top", "thigh", "thigh_low", "above_knee", "knee", "calf", "shin", "ankle"];
+const ON_THIGH: usize = 3;
+/// The arm's loops from the shoulder down: two on the upper arm, the rest on the forearm.
+pub const ARM: [&str; 6] = ["upper_arm", "arm_low", "elbow", "forearm", "forearm_low", "wrist"];
+const ON_UPPER_ARM: usize = 2;
+
+fn merge(into: &mut toml::Table, from: &toml::Table) {
+    for (k, v) in from {
+        match (into.get_mut(k), v) {
+            (Some(toml::Value::Table(a)), toml::Value::Table(b)) => merge(a, b),
+            _ => {
+                into.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
+fn spec_of(name: &str, tables: &[toml::Table], depth: usize) -> Result<toml::Table, String> {
+    let own = tables.iter().find(|t| t.get("name").and_then(|n| n.as_str()) == Some(name)).ok_or_else(|| format!("no cage preset `{name}`"))?;
+    let mut out = match own.get("base").and_then(|b| b.as_str()) {
+        Some(base) if depth < 8 => spec_of(base, tables, depth + 1)?,
+        Some(_) => return Err(format!("cage preset `{name}`: `base` goes round in a circle")),
+        None => toml::Table::new(),
+    };
+    merge(&mut out, own);
+    Ok(out)
+}
+
+/// Read a cage file: every preset with its `base` followed, checked for the loops it needs.
+pub fn parse(text: &str) -> Result<Vec<Spec>, String> {
+    let file: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    let tables: Vec<toml::Table> = file.get("preset").and_then(|p| p.as_array()).ok_or("no [[preset]]")?.iter().filter_map(|v| v.as_table().cloned()).collect();
+    let mut out = Vec::new();
+    for t in &tables {
+        let name = t.get("name").and_then(|n| n.as_str()).ok_or("a preset without a name")?;
+        let spec: Spec = toml::Value::Table(spec_of(name, &tables, 0)?).try_into().map_err(|e| format!("cage preset `{name}`: {e}"))?;
+        for (list, have, what) in [(&TRUNK[..], spec.trunk.keys().collect::<Vec<_>>(), "trunk"), (&LEG[..], spec.leg.keys().collect(), "leg"), (&ARM[..], spec.arm_loop.keys().collect(), "arm_loop")] {
+            for n in &have {
+                if !list.contains(&n.as_str()) {
+                    return Err(format!("cage preset `{name}`: unknown {what} loop `{n}`; the loops are {}", list.join(", ")));
+                }
+            }
+            for n in list {
+                if !have.iter().any(|h| h == n) {
+                    return Err(format!("cage preset `{name}`: {what} loop `{n}` is missing"));
+                }
+            }
+        }
+        let ys: Vec<f32> = TRUNK.iter().map(|n| spec.trunk[*n].y).collect();
+        if ys.windows(2).any(|w| w[1] <= w[0]) || spec.crotch.y >= ys[0] {
+            return Err(format!("cage preset `{name}`: the trunk loops must rise from crotch.y through {}", TRUNK.join(", ")));
+        }
+        out.push(spec);
+    }
+    Ok(out)
+}
+
+pub fn specs() -> &'static [Spec] {
+    static ALL: LazyLock<Vec<Spec>> = LazyLock::new(|| parse(include_str!("../cage.toml")).unwrap_or_else(|e| panic!("cage.toml: {e}")));
+    &ALL
+}
+
+pub fn spec(name: &str) -> Option<&'static Spec> {
+    specs().iter().find(|s| s.name == name)
+}
+
+impl Spec {
+    /// The figure preset that carries the skeleton and the small hands and toes.
+    pub fn figure_preset(&self) -> figure::Preset {
+        let text = format!(
+            "height = {}\nheads = {}\nhip_joint = {}\nknee_joint = {}\nshoulders = {}\nhips = {}\narm = {}\nneck = {}\narms_out = {}\nscale = {{ hand = {}, foot = {} }}\n",
+            self.height, self.heads, self.hip_joint, self.knee_joint, self.shoulders, self.hips, self.arm, self.neck, self.arms_out, self.hand_size, self.foot_size
+        );
+        figure::preset_from(&text).expect("a cage preset makes a figure preset")
+    }
+}
+
+// ---- The cage ---------------------------------------------------------------------------------
+
+/// A closed quad mesh with a weight per bone at every vertex.
+#[derive(Clone)]
+pub struct Cage {
+    pub positions: Vec<Vec3>,
+    pub weights: Vec<Weights>,
+    pub faces: Vec<[u32; 4]>,
+}
+
+impl Cage {
+    fn add(&mut self, p: Vec3, w: Weights) -> u32 {
+        self.positions.push(p);
+        self.weights.push(w);
+        self.positions.len() as u32 - 1
+    }
+
+    /// Quads between two closed rings of the same length.
+    fn band(&mut self, a: &[u32], b: &[u32]) {
+        let n = a.len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            self.faces.push([a[i], a[j], b[j], b[i]]);
+        }
+    }
+
+    /// Close a ring of 4k vertices with a k by k grid, its inside pushed `dome` along `out`.
+    fn cap(&mut self, ring: &[u32], out: Vec3, dome: f32, place: impl Fn(Vec3) -> Vec3) {
+        let k = ring.len() / 4;
+        let boundary = |i: usize, j: usize| -> u32 {
+            match (i, j) {
+                (i, 0) => ring[i],
+                (i, j) if i == k => ring[k + j],
+                (i, j) if j == k => ring[3 * k - i],
+                (_, j) => ring[(4 * k - j) % (4 * k)],
+            }
+        };
+        let mut grid = vec![vec![0u32; k + 1]; k + 1];
+        for (i, row) in grid.iter_mut().enumerate() {
+            for (j, slot) in row.iter_mut().enumerate() {
+                if i == 0 || j == 0 || i == k || j == k {
+                    *slot = boundary(i, j);
+                }
+            }
+        }
+        for i in 1..k {
+            for j in 1..k {
+                let (u, v) = (i as f32 / k as f32, j as f32 / k as f32);
+                let p = |a: u32| self.positions[a as usize];
+                let coons = p(boundary(0, j)) * (1.0 - u) + p(boundary(k, j)) * u + p(boundary(i, 0)) * (1.0 - v) + p(boundary(i, k)) * v
+                    - (p(boundary(0, 0)) * (1.0 - u) * (1.0 - v) + p(boundary(k, 0)) * u * (1.0 - v) + p(boundary(0, k)) * (1.0 - u) * v + p(boundary(k, k)) * u * v);
+                let bump = (u * (1.0 - u) * v * (1.0 - v) * 16.0).sqrt();
+                let w = ring.iter().fold([0.0; NB], |mut acc, &r| {
+                    for (a, b) in acc.iter_mut().zip(&self.weights[r as usize]) {
+                        *a += b / ring.len() as f32;
+                    }
+                    acc
+                });
+                grid[i][j] = self.add(place(coons + out * dome * bump), w);
+            }
+        }
+        for i in 0..k {
+            for j in 0..k {
+                self.faces.push([grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]);
+            }
+        }
+    }
+
+    /// Drop vertices no face uses.
+    fn compact(&mut self) {
+        let mut used = vec![u32::MAX; self.positions.len()];
+        let (mut positions, mut weights) = (Vec::new(), Vec::new());
+        for f in &mut self.faces {
+            for v in f.iter_mut() {
+                if used[*v as usize] == u32::MAX {
+                    used[*v as usize] = positions.len() as u32;
+                    positions.push(self.positions[*v as usize]);
+                    weights.push(self.weights[*v as usize]);
+                }
+                *v = used[*v as usize];
+            }
+        }
+        self.positions = positions;
+        self.weights = weights;
+    }
+
+    /// Turn every face the same way round, outward.
+    fn orient(&mut self) {
+        let mut by_edge: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+        for (i, f) in self.faces.iter().enumerate() {
+            for c in 0..4 {
+                let (a, b) = (f[c], f[(c + 1) % 4]);
+                by_edge.entry((a.min(b), a.max(b))).or_default().push(i);
+            }
+        }
+        let mut done = vec![false; self.faces.len()];
+        for start in 0..self.faces.len() {
+            if done[start] {
+                continue;
+            }
+            done[start] = true;
+            let mut stack = vec![start];
+            while let Some(i) = stack.pop() {
+                let f = self.faces[i];
+                for c in 0..4 {
+                    let (a, b) = (f[c], f[(c + 1) % 4]);
+                    for &n in &by_edge[&(a.min(b), a.max(b))] {
+                        if n == i || done[n] {
+                            continue;
+                        }
+                        // A neighbour turned the same way runs the shared edge the other way.
+                        let g = self.faces[n];
+                        let same = (0..4).any(|d| g[d] == a && g[(d + 1) % 4] == b);
+                        if same {
+                            self.faces[n].reverse();
+                        }
+                        done[n] = true;
+                        stack.push(n);
+                    }
+                }
+            }
+        }
+        let volume: f32 = self
+            .faces
+            .iter()
+            .map(|f| {
+                let p = f.map(|v| self.positions[v as usize]);
+                p[0].dot(p[1].cross(p[2])) + p[0].dot(p[2].cross(p[3]))
+            })
+            .sum();
+        if volume < 0.0 {
+            for f in &mut self.faces {
+                f.reverse();
+            }
+        }
+    }
+
+    /// Edges with other than two faces: none on a closed surface.
+    pub fn open_edges(&self) -> usize {
+        let mut count: HashMap<(u32, u32), usize> = HashMap::new();
+        for f in &self.faces {
+            for c in 0..4 {
+                let (a, b) = (f[c], f[(c + 1) % 4]);
+                *count.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        count.values().filter(|&&n| n != 2).count()
+    }
+}
+
+// ---- Catmull-Clark ----------------------------------------------------------------------------
+
+/// One level of Catmull-Clark subdivision; the weights follow the same stencils.
+pub fn subdivide(cage: &Cage) -> Cage {
+    let n = cage.positions.len();
+    let mut edges: HashMap<(u32, u32), usize> = HashMap::new();
+    let mut edge_ends: Vec<(u32, u32)> = Vec::new();
+    let mut edge_faces: Vec<Vec<usize>> = Vec::new();
+    for (i, f) in cage.faces.iter().enumerate() {
+        for c in 0..4 {
+            let (a, b) = (f[c], f[(c + 1) % 4]);
+            let key = (a.min(b), a.max(b));
+            let e = *edges.entry(key).or_insert_with(|| {
+                edge_ends.push(key);
+                edge_faces.push(Vec::new());
+                edge_ends.len() - 1
+            });
+            edge_faces[e].push(i);
+        }
+    }
+    let face_p: Vec<Vec3> = cage.faces.iter().map(|f| f.iter().map(|&v| cage.positions[v as usize]).sum::<Vec3>() / 4.0).collect();
+    let face_w: Vec<Weights> = cage.faces.iter().map(|f| avg(f.iter().map(|&v| &cage.weights[v as usize]))).collect();
+    let mut out = Cage { positions: Vec::with_capacity(n + edge_ends.len() + face_p.len()), weights: Vec::new(), faces: Vec::new() };
+    // Vertex points.
+    let mut around_f: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, f) in cage.faces.iter().enumerate() {
+        for &v in f {
+            around_f[v as usize].push(i);
+        }
+    }
+    let mut around_e: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (e, &(a, b)) in edge_ends.iter().enumerate() {
+        around_e[a as usize].push(e);
+        around_e[b as usize].push(e);
+    }
+    for v in 0..n {
+        let k = around_f[v].len() as f32;
+        let f = around_f[v].iter().map(|&i| face_p[i]).sum::<Vec3>() / k;
+        let r = around_e[v].iter().map(|&e| (cage.positions[edge_ends[e].0 as usize] + cage.positions[edge_ends[e].1 as usize]) / 2.0).sum::<Vec3>() / around_e[v].len() as f32;
+        out.positions.push((f + r * 2.0 + cage.positions[v] * (k - 3.0)) / k);
+        let fw = avg(around_f[v].iter().map(|&i| &face_w[i]));
+        let rw = avg(around_e[v].iter().flat_map(|&e| [&cage.weights[edge_ends[e].0 as usize], &cage.weights[edge_ends[e].1 as usize]]));
+        out.weights.push(std::array::from_fn(|b| (fw[b] + 2.0 * rw[b] + (k - 3.0) * cage.weights[v][b]) / k));
+    }
+    // Edge points.
+    for (e, &(a, b)) in edge_ends.iter().enumerate() {
+        let fs = &edge_faces[e];
+        let p = (cage.positions[a as usize] + cage.positions[b as usize] + fs.iter().map(|&i| face_p[i]).sum::<Vec3>()) / (2.0 + fs.len() as f32);
+        out.positions.push(p);
+        let w = avg([&cage.weights[a as usize], &cage.weights[b as usize]].into_iter().chain(fs.iter().map(|&i| &face_w[i])));
+        out.weights.push(w);
+    }
+    let face0 = (n + edge_ends.len()) as u32;
+    for (i, p) in face_p.iter().enumerate() {
+        out.positions.push(*p);
+        out.weights.push(face_w[i]);
+    }
+    for (i, f) in cage.faces.iter().enumerate() {
+        let edge = |c: usize| {
+            let (a, b) = (f[c % 4], f[(c + 1) % 4]);
+            n as u32 + edges[&(a.min(b), a.max(b))] as u32
+        };
+        for c in 0..4 {
+            out.faces.push([f[c], edge(c), face0 + i as u32, edge(c + 3)]);
+        }
+    }
+    out
+}
+
+fn avg<'a>(list: impl Iterator<Item = &'a Weights>) -> Weights {
+    let mut out = [0.0; NB];
+    let mut count = 0.0f32;
+    for w in list {
+        for (a, b) in out.iter_mut().zip(w) {
+            *a += b;
+        }
+        count += 1.0;
+    }
+    out.map(|v| v / count.max(1.0))
+}
+
+/// Where each vertex goes on the limit surface.
+pub fn limit(cage: &Cage) -> Vec<Vec3> {
+    let n = cage.positions.len();
+    let (mut edge, mut diagonal, mut valence) = (vec![Vec3::ZERO; n], vec![Vec3::ZERO; n], vec![0.0f32; n]);
+    for f in &cage.faces {
+        for c in 0..4 {
+            let v = f[c] as usize;
+            edge[v] += cage.positions[f[(c + 1) % 4] as usize];
+            diagonal[v] += cage.positions[f[(c + 2) % 4] as usize];
+            valence[v] += 1.0;
+        }
+    }
+    (0..n).map(|v| {
+        let k = valence[v];
+        (cage.positions[v] * k * k + edge[v] * 4.0 + diagonal[v]) / (k * (k + 5.0))
+    }).collect()
+}
+
+/// Move the cage so that its limit surface passes through `targets` at its vertices.
+fn fit(cage: &mut Cage, targets: &[Vec3], rounds: usize) {
+    for _ in 0..rounds {
+        let now = limit(cage);
+        for (p, (t, l)) in cage.positions.iter_mut().zip(targets.iter().zip(&now)) {
+            *p += *t - *l;
+        }
+    }
+}
+
+/// The smooth surface: `levels` subdivisions, moved onto the limit, with normals and the cage
+/// weights carried through.
+pub struct Smooth {
+    pub mesh: Cage,
+    pub normals: Vec<Vec3>,
+}
+
+pub fn smooth(cage: &Cage, levels: usize) -> Smooth {
+    let mut mesh = cage.clone();
+    for _ in 0..levels {
+        mesh = subdivide(&mesh);
+    }
+    mesh.positions = limit(&mesh);
+    let mut normals = vec![Vec3::ZERO; mesh.positions.len()];
+    for f in &mesh.faces {
+        let p = f.map(|v| mesh.positions[v as usize]);
+        let n = (p[2] - p[0]).cross(p[3] - p[1]);
+        for &v in f {
+            normals[v as usize] += n;
+        }
+    }
+    let normals = normals.into_iter().map(|n| n.normalize_or(Vec3::Y)).collect();
+    Smooth { mesh, normals }
+}
+
+impl Smooth {
+    /// Triangles with their corner normals, each quad split along its shorter diagonal.
+    pub fn triangles(&self) -> Vec<Face> {
+        let p = |v: u32| self.mesh.positions[v as usize];
+        let n = |v: u32| self.normals[v as usize];
+        let mut out = Vec::with_capacity(self.mesh.faces.len() * 2);
+        for f in &self.mesh.faces {
+            let [a, b, c, d] = *f;
+            let tris = if p(a).distance(p(c)) <= p(b).distance(p(d)) { [[a, b, c], [a, c, d]] } else { [[a, b, d], [b, c, d]] };
+            for t in tris {
+                out.push((t.map(p), t.map(n)));
+            }
+        }
+        out
+    }
+}
+
+// ---- Building the cage from a spec ------------------------------------------------------------
+
+/// Metres from under the ankle to the ball of the foot on a 1.6 m figure (figure.rs).
+const FOOT: f32 = 0.093;
+
+/// Columns round the trunk: front middle 0, the left side 4, back 8, right 12.
+const AROUND: usize = 16;
+
+/// A superellipse loop of the trunk at column `k`, before the bust.
+fn trunk_point(r: &Ring, k: usize, height: f32, square: f32) -> Vec3 {
+    let t = std::f32::consts::PI * k as f32 / (AROUND / 2) as f32;
+    let (s, c) = t.sin_cos();
+    let bend = |v: f32| v.signum() * v.abs().powf(2.0 / square);
+    let depth = if c >= 0.0 { r.front } else { r.back };
+    vec3(-r.width / 2000.0 * bend(s), r.y * height, -depth / 1000.0 * bend(c))
+}
+
+/// How much of `bust.projection` each trunk loop carries: none at the fold under the bust, all
+/// at the `bust` loop (the apex), a slope above it into the chest.
+fn bust_share(ring: &str) -> f32 {
+    match ring {
+        "underbust" => 0.2,
+        "bust_low" => 0.62,
+        "bust" => 1.0,
+        "chest" => 0.96,
+        "upper_chest" => 0.45,
+        _ => 0.0,
+    }
+}
+
+/// How far the bust moves a point of a loop forward, given that loop's share.
+fn bust_lift(b: &Bust, p: Vec3, share: f32) -> f32 {
+    if p.z > 0.0 || b.projection <= 0.0 || share <= 0.0 {
+        return 0.0;
+    }
+    // Full over the apex, a soft valley toward the midline, falling away outside.
+    let (x, spacing) = (p.x.abs(), b.spacing / 1000.0);
+    let across = if x < spacing {
+        let t = 1.0 - x / spacing;
+        1.0 - 0.15 * t * t
+    } else {
+        let dx = (x - spacing) / (b.size / 1000.0);
+        (-(dx * dx)).exp()
+    };
+    b.projection / 1000.0 * share * across
+}
+
+/// A limb loop's point at angle `phi` (radians, 0 front, 90 degrees outer).
+fn limb_point(centre: Vec3, front: Vec3, outer: Vec3, l: &Limb, phi: f32) -> Vec3 {
+    let (s, c) = phi.sin_cos();
+    let r = figure::reach([l.front, l.back, l.inner, l.outer].map(|v| v / 1000.0), c, s, 2.2);
+    centre + (front * c + outer * s) * r
+}
+
+fn smin(a: f32, b: f32, k: f32) -> f32 {
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.min(b) - h * h * k * 0.25
+}
+
+fn ellipsoid(p: Vec3, centre: Vec3, radii: Vec3) -> f32 {
+    let q = (p - centre) / radii;
+    let l = q.length();
+    if l < 1e-6 { -radii.min_element() } else { l * (l - 1.0) / (q / radii).length() }
+}
+
+/// The figure's head: skull and jaw, as figure.rs makes it.
+fn head_field(height: f32, head: f32, p: Vec3) -> f32 {
+    let centre = vec3(0.0, height - head * 0.5, -0.004);
+    let skull = ellipsoid(p, centre, vec3(head * 0.355, head * 0.5, head * 0.42));
+    let jaw = ellipsoid(p, centre + vec3(0.0, -head * 0.2, -head * 0.07), vec3(head * 0.25, head * 0.27, head * 0.30));
+    smin(skull, jaw, 0.03)
+}
+
+/// How far from `from` along `dir` the field turns positive; `from` must be inside.
+fn exit(field: impl Fn(Vec3) -> f32, from: Vec3, dir: Vec3, most: f32) -> f32 {
+    let (mut inside, mut a) = (0.0f32, 0.0f32);
+    while a < most {
+        let d = field(from + dir * a);
+        if d > 0.0 {
+            let mut outside = a;
+            for _ in 0..24 {
+                let m = (inside + outside) / 2.0;
+                if field(from + dir * m) > 0.0 { outside = m } else { inside = m }
+            }
+            return (inside + outside) / 2.0;
+        }
+        inside = a;
+        a += (-d * 0.7).max(0.0005);
+    }
+    most
+}
+
+/// The trunk heights of a spec in metres, with `upper_chest` between `chest` and `shoulder`.
+struct Built {
+    cage: Cage,
+    /// The same cage without arms (the armholes closed), for the checks that leave them off.
+    bare: Cage,
+}
+
+/// The skeleton of a spec.
+pub fn skeleton(spec: &Spec) -> Skeleton {
+    Skeleton::new(&spec.figure_preset())
+}
+
+fn build(spec: &Spec) -> Built {
+    let sk = skeleton(spec);
+    let j = &sk.joints;
+    let h = spec.height;
+    let head = h / spec.heads;
+    let sc = h / 1.6;
+    let mut cage = Cage { positions: Vec::new(), weights: Vec::new(), faces: Vec::new() };
+
+    // Trunk weights by height: each bone's share peaks at the middle of its segment.
+    let centres = [
+        (HIPS, (j["hips"].y + j["spine"].y) / 2.0),
+        (1, (j["spine"].y + j["chest"].y) / 2.0),
+        (CHEST, (j["chest"].y + j["neck"].y) / 2.0),
+        (NECK, (j["neck"].y + j["head"].y) / 2.0),
+        (HEAD, j["head"].y + 0.08 * sc),
+    ];
+    let trunk_w = |y: f32| -> Weights {
+        if y <= centres[0].1 {
+            return only(HIPS);
+        }
+        for w in centres.windows(2) {
+            if y <= w[1].1 {
+                return mix(w[0].0, w[1].0, (y - w[0].1) / (w[1].1 - w[0].1));
+            }
+        }
+        only(HEAD)
+    };
+
+    // ---- Trunk rings: 0 the leg loop, 1.. the written loops with upper_chest added.
+    let mut rings: Vec<Ring> = TRUNK.iter().map(|n| spec.trunk[*n]).collect();
+    let mut ring_names: Vec<&str> = TRUNK.to_vec();
+    let (chest, shoulder) = (spec.trunk["chest"], spec.trunk["shoulder"]);
+    let upper = Ring { y: (chest.y + shoulder.y) / 2.0, width: (chest.width + shoulder.width) / 2.0, front: (chest.front + shoulder.front) / 2.0, back: (chest.back + shoulder.back) / 2.0 };
+    rings.insert(7, upper);
+    ring_names.insert(7, "upper_chest");
+    // The bust's lower pole, part way from the fold to the apex.
+    let (under, bust) = (spec.trunk["underbust"], spec.trunk["bust"]);
+    let k = 0.45;
+    let low = Ring { y: under.y + (bust.y - under.y) * k, width: under.width + (bust.width - under.width) * k, front: under.front + (bust.front - under.front) * k, back: under.back + (bust.back - under.back) * k };
+    rings.insert(5, low);
+    ring_names.insert(5, "bust_low");
+    // Ring numbers (with the leg loop as 0): the armhole spans A..A+2.
+    let a = ring_names.iter().position(|n| *n == "chest").expect("a chest loop") + 1;
+    let point_at = |r: &Ring, name: &str, k: usize| {
+        let mut p = trunk_point(r, k, h, spec.square);
+        p.z -= bust_lift(&spec.bust, p, bust_share(name));
+        p
+    };
+    let mut grid: Vec<Vec<u32>> = Vec::new();
+
+    // The leg loop: columns 0..=8 of the left side, mirrored, rising from the crotch to the hip.
+    let crotch_y = spec.crotch.y * h;
+    let seat = &rings[0];
+    let thigh_axis = (j["LowerLeg"] - j["UpperLeg"]).normalize();
+    let (leg_front, leg_outer) = figure::frame(thigh_axis, -Vec3::X);
+    let leg_phi = |jj: usize| (330.0 + 30.0 * jj as f32).to_radians();
+    let leg_ring = |name: &str| -> (Vec3, Limb) {
+        let l = spec.leg[name];
+        let i = LEG.iter().position(|n| *n == name).expect("a leg loop");
+        let (from, to) = if i <= ON_THIGH { (j["UpperLeg"], j["LowerLeg"]) } else { (j["LowerLeg"], j["Foot"]) };
+        (from.lerp(to, l.at), l)
+    };
+    // The leg loop crosses the side half way from the crotch to the seat loop.
+    let side_rise = ((spec.trunk["seat"].y * h - crotch_y) * 0.55).max(0.02);
+    let rise = |k: usize| -> f32 {
+        let (m, c) = (spec.crotch.mound / 1000.0, spec.crotch.cleft / 1000.0);
+        let ease = |t: f32| (1.0 - (std::f32::consts::PI * t).cos()) / 2.0;
+        if k <= 4 { m + (side_rise - m) * ease(k as f32 / 4.0) } else { side_rise + (c - side_rise) * ease((k - 4) as f32 / 4.0) }
+    };
+    let (top_centre, top) = leg_ring("thigh_top");
+    let mut row = vec![0u32; AROUND];
+    for k in 0..=8 {
+        let y = crotch_y + rise(k);
+        let s = point_at(seat, "seat", k);
+        let l = limb_point(top_centre, leg_front, leg_outer, &top, leg_phi(k));
+        let mut p = s.lerp(l, 0.45);
+        p.y = y;
+        if k == 0 || k == 8 {
+            p.x = 0.0;
+        }
+        let w = if k == 0 || k == 8 { let mut w = mix(HIPS, UPPER_LEG, 0.3); w[UPPER_LEG + 6] = 0.15; w[UPPER_LEG] = 0.15; w } else { mix(HIPS, UPPER_LEG, 0.45) };
+        row[k] = cage.add(p, w);
+        if k != 0 && k != 8 {
+            row[AROUND - k] = cage.add(vec3(-p.x, p.y, p.z), mirrored(&w));
+        }
+    }
+    grid.push(row);
+    // The crotch: three vertices on the midline, front to back.
+    let length = spec.crotch.length / 1000.0;
+    let mut crotch_w = mix(HIPS, UPPER_LEG, 0.5);
+    crotch_w[UPPER_LEG] = 0.25;
+    crotch_w[UPPER_LEG + 6] = 0.25;
+    let crotch: Vec<u32> = [(-0.5f32, 0.3 * spec.crotch.mound), (0.0, 0.0), (0.5, 0.3 * spec.crotch.cleft)]
+        .iter()
+        .map(|&(t, up)| cage.add(vec3(0.0, crotch_y + up / 1000.0, t * length), crotch_w))
+        .collect();
+
+    for (r, ring) in rings.iter().enumerate() {
+        let mut row = vec![0u32; AROUND];
+        for k in 0..=8 {
+            let p = point_at(ring, ring_names[r], k);
+            let w = trunk_w(p.y);
+            row[k] = cage.add(p, w);
+            if k != 0 && k != 8 {
+                row[AROUND - k] = cage.add(vec3(-p.x, p.y, p.z), mirrored(&w));
+            }
+        }
+        // The armhole's vertices carry some of the arm.
+        if (a..=a + 2).contains(&(r + 1)) {
+            for (k, side) in [(3usize, 0usize), (4, 0), (5, 0), (13, 6), (12, 6), (11, 6)] {
+                let w = &mut cage.weights[row[k] as usize];
+                let share = if r + 1 == a { 0.35 } else { 0.5 };
+                for b in w.iter_mut() {
+                    *b *= 1.0 - share;
+                }
+                w[UPPER_ARM + side] += share;
+            }
+        }
+        grid.push(row);
+    }
+    let rows = grid.len();
+    let mut bare = cage.clone();
+    for (c, target) in [(&mut cage, true), (&mut bare, false)] {
+        for r in 0..rows - 1 {
+            for k in 0..AROUND {
+                let hole = (r == a || r == a + 1) && [3, 4, 11, 12].contains(&k);
+                if hole && target {
+                    continue;
+                }
+                let k1 = (k + 1) % AROUND;
+                c.faces.push([grid[r][k], grid[r][k1], grid[r + 1][k1], grid[r + 1][k]]);
+            }
+        }
+    }
+
+    // ---- Legs.
+    let mut leg_rings: Vec<Vec<u32>> = Vec::new();
+    let hip_loop: Vec<u32> = (0..=8).map(|k| grid[0][k]).chain([crotch[2], crotch[1], crotch[0]]).collect();
+    let mut leg_targets: Vec<(Vec3, Weights)> = Vec::new();
+    let mut left_rings: Vec<Vec<(Vec3, Weights)>> = Vec::new();
+    for (i, name) in LEG.iter().enumerate() {
+        let (centre, l) = leg_ring(name);
+        let (from, to) = if i <= ON_THIGH { (j["UpperLeg"], j["LowerLeg"]) } else { (j["LowerLeg"], j["Foot"]) };
+        let (front, outer) = figure::frame((to - from).normalize(), -Vec3::X);
+        let w = match *name {
+            "thigh_top" => mix(HIPS, UPPER_LEG, 0.8),
+            "above_knee" => mix(UPPER_LEG, LOWER_LEG, 0.2),
+            "knee" => mix(UPPER_LEG, LOWER_LEG, 0.5),
+            "calf" => mix(UPPER_LEG, LOWER_LEG, 0.85),
+            "ankle" => mix(LOWER_LEG, FOOT_BONE, 0.3),
+            n if i <= ON_THIGH && n != "knee" => only(UPPER_LEG),
+            _ => only(LOWER_LEG),
+        };
+        left_rings.push((0..12).map(|jj| {
+            let mut p = limb_point(centre, front, outer, &l, leg_phi(jj));
+            // Never past the midline: the thighs may touch, never cross.
+            p.x = p.x.min(-0.002);
+            (p, w)
+        }).collect());
+    }
+    // The foot: rings turning from across the leg to across the foot, then a cap at the ball.
+    let ankle = j["Foot"];
+    let lf = FOOT * sc;
+    let ankle_l = spec.leg["ankle"];
+    let f = spec.foot;
+    // (centre height m, forward as part of the foot, turn degrees, [top, sole, inner, outer] mm):
+    // from across the ankle, down over the heel, to across the foot at the ball. The instep's
+    // top stands `foot.instep` over the floor half way along.
+    let ins = f.instep / 1000.0;
+    let foot_rings: [(f32, f32, f32, [f32; 4]); 4] = [
+        (0.62 * ankle.y, -0.02, 18.0, [ankle_l.front * 1.0, f.heel * 0.85, ankle_l.inner * 1.05, ankle_l.outer * 1.08]),
+        (0.36 * ankle.y, 0.06, 52.0, [f.instep * 0.62, f.heel * 0.72, f.width * 0.34, f.width * 0.38]),
+        (0.5 * ins, 0.5, 84.0, [f.instep * 0.5, f.instep * 0.5, f.width * 0.45, f.width * 0.47]),
+        (0.32 * ins, 0.92, 90.0, [f.instep * 0.34, f.instep * 0.32, f.width * 0.52, f.width * 0.47]),
+    ];
+    for (n, &(up, ahead, turn, r)) in foot_rings.iter().enumerate() {
+        let centre = vec3(ankle.x, up, ankle.z - ahead * lf);
+        let a = turn.to_radians();
+        let front = vec3(0.0, a.sin(), -a.cos());
+        let w = if n == 0 { mix(LOWER_LEG, FOOT_BONE, 0.7) } else { only(FOOT_BONE) };
+        let l = Limb { at: 0.0, front: r[0], back: r[1], inner: r[2], outer: r[3] };
+        left_rings.push((0..12).map(|jj| {
+            let mut p = limb_point(centre, front, -Vec3::X, &l, leg_phi(jj));
+            p.y = p.y.max(0.003);
+            (p, w)
+        }).collect());
+    }
+    let _ = &mut leg_targets;
+    for side in [false, true] {
+        let mut previous: Vec<u32> = if side {
+            // The right leg's loop: the mirrored columns, the crotch shared.
+            (0..=8).map(|k| grid[0][(AROUND - k) % AROUND]).chain([crotch[2], crotch[1], crotch[0]]).collect()
+        } else {
+            hip_loop.clone()
+        };
+        for ring in &left_rings {
+            let ids: Vec<u32> = ring.iter().map(|(p, w)| if side { cage.add(vec3(-p.x, p.y, p.z), mirrored(w)) } else { cage.add(*p, *w) }).collect();
+            cage.band(&previous, &ids);
+            previous = ids;
+        }
+        let ball = vec3(if side { -ankle.x } else { ankle.x }, 0.03 * sc, ankle.z - 1.04 * lf);
+        let _ = ball;
+        cage.cap(&previous, -Vec3::Z, 0.006 * sc, |p| p);
+        leg_rings.push(previous);
+    }
+    // The bare cage shares the trunk; copy the legs over so it is closed too.
+    let legs_from = bare.positions.len();
+    let _ = legs_from;
+
+    // ---- Arms.
+    let (ua, la, hand, tip) = (j["UpperArm"], j["LowerArm"], j["Hand"], j["MiddleProximal"]);
+    let armpit_y = chest.y * h;
+    let arm_loop = |name: &str| -> (Vec3, Vec3, Vec3, Limb, Weights) {
+        let l = spec.arm_loop[name];
+        let i = ARM.iter().position(|n| *n == name).expect("an arm loop");
+        let (from, to) = if i < ON_UPPER_ARM { (ua, la) } else { (la, hand) };
+        let (front, outer) = figure::frame((to - from).normalize(), -Vec3::X);
+        let w = match name {
+            "upper_arm" => mix(CHEST, UPPER_ARM, 0.85),
+            "arm_low" => only(UPPER_ARM),
+            "elbow" => mix(UPPER_ARM, LOWER_ARM, 0.5),
+            "forearm" => mix(UPPER_ARM, LOWER_ARM, 0.85),
+            "wrist" => mix(LOWER_ARM, HAND, 0.4),
+            _ => only(LOWER_ARM),
+        };
+        (from.lerp(to, l.at), front, outer, l, w)
+    };
+    let mut arm_rings: Vec<Vec<(Vec3, Weights)>> = Vec::new();
+    for name in ARM {
+        let (centre, front, mut outer, l, w) = arm_loop(name);
+        let axis = front.cross(outer).normalize();
+        if name == "upper_arm" {
+            // Tip the loop so that its inner side passes under the armpit.
+            let limit = armpit_y - 0.012 * sc;
+            let inner_y = |beta: f32| limb_point(centre, front, outer * beta.cos() + axis * beta.sin(), &l, 1.5 * std::f32::consts::PI).y;
+            let (mut lo, mut hi) = (0.0f32, 1.3f32);
+            if inner_y(0.0) > limit {
+                let sign = if inner_y(0.1) < inner_y(0.0) { 1.0 } else { -1.0 };
+                for _ in 0..30 {
+                    let m = (lo + hi) / 2.0;
+                    if inner_y(m * sign) > limit { lo = m } else { hi = m }
+                }
+                let beta = hi * sign;
+                outer = outer * beta.cos() + axis * beta.sin();
+            }
+        }
+        arm_rings.push((0..8).map(|jj| (limb_point(centre, front, outer, &l, jj as f32 * std::f32::consts::FRAC_PI_4), w)).collect());
+    }
+    // The front and back of the armhole lie half way to the arm's own front and back, so the
+    // chest runs into the arm without a fold.
+    let mut moved_armhole = Vec::new();
+    for (k, jj) in [(3usize, 0usize), (5, 4)] {
+        let id = grid[a + 1][k];
+        let was = cage.positions[id as usize];
+        let to = arm_rings[0][jj].0;
+        let now = was.lerp(vec3(to.x, was.y, to.z), 0.5);
+        cage.positions[id as usize] = now;
+        let other = grid[a + 1][AROUND - k];
+        moved_armhole.push((id, was));
+        moved_armhole.push((other, cage.positions[other as usize]));
+        cage.positions[other as usize] = vec3(-now.x, now.y, now.z);
+    }
+    let along = (tip - hand).normalize();
+    for side in [false, true] {
+        let (k3, k4, k5) = if side { (13, 12, 11) } else { (3, 4, 5) };
+        let mut previous: Vec<u32> = vec![grid[a + 1][k3], grid[a + 2][k3], grid[a + 2][k4], grid[a + 2][k5], grid[a + 1][k5], grid[a][k5], grid[a][k4], grid[a][k3]];
+        for ring in &arm_rings {
+            let ids: Vec<u32> = ring.iter().map(|(p, w)| if side { cage.add(vec3(-p.x, p.y, p.z), mirrored(w)) } else { cage.add(*p, *w) }).collect();
+            cage.band(&previous, &ids);
+            previous = ids;
+        }
+        let out = if side { vec3(-along.x, along.y, along.z) } else { along };
+        cage.cap(&previous, out, 0.012 * sc, |p| p);
+    }
+
+    // ---- Neck into the head: four latitudes round the head's middle, and a cap on the crown.
+    let centre = vec3(0.0, h - head * 0.5, -0.004);
+    let field = |p: Vec3| head_field(h, head, p);
+    let mut previous = grid[rows - 1].clone();
+    let mut heads_rings = Vec::new();
+    for lat in [-48.0f32, -14.0, 22.0, 56.0] {
+        let lat = lat.to_radians();
+        let mut row = vec![0u32; AROUND];
+        for k in 0..=8 {
+            let t = std::f32::consts::PI * k as f32 / 8.0;
+            let d = vec3(-t.sin() * lat.cos(), lat.sin(), -t.cos() * lat.cos()).normalize();
+            let p = centre + d * exit(field, centre, d, 0.4);
+            row[k] = cage.add(p, only(HEAD));
+            if k != 0 && k != 8 {
+                row[AROUND - k] = cage.add(vec3(-p.x, p.y, p.z), only(HEAD));
+            }
+        }
+        heads_rings.push(row.clone());
+        cage.band(&previous, &row);
+        previous = row;
+    }
+    let crown = previous.clone();
+    cage.cap(&crown, Vec3::Y, 0.0, |p| {
+        let d = (p - centre).normalize();
+        centre + d * exit(field, centre, d, 0.4)
+    });
+
+    // The bare cage: the trunk without holes, the head and the legs as above, no arms.
+    let mut bare_full = cage.clone();
+    for (id, was) in moved_armhole {
+        bare_full.positions[id as usize] = was;
+    }
+    bare_full.faces.retain(|f| {
+        // Drop arm faces: any vertex whose weight is mostly an arm bone below the armhole.
+        !f.iter().all(|&v| {
+            let w = &cage.weights[v as usize];
+            w[UPPER_ARM] + w[LOWER_ARM] + w[HAND] + w[UPPER_ARM + 6] + w[LOWER_ARM + 6] + w[HAND + 6] > 0.6
+        })
+    });
+    let _ = bare;
+    // Close the armholes: the four faces the full cage leaves out.
+    for r in [a, a + 1] {
+        for k in [3usize, 4, 11, 12] {
+            let k1 = (k + 1) % AROUND;
+            bare_full.faces.push([grid[r][k], grid[r][k1], grid[r + 1][k1], grid[r + 1][k]]);
+        }
+    }
+    // Arm faces next to the armhole carry less than 0.6 of the arm on their loop side; remove
+    // every face that touches an arm-only vertex.
+    let arm_only: Vec<bool> = cage.weights.iter().map(|w| w[UPPER_ARM] + w[LOWER_ARM] + w[HAND] > 0.8 || w[UPPER_ARM + 6] + w[LOWER_ARM + 6] + w[HAND + 6] > 0.8).collect();
+    bare_full.faces.retain(|f| !f.iter().any(|&v| arm_only[v as usize]));
+    let _ = heads_rings;
+    cage.compact();
+    cage.orient();
+    bare_full.compact();
+    bare_full.orient();
+    Built { cage, bare: bare_full }
+}
+
+/// A body type's cage fitted so its limit surface passes through the written loops, and the
+/// same without arms.
+pub struct Body {
+    pub spec: Spec,
+    pub cage: Cage,
+    pub bare: Cage,
+    pub skeleton: Skeleton,
+    pub head: f32,
+}
+
+pub fn body(spec: &Spec) -> Body {
+    let Built { mut cage, mut bare } = build(spec);
+    // Cages are fitted against where they were placed: the loops are where the surface goes.
+    // The arm faces in the bare cage were dropped and its armhole closed from the same points,
+    // so both fit to their own vertices.
+    for c in [&mut cage, &mut bare] {
+        let targets = c.positions.clone();
+        fit(c, &targets, 12);
+    }
+    let skeleton = skeleton(spec);
+    Body { head: spec.height / spec.heads, spec: spec.clone(), cage, bare, skeleton }
+}
+
+// ---- A mesh as a distance field ---------------------------------------------------------------
+
+/// A closed triangle mesh answering "how far, and inside or out" for the outline checks.
+pub struct MeshField {
+    tris: Vec<[Vec3; 3]>,
+    low: Vec3,
+    cell: f32,
+    dims: [usize; 3],
+    cells: Vec<Vec<u32>>,
+    column: f32,
+    columns: [usize; 2],
+    stacks: Vec<Vec<u32>>,
+}
+
+fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
+    // Ericson, Real-Time Collision Detection 5.1.5.
+    let (ab, ac, ap) = (b - a, c - a, p - a);
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = p - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return a + ab * (d1 / (d1 - d3));
+    }
+    let cp = p - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return a + ac * (d2 / (d2 - d6));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    a + ab * (vb * denom) + ac * (vc * denom)
+}
+
+impl MeshField {
+    pub fn new(tris: Vec<[Vec3; 3]>) -> MeshField {
+        let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+        for t in &tris {
+            for p in t {
+                low = low.min(*p);
+                high = high.max(*p);
+            }
+        }
+        let cell = 0.006;
+        low -= Vec3::splat(cell * 2.0);
+        high += Vec3::splat(cell * 2.0);
+        let dims = ((high - low) / cell).ceil().as_uvec3().to_array().map(|v| v as usize + 1);
+        let mut cells = vec![Vec::new(); dims[0] * dims[1] * dims[2]];
+        let column = 0.004;
+        let columns = [((high.x - low.x) / column).ceil() as usize + 1, ((high.z - low.z) / column).ceil() as usize + 1];
+        let mut stacks = vec![Vec::new(); columns[0] * columns[1]];
+        for (i, t) in tris.iter().enumerate() {
+            let (a, b) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            let (ca, cb) = (((a - low) / cell).as_uvec3(), ((b - low) / cell).as_uvec3());
+            for z in ca.z..=cb.z {
+                for y in ca.y..=cb.y {
+                    for x in ca.x..=cb.x {
+                        cells[(z as usize * dims[1] + y as usize) * dims[0] + x as usize].push(i as u32);
+                    }
+                }
+            }
+            let (xa, xb) = (((a.x - low.x) / column) as usize, ((b.x - low.x) / column) as usize);
+            let (za, zb) = (((a.z - low.z) / column) as usize, ((b.z - low.z) / column) as usize);
+            for z in za..=zb {
+                for x in xa..=xb {
+                    stacks[z * columns[0] + x].push(i as u32);
+                }
+            }
+        }
+        MeshField { tris, low, cell, dims, cells, column, columns, stacks }
+    }
+
+    /// Inside: an odd number of crossings straight up.
+    pub fn inside(&self, p: Vec3) -> bool {
+        // Off any exact line the mesh may have vertices on.
+        let (x, z) = (p.x + 1.37e-6, p.z + 2.71e-6);
+        let (cx, cz) = ((x - self.low.x) / self.column, (z - self.low.z) / self.column);
+        if cx < 0.0 || cz < 0.0 || cx as usize >= self.columns[0] || cz as usize >= self.columns[1] {
+            return false;
+        }
+        let mut crossings = 0;
+        for &i in &self.stacks[cz as usize * self.columns[0] + cx as usize] {
+            let [a, b, c] = self.tris[i as usize];
+            let det = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+            if det.abs() < 1e-14 {
+                continue;
+            }
+            let u = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / det;
+            let v = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / det;
+            if u < 0.0 || v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            let y = a.y + u * (b.y - a.y) + v * (c.y - a.y);
+            if y > p.y {
+                crossings += 1;
+            }
+        }
+        crossings % 2 == 1
+    }
+
+    /// Signed distance, negative inside; past one cell away it says only "a cell or more".
+    pub fn distance(&self, p: Vec3) -> f32 {
+        let c = ((p - self.low) / self.cell).floor();
+        let mut best = f32::MAX;
+        for dz in -1..=1 {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (x, y, z) = (c.x as i64 + dx, c.y as i64 + dy, c.z as i64 + dz);
+                    if x < 0 || y < 0 || z < 0 || x as usize >= self.dims[0] || y as usize >= self.dims[1] || z as usize >= self.dims[2] {
+                        continue;
+                    }
+                    for &i in &self.cells[(z as usize * self.dims[1] + y as usize) * self.dims[0] + x as usize] {
+                        best = best.min(closest(p, self.tris[i as usize]).distance_squared(p));
+                    }
+                }
+            }
+        }
+        let d = if best == f32::MAX { self.cell * 1.5 } else { best.sqrt().min(self.cell * 1.5) };
+        if self.inside(p) { -d.max(1e-7) } else { d.max(1e-7) }
+    }
+}
+
+// ---- The figure's checks, on any field --------------------------------------------------------
+
+/// The outline checks and proportions of figure.rs, read off any surface given as a field
+/// (part 3 there: no arms). Checked against the figure's own on its field (tests).
+pub struct Probe<'a> {
+    pub field: &'a (dyn Fn(Vec3) -> f32 + Sync),
+    pub joints: BTreeMap<&'static str, Vec3>,
+    pub height: f32,
+    pub head: f32,
+    /// The toes' size, times the standard foot's width (figure.rs `Toes::scale`).
+    pub toes: f32,
+    outlines: std::sync::OnceLock<Vec<(&'static str, f32, Vec<f32>)>>,
+    crotch: std::sync::OnceLock<f32>,
+}
+
+const ROW: f32 = 0.004;
+
+impl<'a> Probe<'a> {
+    pub fn new(field: &'a (dyn Fn(Vec3) -> f32 + Sync), m: &Mannequin, head: f32) -> Probe<'a> {
+        let foot = &m.lofts[3];
+        let (_, a, b, start) = foot.segments[0];
+        let r = foot.profile.at(start + 1.02 * a.distance(b));
+        Probe { field, joints: m.skeleton.joints.clone(), height: m.skeleton.height, head, toes: (r[2] + r[3]) / 2.0 / 0.0455, outlines: Default::default(), crotch: Default::default() }
+    }
+
+    fn f(&self, p: Vec3) -> f32 {
+        (self.field)(p)
+    }
+
+    pub fn outlines(&self) -> &Vec<(&'static str, f32, Vec<f32>)> {
+        self.outlines.get_or_init(|| {
+            let j = &self.joints;
+            let (ankle, shoulder) = (j["Foot"].y, j["UpperArm"].y);
+            let line = |from: Vec3, direction: Vec3, beyond: f32| {
+                let (mut a, mut last) = (0.34, 0.34);
+                let floor = beyond.max(-0.02);
+                loop {
+                    let d = self.f(from + direction * a);
+                    if d < 0.0 {
+                        let (mut inside, mut outside) = (a, last);
+                        for _ in 0..9 {
+                            let middle = (inside + outside) / 2.0;
+                            if self.f(from + direction * middle) < 0.0 { inside = middle } else { outside = middle }
+                        }
+                        return Some(inside);
+                    }
+                    if a <= floor {
+                        return None;
+                    }
+                    last = a;
+                    a = (a - (d * 0.5).clamp(0.002, 0.02)).max(floor);
+                }
+            };
+            let reach = |y: f32, direction: Vec3, across: Vec3| {
+                let at = |offset: f32| vec3(0.0, y, 0.0) + across * offset;
+                let (mut best, mut offset) = (f32::MIN, 0.0);
+                for i in -24..=24 {
+                    if let Some(a) = line(at(i as f32 * 0.008), direction, best)
+                        && a > best
+                    {
+                        (best, offset) = (a, i as f32 * 0.008);
+                    }
+                }
+                for step in [0.002, 0.0005] {
+                    let centre = offset;
+                    for i in -4..=4 {
+                        if let Some(a) = line(at(centre + i as f32 * step), direction, best - 0.001)
+                            && a > best
+                        {
+                            (best, offset) = (a, centre + i as f32 * step);
+                        }
+                    }
+                }
+                best
+            };
+            let inner = |y: f32| {
+                let mut nearest = 0.2f32;
+                for i in -40..=40 {
+                    let at = |a: f32| vec3(-a, y, i as f32 * 0.002);
+                    let (mut a, mut last) = (0.0, 0.0);
+                    loop {
+                        let d = self.f(at(a));
+                        if d < 0.0 {
+                            let (mut outside, mut inside) = (last, a);
+                            for _ in 0..8 {
+                                let middle = (inside + outside) / 2.0;
+                                if self.f(at(middle)) < 0.0 { inside = middle } else { outside = middle }
+                            }
+                            nearest = nearest.min(inside);
+                            break;
+                        }
+                        if a >= nearest {
+                            break;
+                        }
+                        last = a;
+                        a = (a + (d * 0.5).clamp(0.002, 0.02)).min(nearest);
+                    }
+                }
+                nearest
+            };
+            let rows = |from: f32, to: f32, read: &(dyn Fn(f32) -> f32 + Sync)| -> Vec<f32> {
+                let n = ((to - from) / ROW) as usize + 1;
+                let mut out = vec![0.0; n];
+                let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+                std::thread::scope(|s| {
+                    for (c, chunk) in out.chunks_mut(n.div_ceil(workers).max(1)).enumerate() {
+                        let first = c * n.div_ceil(workers).max(1);
+                        s.spawn(move || {
+                            for (i, v) in chunk.iter_mut().enumerate() {
+                                *v = read(from + (first + i) as f32 * ROW);
+                            }
+                        });
+                    }
+                });
+                out
+            };
+            let low = ankle + 0.05;
+            vec![
+                ("side", low, rows(low, shoulder - 0.06, &|y| reach(y, -Vec3::X, Vec3::Z))),
+                ("inner_leg", low, rows(low, self.crotch_ratio() * self.height - 0.03, &inner)),
+                ("back", low, rows(low, shoulder, &|y| reach(y, Vec3::Z, Vec3::X))),
+                ("front", low, rows(low, shoulder, &|y| reach(y, -Vec3::Z, Vec3::X))),
+            ]
+        })
+    }
+
+    pub fn crotch_ratio(&self) -> f32 {
+        *self.crotch.get_or_init(|| {
+            let seen = |y: f32| (-15..=15).map(|i| self.f(vec3(0.0, y, i as f32 * 0.01))).fold(f32::MAX, f32::min);
+            let top = self.joints["UpperLeg"].y + 0.05;
+            let (mut low, mut y) = (0.25f32, 0.25f32);
+            while y < top && seen(y) >= 0.0 {
+                low = y;
+                y += 0.002;
+            }
+            for _ in 0..8 {
+                let middle = (low + y) / 2.0;
+                if seen(middle) >= 0.0 { low = middle } else { y = middle }
+            }
+            y / self.height
+        })
+    }
+
+    fn ball_line(&self) -> f32 {
+        self.joints["Foot"].z - 1.07 * FOOT * self.height / 1.6
+    }
+
+    pub fn proportions(&self) -> Vec<(&'static str, f32)> {
+        let j = &self.joints;
+        let h = self.height;
+        let head = self.head;
+        let scale = h / 1.6;
+        let tip = 0.147 * (h / 1.6 * 1.05);
+        let arm = j["UpperArm"].distance(j["LowerArm"]) + j["LowerArm"].distance(j["Hand"]) + tip;
+        let (hip, knee, ankle) = (j["UpperLeg"].y, j["LowerLeg"].y, j["Foot"].y);
+        let outlines = self.outlines();
+        let side = outlines.iter().find(|o| o.0 == "side").expect("a side outline");
+        let band = |from: f32, to: f32, pick: fn(f32, f32) -> f32, start: f32| {
+            side.2.iter().enumerate().filter(|(i, _)| (from..=to).contains(&(side.1 + *i as f32 * ROW))).fold(start, |a, (_, v)| pick(a, *v))
+        };
+        let hips = 2.0 * band(0.45 * h, 0.62 * h, f32::max, 0.0);
+        let waist = 2.0 * band(hip + 0.05 * h, j["chest"].y, f32::min, f32::MAX);
+        let waist_y = side.2.iter().enumerate()
+            .map(|(i, v)| (side.1 + i as f32 * ROW, *v))
+            .filter(|(y, _)| (hip + 0.05 * h..=j["chest"].y).contains(y))
+            .fold((0.0f32, f32::MAX), |a, b| if b.1 < a.1 { b } else { a }).0;
+        let crotch = self.crotch_ratio();
+        let shoulder_y = j["UpperArm"].y / h;
+        let heel = j["Foot"].z + 0.34 * FOOT * scale;
+        let foot = heel - (self.ball_line() - 0.065 * self.toes);
+        let top_at = |z: f32| {
+            let mut y = 0.16 * scale;
+            while y > 0.0 && self.f(vec3(j["Foot"].x, y, z)) >= 0.0 {
+                y -= 0.001;
+            }
+            y
+        };
+        let instep = (0..8).map(|i| top_at(j["Foot"].z - (0.04 + 0.008 * i as f32) * scale)).fold(0.0f32, f32::max);
+        let inner = outlines.iter().find(|o| o.0 == "inner_leg").expect("an inner outline");
+        let width = |y: f32| {
+            let i = (((y - inner.1) / ROW).round() as usize).min(inner.2.len() - 1);
+            let o = (((y - side.1) / ROW).round() as usize).min(side.2.len() - 1);
+            side.2[o] - inner.2[i]
+        };
+        let calf_w = (0..20).map(|i| width(ankle + 0.12 * scale + i as f32 * ROW)).fold(0.0f32, f32::max);
+        let ankle_w = (0..12).map(|i| width(ankle + 0.02 * scale + i as f32 * ROW)).fold(f32::MAX, f32::min);
+        vec![
+            ("instep", instep / foot),
+            ("ankle_calf", ankle_w / calf_w),
+            ("heads", h / head),
+            ("crotch", crotch),
+            ("hip", hip / h),
+            ("knee", knee / h),
+            ("shoulder", 2.0 * j["UpperArm"].x.abs() / h),
+            ("hip_width", hips / h),
+            ("waist_hip", waist / hips),
+            ("thigh_shin", (hip - knee) / (knee - ankle)),
+            ("arm", arm / h),
+            ("neck", (h - head - j["UpperArm"].y) / h),
+            ("shoulder_height", shoulder_y),
+            ("waist_height", waist_y / h),
+            ("shoulder_waist", shoulder_y - waist_y / h),
+            ("waist_crotch", waist_y / h - crotch),
+            ("torso_leg", (shoulder_y - crotch) / crotch),
+            ("hand_head", tip / head),
+            ("foot_head", foot / head),
+        ]
+    }
+
+    fn place(&self, y: f32) -> &'static str {
+        let j = &self.joints;
+        let (knee, hip, chest) = (j["LowerLeg"].y, j["UpperLeg"].y, j["chest"].y);
+        match y {
+            y if y < knee - 0.22 => "ankle",
+            y if y < knee - 0.05 => "calf",
+            y if y < knee + 0.06 => "knee",
+            y if y < hip - 0.10 => "thigh",
+            y if y < hip + 0.05 => "buttock and hip",
+            y if y < chest => "waist",
+            y if y < chest + 0.13 => "chest and ribs",
+            _ => "shoulder",
+        }
+    }
+
+    pub fn flaws(&self) -> Vec<figure::Flaw> {
+        use figure::Flaw;
+        let mut out = Vec::new();
+        for (edge, low, values) in self.outlines() {
+            let (edge, low) = (*edge, *low);
+            for (row, kind, degrees) in figure::judge(values) {
+                let height = low + row as f32 * ROW;
+                let place = self.place(height);
+                let chest = self.joints["chest"].y;
+                let bust = edge == "front" && (chest - 0.04..chest + 0.17).contains(&height);
+                let calf = edge == "back" && place == "calf";
+                let buttock = edge == "back" && place == "buttock and hip" && height < self.joints["UpperLeg"].y;
+                if kind == "corner" && (bust && degrees < 60.0 || (calf || buttock) && degrees < 30.0) {
+                    continue;
+                }
+                out.push(Flaw { edge, place, height_m: (height * 1000.0).round() / 1000.0, kind, degrees: degrees.round() });
+            }
+            if edge == "side" {
+                out.extend(self.hip_flaws(low, values));
+            }
+        }
+        out.extend(self.crotch_flaws());
+        out.extend(self.thigh_flaws());
+        out.extend(self.wobble_flaws());
+        out
+    }
+
+    pub fn smooth_spans(&self) -> Vec<(&'static str, f32, f32, usize)> {
+        let j = &self.joints;
+        let (chest, knee, hip) = (j["chest"].y, j["LowerLeg"].y, j["UpperLeg"].y);
+        let waist = hip + 0.19 * self.height / 1.6;
+        vec![("side", knee, waist, 9), ("front", chest - 0.06, chest + 0.2, 3), ("back", knee, waist, 8), ("front", knee, waist, 7)]
+    }
+
+    /// `(outline, from, sign changes, largest curvature)` of each smooth span.
+    pub fn wobble(&self) -> Vec<(&'static str, f32, usize, f32)> {
+        let outlines = self.outlines();
+        self.smooth_spans()
+            .into_iter()
+            .filter_map(|(edge, from, to, _)| {
+                let (_, low, values) = outlines.iter().find(|o| o.0 == edge)?;
+                let (changes, spike) = figure::wobble(&figure::outline_curvature(*low, values, from, to));
+                Some((edge, from, changes, spike))
+            })
+            .collect()
+    }
+
+    fn wobble_flaws(&self) -> Vec<figure::Flaw> {
+        let mut out = Vec::new();
+        for ((edge, from, changes, spike), (_, _, _, allowed)) in self.wobble().into_iter().zip(self.smooth_spans()) {
+            if changes > allowed {
+                out.push(figure::Flaw { edge, place: "outline_wobble", height_m: (from * 1000.0).round() / 1000.0, kind: "outline_wobble", degrees: changes as f32 });
+            }
+            if spike > 30.0 {
+                out.push(figure::Flaw { edge, place: "outline_wobble", height_m: (from * 1000.0).round() / 1000.0, kind: "outline_spike", degrees: spike.round() });
+            }
+        }
+        out
+    }
+
+    pub fn thigh_section(&self, t: f32) -> Vec<(f32, f32)> {
+        let j = &self.joints;
+        let (hip, knee) = (j["UpperLeg"], j["LowerLeg"]);
+        let c = hip.lerp(knee, t);
+        (0..36)
+            .map(|k| {
+                let a = (k as f32 * 10.0).to_radians();
+                let d = vec3(a.sin(), 0.0, -a.cos());
+                let (mut low, mut r) = (0.0f32, 0.0f32);
+                while r < 0.16 && self.f(c + d * r) < 0.0 {
+                    low = r;
+                    r += 0.002;
+                }
+                for _ in 0..6 {
+                    let m = (low + r) / 2.0;
+                    if self.f(c + d * m) < 0.0 { low = m } else { r = m }
+                }
+                (d.x * r, d.z * r)
+            })
+            .collect()
+    }
+
+    /// `(edge, share bulging, share not hollow)` of the thigh's outer and inner edges.
+    pub fn thigh_edges(&self) -> Vec<(&'static str, f32, f32, f32)> {
+        let j = &self.joints;
+        let (hip, knee) = (j["UpperLeg"].y, j["LowerLeg"].y);
+        let mut out = Vec::new();
+        for (edge, low, values) in self.outlines() {
+            let (edge, low) = (*edge, *low);
+            let sign = match edge {
+                "side" => -1.0,
+                "inner_leg" => 1.0,
+                _ => continue,
+            };
+            let from = if edge == "side" { ((hip - 0.02 - low) / ROW) as usize } else { ((knee + 0.04 - low) / ROW) as usize };
+            let to = ((knee + 0.04 - low) / ROW).max(0.0) as usize;
+            let to = if edge == "side" { to } else { (values.len() - 1).min(((hip - 0.06 - low) / ROW) as usize) };
+            let (a, b) = if edge == "side" { (to, from.min(values.len() - 1)) } else { (from, to) };
+            if b <= a + 14 {
+                continue;
+            }
+            let bend = |i: usize| sign * (values[i - 5] + values[i + 5] - 2.0 * values[i]);
+            let rows = (b - a - 10) as f32;
+            let convex = (a + 5..b - 5).filter(|&i| bend(i) > 0.0003).count() as f32 / rows;
+            let not_hollow = (a + 5..b - 5).filter(|&i| bend(i) > -0.0002).count() as f32 / rows;
+            out.push((edge, low + a as f32 * ROW, convex, not_hollow));
+        }
+        out
+    }
+
+    fn thigh_flaws(&self) -> Vec<figure::Flaw> {
+        let j = &self.joints;
+        let mut out = Vec::new();
+        let (hip, knee) = (j["UpperLeg"].y, j["LowerLeg"].y);
+        let mut flaw = |edge: &'static str, kind: &'static str, y: f32, value: f32| out.push(figure::Flaw { edge, place: "thigh", height_m: (y * 1000.0).round() / 1000.0, kind, degrees: value });
+        for (edge, y, convex, not_hollow) in self.thigh_edges() {
+            if convex < 0.2 || not_hollow < 0.6 {
+                flaw(edge, "thigh edge straight", y, (convex * 100.0).round());
+            }
+        }
+        for t in [0.3, 0.55, 0.8] {
+            let section = self.thigh_section(t);
+            let y = hip + (knee - hip) * t;
+            let n = section.len();
+            let turns: Vec<f32> = (0..n)
+                .map(|i| {
+                    let (p, q, r) = (section[(i + n - 1) % n], section[i], section[(i + 1) % n]);
+                    let (u, v) = ((q.0 - p.0, q.1 - p.1), (r.0 - q.0, r.1 - q.1));
+                    (u.0 * v.1 - u.1 * v.0).atan2(u.0 * v.0 + u.1 * v.1).to_degrees().abs()
+                })
+                .collect();
+            if turns.iter().any(|d| *d > 28.0) {
+                flaw("section", "thigh section corner", y, turns.iter().cloned().fold(0.0, f32::max).round());
+            }
+            if (0..n).any(|i| (0..4).all(|k| turns[(i + k) % n] < 2.5)) {
+                flaw("section", "thigh section flat", y, 0.0);
+            }
+        }
+        out
+    }
+
+    pub fn crotch_gaps(&self) -> Vec<f32> {
+        let top = self.crotch_ratio() * self.height;
+        let seen = |x: f32, y: f32| (-12..=12).map(|i| self.f(vec3(x, y, i as f32 * 0.01))).fold(f32::MAX, f32::min);
+        (0..26)
+            .map(|i| {
+                let y = top - 0.1 + i as f32 * ROW;
+                (0..100).find(|k| seen(*k as f32 * 0.001, y) < 0.0).unwrap_or(100) as f32
+            })
+            .collect()
+    }
+
+    pub fn flat_underside(&self, limit: f32) -> (f32, f32, f32) {
+        figure::flat_underside_of(&|p| self.f(p), self.crotch_ratio() * self.height, limit)
+    }
+
+    fn crotch_flaws(&self) -> Vec<figure::Flaw> {
+        use figure::Flaw;
+        let gaps = self.crotch_gaps();
+        let top = self.crotch_ratio() * self.height;
+        let mut out = Vec::new();
+        let corners: Vec<_> = figure::judge(&gaps).into_iter().filter(|f| f.1 == "corner").collect();
+        if corners.len() > 1 {
+            out.push(Flaw { edge: "crotch", place: "crotch", height_m: (top * 1000.0).round() / 1000.0, kind: "corners", degrees: corners.len() as f32 });
+        }
+        let (area, share, height) = self.flat_underside(-0.9);
+        if area > 400.0 && share > 0.6 {
+            out.push(Flaw { edge: "crotch", place: "crotch", height_m: (height * 1000.0).round() / 1000.0, kind: "flat_underside", degrees: area.round() });
+        }
+        let n = gaps.len();
+        if gaps[n - 3] > 24.0 {
+            out.push(Flaw { edge: "crotch", place: "crotch", height_m: (top * 1000.0).round() / 1000.0, kind: "shelf", degrees: gaps[n - 3] });
+        }
+        out
+    }
+
+    fn hip_flaws(&self, low: f32, side: &[f32]) -> Vec<figure::Flaw> {
+        let h = self.height;
+        let at = |y: f32| ((y - low) / ROW).round().max(0.0) as usize;
+        let (hip_from, hip_to) = (at(0.40 * h), at(0.62 * h).min(side.len() - 1));
+        let (waist_from, waist_to) = (hip_to, at(self.joints["chest"].y).min(side.len() - 1));
+        if waist_from >= waist_to {
+            return Vec::new();
+        }
+        let hip = (hip_from..=hip_to).fold(hip_from, |a, i| if side[i] > side[a] + 0.0005 { i } else { a });
+        let waist = (waist_from..=waist_to).fold(waist_from, |a, i| if side[i] < side[a] { i } else { a });
+        let y_hip = low + hip as f32 * ROW;
+        let mut out = Vec::new();
+        let mut flaw = |kind: &'static str, value: f32| out.push(figure::Flaw { edge: "hip", place: "buttock and hip", height_m: (y_hip * 1000.0).round() / 1000.0, kind, degrees: value });
+        let flare = (side[hip] - side[waist]) / h;
+        if flare < 0.015 {
+            flaw("flat hip", (flare * 1000.0).round());
+        }
+        if !(0.44..=0.54).contains(&(y_hip / h)) {
+            flaw("hip too high", (y_hip / h * 1000.0).round());
+        }
+        let middle = (hip + waist) / 2;
+        if side[waist] < 0.74 * side[hip] && side[middle] < (side[hip] + side[waist]) / 2.0 - 0.005 {
+            flaw("hip hollow", ((side[middle] - (side[hip] + side[waist]) / 2.0) * 1000.0).round());
+        }
+        out
+    }
+}
+
+// ---- Curvature continuity along the outline ---------------------------------------------------
+
+/// `curvature_jump`: along the outline seen from `view` (a direction toward the viewer), the
+/// largest turn of the shading normal between two faces that share an edge of the outline, in
+/// degrees, with the 99th percentile and the number of outline edges. The shading normal of a
+/// face is the mean of its corners' normals, which is what the renderer blends; a surface
+/// smooth to the second order turns little from face to face, a crease or a facet turns at once.
+/// Only the outline that shows counts: an edge where the faces turn from and away from the
+/// viewer whose place on the picture (1.5 mm cells) borders the background.
+pub fn curvature_jump(faces: &[Face], view: Vec3) -> (f32, f32, usize) {
+    let right = Vec3::Y.cross(view).normalize();
+    let flat = |p: Vec3| (p.dot(right), p.y);
+    let cell = 0.0015;
+    let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    for (p, _) in faces {
+        for q in p {
+            let (u, v) = flat(*q);
+            lo = (lo.0.min(u), lo.1.min(v));
+            hi = (hi.0.max(u), hi.1.max(v));
+        }
+    }
+    let (w, h) = (((hi.0 - lo.0) / cell) as usize + 3, ((hi.1 - lo.1) / cell) as usize + 3);
+    let mut mask = vec![false; w * h];
+    let at = |u: f32, v: f32| (((u - lo.0) / cell) + 1.0, ((v - lo.1) / cell) + 1.0);
+    for (p, _) in faces {
+        let c = p.map(|q| { let (u, v) = flat(q); at(u, v) });
+        let (x0, x1) = (c.iter().map(|q| q.0).fold(f32::MAX, f32::min).floor() as usize, c.iter().map(|q| q.0).fold(f32::MIN, f32::max).ceil() as usize);
+        let (y0, y1) = (c.iter().map(|q| q.1).fold(f32::MAX, f32::min).floor() as usize, c.iter().map(|q| q.1).fold(f32::MIN, f32::max).ceil() as usize);
+        let det = (c[1].0 - c[0].0) * (c[2].1 - c[0].1) - (c[2].0 - c[0].0) * (c[1].1 - c[0].1);
+        if det.abs() < 1e-9 {
+            continue;
+        }
+        for y in y0..=y1.min(h - 1) {
+            for x in x0..=x1.min(w - 1) {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let a = ((c[1].0 - px) * (c[2].1 - py) - (c[2].0 - px) * (c[1].1 - py)) / det;
+                let b = ((c[2].0 - px) * (c[0].1 - py) - (c[0].0 - px) * (c[2].1 - py)) / det;
+                if a >= -0.02 && b >= -0.02 && a + b <= 1.02 {
+                    mask[y * w + x] = true;
+                }
+            }
+        }
+    }
+    let outline = |p: Vec3| {
+        let (u, v) = flat(p);
+        let (x, y) = at(u, v);
+        let (x, y) = (x as i64, y as i64);
+        (-2..=2).any(|dy| (-2..=2).any(|dx| {
+            let (a, b) = (x + dx, y + dy);
+            a < 0 || b < 0 || a as usize >= w || b as usize >= h || !mask[b as usize * w + a as usize]
+        }))
+    };
+    let key = |p: Vec3| p.to_array().map(|v| (v * 2e5).round() as i64);
+    let mut by_edge: HashMap<([i64; 3], [i64; 3]), (Vec3, Vec<usize>)> = HashMap::new();
+    for (i, (p, _)) in faces.iter().enumerate() {
+        for c in 0..3 {
+            let (a, b) = (key(p[c]), key(p[(c + 1) % 3]));
+            let middle = (p[c] + p[(c + 1) % 3]) / 2.0;
+            by_edge.entry(if a < b { (a, b) } else { (b, a) }).or_insert((middle, Vec::new())).1.push(i);
+        }
+    }
+    let facing = |i: usize| {
+        let p = faces[i].0;
+        (p[1] - p[0]).cross(p[2] - p[0]).dot(view)
+    };
+    let shading = |i: usize| (faces[i].1[0] + faces[i].1[1] + faces[i].1[2]).normalize_or(Vec3::Y);
+    let mut jumps: Vec<f32> = by_edge
+        .values()
+        .filter(|(m, f)| f.len() == 2 && facing(f[0]) * facing(f[1]) < 0.0 && outline(*m))
+        .map(|(_, f)| shading(f[0]).dot(shading(f[1])).clamp(-1.0, 1.0).acos().to_degrees())
+        .collect();
+    if jumps.is_empty() {
+        return (0.0, 0.0, 0);
+    }
+    jumps.sort_by(f32::total_cmp);
+    let n = jumps.len();
+    (jumps[n - 1], jumps[(n * 99 / 100).min(n - 1)], n)
+}
+
+// ---- Reading the loops back -------------------------------------------------------------------
+
+/// Every written control as the built surface measures it: trunk loops by rays from the midline
+/// at their height, limb loops by rays from the bone, the bust apex in front of its loop.
+pub fn measured(field: &(dyn Fn(Vec3) -> f32 + Sync), spec: &Spec, sk: &Skeleton) -> Value {
+    let h = spec.height;
+    let mm = |v: f32| (v * 10000.0).round() / 10.0;
+    let mut trunk = serde_json::Map::new();
+    for name in TRUNK {
+        let r = spec.trunk[name];
+        let y = r.y * h;
+        let from = vec3(0.0, y, 0.0);
+        let side = exit(field, from, -Vec3::X, 0.5);
+        trunk.insert(name.into(), json!({
+            "y": crate::thousandths(r.y),
+            "width": [r.width, mm(2.0 * side)],
+            "front": [r.front, mm(exit(field, from, -Vec3::Z, 0.5))],
+            "back": [r.back, mm(exit(field, from, Vec3::Z, 0.5))],
+        }));
+    }
+    let j = &sk.joints;
+    let limb = |name: &str, l: &Limb, from: Vec3, to: Vec3| {
+        let centre = from.lerp(to, l.at);
+        let (front, outer) = figure::frame((to - from).normalize(), -Vec3::X);
+        let out = |d: Vec3| mm(exit(field, centre, d, 0.3));
+        json!({ "loop": name, "front": [l.front, out(front)], "back": [l.back, out(-front)], "inner": [l.inner, out(-outer)], "outer": [l.outer, out(outer)] })
+    };
+    let legs: Vec<Value> = LEG.iter().enumerate().map(|(i, n)| {
+        let (a, b) = if i <= ON_THIGH { (j["UpperLeg"], j["LowerLeg"]) } else { (j["LowerLeg"], j["Foot"]) };
+        limb(n, &spec.leg[*n], a, b)
+    }).collect();
+    let b = spec.bust;
+    let apex = exit(field, vec3(-b.spacing / 1000.0, spec.trunk["bust"].y * h, 0.0), -Vec3::Z, 0.5);
+    let plain = trunk_point(&spec.trunk["bust"], 0, h, spec.square);
+    json!({
+        "trunk": trunk,
+        "leg": legs,
+        "bust": { "projection": [b.projection, mm(apex - (-plain.z) * reach_at(&spec.trunk["bust"], b.spacing, spec.square))] },
+        "units": "[written, measured] millimetres; trunk widths are full widths through the midline",
+    })
+}
+
+/// How much of a trunk loop's front depth is left at `x` mm from the midline.
+fn reach_at(r: &Ring, x: f32, square: f32) -> f32 {
+    let s = (x / (r.width / 2.0)).clamp(0.0, 1.0);
+    (1.0 - s.powf(square)).max(0.0).powf(1.0 / square)
+}
+
+// ---- What the motion tool reads ---------------------------------------------------------------
+
+/// The cage as a skinned glTF the avatar code reads: a node per bone with the VRM humanoid
+/// names, one mesh of the smooth surface with four weights a vertex.
+pub fn glb(body: &Body, smooth: &Smooth) -> crate::glb::Glb {
+    use crate::glb::Glb;
+    let j = &body.skeleton.joints;
+    let mirror = |p: Vec3| vec3(-p.x, p.y, p.z);
+    // (humanoid name, parent, world place)
+    let mut bones: Vec<(String, Option<usize>, Vec3)> = vec![
+        ("hips".into(), None, j["hips"]),
+        ("spine".into(), Some(0), j["spine"]),
+        ("chest".into(), Some(1), j["chest"]),
+        ("neck".into(), Some(2), j["neck"]),
+        ("head".into(), Some(3), j["head"]),
+    ];
+    for (side, f) in [("left", 1.0f32), ("right", -1.0)] {
+        let at = |name: &str| if f > 0.0 { j[name] } else { mirror(j[name]) };
+        let n = bones.len();
+        bones.push((format!("{side}UpperLeg"), Some(0), at("UpperLeg")));
+        bones.push((format!("{side}LowerLeg"), Some(n), at("LowerLeg")));
+        bones.push((format!("{side}Foot"), Some(n + 1), at("Foot")));
+        bones.push((format!("{side}Toes"), Some(n + 2), at("Toes")));
+        bones.push((format!("{side}UpperArm"), Some(2), at("UpperArm")));
+        bones.push((format!("{side}LowerArm"), Some(n + 4), at("LowerArm")));
+        bones.push((format!("{side}Hand"), Some(n + 5), at("Hand")));
+        bones.push((format!("{side}MiddleProximal"), Some(n + 6), at("MiddleProximal")));
+    }
+    let mut nodes: Vec<Value> = bones
+        .iter()
+        .map(|(name, parent, at)| {
+            let local = parent.map_or(*at, |p| *at - bones[p].2);
+            json!({ "name": name, "translation": local.to_array() })
+        })
+        .collect();
+    for (i, (_, parent, _)) in bones.iter().enumerate() {
+        if let Some(p) = parent {
+            let list = nodes[*p].as_object_mut().expect("node").entry("children").or_insert(json!([]));
+            list.as_array_mut().expect("children").push(i.into());
+        }
+    }
+    let joint_of: Vec<usize> = BONES.iter().map(|b| bones.iter().position(|x| x.0 == *b).expect("a bone")).collect();
+    let mesh = &smooth.mesh;
+    let (mut joints, mut weights) = (Vec::new(), Vec::new());
+    for w in &mesh.weights {
+        let mut list: Vec<(usize, f32)> = w.iter().copied().enumerate().filter(|x| x.1 > 1e-4).collect();
+        list.sort_by(|a, b| b.1.total_cmp(&a.1));
+        list.truncate(4);
+        let sum: f32 = list.iter().map(|x| x.1).sum::<f32>().max(1e-6);
+        let mut jj = [0u16; 4];
+        let mut ww = [0.0f32; 4];
+        for (k, (b, v)) in list.iter().enumerate() {
+            jj[k] = joint_of[*b] as u16;
+            ww[k] = v / sum;
+        }
+        joints.push(jj);
+        weights.push(ww);
+    }
+    let indices: Vec<u32> = mesh.faces.iter().flat_map(|f| [f[0], f[1], f[2], f[0], f[2], f[3]]).collect();
+    let mut g = Glb { json: json!({ "asset": { "version": "2.0", "generator": "tametsume-character cage" }, "buffers": [{}] }), views: Vec::new() };
+    let floats = |g: &mut Glb, values: Vec<f32>, kind: &str, count: usize| {
+        let view = g.add_view(values.iter().flat_map(|v| v.to_le_bytes()).collect(), None);
+        g.push("accessors", json!({ "bufferView": view, "componentType": 5126, "count": count, "type": kind }))
+    };
+    let n = mesh.positions.len();
+    let position = floats(&mut g, mesh.positions.iter().flat_map(|p| p.to_array()).collect(), "VEC3", n);
+    let normal = floats(&mut g, smooth.normals.iter().flat_map(|p| p.to_array()).collect(), "VEC3", n);
+    let uv = floats(&mut g, vec![0.0; n * 2], "VEC2", n);
+    let weight = floats(&mut g, weights.iter().flatten().copied().collect(), "VEC4", n);
+    let view = g.add_view(joints.iter().flatten().flat_map(|v| v.to_le_bytes()).collect(), None);
+    let joint = g.push("accessors", json!({ "bufferView": view, "componentType": 5123, "count": n, "type": "VEC4" }));
+    let view = g.add_view(indices.iter().flat_map(|v| v.to_le_bytes()).collect(), None);
+    let index = g.push("accessors", json!({ "bufferView": view, "componentType": 5125, "count": indices.len(), "type": "SCALAR" }));
+    g.json["materials"] = json!([{ "name": "Body_SKIN" }]);
+    g.json["meshes"] = json!([{ "name": "body", "primitives": [{ "attributes": { "POSITION": position, "NORMAL": normal, "TEXCOORD_0": uv, "JOINTS_0": joint, "WEIGHTS_0": weight }, "indices": index, "material": 0 }] }]);
+    let skin_node = nodes.len();
+    nodes.push(json!({ "name": "body", "mesh": 0, "skin": 0 }));
+    g.json["nodes"] = nodes.into();
+    g.json["skins"] = json!([{ "joints": (0..bones.len()).collect::<Vec<_>>() }]);
+    g.json["scenes"] = json!([{ "nodes": [0, skin_node] }]);
+    g.json["extensions"] = json!({ "VRM": { "humanoid": { "humanBones": bones.iter().enumerate().map(|(i, b)| json!({ "bone": b.0, "node": i })).collect::<Vec<_>>() } } });
+    g
+}
+
+// ---- Seeding from the figure ------------------------------------------------------------------
+
+/// A cage preset that measures as a figure preset does: its loops read off the figure's
+/// surface. Printed as TOML, to start a preset from.
+pub fn seed(name: &str) -> Result<String, String> {
+    let preset = figure::preset(name).ok_or_else(|| format!("no figure preset `{name}`"))?;
+    let points = figure::resolve(preset, &BTreeMap::new())?;
+    let m = Mannequin::new(preset, &points);
+    let j = &m.skeleton.joints;
+    let h = m.skeleton.height;
+    let sc = h / 1.6;
+    let f3 = |p: Vec3| m.field(p, 3);
+    let f0 = |p: Vec3| m.field(p, 0);
+    let point_y = |n: &str| {
+        let p = points.iter().find(|p| p.name == n).expect("a point");
+        let (a, b) = match p.on.as_str() {
+            "pelvis" => ("hips", "spine"),
+            "waist" => ("spine", "chest"),
+            "ribcage" => ("chest", "neck"),
+            _ => ("neck", "head"),
+        };
+        j[a].y + p.at * (j[b].y - j[a].y)
+    };
+    // Where the arm comes free of the trunk: the highest row with outside between them.
+    let ua = j["UpperArm"];
+    let la = j["LowerArm"];
+    let mut armpit = ua.y - 0.03;
+    while armpit > la.y {
+        let t = (ua.y - armpit) / (ua.y - la.y);
+        let axis = ua.lerp(la, t);
+        if (1..40).any(|i| f0(vec3(axis.x * (1.0 - i as f32 / 40.0), armpit, axis.z)) > 0.0) {
+            break;
+        }
+        armpit -= 0.002;
+    }
+    let ring = |name: &str, y: f32, with_arms: bool| {
+        let from = vec3(0.0, y, 0.0);
+        let f: &dyn Fn(Vec3) -> f32 = if with_arms { &f0 } else { &f3 };
+        let mm = |v: f32| (v * 1000.0).round();
+        format!(
+            "{name} = {{ y = {:.3}, width = {}, front = {}, back = {} }}\n",
+            y / h,
+            mm(2.0 * exit(f, from, -Vec3::X, 0.5)),
+            mm(exit(f, from, -Vec3::Z, 0.5)),
+            mm(exit(f, from, Vec3::Z, 0.5))
+        )
+    };
+    let chest_y = j["chest"].y;
+    let mut out = format!(
+        "[[preset]]\nname = \"{name}\"\nheight = {}\nheads = {}\nhip_joint = {}\nknee_joint = {}\nshoulders = 1.0\nhips = 1.0\narm = 1.0\nneck = 1.0\narms_out = 0.03\nhand_size = 1.0\nfoot_size = 1.0\nsquare = {}\n\n[preset.trunk]\n",
+        preset.height, preset.heads, preset.hip_joint, preset.knee_joint, preset.exponent
+    );
+    out += &ring("seat", point_y("buttock_apex"), false);
+    out += &ring("hip", point_y("hip_widest"), false);
+    out += &ring("waist_low", point_y("waistline"), false);
+    out += &ring("waist", point_y("waist_narrow"), false);
+    out += &ring("underbust", chest_y - 0.004 * sc, false);
+    out += &ring("bust", chest_y + 0.058 * sc, false);
+    out += &ring("chest", armpit, false);
+    out += &ring("shoulder", ua.y + 0.02 * sc, true);
+    out += &ring("neck_base", point_y("neck_base"), false);
+    out += &ring("neck", point_y("neck_top") - 0.012 * sc, false);
+    let limb = |name: &str, at: f32, from: Vec3, to: Vec3, arm: bool| {
+        let centre = from.lerp(to, at);
+        let (front, outer) = figure::frame((to - from).normalize(), -Vec3::X);
+        let arm_only = |p: Vec3| m.lofts[1].distance(vec3(-p.x.abs(), p.y, p.z));
+        let reach = |d: Vec3| {
+            if arm {
+                let (a, full) = (exit(arm_only, centre, d, 0.3), exit(f0, centre, d, 0.3));
+                if full <= a * 1.25 + 0.004 { full } else { a }
+            } else {
+                // Not past the midline.
+                let most = if d.x > 1e-3 { (-centre.x / d.x).max(0.0) } else { 0.3 };
+                exit(f3, centre, d, most.min(0.3))
+            }
+        };
+        let mm = |v: f32| (v * 1000.0).round();
+        format!("{name} = {{ at = {at}, front = {}, back = {}, inner = {}, outer = {} }}\n", mm(reach(front)), mm(reach(-front)), mm(reach(-outer)), mm(reach(outer)))
+    };
+    out += "\n[preset.leg]\n";
+    let (hip, knee, foot) = (j["UpperLeg"], j["LowerLeg"], j["Foot"]);
+    for (n, at) in [("thigh_top", 0.14), ("thigh", 0.3), ("thigh_low", 0.55), ("above_knee", 0.82)] {
+        out += &limb(n, at, hip, knee, false);
+    }
+    for (n, at) in [("knee", 0.0), ("calf", 0.3), ("shin", 0.62), ("ankle", 0.92)] {
+        out += &limb(n, at, knee, foot, false);
+    }
+    out += "\n[preset.arm_loop]\n";
+    let hand = j["Hand"];
+    for (n, at) in [("upper_arm", 0.4), ("arm_low", 0.75)] {
+        out += &limb(n, at, ua, la, true);
+    }
+    for (n, at) in [("elbow", 0.0), ("forearm", 0.22), ("forearm_low", 0.6), ("wrist", 0.97)] {
+        out += &limb(n, at, la, hand, true);
+    }
+    let crotch = m.crotch_ratio();
+    let apex_x = 0.058 * sc * (0.5 + 0.5 * preset.chest[0]);
+    let apex_y = chest_y + 0.058 * sc;
+    let apex = exit(f3, vec3(-apex_x, apex_y, 0.0), -Vec3::Z, 0.5);
+    let bare = exit(f3, vec3(0.0, apex_y, 0.0), -Vec3::Z, 0.5);
+    out += &format!(
+        "\n[preset.bust]\nspacing = {}\nprojection = {}\nsize = {}\n\n[preset.crotch]\ny = {:.3}\nmound = 45\ncleft = 30\nlength = 95\n\n[preset.foot]\nheel = 42\ninstep = 58\nwidth = 88\n",
+        (apex_x * 1000.0).round(),
+        ((apex - bare).max(0.0) * 1000.0).round(),
+        (60.0 * sc * (preset.chest[0] + preset.chest[1]) / 2.0).round(),
+        crotch
+    );
+    Ok(out)
+}
+
+// ---- Sheets, checks and the comparison --------------------------------------------------------
+
+use crate::mesh::Image;
+use crate::render::Renderer;
+
+/// The figure's hands and toes alone, from its own mesh: what two meshings at different steps
+/// share at their end (they are meshed apart, at one fine step, after the body).
+pub fn hands_and_toes(m: &Mannequin) -> Vec<Face> {
+    let (a, _) = m.mesh(0.005);
+    let (b, _) = m.mesh(0.0061);
+    let same = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x.0 == y.0).count();
+    a[a.len() - same..].to_vec()
+}
+
+/// Everything about one body type built as a cage.
+pub struct Made {
+    pub body: Body,
+    pub full: Smooth,
+    pub bare: Smooth,
+    /// The surface to draw: the cage's and the figure's hands and toes.
+    pub drawn: Vec<Face>,
+    pub mannequin: Mannequin,
+}
+
+pub fn make(spec: &Spec, levels: usize) -> Made {
+    let body = body(spec);
+    let full = smooth(&body.cage, levels);
+    let bare = smooth(&body.bare, levels);
+    let fp = spec.figure_preset();
+    let mannequin = Mannequin::new(&fp, &figure::resolve(&fp, &BTreeMap::new()).expect("cage skeleton"));
+    let mut drawn = full.triangles();
+    drawn.extend(hands_and_toes(&mannequin));
+    Made { body, full, bare, drawn, mannequin }
+}
+
+/// The body type of the figure (volume points), as it is drawn now.
+/// The body type of the figure (volume points), as it is drawn now, and how many of its faces
+/// are the body (the rest are hands and toes).
+pub fn current(name: &str, step: f32) -> (Mannequin, Vec<Face>, usize) {
+    let preset = figure::preset(name).expect("a figure preset");
+    let m = Mannequin::new(preset, &figure::resolve(preset, &BTreeMap::new()).expect("a preset"));
+    let faces = m.mesh(step).0;
+    let other = m.mesh(step * 1.2).0;
+    let same = faces.iter().rev().zip(other.iter().rev()).take_while(|(x, y)| x.0 == y.0).count();
+    let body = faces.len() - same;
+    (m, faces, body)
+}
+
+fn picture(faces: &[Face], low: Vec3, high: Vec3, yaw: f32, w: usize, h: usize, text: &str) -> Image {
+    let model = crate::bodysheet::mesh_model(faces);
+    let mut p = Renderer::new(&model).picture(&crate::bodysheet::look(low, high, yaw, w, h));
+    crate::sheet::label(&mut p, 10, 10, text);
+    p
+}
+
+/// Front, three-quarter, side and back, whole, all to one scale.
+pub fn whole(faces: &[Face], tallest: f32, title: &str) -> Image {
+    const W: usize = 300;
+    const H: usize = 820;
+    let (low, high) = (vec3(-0.34, 0.0, -0.2), vec3(0.34, tallest + 0.03, 0.2));
+    let views = [(0.0, "FRONT"), (40.0, "3/4"), (90.0, "SIDE"), (180.0, "BACK")];
+    let cells: Vec<Image> = std::thread::scope(|s| {
+        let running: Vec<_> = views.iter().map(|&(yaw, text)| s.spawn(move || picture(faces, low, high, yaw, W, H, &format!("{title} {text}")))).collect();
+        running.into_iter().map(|r| r.join().expect("a view")).collect()
+    });
+    let mut sheet = Image::new(4 * (W + 2), H, [255; 3]);
+    for (i, c) in cells.iter().enumerate() {
+        sheet.blit(c, i * (W + 2), 0);
+    }
+    sheet
+}
+
+/// Hips, chest and crotch at 0, 40 and 90 degrees, as the figure's torso sheet frames them.
+pub fn closeups(faces: &[Face], height: f32, title: &str) -> Image {
+    const S: usize = 300;
+    let k = height / 1.62;
+    let rows = [(0.62, 1.12, "HIPS"), (1.0, 1.42, "CHEST"), (0.68, 0.98, "CROTCH")];
+    let mut jobs = Vec::new();
+    for (r, (low, high, text)) in rows.iter().enumerate() {
+        for (c, yaw) in [0.0f32, 40.0, 90.0].into_iter().enumerate() {
+            jobs.push((r, c, low * k, high * k, *text, yaw));
+        }
+    }
+    let cells: Vec<(usize, usize, Image)> = std::thread::scope(|s| {
+        let running: Vec<_> = jobs
+            .iter()
+            .map(|&(r, c, low, high, text, yaw)| {
+                s.spawn(move || {
+                    let (centre, half) = ((low + high) / 2.0, (high - low) / 2.0);
+                    (r, c, picture(faces, vec3(-half, centre - half, -half), vec3(half, centre + half, half), yaw, S, S, &format!("{title} {text} {yaw:.0}")))
+                })
+            })
+            .collect();
+        running.into_iter().map(|r| r.join().expect("a view")).collect()
+    });
+    let mut sheet = Image::new(3 * (S + 2), 3 * (S + 2), [255; 3]);
+    for (r, c, img) in cells {
+        sheet.blit(&img, c * (S + 2), r * (S + 2));
+    }
+    sheet
+}
+
+fn stack(images: &[&Image], gap: usize, down: bool) -> Image {
+    let (w, h) = if down {
+        (images.iter().map(|i| i.width).max().unwrap_or(0), images.iter().map(|i| i.height + gap).sum::<usize>())
+    } else {
+        (images.iter().map(|i| i.width + gap).sum::<usize>(), images.iter().map(|i| i.height).max().unwrap_or(0))
+    };
+    let mut out = Image::new(w, h, [40, 36, 46]);
+    let mut at = 0;
+    for i in images {
+        if down {
+            out.blit(i, 0, at);
+            at += i.height + gap;
+        } else {
+            out.blit(i, at, 0);
+            at += i.width + gap;
+        }
+    }
+    out
+}
+
+/// Shade islands in the front view at the sheet's game size (figure `front_islands`).
+pub fn islands(faces: &[Face]) -> usize {
+    let model = crate::bodysheet::mesh_model(faces);
+    let p = Renderer::new(&model).picture(&crate::bodysheet::look(vec3(-0.34, 0.0, -0.2), vec3(0.34, 1.86, 0.2), 0.0, 300, 820));
+    crate::bodysheet::shade_islands(&p).into_iter().filter(|i| i.1 < 740).count()
+}
+
+/// The checks of one surface: outline flaws, wobble, thigh edges, flat underside, shade islands,
+/// curvature jumps and the proportions against their rows.
+pub fn checks(name: &str, probe: &Probe, drawn: &[Face], body: &[Face]) -> Value {
+    let flaws: Vec<Value> = probe.flaws().iter().map(|f| json!({ "outline": f.edge, "place": f.place, "height_m": crate::thousandths(f.height_m), "kind": f.kind, "degrees": f.degrees })).collect();
+    let proportions = figure::check_proportions(name, &probe.proportions());
+    let (flat, share, _) = probe.flat_underside(-0.9);
+    let jump = |v: Vec3| {
+        let (max, p99, n) = curvature_jump(body, v);
+        json!({ "max_deg": crate::thousandths(max), "p99_deg": crate::thousandths(p99), "edges": n })
+    };
+    json!({
+        "outline_flaws": flaws,
+        "outline_wobble": probe.wobble().iter().map(|w| json!({ "outline": w.0, "from_m": crate::thousandths(w.1), "sign_changes": w.2, "peak_curvature": crate::thousandths(w.3) })).collect::<Vec<_>>(),
+        "thigh_edge": probe.thigh_edges().iter().map(|t| json!({ "outline": t.0, "bulging": crate::thousandths(t.2), "not_hollow": crate::thousandths(t.3) })).collect::<Vec<_>>(),
+        "flat_underside_mm2": flat.round(),
+        "flat_underside_share": crate::thousandths(share),
+        "shade_islands": islands(drawn),
+        "curvature_jump": { "front": jump(-Vec3::Z), "side": jump(-Vec3::X) },
+        "proportions_failed": proportions.iter().filter(|f| f.gated && !f.ok()).map(|f| json!({ "measure": f.name, "value": crate::thousandths(f.value), "range": f.range })).collect::<Vec<_>>(),
+        "proportions_warned": proportions.iter().filter(|f| !f.gated && !f.ok()).map(|f| json!({ "measure": f.name, "value": crate::thousandths(f.value), "range": f.range })).collect::<Vec<_>>(),
+        "proportions": proportions.iter().map(|f| (f.name.to_string(), json!(crate::thousandths(f.value)))).collect::<serde_json::Map<_, _>>(),
+    })
+}
+
+/// The arm's inner side against the trunk below the armpit: the least room in millimetres
+/// (negative where the arm sinks into the trunk).
+pub fn arm_clearance(made: &Made) -> f32 {
+    let field = MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect());
+    let armpit = made.body.spec.trunk["chest"].y * made.body.spec.height;
+    let mesh = &made.full.mesh;
+    let mut least = f32::MAX;
+    for (p, w) in mesh.positions.iter().zip(&mesh.weights) {
+        let arm = w[UPPER_ARM] + w[LOWER_ARM] + w[HAND];
+        if arm > 0.95 && p.y < armpit - 0.03 && p.x < 0.0 {
+            least = least.min(field.distance(*p));
+        }
+    }
+    least * 1000.0
+}
+
+/// The cage as the motion tool reads it, and the surface posed by its own skin weights.
+pub fn skinning(made: &Made) -> (Value, Vec<Face>, f32) {
+    use crate::body::{Pose, Rig, Surface, sidecar, skinned};
+    let g = glb(&made.body, &made.full);
+    let rig = Rig::new(&g);
+    let surface = Surface::read(&g);
+    let table = sidecar(&g, &crate::body::Body::default());
+    let mut turns = crate::bodycheck::bend("knee");
+    turns.extend(crate::bodycheck::bend("elbow"));
+    turns.push(("leftUpperLeg", Vec3::X, 45.0));
+    turns.push(("leftUpperArm", Vec3::Z, 40.0));
+    let (posed, _) = skinned(&rig, &g, &surface, &Pose::bent(&rig, &turns));
+    let b = &posed.buffers[0];
+    let rest = &surface.buffers[0];
+    let mut worst = 1.0f32;
+    let mut faces = Vec::new();
+    for t in posed.pieces[0].indices.chunks(3) {
+        let t = [t[0] as usize, t[1] as usize, t[2] as usize];
+        for c in 0..3 {
+            let (a, z) = (t[c], t[(c + 1) % 3]);
+            let before = rest.positions[a].distance(rest.positions[z]).max(1e-6);
+            worst = worst.max(b.positions[a].distance(b.positions[z]) / before);
+        }
+        faces.push((t.map(|i| b.positions[i]), t.map(|i| b.normals[i])));
+    }
+    (table, faces, worst)
+}
+
+/// Every cage preset in `names`: sheets of the cage alone, the measured loops, the checks of
+/// both surfaces, the posed skin and the body table; and blind pairs against the figure.
+pub fn run(names: &[&str], out: &std::path::Path) -> Result<Value, String> {
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let save = |name: &str, image: &Image| -> Result<String, String> {
+        let path = out.join(name);
+        std::fs::write(&path, image.png()?).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(path.display().to_string())
+    };
+    // A coin per preset from the clock, kept in a file apart from the sheets.
+    let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64) | 1;
+    let mut coin = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed & 1 == 1
+    };
+    let mut key = serde_json::Map::new();
+    let mut report = serde_json::Map::new();
+    let tallest = names.iter().filter_map(|n| spec(n)).map(|s| s.height).fold(0.0f32, f32::max).max(1.62);
+    for (number, name) in names.iter().enumerate() {
+        let spec = spec(name).ok_or_else(|| format!("no cage preset `{name}`"))?;
+        let made = make(spec, 3);
+        let bare_field = MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect());
+        let f = |p: Vec3| bare_field.distance(p);
+        let probe = Probe::new(&f, &made.mannequin, made.body.head);
+        let cage_checks = checks(name, &probe, &made.drawn, &made.full.triangles());
+        let (cur_m, cur_faces, cur_body) = current(name, 0.005);
+        let head = figure::preset(name).map_or(0.2, |p| p.height / p.heads);
+        let cf = |p: Vec3| cur_m.field(p, 3);
+        let cur_probe = Probe::new(&cf, &cur_m, head);
+        let current_checks = checks(name, &cur_probe, &cur_faces, &cur_faces[..cur_body]);
+        let (table, posed, stretch) = skinning(&made);
+        let fine_current = current(name, 0.003).1;
+        let _ = &fine_current;
+        let cage_whole = whole(&made.drawn, tallest, "");
+        let current_whole = whole(&cur_faces, tallest, "");
+        let cage_close = closeups(&made.drawn, spec.height, "");
+        let current_close = closeups(&fine_current, spec.height, "");
+        save(&format!("cage_{name}.png"), &stack(&[&whole(&made.drawn, tallest, &name.to_uppercase()), &closeups(&made.drawn, spec.height, "CAGE")], 4, true))?;
+        let (pose_low, pose_high) = (vec3(-0.5, 0.0, -0.5), vec3(0.5, spec.height + 0.03, 0.5));
+        let posed_sheet = stack(&[&picture(&posed, pose_low, pose_high, 0.0, 400, 820, "POSED FRONT"), &picture(&posed, pose_low, pose_high, 90.0, 400, 820, "POSED SIDE")], 2, false);
+        save(&format!("cage_{name}_posed.png"), &posed_sheet)?;
+        let cage_first = coin();
+        let (top_w, bottom_w, left_c, right_c) = if cage_first { (&cage_whole, &current_whole, &cage_close, &current_close) } else { (&current_whole, &cage_whole, &current_close, &cage_close) };
+        let mut top = top_w.clone();
+        crate::sheet::label(&mut top, 10, 30, "BODY A");
+        let mut bottom = bottom_w.clone();
+        crate::sheet::label(&mut bottom, 10, 30, "BODY B");
+        let mut left = left_c.clone();
+        crate::sheet::label(&mut left, 10, 30, "BODY A");
+        let mut right = right_c.clone();
+        crate::sheet::label(&mut right, 10, 30, "BODY B");
+        let pair = number + 1;
+        save(&format!("blind_{pair}_whole.png"), &stack(&[&top, &bottom], 12, true))?;
+        save(&format!("blind_{pair}_close.png"), &stack(&[&left, &right], 16, false))?;
+        key.insert(format!("pair {pair}"), json!({ "preset": name, "A": if cage_first { "cage" } else { "current" }, "B": if cage_first { "current" } else { "cage" } }));
+        report.insert(name.to_string(), json!({
+            "cage": cage_checks,
+            "current": current_checks,
+            "cage_quads": made.body.cage.faces.len(),
+            "cage_open_edges": made.body.cage.open_edges(),
+            "arm_clearance_mm": crate::thousandths(arm_clearance(&made)),
+            "measured": measured(&f, spec, &made.body.skeleton),
+            "posed_worst_stretch": crate::thousandths(stretch),
+            "body_json": table,
+        }));
+        std::fs::write(out.join(format!("{name}.body.json")), report[*name]["body_json"].to_string()).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(out.join("blind_key.json"), serde_json::to_string_pretty(&Value::Object(key)).expect("json")).map_err(|e| e.to_string())?;
+    let report = Value::Object(report);
+    std::fs::write(out.join("cage_report.json"), serde_json::to_string_pretty(&report).expect("json")).map_err(|e| e.to_string())?;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curvature_jump_finds_a_crease_and_passes_a_smooth_surface() {
+        // Upright tubes seen from the front, 5 mm facets with smooth normals: one elliptic, one
+        // of lens section (two arcs meeting in a sharp ridge down each side, on the outline).
+        let tube = |lens: bool| -> Vec<Face> {
+            let (w, d, n) = (0.1f32, 0.06f32, 128usize);
+            // (position in the section, normal) for a front or back half at parameter u in -1..1.
+            let half = |u: f32, back: bool| -> (glam::Vec2, glam::Vec2) {
+                let sign = if back { 1.0 } else { -1.0 };
+                if lens {
+                    let x = w * u;
+                    let z = sign * d * (1.0 - u * u);
+                    let n = glam::vec2(sign * 2.0 * d * u / w, -sign).normalize() * -1.0;
+                    (glam::vec2(x, z), n)
+                } else {
+                    let t = (u.clamp(-1.0, 1.0)).acos();
+                    let (x, z) = (w * t.cos(), sign * d * t.sin());
+                    (glam::vec2(x, z), glam::vec2(x / (w * w), z / (d * d)).normalize())
+                }
+            };
+            let mut out = Vec::new();
+            for back in [false, true] {
+                for i in 0..n {
+                    let (u0, u1) = (-1.0 + 2.0 * i as f32 / n as f32, -1.0 + 2.0 * (i + 1) as f32 / n as f32);
+                    let (a, b) = (half(u0, back), half(u1, back));
+                    for r in 0..40 {
+                        let (y0, y1) = (r as f32 * 0.005, (r + 1) as f32 * 0.005);
+                        let p = |s: (glam::Vec2, glam::Vec2), y: f32| (vec3(s.0.x, y, s.0.y), vec3(s.1.x, 0.0, s.1.y));
+                        let c = if back { [p(a, y0), p(a, y1), p(b, y1), p(b, y0)] } else { [p(a, y0), p(b, y0), p(b, y1), p(a, y1)] };
+                        out.push(([c[0].0, c[1].0, c[2].0], [c[0].1, c[1].1, c[2].1]));
+                        out.push(([c[0].0, c[2].0, c[3].0], [c[0].1, c[2].1, c[3].1]));
+                    }
+                }
+            }
+            out
+        };
+        let (smooth_max, _, n) = curvature_jump(&tube(false), -Vec3::Z);
+        assert!(n > 50 && smooth_max < 20.0, "ellipse {smooth_max} over {n}");
+        let (crease_max, _, _) = curvature_jump(&tube(true), -Vec3::Z);
+        assert!(crease_max > 60.0, "lens {crease_max}");
+    }
+
+    /// The probe that judges the cage is a port of the figure's own checks: on the figure's field
+    /// it must give the figure's answers.
+    #[test]
+    fn probe_reproduces_the_figure_checks() {
+        let (m, _, _) = current("standard", 0.005);
+        let p = figure::preset("standard").expect("standard");
+        let f = |q: Vec3| m.field(q, 3);
+        let probe = Probe::new(&f, &m, p.height / p.heads);
+        let (mine, theirs) = (probe.proportions(), m.proportions());
+        assert_eq!(mine.len(), theirs.len());
+        for ((a, x), (b, y)) in mine.iter().zip(&theirs) {
+            assert_eq!(a, b);
+            assert!((x - y).abs() < 2e-3, "{a}: probe {x}, figure {y}");
+        }
+        let key = |f: &figure::Flaw| (f.edge, f.place, f.kind);
+        let mut mine: Vec<_> = probe.flaws().iter().filter(|f| f.place != "outline_wobble" && f.edge != "crotch" && f.edge != "hip").map(key).collect();
+        let mut theirs: Vec<_> = m.flaws().iter().filter(|f| f.place != "outline_wobble" && f.edge != "crotch" && f.edge != "hip").map(key).collect();
+        mine.sort();
+        theirs.sort();
+        assert_eq!(mine, theirs);
+    }
+
+    /// Every cage preset is closed, passes the outline checks and the gated proportions, keeps
+    /// the arms out of the trunk, and still skins and exports a body.json.
+    #[test]
+    fn cage_presets_are_closed_clean_and_skinnable() {
+        for s in specs() {
+            let made = make(s, 3);
+            assert_eq!(made.body.cage.open_edges(), 0, "{}", s.name);
+            let field = MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect());
+            let f = |p: Vec3| field.distance(p);
+            let probe = Probe::new(&f, &made.mannequin, made.body.head);
+            let flaws = probe.flaws();
+            assert!(flaws.is_empty(), "{}: {:?}", s.name, flaws.iter().map(|f| (f.place, f.kind, f.degrees)).collect::<Vec<_>>());
+            let failed: Vec<_> = figure::check_proportions(&s.name, &probe.proportions()).into_iter().filter(|c| c.gated && !c.ok()).map(|c| (c.name, c.value)).collect();
+            assert!(failed.is_empty(), "{}: {failed:?}", s.name);
+            assert!(arm_clearance(&made) > 0.0, "{}: arm in the trunk", s.name);
+            let (table, _, stretch) = skinning(&made);
+            assert!(table["total_mass_kg"].as_f64().unwrap_or(0.0) > 20.0, "{}: {table}", s.name);
+            assert!(stretch < 12.0, "{}: stretch {stretch}", s.name);
+        }
+    }
+
+    /// Prints the curvature along the bust span of the side outline, for tuning.
+    #[test]
+    #[ignore]
+    fn print_bust_curvature() {
+        let name = std::env::var("CAGE_PRESET").unwrap_or_else(|_| "standard".into());
+        let made = make(spec(&name).expect("preset"), 3);
+        let field = MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect());
+        let f = |p: Vec3| field.distance(p);
+        let probe = Probe::new(&f, &made.mannequin, made.body.head);
+        let outlines = probe.outlines();
+        for (edge, from, to, _) in probe.smooth_spans() {
+            let (_, low, values) = outlines.iter().find(|o| o.0 == edge).expect("outline");
+            let c = figure::outline_curvature(*low, values, from, to);
+            let line: Vec<String> = c.iter().enumerate().filter(|(i, _)| i % 2 == 0).map(|(i, v)| format!("{:.3}:{v:.0}", from + i as f32 * ROW)).collect();
+            println!("{edge} {}", line.join(" "));
+        }
+        println!("crotch gaps {:?} corners {:?}", probe.crotch_gaps(), figure::judge(&probe.crotch_gaps()));
+    }
+
+    #[test]
+    #[ignore]
+    fn print_seeds() {
+        for name in ["standard", "slender", "glamorous", "athletic", "muscular_male"] {
+            println!("{}", seed(name).unwrap());
+        }
+    }
+}
