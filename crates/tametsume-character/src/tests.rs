@@ -371,7 +371,7 @@ fn mcp_speaks_guide_build_marks_and_match() {
     };
     let list = mcp::handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["guide", "build", "marks", "match"]);
+    assert_eq!(names, ["guide", "build", "marks", "match", "reverse"]);
     assert!(mcp::handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
     assert!(call("guide", json!({}))["content"][0]["text"].as_str().unwrap().contains("hair.front"));
 
@@ -1325,4 +1325,191 @@ fn the_presets_have_no_shade_islands_in_front() {
         let islands = crate::bodysheet::front_islands(name);
         assert!(islands.is_empty(), "{name}: {islands:?}");
     }
+}
+
+// ---- reverse ----------------------------------------------------------------------------------
+
+/// A scratch directory of its own for one test.
+fn reverse_scratch(test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("tametsume_reverse_{test}_{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A VRM with no meshes: nodes placed where `bones` say, flat under the scene, and the
+/// humanoid written the way `version` writes it.
+fn synthetic_vrm(dir: &Path, file: &str, version: crate::reverse::Version, meta: Value, bones: &[(&str, [f32; 3])]) -> PathBuf {
+    let nodes: Vec<Value> = bones.iter().map(|(name, p)| json!({ "name": name, "translation": p })).collect();
+    let extensions = match version {
+        crate::reverse::Version::Zero => {
+            let human: Vec<Value> = bones.iter().enumerate().map(|(i, (name, _))| json!({ "bone": name, "node": i })).collect();
+            json!({ "VRM": { "meta": meta, "humanoid": { "humanBones": human }, "blendShapeMaster": { "blendShapeGroups": [] } } })
+        }
+        crate::reverse::Version::One => {
+            let human: serde_json::Map<String, Value> = bones.iter().enumerate().map(|(i, (name, _))| (name.to_string(), json!({ "node": i }))).collect();
+            json!({ "VRMC_vrm": { "specVersion": "1.0", "meta": meta, "humanoid": { "humanBones": human } } })
+        }
+    };
+    let json = json!({ "asset": { "version": "2.0" }, "nodes": nodes, "bufferViews": [], "extensions": extensions });
+    let path = dir.join(file);
+    std::fs::write(&path, crate::glb::Glb { json, views: Vec::new() }.write().unwrap()).unwrap();
+    path
+}
+
+/// A standing figure's humanoid, VRM 0.x facing (-Z), the character's left toward -X.
+const FIGURE: &[(&str, [f32; 3])] = &[
+    ("hips", [0.0, 0.9, 0.0]),
+    ("spine", [0.0, 0.96, -0.02]),
+    ("chest", [0.0, 1.07, -0.02]),
+    ("neck", [0.0, 1.31, 0.03]),
+    ("head", [0.0, 1.39, 0.03]),
+    ("leftUpperArm", [-0.11, 1.27, 0.03]),
+    ("leftLowerArm", [-0.33, 1.27, 0.03]),
+    ("leftHand", [-0.54, 1.27, 0.03]),
+    ("rightUpperArm", [0.11, 1.27, 0.03]),
+    ("rightLowerArm", [0.33, 1.27, 0.03]),
+    ("rightHand", [0.54, 1.27, 0.03]),
+    ("leftUpperLeg", [-0.08, 0.87, 0.0]),
+    ("leftLowerLeg", [-0.08, 0.52, 0.01]),
+    ("leftFoot", [-0.08, 0.1, 0.03]),
+    ("rightUpperLeg", [0.08, 0.87, 0.0]),
+    ("rightLowerLeg", [0.08, 0.52, 0.01]),
+    ("rightFoot", [0.08, 0.1, 0.03]),
+];
+
+fn open_meta() -> Value {
+    json!({ "title": "t", "licenseName": "CC0", "allowedUserName": "Everyone", "otherLicenseUrl": "" })
+}
+
+#[test]
+fn reverse_writes_no_editable_file_when_the_licence_forbids_changes() {
+    use crate::reverse::{Version, run};
+    let dir = reverse_scratch("licence");
+    let cases = [
+        ("one.vrm", Version::One, json!({ "name": "t", "authors": ["a"], "licenseUrl": "vrm.dev/licenses/1.0", "modification": "prohibited" })),
+        ("nd.vrm", Version::Zero, json!({ "title": "t", "licenseName": "CC_BY_ND" })),
+        ("hub.vrm", Version::Zero, json!({ "title": "t", "licenseName": "Other", "otherLicenseUrl": "hub.vroid.com/license?modification=disallow&redistribution=allow" })),
+    ];
+    for (file, version, meta) in cases {
+        let out = dir.join(file.replace(".vrm", ""));
+        let input = synthetic_vrm(&dir, file, version, meta.clone(), FIGURE);
+        let reversed = run(&input, &out, None).unwrap();
+        assert!(reversed.refused.is_some(), "{file}: {}", reversed.report);
+        let report: Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+        assert!(report["refused"].is_string() && report["licence"].is_object() && report["inventory"]["humanoid_bones"] == FIGURE.len());
+        assert!(report.get("exact").is_none() && report.get("estimated").is_none(), "{report}");
+        let files: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(files, ["report.json"], "{file}");
+    }
+    // The same files with modification allowed go through.
+    for (file, version, meta) in [
+        ("one_ok.vrm", Version::One, json!({ "name": "t", "authors": ["a"], "licenseUrl": "vrm.dev/licenses/1.0", "modification": "allowModification" })),
+        ("zero_ok.vrm", Version::Zero, open_meta()),
+    ] {
+        let out = dir.join(file.replace(".vrm", ""));
+        let reversed = run(&synthetic_vrm(&dir, file, version, meta, FIGURE), &out, None).unwrap();
+        assert!(reversed.refused.is_none(), "{file}");
+        assert!(out.join(format!("{}.skel.json", file.replace(".vrm", ""))).exists(), "{file}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn reverse_says_plainly_when_a_file_is_not_a_vrm() {
+    let dir = reverse_scratch("not_vrm");
+    let plain = dir.join("plain.glb");
+    let json = json!({ "asset": { "version": "2.0" }, "nodes": [{ "name": "a" }], "bufferViews": [] });
+    std::fs::write(&plain, crate::glb::Glb { json, views: Vec::new() }.write().unwrap()).unwrap();
+    let text = dir.join("notes.vrm");
+    std::fs::write(&text, "not a model at all").unwrap();
+    let short = dir.join("short.vrm");
+    std::fs::write(&short, b"glTF\x02\0\0\0").unwrap();
+    for (path, says) in [(&plain, "not a VRM"), (&text, "not a binary glTF"), (&short, "cut short")] {
+        let outcome = std::panic::catch_unwind(|| crate::reverse::run(path, &dir.join("out"), None).map(|r| r.report));
+        let error = outcome.expect("no panic").expect_err("an error");
+        assert!(error.contains(says), "{error}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn reverse_reads_the_skeleton_for_the_motion_tool_and_flags_a_missing_bone() {
+    use crate::reverse::{Version, run, skeleton};
+    let dir = reverse_scratch("skeleton");
+    // VRM 0.x: the joints as they are, and the ones the file lacks filled in by rule.
+    let input = synthetic_vrm(&dir, "zero.vrm", Version::Zero, open_meta(), FIGURE);
+    run(&input, &dir.join("zero"), None).unwrap();
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("zero").join("zero.skel.json")).unwrap()).unwrap();
+    for joint in [
+        "J_Bip_C_Hips", "J_Bip_C_Spine", "J_Bip_C_Chest", "J_Bip_C_UpperChest", "J_Bip_C_Neck", "J_Bip_C_Head", "J_Bip_L_Shoulder",
+        "J_Bip_L_UpperArm", "J_Bip_L_LowerArm", "J_Bip_L_Hand", "J_Bip_R_Shoulder", "J_Bip_R_UpperArm", "J_Bip_R_LowerArm", "J_Bip_R_Hand",
+        "J_Bip_L_UpperLeg", "J_Bip_L_LowerLeg", "J_Bip_L_Foot", "J_Bip_L_ToeBase", "J_Bip_R_UpperLeg", "J_Bip_R_LowerLeg", "J_Bip_R_Foot",
+        "J_Bip_R_ToeBase",
+    ] {
+        assert!(file[joint].as_array().is_some_and(|p| p.len() == 3), "{joint}");
+    }
+    assert_eq!(file["J_Bip_L_Hand"], json!([-0.54, 1.27, 0.03]));
+    // VRM 1.0 faces +Z: turned half round into the motion tool's facing.
+    let turned: Vec<(&str, [f32; 3])> = FIGURE.iter().map(|(n, p)| (*n, [-p[0], p[1], -p[2]])).collect();
+    let one = synthetic_vrm(&dir, "one.vrm", Version::One, json!({ "modification": "allowModification" }), &turned);
+    let (glb, version) = crate::reverse::open(&one).unwrap();
+    assert_eq!(version, Version::One);
+    let s = skeleton(&glb, version);
+    assert!(s.joints["J_Bip_L_Hand"].distance(glam::vec3(-0.54, 1.27, 0.03)) < 1e-5);
+    // Without hips there is no skeleton to give, and the report says which bone is missing.
+    let broken = synthetic_vrm(&dir, "broken.vrm", Version::Zero, open_meta(), &FIGURE[1..]);
+    let reversed = run(&broken, &dir.join("broken"), None).unwrap();
+    let skeleton = &reversed.report["exact"]["skeleton"];
+    assert_eq!(skeleton["code"], "skeleton_incomplete");
+    assert_eq!(skeleton["missing"], json!(["hips"]));
+    assert!(!dir.join("broken").join("broken.skel.json").exists());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn reverse_maps_expressions_to_face_keys() {
+    use crate::reverse::{Version, expressions};
+    let groups = json!([
+        { "name": "Joy", "presetName": "joy", "binds": [] },
+        { "name": "Blink_L", "presetName": "blink_l", "binds": [] },
+        { "name": "Surprised", "presetName": "unknown", "binds": [] },
+        { "name": "Extra", "presetName": "unknown", "binds": [] },
+    ]);
+    let json = json!({ "extensions": { "VRM": { "blendShapeMaster": { "blendShapeGroups": groups } } } });
+    let list = expressions(&crate::glb::Glb { json, views: Vec::new() }, Version::Zero);
+    let keys: Vec<Value> = list.iter().map(|e| e["face_key"].clone()).collect();
+    assert_eq!(keys, [json!("happy"), json!("blinkLeft"), json!("surprised"), Value::Null]);
+}
+
+/// Needs `TAMETSUME_BASE_DIR`, like the other tests on a real avatar. A known reshaping of the
+/// base is read back from the written file: the fit finds it again and the round trip says so,
+/// while the unchanged base scores as identical.
+#[test]
+fn reverse_finds_a_known_reshaping_again() {
+    let Ok(directory) = std::env::var("TAMETSUME_BASE_DIR") else { return };
+    let base = Path::new(&directory).join("Base_Female.vrm");
+    let dir = reverse_scratch("roundtrip");
+    let file = base.display().to_string().replace('\\', "/");
+    let shaped = Character::parse(&format!("name = \"t\"\n[base]\nmodel = \"{file}\"\neye_size = 0.6\njaw_width = -0.5\n")).unwrap();
+    let input = dir.join("shaped.vrm");
+    std::fs::write(&input, crate::base::assemble(&shaped).unwrap().write().unwrap()).unwrap();
+
+    let reversed = crate::reverse::run(&input, &dir.join("shaped"), Some(&base)).unwrap();
+    let r = &reversed.report;
+    let fit = &r["estimated"]["fit"];
+    let misfit = fit["misfit_mm2"].as_array().unwrap();
+    assert!(misfit[1].as_f64().unwrap() < 0.25 * misfit[0].as_f64().unwrap(), "{fit}");
+    // The fit may reach the same face by other values; the face is what has to come back.
+    assert!(r["roundtrip"]["landmarks"]["mean_mm"].as_f64().unwrap() < 0.6, "{}", r["roundtrip"]["landmarks"]);
+    let front = &r["roundtrip"]["views"][0];
+    assert!(front["overlap_percent"].as_f64().unwrap() > 98.0, "{front}");
+    assert!(r["roundtrip"]["skeleton"]["mean_abs_mm"].as_f64().unwrap() < 0.01);
+    assert!(dir.join("shaped").join("roundtrip.png").exists());
+
+    // The same score on a rebuild left unfitted is worse: the measure sees the reshaping.
+    let plain = crate::reverse::run(&base, &dir.join("plain"), Some(&base)).unwrap().report;
+    assert_eq!(plain["roundtrip"]["landmarks"]["mean_mm"].as_f64(), Some(0.0));
+    assert!(misfit[0].as_f64().unwrap() > 20.0, "the reshaping is visible to the measure: {fit}");
+    std::fs::remove_dir_all(dir).ok();
 }

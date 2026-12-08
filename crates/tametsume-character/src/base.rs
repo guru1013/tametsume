@@ -180,7 +180,7 @@ fn indices(glb: &Glb, accessor: usize) -> Vec<usize> {
 
 // ---- Hair from another file ------------------------------------------------------------------
 
-fn licence(glb: &Glb) -> Vec<Value> {
+pub(crate) fn licence(glb: &Glb) -> Vec<Value> {
     let meta = &glb.json["extensions"]["VRM"]["meta"];
     ["licenseName", "allowedUserName", "violentUssageName", "sexualUssageName", "commercialUssageName"]
         .iter()
@@ -447,15 +447,15 @@ struct Spot {
 
 /// Metres in the file to head heights here (chin at y = 0, face +Z, character's left +X).
 #[derive(Clone, Copy)]
-struct Frame {
-    chin_y: f32,
-    z: f32,
-    height: f32,
+pub(crate) struct Frame {
+    pub(crate) chin_y: f32,
+    pub(crate) z: f32,
+    pub(crate) height: f32,
 }
 
 impl Frame {
     /// VRM 0 avatars face -Z; ours face +Z, so turn half way round.
-    fn to(self, p: Vec3) -> Vec3 {
+    pub(crate) fn to(self, p: Vec3) -> Vec3 {
         (vec3(-p.x, p.y, -p.z) - vec3(0.0, self.chin_y, self.z)) / self.height
     }
     fn from(self, p: Vec3) -> Vec3 {
@@ -482,7 +482,7 @@ struct Sizes {
 
 pub struct Source {
     glb: Glb,
-    frame: Frame,
+    pub(crate) frame: Frame,
     sizes: Sizes,
     /// Undeformed face vertices, shared by every face primitive.
     face: Vec<Vec3>,

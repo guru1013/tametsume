@@ -28,6 +28,7 @@ pub mod paint;
 pub mod proportions;
 pub mod registry;
 pub mod render;
+pub mod reverse;
 pub mod sheet;
 pub mod sliders;
 pub mod softmotion;

@@ -5,6 +5,8 @@
 //! `tametsume-character shot <character.toml> <out.png> --yaw deg --size px --chin x,y --eye-chin px`
 //! (`--no-hair` leaves the hair off; `--still` uses one camera for every character.)
 //! `tametsume-character body <character.toml> [--out dir]`: review sheets of a `[base]` body.
+//! `tametsume-character reverse <model.vrm> [--out dir] [--base base.vrm]`: read a finished VRM
+//! back into editable files and score how close a rebuild comes.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,6 +19,7 @@ const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir] 
     tametsume-character mcp | guide | params\n       \
     tametsume-character body <character.toml> [--out dir]\n       \
     tametsume-character mannequins [--out dir]\n       \
+    tametsume-character reverse <model.vrm> [--out dir] [--base base.vrm]\n       \
     tametsume-character shot <character.toml> <out.png> [--yaw deg] [--pitch deg] [--size px] [--chin x,y] [--eye-chin px] [--no-hair] [--still] [--expression name[=weight]]...";
 
 /// One view framed by landmarks, to lay beside a drawing: the chin lands on `chin` and the
@@ -123,6 +126,29 @@ fn body_sheets(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Read a finished VRM back into a skeleton, volumes, a report and, with a base avatar
+/// (`--base`, or `TAMETSUME_BASE_VRM`), an estimated character file and its round trip.
+fn reverse(args: &[String]) -> Result<bool, String> {
+    let (mut out, mut base, mut input) = (PathBuf::from("out"), std::env::var_os("TAMETSUME_BASE_VRM").map(PathBuf::from), None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--out" => out = rest.next().ok_or(USAGE)?.into(),
+            "--base" => base = Some(rest.next().ok_or(USAGE)?.into()),
+            _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
+            _ if input.is_none() => input = Some(PathBuf::from(arg)),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let input = input.ok_or(USAGE)?;
+    let reversed = tametsume_character::reverse::run(&input, &out, base.as_deref())?;
+    println!("{}", reversed.report);
+    if let Some(why) = &reversed.refused {
+        eprintln!("no editable character file written: {why}");
+    }
+    Ok(reversed.refused.is_none())
+}
+
 fn run() -> Result<bool, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -143,6 +169,7 @@ fn run() -> Result<bool, String> {
         Some("marks") => return marks(&args[1..]).map(|()| true),
         Some("shot") => return shot(&args[1..]).map(|()| true),
         Some("body") => return body_sheets(&args[1..]).map(|()| true),
+        Some("reverse") => return reverse(&args[1..]),
         Some("soft") => {
             let (preset, motion, dir) = match &args[1..] {
                 [preset, motion] => (preset, motion, None),

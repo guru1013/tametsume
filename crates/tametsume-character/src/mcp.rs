@@ -44,6 +44,7 @@ pub fn handle(line: &str) -> Option<Value> {
                 "build" => build(args),
                 "marks" => marks(args),
                 "match" => matched(args),
+                "reverse" => reverse(args),
                 other => Err(format!("no tool `{other}`")),
             };
             // A file that trips a bug must not take the server down with it.
@@ -98,8 +99,30 @@ fn tools() -> Value {
                 "fit": { "type": "boolean", "description": "Search parameters too, default false." },
                 "log": { "type": "string", "description": "Opt in to keeping this run, with the art and marks, as training data in this directory. Only with the user's permission." }
             } }
+        },
+        {
+            "name": "reverse",
+            "description": "Read a finished VRM (0.x or 1.0) back: licence, <name>.skel.json for the motion tool, proportions, expressions with their [[face]] names, spring bones, materials and <name>.body.json. With `base`, also estimate <name>_rebuilt.toml on that VRoid avatar, rebuild it and score the round trip (roundtrip.png, landmark mm, bone lengths, not_recovered). Writes report.json into `out`; nothing editable if the licence forbids modification.",
+            "inputSchema": { "type": "object", "required": ["model"], "properties": {
+                "model": { "type": "string", "description": "The .vrm file to read." },
+                "out": { "type": "string", "description": "Output directory, default `out`." },
+                "base": { "type": "string", "description": "A VRoid VRM 0.x to rebuild on; without it only the exact part is written." }
+            } }
         }
     ])
+}
+
+fn reverse(args: &Value) -> Result<Vec<Value>, String> {
+    let model = args["model"].as_str().ok_or("give `model`, the .vrm file")?;
+    let out = std::path::absolute(args["out"].as_str().unwrap_or("out")).map_err(|e| e.to_string())?;
+    let base = args["base"].as_str().map(Path::new);
+    let reversed = crate::reverse::run(Path::new(model), &out, base)?;
+    let mut content = vec![text(reversed.report.to_string())];
+    if let Some(sheet) = reversed.report["roundtrip"]["sheet"].as_str() {
+        let image = crate::matching::read_png(Path::new(sheet))?;
+        content.push(picture(&image.half().png()?));
+    }
+    Ok(content)
 }
 
 fn text(body: impl Into<String>) -> Value {

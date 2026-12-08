@@ -159,11 +159,11 @@ fn square(image: &Image, at: Vec2, radius: f32) -> Vec<[u8; 3]> {
 
 // ---- Sampling a shot ------------------------------------------------------------------------
 
-struct Frame {
-    eye: Vec2,
-    chin: Vec2,
-    up: Vec2,
-    e: f32,
+pub(crate) struct Frame {
+    pub(crate) eye: Vec2,
+    pub(crate) chin: Vec2,
+    pub(crate) up: Vec2,
+    pub(crate) e: f32,
 }
 
 fn frame(shot: &Shot) -> Option<Frame> {
@@ -352,18 +352,18 @@ pub fn place_name(p: Vec2, eye: Vec2, e: f32) -> String {
     format!("{side}{height} level")
 }
 
-struct Silhouette {
-    overlap: f32,
-    art_only: f32,
-    model_only: f32,
+pub(crate) struct Silhouette {
+    pub(crate) overlap: f32,
+    pub(crate) art_only: f32,
+    pub(crate) model_only: f32,
     /// Mean distance between the edges and the largest, in percent of E, and where that is.
-    mean: f32,
-    worst: f32,
-    place: String,
+    pub(crate) mean: f32,
+    pub(crate) worst: f32,
+    pub(crate) place: String,
 }
 
 /// Compare the two silhouettes between rows `from` and `to`.
-fn silhouette(art: &[bool], model: &[bool], width: usize, from: usize, to: usize, f: &Frame) -> Option<Silhouette> {
+pub(crate) fn silhouette(art: &[bool], model: &[bool], width: usize, from: usize, to: usize, f: &Frame) -> Option<Silhouette> {
     let (mut both, mut either, mut a_only, mut m_only) = (0usize, 0usize, 0usize, 0usize);
     for i in from * width..to * width {
         let (a, m) = (art[i], model[i]);
