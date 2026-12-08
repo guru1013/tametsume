@@ -1,0 +1,165 @@
+# A small fighter with a big hammer: heave it over the shoulder, let it fall, and be carried
+# by it. Written for an adult-sized reference and fitted to the body given with --skeleton;
+# the hammer keeps its real size, so on small.skel.json it is nearly as tall as she is.
+#
+#   tametsume motions/hammer/smash.toml --skeleton motions/hammer/small.skel.json
+name = "hammer_smash"
+
+[weapon]
+kind = "hammer"
+length = 1.15       # grip to the head
+handle = 0.30       # a long haft runs on behind the grip
+gap = 0.22          # the second hand low on the haft, for leverage
+head = 0.10
+mass = 7.0
+
+# The weight is not drawn into the poses; the simulation takes away what the body cannot do.
+# At a child's real strength (well under 1) she cannot lift this hammer at all: the report
+# says `too_heavy` and the head drags on the floor. The anime fighter who swings it anyway is
+# a strength of 3, which still leaves her a few degrees behind the pose on the way up.
+[physics]
+strength = 3.0
+body_mass = 26
+
+[poses.ready]
+hips = [0.0, -0.06, 0.0]
+hips_turn = [14, 0, 0]
+chest_turn = [8, 4, 0]
+head_turn = [0, 2, 0]
+left_foot = [-0.15, 0.101, 0.16]
+right_foot = [0.16, 0.101, -0.16]
+left_foot_turn = [-10, 0]
+right_foot_turn = [30, 0]
+right_hand = [0.10, 0.95, 0.20]
+right_elbow = [0.8, -0.6, -0.2]
+blade = [0.3, 0.7, -0.6]
+two_handed = false
+left_hand = [-0.18, 0.92, 0.12]
+left_elbow = [-0.7, -0.7, 0.1]
+left_fingers = "fist"
+
+# Loaded: the hammer laid back over the right shoulder, the body turned away from the blow.
+[poses.heave]
+from = "ready"
+hips = [0.0, -0.10, -0.08]
+hips_turn = [30, -4, 0]
+chest_turn = [24, -12, 0]
+head_turn = [0, 0, 0]
+right_hand = [0.16, 1.30, 0.10]
+right_elbow = [0.9, -0.3, 0.3]
+blade = [0.62, -0.02, -0.78]
+two_handed = true
+left_elbow = [-0.6, -0.7, 0.4]
+
+# Over the top: the head comes up and over as the hips start back round.
+[poses.over]
+from = "heave"
+hips = [0.0, -0.14, 0.04]
+hips_turn = [10, 4, 0]
+chest_turn = [14, -4, 0]
+right_hand = [0.10, 1.40, 0.24]
+right_elbow = [0.8, -0.5, 0.1]
+blade = [0.45, 0.89, 0.04]
+
+[poses.impact]
+from = "ready"
+hips = [0.0, -0.30, 0.24]
+hips_turn = [-6, 22, 0]
+chest_turn = [-6, 26, 0]
+head_turn = [0, 14, 0]
+left_foot = [-0.16, 0.101, 0.52]
+right_foot_turn = [20, 40]
+right_hand = [0.04, 0.56, 0.54]
+right_elbow = [0.65, -0.75, 0.0]
+blade = [0.05, -0.3, 0.95]
+two_handed = true
+left_elbow = [-0.5, -0.85, -0.1]
+
+# Carried on by the hammer: a short stumble forward over the front foot.
+[poses.dragged]
+from = "impact"
+hips = [0.0, -0.36, 0.30]
+hips_turn = [-8, 30, 0]
+chest_turn = [-6, 34, 0]
+head_turn = [0, 18, 0]
+right_hand = [0.03, 0.50, 0.62]
+blade = [0.3, -0.12, 0.95]
+
+[poses.settle]
+from = "dragged"
+hips = [0.0, -0.30, 0.26]
+hips_turn = [-4, 22, 0]
+chest_turn = [-4, 20, 0]
+right_hand = [0.16, 0.66, 0.46]
+blade = [0.42, -0.02, 0.91]
+
+# Back onto the shoulder: the head comes up first, so the haft's end clears the thighs.
+[poses.shoulder]
+from = "ready"
+hips = [0.0, -0.12, 0.08]
+right_hand = [0.14, 0.92, 0.30]
+blade = [0.35, 0.92, 0.15]
+
+[[keys]]
+t = 0.0
+pose = "ready"
+
+[[keys]]
+t = 0.36
+pose = "heave"
+ease = "out"
+follow = 0.08
+
+[[keys]]
+t = 0.48
+pose = "heave"
+
+[[keys]]
+t = 0.58
+pose = "over"
+ease = "in"
+
+[[keys]]
+t = 0.72
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.15
+
+[[keys]]
+t = 0.84
+pose = "dragged"
+ease = "out"
+follow = 0.2
+
+[[keys]]
+t = 1.20
+pose = "settle"
+
+[[keys]]
+t = 1.45
+pose = "shoulder"
+
+[[keys]]
+t = 1.75
+pose = "ready"
+ease = "out"
+
+[[face]]
+t = 0.36
+over = 0.15
+set = { angry = 0.5 }
+
+[[face]]
+t = 0.72
+over = 0.05
+set = { angry = 1.0, aa = 1.0 }
+
+[[face]]
+t = 1.20
+over = 0.25
+set = { surprised = 0.3 }
+
+[[face]]
+t = 1.75
+over = 0.3

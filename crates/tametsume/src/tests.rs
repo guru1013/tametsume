@@ -1258,3 +1258,18 @@ pose='aim'
     // A game that fires upward sees the bullet leave a level barrel at an angle.
     assert!(upward.issues.iter().any(|i| i.code == "muzzle_off" && i.message.contains("below")));
 }
+
+#[test]
+fn what_a_hammer_strikes_stops_it_not_the_wrists() {
+    // The same slam with and without its hit: landing on something takes the weapon's
+    // momentum, so the wrists are not asked to brake it in the air.
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../motions/hammer/smash.toml")).unwrap();
+    let skeleton = Skeleton::default();
+    let wrist = |text: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(text).unwrap();
+        crate::compile::compile(&spec, &skeleton, None).unwrap().load.unwrap().wrist
+    };
+    let landed = wrist(&text);
+    let missed = wrist(&text.replacen("hit = true", "hit = false", 1));
+    assert!(landed < missed * 0.8, "{landed} vs {missed}");
+}

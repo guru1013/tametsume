@@ -205,6 +205,19 @@ pub fn apply(
                 bodies[body].leash(at(i, s, get), slack);
             }
         }
+        // The blow lands: what is struck stops the weapon and the hands driving it, not the
+        // wrists. They leave the hit at the pace the keys go on at. A weapon still far behind
+        // its pose has not reached what it was meant to strike, and swings on.
+        let landed = bodies[4].value.angle_between(target[i].blade).to_degrees() < 2.0 * SHORT_DEG
+            && bodies[2].value.distance(target[i].right_hand) * 100.0 < SHORT_CM;
+        if hits.contains(&i) && landed {
+            let next = |get: &dyn Fn(&Pose) -> Vec3| (get(frame(i as isize + 1)) - get(frame(i as isize))) / dt;
+            for (body, get) in [(2, &right as &dyn Fn(&Pose) -> Vec3), (3, &left), (4, &blade), (5, &off)] {
+                let u = bodies[body].value;
+                let v = next(get);
+                bodies[body].velocity = if body >= 4 { v - u * v.dot(u.normalize_or(Vec3::NEG_Z)) } else { v };
+            }
+        }
         asked.push(sum);
         let amount = physics.amount.clamp(0.0, 1.0);
         let pose = &mut poses[i];
