@@ -992,3 +992,24 @@ pose = \"guard\"
     assert!(!parry.contains(&"stiff_hit") && !parry.contains(&"small_silhouette"));
     assert!(travel.unwrap() > 10.0);
 }
+
+#[test]
+fn a_motion_is_told_when_it_does_not_end_where_the_next_one_starts() {
+    let dir = std::env::temp_dir().join(format!("tametsume-then-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in MOTIONS {
+        std::fs::write(dir.join(format!("{name}.toml")), std::fs::read_to_string(path(name)).unwrap()).unwrap();
+    }
+    let gap = |then: &str| {
+        let text = std::fs::read_to_string(path("slash_a")).unwrap();
+        std::fs::write(dir.join("ending.toml"), format!("then = \"{then}\"\n{text}")).unwrap();
+        // slash_b follows slash_a, so the two files name each other.
+        let loaded = load(&dir.join("ending.toml"), &Skeleton::default(), &[]).unwrap();
+        crate::check::handover(&loaded.clip, loaded.next.as_ref().unwrap()).map(|i| i.message)
+    };
+    // slash_a ends on the pose it starts from; slash_b starts from slash_a's cancel pose.
+    let (home, combo) = (gap("slash_a.toml"), gap("slash_b.toml"));
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(home, None, "{combo:?}");
+    assert!(combo.as_deref().is_some_and(|m| m.contains("katana_slash_b")), "{combo:?}");
+}

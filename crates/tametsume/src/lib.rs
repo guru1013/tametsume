@@ -21,19 +21,21 @@ pub mod weight;
 use compile::Clip;
 use std::path::Path;
 
-/// A compiled motion and, for a combo attack, the one it follows.
+/// A compiled motion, for a combo attack the one it follows, and the one the game plays
+/// when it ends (`then`).
 pub struct Loaded {
     pub clip: Clip,
     pub previous: Option<Clip>,
+    pub next: Option<Clip>,
 }
 
 /// Read a motion file and everything its `after` chain needs.
 /// `set` overrides `[feel]` values in all of them, such as `("weight", 0.5)`.
 pub fn load(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Loaded, String> {
-    load_at(path, skeleton, set, 0)
+    load_at(path, skeleton, set, 0, true)
 }
 
-fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32) -> Result<Loaded, String> {
+fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32, top: bool) -> Result<Loaded, String> {
     let fail = |e: String| format!("{}: {e}", path.display());
     if depth > 8 {
         return Err(fail("`after` chain is too long or forms a loop".into()));
@@ -49,11 +51,16 @@ fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], de
     }
     let spec: spec::MotionSpec = table.try_into().map_err(|e: toml::de::Error| fail(e.to_string()))?;
     let previous = match &spec.after {
-        Some(file) => Some(load_at(&path.with_file_name(file), skeleton, set, depth + 1)?.clip),
+        Some(file) => Some(load_at(&path.with_file_name(file), skeleton, set, depth + 1, false)?.clip),
         None => None,
     };
+    // Only the motion asked for looks ahead, so `then` and `after` may name each other.
+    let next = match (&spec.then, top) {
+        (Some(file), true) => Some(load_at(&path.with_file_name(file), skeleton, set, depth + 1, false)?.clip),
+        _ => None,
+    };
     let clip = compile::compile(&spec, skeleton, previous.as_ref()).map_err(fail)?;
-    Ok(Loaded { clip, previous })
+    Ok(Loaded { clip, previous, next })
 }
 
 /// A motion compiled, judged and written out.
@@ -76,9 +83,10 @@ pub(crate) fn safe_name(name: &str) -> Result<(), String> {
 /// and `<name>.sheet.png` into `out`.
 pub fn build(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Built, String> {
     let start = std::time::Instant::now();
-    let Loaded { clip, previous } = load(path, skeleton, set)?;
+    let Loaded { clip, previous, next } = load(path, skeleton, set)?;
     safe_name(&clip.name)?;
-    let report = check::check(&clip, previous.as_ref());
+    let mut report = check::check(&clip, previous.as_ref());
+    report.issues.extend(next.and_then(|n| check::handover(&clip, &n)));
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));
     std::fs::write(file(".clip.json"), compile::export(&clip, skeleton).to_string()).map_err(|e| e.to_string())?;

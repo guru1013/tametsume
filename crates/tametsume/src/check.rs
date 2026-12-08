@@ -84,6 +84,29 @@ fn jump(a: &Solved, b: &Solved) -> f32 {
     joints.fold(a.tip.distance(b.tip), f32::max)
 }
 
+/// How far the last frame lies from the first frame of the motion the game plays next,
+/// with ground travel taken out: the game carries the body to where the step ended.
+pub fn handover(clip: &Clip, next: &Clip) -> Option<Issue> {
+    let (a, b) = (clip.frames.last()?, next.frames.first()?);
+    let mut shift = a.position[0] - b.position[0];
+    shift.y = 0.0;
+    let joints = a.position.iter().zip(&b.position).map(|(p, q)| (p.distance(*q + shift), true));
+    let (worst, body) = joints
+        .chain([(a.tip.distance(b.tip + shift), false)])
+        .fold((0.0f32, true), |m, j| if j.0 > m.0 { j } else { m });
+    let cm = worst * 100.0;
+    (cm > 3.0).then(|| Issue {
+        level: "warning",
+        code: "end_gap",
+        t: ((clip.frames.len() - 1) as f32 / FPS as f32 * 1000.0).round() / 1000.0,
+        message: format!(
+            "the last frame is {cm:.0} cm from the first frame of `{}` (worst: {}), so the game pops when it switches; end on that motion's first pose, or key it as the last key",
+            next.name,
+            if body { "a joint" } else { "the weapon tip" }
+        ),
+    })
+}
+
 /// Area of the convex outline around the points.
 fn hull_area(mut points: Vec<Vec2>) -> f32 {
     points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));

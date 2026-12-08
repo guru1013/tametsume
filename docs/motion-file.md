@@ -131,7 +131,7 @@ zanshin → recover.
 ## The rest
 
 At the top: `name`; `cancel`, the time from which the next combo attack may take over (after the
-hit); `loop = true` for a cycle such as an idle, whose last key names the same pose as its first (breath, leads and drags then carry across the seam); `windup = false` for a parry, counter or reflex swat that lands from wherever the character is (the checks stop asking for a bigger, lower hit than the first pose and report `early_travel_cm`, how far the weapon got in the first 0.1 s); `after`, the file of the attack this one follows; `authored_hips`, the hips height the
+hit); `loop = true` for a cycle such as an idle, whose last key names the same pose as its first (breath, leads and drags then carry across the seam); `windup = false` for a parry, counter or reflex swat that lands from wherever the character is (the checks stop asking for a bigger, lower hit than the first pose and report `early_travel_cm`, how far the weapon got in the first 0.1 s); `after`, the file of the attack this one follows; `then`, the file the game plays when this one ends, usually the idle (only checked: `end_gap` says how far the last frame is from that motion's first, with the ground travel taken out); `authored_hips`, the hips height the
 positions were written for, if not the built-in body's.
 
 `[weapon]`: `kind` (`sword`, `dual`, `hammer`, `staff`, `pistol`, `empty`), `length` grip to tip, `handle`

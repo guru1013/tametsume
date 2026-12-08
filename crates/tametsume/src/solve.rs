@@ -163,7 +163,14 @@ fn path(options: &[Vec<Arm>], seed: Option<ArmMemory>) -> Vec<Arm> {
         total = next;
         back.push(from);
     }
-    let mut at = (0..total.len()).min_by(|&a, &b| total[a].total_cmp(&total[b])).unwrap_or(0);
+    // The last frame hands over to whatever the game plays next, usually the idle the motion
+    // began on, so it too ends on the arm its pose would take alone. Otherwise an elbow
+    // swung round during the blow stays round, and the arm pops when the idle starts.
+    let home = (0..total.len()).min_by(|&a, &b| options[options.len() - 1][a].cost.total_cmp(&options[options.len() - 1][b].cost));
+    let mut at = match home {
+        Some(h) if total[h].is_finite() => h,
+        _ => (0..total.len()).min_by(|&a, &b| total[a].total_cmp(&total[b])).unwrap_or(0),
+    };
     let mut chosen = vec![options[options.len() - 1][at]];
     for (i, from) in back.iter().enumerate().rev() {
         at = from[at];

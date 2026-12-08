@@ -196,6 +196,9 @@ pub struct MotionSpec {
     /// Combo: the motion file this one follows, relative to this file. The first key's
     /// pose is replaced by that motion's pose at its `cancel` time.
     pub after: Option<String>,
+    /// The motion file the game plays when this one ends, usually the idle, relative to this
+    /// file. Only checked: the last frame should be that motion's first (`end_gap`).
+    pub then: Option<String>,
     /// Seconds from the start at which the next combo attack may take over.
     pub cancel: Option<f32>,
     /// A cycle, such as an idle: the last key must name the same pose as the first, and the

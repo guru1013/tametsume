@@ -17,7 +17,8 @@ Collect these from the target game. Guessing them is the main source of rework.
 
 1. **Skeleton**: pass the character's `.vrm` or `.glb` file to `--skeleton`.
 2. **Weapon**: grip-to-tip `length`, grip-to-butt `handle`, and how it is mounted (`tilt`, `lean`).
-3. **The idle pose** the game returns to. Make it the first and last key, or the clip will pop.
+3. **The idle pose** the game returns to. Make it the first and last key, or the clip will pop;
+   name the idle's file in `then` and `end_gap` checks it.
 4. **Timing** the game expects: when the blow lands and when the next input is accepted. Put the
    hit key on the former and `cancel` on the latter.
 
@@ -132,6 +133,7 @@ The sheet cannot show a face; check it on the character.
 | `small_silhouette` | extend arm and blade sideways at the follow-through, open the free arm |
 | `stiff_hit` | drop the hips, widen the stance or step |
 | `seam_gap` | the first pose does not match the previous attack's cancel pose |
+| `end_gap` | the last frame is not where the motion named in `then` begins. Key that motion's first pose last; if it already is, the arm or blade still differs: check the elbow hint and `blade` of that key |
 
 ## Finishing
 
