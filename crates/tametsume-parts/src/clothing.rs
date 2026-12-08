@@ -66,6 +66,18 @@ Issues (error unless marked warning; each message says what to change):
   covered_up           (warning) a garment lies wholly under the ones over it
   too_many_triangles   over 14000 for one garment or 40000 in all: lower detail
 
+Judging a change by blind A/B (use this for anything that is decided by how it looks, not by a number):
+  1. Render the old and the new version at the same frames. Make at least 6 pairs, 8 is better.
+  2. Show each pair twice, once with the new version on the left and once on the right, in two separate judge calls
+     (two fresh agents, each given the pairs in its own shuffled order, files named without old or new). Balance the
+     two orders so that half of each call has the new version on the left. Record the shuffle seed and keep the key out
+     of the judge's reach.
+  3. Let the judge answer LEFT, RIGHT or TIE per pair, and say TIE is allowed. Count a preference for a pair only when
+     both of its answers name the same version; any disagreement or TIE is a tie.
+  4. Report the raw LEFT, RIGHT and TIE counts. If one side was picked in over 75 percent of all answers, the run
+     says more about the judge than about the change: it is void, run it again.
+  5. Keep the change only if the new version wins more pairs than it loses. Otherwise revert and say so.
+
 part.json meta: garments[] with type, colors with shade tone, `covers` (skin areas to hide: `hide`, `partial` shares and
 `hide_bands` along bones, measured from the cloth), `springs` (chains for loose hems with their colliders) and pieces.
 ";
