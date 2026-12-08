@@ -184,6 +184,55 @@ pub fn scan<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
 /// no body moves like that, and the eye sees a teleport instead of a motion. Each limit is
 /// just above the fastest frame found in a library of 112 professional clips, sword attacks
 /// and rolls included: wrist 19, head 24, elbow 34, hip 39, shoulder 48, knee 53 degrees.
+/// A joint that jumps for one frame while hardly moving before and after: the arm or leg was
+/// solved another way, which the eye catches even when the jump is small. `angle` is the jump,
+/// `limit` the faster of the two steps beside it.
+pub fn pops<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
+    use Bone::*;
+    let joints = [
+        ("left wrist", LLowerArm, LHand),
+        ("right wrist", RLowerArm, RHand),
+        ("left elbow", LUpperArm, LLowerArm),
+        ("right elbow", RUpperArm, RLowerArm),
+        ("left shoulder", UpperChest, LUpperArm),
+        ("right shoulder", UpperChest, RUpperArm),
+        ("left hip", Hips, LUpperLeg),
+        ("right hip", Hips, RUpperLeg),
+        ("left knee", LUpperLeg, LLowerLeg),
+        ("right knee", RUpperLeg, RLowerLeg),
+    ];
+    let local: Vec<[Quat; 10]> = frames
+        .filter(|r| r.len() >= BODY)
+        .map(|r| joints.map(|(_, parent, child)| r[parent as usize].inverse() * r[child as usize]))
+        .collect();
+    let mut found: Vec<Violation> = Vec::new();
+    for (i, &(joint, ..)) in joints.iter().enumerate() {
+        let steps: Vec<f32> = local
+            .windows(2)
+            .map(|w| 2.0 * w[0][i].dot(w[1][i]).abs().min(1.0).acos().to_degrees())
+            .collect();
+        for (at, w) in steps.windows(3).enumerate() {
+            let beside = w[0].max(w[2]);
+            if w[1] <= 4.0 || w[1] <= beside * 4.0 + 1.0 {
+                continue;
+            }
+            // `windows` starts one step early and a step ends on the next frame.
+            let frame = at + 2;
+            match found.iter_mut().find(|v| v.joint == joint) {
+                Some(v) => {
+                    v.frames += 1;
+                    if w[1] > v.angle {
+                        (v.angle, v.limit, v.frame) = (w[1], beside, frame);
+                    }
+                }
+                None => found.push(Violation { joint: joint.into(), angle: w[1], limit: beside, frame, frames: 1 }),
+            }
+        }
+    }
+    found.sort_by(|a, b| b.angle.total_cmp(&a.angle));
+    found
+}
+
 pub fn snaps<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
     use Bone::*;
     let joints = [

@@ -247,9 +247,11 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         // The blade starts just above the guard, so the fist itself is not counted.
         let mut parts = Vec::new();
         match f.kind {
+            // A long gun can go through a leg; a sidearm lives against the body.
+            Kind::Pistol if f.tip.distance(f.grip) > 0.35 => parts.push((f.grip.lerp(f.tip, 0.3), f.tip, 0.015)),
             Kind::Pistol => {}
             // A hammer hurts only at its head, which is fat; a staff is long at both ends.
-            Kind::Hammer => parts.push((f.grip.lerp(f.tip, 0.8), f.tip, 0.06)),
+            Kind::Hammer => parts.push((f.grip.lerp(f.tip, 0.8), f.tip, f.head)),
             Kind::Staff => {
                 parts.push((f.grip.lerp(f.tip, 0.12), f.tip, 0.01));
                 parts.push((f.pommel, f.grip.lerp(f.pommel, 0.3), 0.01));
@@ -357,6 +359,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             "no arm can hold `blade` as authored ({count} frames, {degrees:.0} degrees at worst); it was turned to [{:.2}, {:.2}, {:.2}] here. Author that, or move `right_hand` or `right_elbow`",
             used.x, used.y, used.z));
     }
+    let turned = at_hit.is_some() || gave[0].2 >= 3;
     let (degrees, t, count, _) = gave[1];
     if count >= 3 {
         issue("warning", "left_hand_adjusted", t, format!(
@@ -383,6 +386,42 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         if (peak.1 - hit).abs() > 0.07 {
             issue("warning", "weak_impact", peak.1, format!(
                 "the blade is fastest at {:.2} s but the hit key is at {hit:.2} s; ease into the hit with `in`", peak.1));
+        }
+    }
+
+    // The lowest the weapon gets: its ends, and for a hammer the side of its head.
+    let low = |f: &Solved| {
+        let end = f.tip.y - if f.kind == Kind::Hammer { f.head } else { 0.0 };
+        let second = f.off.map_or(f32::MAX, |[_, tip]| tip.y);
+        end.min(f.pommel.y).min(second)
+    };
+    if let Some((depth, i)) = frames.iter().enumerate().map(|(i, f)| (-low(f), i)).max_by(|a, b| a.0.total_cmp(&b.0)) {
+        if depth > 0.01 {
+            issue("warning", "weapon_in_floor", i as f32 * dt, format!(
+                "the weapon goes {:.0} cm below the floor; raise `right_hand` or turn `blade` up (props do not shrink with a small body)", depth * 100.0));
+        }
+    }
+
+    // Short of `blade_adjusted`, a turned blade still matters for a prop that has to touch something.
+    let off_at_key = clip
+        .key_times
+        .iter()
+        .map(|&t| ((t * FPS as f32).round() as usize).min(frames.len() - 1))
+        .map(|i| (frames[i].blade_off, i))
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some((degrees, i)) = off_at_key.filter(|&(d, _)| d > 5.0 && !turned) {
+        let used = frames[i].blade_used;
+        issue("hint", "blade_off", i as f32 * dt, format!(
+            "the blade is held {degrees:.0} degrees off `blade`, at [{:.2}, {:.2}, {:.2}]; author that, or move `right_hand` or `right_elbow` if the point must be exact",
+            used.x, used.y, used.z));
+    }
+
+    // Drawings held on twos jump by design.
+    if !clip.stepped {
+        for v in crate::limits::pops(frames.iter().map(|f| &f.rotation[..])).iter().take(3) {
+            issue("warning", "limb_pop", v.frame as f32 * dt, format!(
+                "the {} jumps {:.0} degrees in one frame while moving {:.0} around it ({} such frames); the limb flipped to another solution: turn that elbow hint about 20 degrees, move the hand or foot, or move less between these keys",
+                v.joint, v.angle, v.limit, v.frames));
         }
     }
 

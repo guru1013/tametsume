@@ -36,6 +36,10 @@ Judging (the weakest part today):
 - The hit frame: a hit key now lands on a whole frame with the blade no longer trailing, and
   `blade_adjusted` reports a blade the arm cannot hold on that one frame. Until then the shipped
   examples froze with the blade still raised, 40 degrees or more short of the authored blow
+- Pops and the floor: `limb_pop` reports a joint jumping one frame among still ones (6 of 112
+  professional clips have one at 30 fps; most motions made here do, often at a knee on the hit),
+  `weapon_in_floor` a weapon under the ground. Open: loops (no seam handling), props resting on
+  a point, real prop shapes
 - Timing: `blink_swing` reports a weapon turning over 70 degrees in a frame (reference sword
   attacks stay under 68). Measured but not judged: their swings run about 300 degrees over 6 to
   16 frames, ours 150 to 220 over 4 to 6. Dead holds turned out not to be a problem

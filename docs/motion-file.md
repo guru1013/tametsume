@@ -132,7 +132,7 @@ hit); `after`, the file of the attack this one follows; `authored_hips`, the hip
 positions were written for, if not the built-in body's.
 
 `[weapon]`: `kind` (`sword`, `dual`, `hammer`, `staff`, `pistol`), `length` grip to tip, `handle`
-grip to butt (defaults 0.82 and 0.16), `gap` between the two hands, and how it sits in the fist:
+grip to butt (defaults 0.82 and 0.16), `gap` between the two hands (negative puts the second hand further up, as on a long gun), `head` the radius of a hammer head, and how it sits in the fist:
 `lean` tips the point toward the fingertips, so more in line with the forearm (about 15 for a
 katana, 35 for a level one-handed thrust, which otherwise droops), `tilt` the other way it can
 come off square. In a game, copy both from how the weapon model is attached.

@@ -529,3 +529,42 @@ pose = "there"
     assert!(slide.message.starts_with("the left foot"), "{}", slide.message);
     assert!(slide.message.ends_with("(between poses `here` and `there`)"), "{}", slide.message);
 }
+
+#[test]
+fn a_one_frame_jump_among_still_frames_is_a_pop_and_a_fast_swing_is_not() {
+    use glam::Quat;
+    let at = |degrees: f32| {
+        let mut frame = vec![Quat::IDENTITY; crate::skeleton::BODY];
+        frame[Bone::RLowerArm as usize] = Quat::from_rotation_y(degrees.to_radians());
+        frame
+    };
+    let popped = [0.0, 0.5, 1.0, 6.5, 7.0, 7.5].map(at);
+    let found = crate::limits::pops(popped.iter().map(Vec::as_slice));
+    let elbow = found.iter().find(|v| v.joint == "right elbow").unwrap();
+    assert_eq!(elbow.frame, 3);
+    let swung = [0.0, 8.0, 20.0, 36.0, 48.0, 56.0].map(at);
+    assert!(crate::limits::pops(swung.iter().map(Vec::as_slice)).is_empty());
+}
+
+#[test]
+fn a_hammer_resting_under_the_floor_is_reported() {
+    let motion = r#"
+name = "sunk"
+[weapon]
+kind = "hammer"
+length = 1.2
+[poses.rest]
+right_hand = [0.2, 0.8, 0.3]
+blade = [0.0, -1.0, 0.1]
+[[keys]]
+t = 0.0
+pose = "rest"
+[[keys]]
+t = 0.3
+pose = "rest"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let report = check(&clip, None);
+    assert!(report.issues.iter().any(|i| i.code == "weapon_in_floor"));
+}

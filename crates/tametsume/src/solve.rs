@@ -31,6 +31,10 @@ pub struct Solved {
     pub gave: [f32; 2],
     /// The direction the weapon really points, `[right, up, forward]`.
     pub blade_used: Vec3,
+    /// Degrees between the authored blade and the one held.
+    pub blade_off: f32,
+    /// Radius of a hammer's head.
+    pub head: f32,
     /// How far the left palm is from the haft it should be holding.
     pub haft_gap: f32,
 }
@@ -661,5 +665,7 @@ fn finish(
     Solved {
         rotation, position, grip, tip, pommel, kind: weapon.kind, off, overreach, miss, wrist_bend,
         arms, gave, blade_used, haft_gap,
+        blade_off: pose.blade.angle_between(blade).to_degrees(),
+        head: weapon.head,
     }
 }
