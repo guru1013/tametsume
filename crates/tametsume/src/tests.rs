@@ -332,3 +332,26 @@ pose='a'",
     assert!((at[toe].y - skeleton.rest[toe].y).abs() < 0.005, "{}", at[toe].y);
     assert!(at[foot].y > skeleton.rest[foot].y + 0.04, "{}", at[foot].y);
 }
+
+#[test]
+fn the_report_says_how_far_the_body_turns_into_a_hit() {
+    let turn = |chest: f32| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&format!(
+            "name='s'
+[poses.a]
+[poses.b]
+chest_turn=[{chest}, 0.0, 0.0]
+[[keys]]
+t=0.0
+pose='a'
+[[keys]]
+t=0.15
+pose='b'
+hit=true"
+        ))
+        .unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        check(&clip, None).swing_turn_deg.unwrap()[0]
+    };
+    assert!(turn(80.0) > turn(10.0) + 50.0, "{} {}", turn(80.0), turn(10.0));
+}

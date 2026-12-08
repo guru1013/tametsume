@@ -31,6 +31,9 @@ pub struct Report {
     /// three facings), with the weapon and without it. Bigger reads better at a distance.
     pub silhouette_m2: f32,
     pub body_silhouette_m2: f32,
+    /// How far the chest and the hips turn around the hit that turns them most, in degrees.
+    /// Reported, not judged: professional full cuts turn 156-180 and 80-149, jabs far less.
+    pub swing_turn_deg: Option<[f32; 2]>,
     /// Largest joint jump from the previous attack's cancel frame to this one's start (cm).
     pub seam_cm: Option<f32>,
     pub issues: Vec<Issue>,
@@ -156,6 +159,25 @@ fn rolled_over(frames: &[Solved], v: &crate::limits::Violation) -> bool {
     };
     let before = &frames[v.frame.saturating_sub(1)];
     along(before).angle_between(along(&frames[v.frame])).to_degrees() < v.angle * 0.4
+}
+
+/// The largest turn between any two frames of the strike: 0.2 s before the hit to 0.13 s after.
+fn swing_turn(clip: &Clip, bone: Bone) -> Option<f32> {
+    let last = clip.frames.len() - 1;
+    clip.hits
+        .iter()
+        .map(|&hit| {
+            let at = (hit * FPS as f32).round() as usize;
+            let turns: Vec<Quat> = clip.frames[at.saturating_sub(12).min(last)..=(at + 8).min(last)]
+                .iter()
+                .map(|f| f.rotation[bone as usize])
+                .collect();
+            turns
+                .iter()
+                .flat_map(|a| turns.iter().map(move |b| a.angle_between(*b).to_degrees()))
+                .fold(0.0, f32::max)
+        })
+        .reduce(f32::max)
 }
 
 pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
@@ -436,6 +458,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         max_wrist_bend_deg: wrist.0,
         silhouette_m2: largest,
         body_silhouette_m2: frames.iter().map(|f| silhouette(f, false)).fold(0.0, f32::max),
+        swing_turn_deg: swing_turn(clip, Bone::UpperChest).zip(swing_turn(clip, Bone::Hips)).map(|(c, h)| [c.round(), h.round()]),
         seam_cm: seam,
         issues,
     }
