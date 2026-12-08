@@ -27,6 +27,10 @@ Order of keys: idle → wind-up (`out`) → hold → impact (`in`, `hit = true`)
 (`snap`, `follow`) → zanshin → idle (`out`). Name the hold with the same pose as the wind-up so
 it keeps creeping (`drift`).
 
+- Feet roll as real ones do: raise a heel with a positive `foot_turn` pitch and the ball stays
+  planted while the ankle travels over it; a negative pitch rolls on the heel. A back leg too
+  short to stay flat lifts its own heel. `weight_on_left_at_hit` says which leg carries the
+  blow: a cut that steps in should have most of it on the front foot.
 - Compared with idle, acting poses sit lower, step wider and lean more. Otherwise the move
   reads weightless however fast it is (the `stiff_hit` hint).
 - Twist the chest against the hips in the wind-up and let it pass through in the follow-through.

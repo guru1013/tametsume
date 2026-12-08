@@ -392,6 +392,37 @@ fn shrug(skeleton: &Skeleton, frame: &mut Frame, side: usize, target: Vec3) {
     place(skeleton, &mut frame.position, &frame.rotation, upper);
 }
 
+/// A foot as authored, and where its ankle goes when it pitches.
+struct Step {
+    at: Vec3,
+    yaw: f32,
+    /// Height of the ankle of a foot standing flat.
+    ankle: f32,
+    /// From the ankle to the ball of the foot at rest.
+    toe: Vec3,
+    airborne: f32,
+}
+
+impl Step {
+    /// A foot on the floor rolls over what touches it: the ball when the heel lifts, the
+    /// heel when the toes do. That point stays put and the ankle travels round it.
+    fn ankle_at(&self, pitch: f32) -> Vec3 {
+        let sole = turn(Vec3::new(self.yaw, pitch, 0.0));
+        let pivot = if pitch > 0.0 {
+            self.toe
+        } else {
+            Vec3::new(0.0, -self.ankle, self.ankle * 0.5)
+        };
+        let tiptoe = 0.12 * pitch.max(0.0).to_radians().sin();
+        let stand = Vec3::new(self.at.x, self.at.y.min(self.ankle).max(self.at.y - tiptoe), self.at.z);
+        let rolled = stand + turn(Vec3::new(self.yaw, 0.0, 0.0)) * pivot - sole * pivot;
+        // In the air the ankle is where it was put, still never leaving the toes underground.
+        let toe_at = self.at.y + (sole * self.toe).y;
+        let free = self.at + Vec3::Y * (self.ankle + self.toe.y - toe_at).max(0.0);
+        rolled.lerp(free, self.airborne)
+    }
+}
+
 /// Where a closed fist holds a haft, from the wrist, in the hand's own frame: level with
 /// the knuckles and a third of that length into the palm. `side` 0 is left.
 fn palm(skeleton: &Skeleton, side: usize) -> Vec3 {
@@ -569,21 +600,30 @@ fn finish(
         let facing = turn(Vec3::new(yaw, 0.0, 0.0));
         let pole = (facing * Vec3::NEG_Z + hips * Vec3::NEG_Z * 0.4).normalize();
         let leg = limb(skeleton, &position, [up, low, foot], Vec3::NEG_Z);
-        let sole = turn(Vec3::new(yaw, pose.foot_turn[s].y, 0.0));
-        // A foot pitched onto its toes lifts the heel; it does not push them into the floor.
-        let toe_at = pose.feet[s].y + (sole * skeleton.offset(toe as usize)).y;
-        let target = pose.feet[s] + Vec3::Y * (skeleton.rest[toe as usize].y - toe_at).max(0.0);
+        let offset = skeleton.offset(toe as usize);
+        let tiptoe = 0.12 * pose.foot_turn[s].y.max(0.0).to_radians().sin();
+        let height = pose.feet[s].y - skeleton.rest[foot as usize].y - tiptoe;
+        let airborne = ((height - 0.04) / 0.1).clamp(0.0, 1.0);
+        let step = Step { at: pose.feet[s], yaw, ankle: skeleton.rest[foot as usize].y, toe: offset, airborne };
+        let mut pitch = pose.foot_turn[s].y;
+        // A planted foot a stretched leg cannot keep flat comes up onto its ball.
+        let reach = skeleton.offset(low as usize).length() + skeleton.offset(foot as usize).length();
+        let short = |p: f32| position[up as usize].distance(step.ankle_at(p)) - reach * 0.999;
+        let limit = pitch + 40.0;
+        while airborne < 0.5 && pitch < limit && short(pitch) > 0.0 && short(pitch + 2.0) < short(pitch) {
+            pitch += 2.0;
+        }
+        let sole = turn(Vec3::new(yaw, pitch, 0.0));
+        let target = step.ankle_at(pitch);
         let (upper, lower, knee, ankle, over) = two_bone(leg, target, pole);
         overreach[2 + s] = over;
         miss[2 + s] = toward(ankle, target);
         rotation[up as usize] = upper;
         rotation[low as usize] = lower;
         rotation[foot as usize] = sole;
-        // Toes stay flat on the floor, and point with the foot once it leaves it.
-        let tiptoe = 0.12 * pose.foot_turn[s].y.max(0.0).to_radians().sin();
-        let height = pose.feet[s].y - skeleton.rest[foot as usize].y - tiptoe;
-        let airborne = ((height - 0.04) / 0.1).clamp(0.0, 1.0);
-        rotation[toe as usize] = facing.slerp(rotation[foot as usize], airborne);
+        // The foot bends at the ball: the toes stay flat while the heel is up. With the toes
+        // up, or off the floor, they go with the foot.
+        rotation[toe as usize] = if pitch < 0.0 { sole } else { facing.slerp(sole, airborne) };
         position[low as usize] = knee;
         position[foot as usize] = ankle;
         place(skeleton, &mut position, &rotation, toe as usize);

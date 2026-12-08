@@ -428,3 +428,60 @@ pose='a'",
     let lean = |b: Bone| -(clip.frames[0].rotation[b as usize] * glam::Vec3::Y).z;
     assert!(lean(Bone::Spine) > 0.2 && lean(Bone::UpperChest) < -0.2, "{} {}", lean(Bone::Spine), lean(Bone::UpperChest));
 }
+
+#[test]
+fn a_foot_rolls_over_its_ball_and_lifts_the_heel_when_the_leg_runs_out() {
+    let skeleton = Skeleton::default();
+    let stand = |extra: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&format!(
+            "name='s'
+[poses.a]
+{extra}
+[[keys]]
+t=0.0
+pose='a'
+[[keys]]
+t=0.2
+pose='a'"
+        ))
+        .unwrap();
+        crate::compile::compile(&spec, &skeleton, None).unwrap().frames.remove(0)
+    };
+    let (toe, foot) = (Bone::RToe as usize, Bone::RFoot as usize);
+    let (flat, raised) = (stand(""), stand("right_foot_turn=[0.0, 40.0]"));
+    // The ball stays where it was; the ankle goes up and forward (-Z) over it.
+    assert!(flat.position[toe].distance(raised.position[toe]) < 0.005);
+    assert!(raised.position[foot].y > flat.position[foot].y + 0.04);
+    assert!(raised.position[foot].z < flat.position[foot].z - 0.04);
+
+    // A back foot out of reach of a flat sole comes onto its ball instead of floating.
+    let lunge = stand("hips=[0.0, -0.1, 0.25]
+right_foot=[0.1, 0.101, -0.28]");
+    assert!(lunge.position[foot].y > skeleton.rest[foot].y + 0.03, "{}", lunge.position[foot].y);
+    assert!((lunge.position[toe].y - skeleton.rest[toe].y).abs() < 0.01, "{}", lunge.position[toe].y);
+}
+
+#[test]
+fn the_report_says_which_foot_carries_the_hit() {
+    let over = |hips: f32| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&format!(
+            "name='s'
+[poses.a]
+hips=[{hips}, -0.1, 0.0]
+left_foot=[-0.25, 0.101, 0.0]
+right_foot=[0.25, 0.101, 0.0]
+[[keys]]
+t=0.0
+pose='a'
+[[keys]]
+t=0.2
+pose='a'
+hit=true"
+        ))
+        .unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        check(&clip, None).weight_on_left_at_hit[0]
+    };
+    assert!(over(-0.18) > 70, "{}", over(-0.18));
+    assert!(over(0.18) < 30, "{}", over(0.18));
+}

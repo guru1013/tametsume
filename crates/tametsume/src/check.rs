@@ -34,6 +34,9 @@ pub struct Report {
     /// How far the chest and the hips turn around the hit that turns them most, in degrees.
     /// Reported, not judged: professional full cuts turn 156-180 and 80-149, jabs far less.
     pub swing_turn_deg: Option<[f32; 2]>,
+    /// Percent of the body's weight over the left foot at each hit, the rest over the right:
+    /// where the centre of mass falls between the two. Reported, not judged.
+    pub weight_on_left_at_hit: Vec<u8>,
     /// Largest joint jump from the previous attack's cancel frame to this one's start (cm).
     pub seam_cm: Option<f32>,
     pub issues: Vec<Issue>,
@@ -159,6 +162,28 @@ fn rolled_over(frames: &[Solved], v: &crate::limits::Violation) -> bool {
     };
     let before = &frames[v.frame.saturating_sub(1)];
     along(before).angle_between(along(&frames[v.frame])).to_degrees() < v.angle * 0.4
+}
+
+/// Where the centre of mass falls from the right foot (0) to the left (1), seen from above.
+fn left_share(f: &Solved) -> f32 {
+    use Bone::*;
+    let p = |b: Bone| f.position[b as usize];
+    // Rough shares of body weight by segment.
+    let mut parts = vec![(Head, Head, 8.0), (Hips, UpperChest, 30.0), (UpperChest, Neck, 20.0)];
+    for [upper, lower, hand, thigh, shin, foot] in [
+        [LUpperArm, LLowerArm, LHand, LUpperLeg, LLowerLeg, LFoot],
+        [RUpperArm, RLowerArm, RHand, RUpperLeg, RLowerLeg, RFoot],
+    ] {
+        parts.extend([(upper, lower, 2.7), (lower, hand, 2.2), (thigh, shin, 10.0), (shin, foot, 6.0)]);
+    }
+    let total: f32 = parts.iter().map(|p| p.2).sum();
+    let centre = parts.iter().map(|&(a, b, w)| (p(a) + p(b)) * 0.5 * (w / total)).sum::<Vec3>();
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    // The middle of each sole, between the ankle and the ball.
+    let left = flat((p(LFoot) + p(LToe)) * 0.5);
+    let right = flat((p(RFoot) + p(RToe)) * 0.5);
+    let across = left - right;
+    ((flat(centre) - right).dot(across) / across.length_squared().max(1e-4)).clamp(0.0, 1.0)
 }
 
 /// The largest turn between any two frames of the strike: 0.2 s before the hit to 0.13 s after.
@@ -475,6 +500,14 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         silhouette_m2: largest,
         body_silhouette_m2: frames.iter().map(|f| silhouette(f, false)).fold(0.0, f32::max),
         swing_turn_deg: swing_turn(clip, Bone::UpperChest).zip(swing_turn(clip, Bone::Hips)).map(|(c, h)| [c.round(), h.round()]),
+        weight_on_left_at_hit: clip
+            .hits
+            .iter()
+            .map(|t| {
+                let at = ((t * FPS as f32).round() as usize).min(frames.len() - 1);
+                (left_share(&frames[at]) * 100.0).round() as u8
+            })
+            .collect(),
         seam_cm: seam,
         issues,
     }
