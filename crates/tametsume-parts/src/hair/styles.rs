@@ -219,7 +219,8 @@ impl Hair<'_> {
                 let k = r as f32 / rows as f32;
                 let root = lerp(0.35, 1.0, smooth(0.0, 0.25, k));
                 let end = match tip {
-                    Tip::Pointed => (1.0 - smooth(0.5, 1.0, k)).max(0.0).powf(0.9),
+                    Tip::Pointed | Tip::Sharp => (1.0 - smooth(0.5, 1.0, k)).max(0.0).powf(0.9),
+                    Tip::Soft => (1.0 - smooth(0.4, 1.0, k)).max(0.0).powf(0.5),
                     Tip::Round => (1.0 - smooth(0.7, 1.0, k).powi(2)).max(0.0).sqrt(),
                     Tip::Blunt => if r == rows { 0.0 } else { 1.0 - 0.35 * smooth(0.8, 0.98, k) },
                 };
@@ -240,7 +241,10 @@ impl Hair<'_> {
         }
         let (length, volume, curl, part) = (s.num("bangs.length"), s.num("bangs.volume"), s.num("bangs.curl"), s.num("bangs.part"));
         let clumps = s.whole("bangs.clumps");
-        let tip = Tip::of(s.text("bangs.tip"));
+        let tip = match Tip::of(s.text("bangs.tip")) {
+            Tip::Pointed => Tip::Soft,
+            t => t,
+        };
         let end = 0.5 - length;
         let lift = self.lift() + 0.012;
         let thick = 0.03 + 0.04 * volume;

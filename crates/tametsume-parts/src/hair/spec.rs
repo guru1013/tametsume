@@ -25,7 +25,7 @@ const fn d(key: &'static str, kind: Kind, default: &'static str, doc: &'static s
 
 use Kind::{Choice, Color, Number, Switch, Whole};
 
-const TIPS: &[&str] = &["pointed", "round", "blunt"];
+const TIPS: &[&str] = &["pointed", "sharp", "round", "blunt"];
 
 pub const DEFS: &[Def] = &[
     d("color", Color, "#6a4c8c", "Hair in light."),

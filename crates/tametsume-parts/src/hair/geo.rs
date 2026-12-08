@@ -206,6 +206,9 @@ pub fn add(surface: &mut Surface, vertices: &[Vertex], triangles: &[[usize; 3]],
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tip {
     Pointed,
+    /// Pointed, but with a rounded nose, as bangs end.
+    Soft,
+    Sharp,
     Round,
     Blunt,
 }
@@ -215,6 +218,7 @@ impl Tip {
         match name {
             "round" => Tip::Round,
             "blunt" => Tip::Blunt,
+            "sharp" => Tip::Sharp,
             _ => Tip::Pointed,
         }
     }
@@ -223,7 +227,7 @@ impl Tip {
     fn reach(self, f: f32, peak: f32) -> f32 {
         let spike = if f < peak { f / peak } else { (1.0 - f) / (1.0 - peak) }.clamp(0.0, 1.0);
         match self {
-            Tip::Pointed => spike.powf(1.3),
+            Tip::Pointed | Tip::Sharp | Tip::Soft => spike.powf(1.3),
             Tip::Round => (f * PI).sin().max(0.0).powf(0.5),
             // Cut square, with a slit between locks.
             Tip::Blunt => smooth(0.0, 0.22, f.min(1.0 - f)),
@@ -489,7 +493,7 @@ fn strip(out: &mut Surface, nodes: &[Node], (from, length): (f32, f32), half: f3
 pub fn taper(s: f32, tip: Tip) -> f32 {
     let root = lerp(0.55, 1.0, smooth(0.0, 0.25, s));
     root * match tip {
-        Tip::Pointed => (1.0 - smooth(0.35, 1.0, s).powf(1.4)).max(0.0),
+        Tip::Pointed | Tip::Sharp | Tip::Soft => (1.0 - smooth(0.35, 1.0, s).powf(1.4)).max(0.0),
         Tip::Round => (1.0 - smooth(0.6, 1.0, s).powi(3)).max(0.0).sqrt(),
         Tip::Blunt => 1.0 - 0.15 * smooth(0.5, 1.0, s),
     }

@@ -387,6 +387,42 @@ pub fn sawtooth(t: &Teeth) -> bool {
     t.count >= 3 && t.spacing_cv < 0.35 && t.depth_cv < 0.5
 }
 
+/// Sharp inverted V points along a lower edge: tips that stand at least 0.03 below both
+/// neighbouring peaks and whose sides meet in under 80 degrees. Returns how many there are.
+pub fn sharp_tips(profile: &[(f32, f32)]) -> usize {
+    const WINDOW: usize = 16;
+    const STEP: f32 = 0.008;
+    let h: Vec<f32> = profile.iter().map(|p| p.1).collect();
+    let mut count = 0;
+    let mut last = None::<usize>;
+    for i in 0..h.len() {
+        let (a, b) = (i.saturating_sub(WINDOW), (i + WINDOW).min(h.len() - 1));
+        if h[a..=b].iter().any(|&v| v < h[i]) {
+            continue;
+        }
+        // Several equal minima in a row are one tip.
+        if last.is_some_and(|l| i - l < 4) {
+            last = Some(i);
+            continue;
+        }
+        last = Some(i);
+        let left = h[a..=i].iter().cloned().fold(f32::MIN, f32::max);
+        let right = h[i..=b].iter().cloned().fold(f32::MIN, f32::max);
+        let depth = left.min(right) - h[i];
+        if depth < 0.03 {
+            continue;
+        }
+        let half = h[i] + depth / 2.0;
+        let l = (a..i).rev().find(|&j| h[j] >= half).map_or(WINDOW, |j| i - j);
+        let r = (i..=b).find(|&j| h[j] >= half).map_or(WINDOW, |j| j - i);
+        let width = (l + r) as f32 * STEP;
+        if 2.0 * (width / depth).atan() < 80f32.to_radians() {
+            count += 1;
+        }
+    }
+    count
+}
+
 /// The forehead edge of the bangs seen from the front.
 pub fn bangs_hem(head: &Head, mesh: &Mesh) -> Vec<(f32, f32)> {
     let mut hair = Raster::new((-0.4, -0.5), (0.4, 0.5), 0.008);
@@ -675,6 +711,10 @@ pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
         }
     }
     let hemline = teeth(&back_hem(&mesh, &part.pieces), 0.03);
+    let points = sharp_tips(&bangs_hem(&head, &mesh));
+    if points >= 2 && part.meta["bangs_sharp"] != true {
+        fail("error", "sawtooth", format!("the bangs end in {points} sharp inverted V points: round the tips (bangs.tip round or blunt), use wider locks that overlap, or let some locks end in a soft curve"));
+    }
     for (what, t) in [("bangs", &fringe), ("back hem", &hemline)] {
         if sawtooth(t) {
             fail("error", "sawtooth", format!("the {what} end in {} small teeth of one size (spacing varies {:.0}%, depth {:.0}%): build them from 5 to 9 clumps of different lengths and widths, each its own point, or for the back from 3 to 6 large locks", t.count, t.spacing_cv * 100.0, t.depth_cv * 100.0));
@@ -717,6 +757,7 @@ pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
         "forehead_cover": part.meta["bangs_length"].as_f64().map_or(1.0, |a| round(forehead_cover(&bangs_hem(&head, &mesh), 0.5 - a as f32).0)),
         "shoulder_shelf": round(ledge),
         "stand_off": [round(wide), round(deep), round(rise)],
+        "bangs_points": points,
         "bangs_teeth": [fringe.count, round(fringe.spacing_cv), round(fringe.depth_cv)],
         "hem_teeth": [hemline.count, round(hemline.spacing_cv), round(hemline.depth_cv)],
         "spring_chains": springs["chains"].as_array().map_or(0, Vec::len),

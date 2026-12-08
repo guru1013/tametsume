@@ -25,7 +25,7 @@ Lengths are head heights below the crown: 0.5 the top of the eyes, 1 the chin.
                   ring 0..1 (the angel ring, one highlight band round the head; 0 none);
                   triangle_budget 2000..40000
 [hair.bangs]      style none|blunt|parted|swept; length 0.15..1.2; cover 0.1..1; volume 0..1; clumps 3..10;
-                  curl -1..1 (+ turns in); tip pointed|round|blunt; part -1..1
+                  curl -1..1 (+ turns in); tip pointed|sharp|round|blunt; part -1..1
 [hair.sides]      locks before the ears: length 0..2.6 (below 0.2 none); volume 0..1;
                   clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1
 [hair.back]       style hang|gathered (gathered needs tails); length 0.5..3.0; volume 0..1;
@@ -190,6 +190,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     let mut meta = meta;
     if spec.text("bangs.style") != "none" {
         meta["bangs_length"] = json!(spec.num("bangs.length"));
+        meta["bangs_sharp"] = json!(spec.text("bangs.tip") == "sharp");
         meta["bangs_cover"] = json!(spec.num("bangs.cover"));
     }
     let mut part = Part { pieces, meta, ..Part::default() };

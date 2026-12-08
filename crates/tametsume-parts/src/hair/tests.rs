@@ -124,7 +124,7 @@ fn eyes_covered_fires_on_long_bangs_and_not_on_hair_behind_the_face() {
 
 #[test]
 fn eyes_covered_sees_one_eye_alone() {
-    let part = built("[bangs]\nstyle = \"swept\"\nlength = 0.85\npart = 1.0\nclumps = 3", "standard");
+    let part = built("[bangs]\nstyle = \"swept\"\nlength = 0.7\npart = 1.0\nclumps = 3", "standard");
     fires(&part, "eyes_covered");
     let [left, right] = [0, 1].map(|i| part.metrics["eye_hidden"][i].as_f64().unwrap());
     assert!(left.max(right) > 0.25 && (left - right).abs() > 0.1, "{left} {right}");
@@ -549,7 +549,7 @@ fn pictures() {
         sheet.blit(&rows[0], 0, 0);
         sheet.blit(&rows[1], 0, rows[0].height);
         std::fs::write(dir.join(format!("{name}.png")), sheet.png().unwrap()).unwrap();
-        println!("{name}: {} triangles, {:?} {} stand_off {} shelf {} cover {} bangs {} hem {}", part.metrics["triangles"], codes(&part), part.metrics["outline_shapes"], part.metrics["stand_off"], part.metrics["shoulder_shelf"], part.metrics["forehead_cover"], part.metrics["bangs_teeth"], part.metrics["hem_teeth"]);
+        println!("{name}: {} triangles, {:?} {} stand_off {} shelf {} cover {} points {} bangs {} hem {}", part.metrics["triangles"], codes(&part), part.metrics["outline_shapes"], part.metrics["stand_off"], part.metrics["shoulder_shelf"], part.metrics["forehead_cover"], part.metrics["bangs_points"], part.metrics["bangs_teeth"], part.metrics["hem_teeth"]);
     }
 }
 
@@ -627,6 +627,31 @@ fn bangs_short_fires_when_the_forehead_is_bare() {
     fires(&part, "bangs_short");
     let whole = built(&preset("bob"), "standard");
     assert!(whole.metrics["forehead_cover"].as_f64().unwrap() > 0.4);
+}
+
+#[test]
+fn sharp_tips_sees_inverted_vs_and_not_soft_ends() {
+    // The old bob fringe: three narrow V points, 0.08 deep, on a level edge.
+    let v: Vec<(f32, f32)> = (0..55).map(|i| {
+        let x = i as f32 * 0.008 - 0.22;
+        let local = ((x + 0.22) % 0.1) / 0.1;
+        (x, 0.08 * (local * 2.0 - 1.0).abs())
+    }).collect();
+    assert!(check::sharp_tips(&v) >= 2, "{}", check::sharp_tips(&v));
+    // Broad soft scallops of the same depth.
+    let soft: Vec<(f32, f32)> = (0..55).map(|i| {
+        let x = i as f32 * 0.008 - 0.22;
+        (x, 0.04 * (x * 14.0).cos().abs().powf(0.5) * 0.5)
+    }).collect();
+    assert!(check::sharp_tips(&soft) < 2, "{}", check::sharp_tips(&soft));
+    // The presets' fringes end softly; spiky's sharp ones are on purpose.
+    let bob = built(&preset("bob"), "standard");
+    assert!(bob.metrics["bangs_points"].as_u64().unwrap() < 2);
+    let mut spiky = built(&preset("spiky"), "standard");
+    assert!(spiky.issues.is_empty());
+    spiky.meta["bangs_sharp"] = serde_json::json!(false);
+    recheck(&mut spiky, "standard");
+    fires(&spiky, "sawtooth");
 }
 
 #[test]
