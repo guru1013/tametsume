@@ -205,6 +205,27 @@ pub fn rest_frame(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
     (vec3(-0.34, low.y - 0.02, low.z - 0.02), vec3(0.34, high.y + 0.02, high.z + 0.02))
 }
 
+/// The pose the shoes ask for, if any: the feet pitched about the character's right axis and
+/// the figure lifted.
+fn stance_of(rig: &Rig, rest: &[Vec3; COUNT]) -> Option<Pose> {
+    let s = rig.notes.get("stance").filter(|s| s.is_object())?;
+    let number = |key: &str| s[key].as_f64().unwrap_or(0.0) as f32;
+    let (foot, toes) = (number("foot_deg").to_radians(), number("toes_deg").to_radians());
+    let mut rotation = [Quat::IDENTITY; COUNT];
+    for (f, t) in [(body::L_FOOT, body::L_TOE), (body::R_FOOT, body::R_TOE)] {
+        rotation[f] = Quat::from_rotation_x(foot);
+        rotation[t] = Quat::from_rotation_x(foot + toes);
+    }
+    let mut position = [Vec3::ZERO; COUNT];
+    for i in 0..COUNT {
+        position[i] = match PARENTS[i] {
+            -1 => rest[i] + Vec3::Y * number("rise_m"),
+            p => position[p as usize] + rotation[p as usize] * (rest[i] - rest[p as usize]),
+        };
+    }
+    Some(Pose { position, rotation })
+}
+
 /// A sheet: the model at rest from four sides and close up, and for each clip six frames from
 /// the front and from the side. The grey bar is a weapon laid where the tool says it is held.
 pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String> {
@@ -212,10 +233,14 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
     if loaded.meshes.len() != rig.surfaces.iter().filter(|s| !s.indices.is_empty()).count() {
         return Err("the written file and the model disagree on the meshes".into());
     }
-    let columns = 6;
+    let columns = 7;
     let rows = 1 + 2 * clips.len();
     let mut sheet = Image::new(columns * (W + 2), rows * (H + 2), [196, 199, 210]);
-    let at_rest: Vec<(Vec<Vec3>, Vec<Vec3>)> = loaded.meshes.iter().map(|m| (m.positions.clone(), m.normals.clone())).collect();
+    // Standing as the shoes ask: heels pitch the feet and lift the figure.
+    let at_rest: Vec<(Vec<Vec3>, Vec<Vec3>)> = match stance_of(rig, &rest) {
+        Some(stood) => loaded.meshes.iter().map(|m| skin_mesh(&rest, &stood, m)).collect(),
+        None => loaded.meshes.iter().map(|m| (m.positions.clone(), m.normals.clone())).collect(),
+    };
     let still = render_model(rig, loaded, &at_rest, None);
     let renderer = Renderer::new(&still);
     let (_, high) = bounds(at_rest.iter().flat_map(|m| m.0.iter().copied()));
@@ -230,6 +255,10 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
     for (column, ((l, h), yaw)) in close.into_iter().enumerate() {
         sheet.blit(&renderer.picture(&look(l, h, yaw, W, H)), column * (W + 2), 0);
     }
+    // The game's camera: high and far, the figure about 150 pixels tall, seen from above.
+    let mut game = look(whole.0, whole.1, 20.0, 100, 160);
+    game.pitch = 35.0;
+    sheet.blit(&renderer.picture(&game), 6 * (W + 2) + 10, 10);
     for (number, clip) in clips.iter().enumerate() {
         let frames = chosen_frames(clip);
         let poses: Vec<Pose> = frames.iter().map(|&f| forward(&rest, clip, f)).collect();

@@ -167,7 +167,7 @@ fn pieces(solids: &[Solid], wearer: &Wearer, spec: &Spec) -> Vec<Piece> {
                 p.normals.extend(normals);
                 p.indices.extend(indices.iter().map(|i| i + first));
             }
-            None => out.push(Piece { name, color, positions: points.iter().map(|q| *q + shift).collect(), normals, indices, weights: Vec::new(), bone: at }),
+            None => out.push(Piece { name, color, positions: points.iter().map(|q| *q + shift).collect(), normals, indices, weights: Vec::new(), bone: at, shade: None }),
         }
     }
     out
@@ -440,7 +440,7 @@ fn frame_arrows(frame: &check::Frame, at: Vec3, wearer: &Wearer) -> Vec<Piece> {
             let turn = glam::Quat::from_rotation_arc(Vec3::Z, dir);
             solid.map(|p| turn * p);
             let (positions, normals, indices) = solid.shaded();
-            Piece { name: name.into(), color, positions: positions.iter().map(|p| *p + at).collect(), normals, indices, weights: Vec::new(), bone }
+            Piece { name: name.into(), color, positions: positions.iter().map(|p| *p + at).collect(), normals, indices, weights: Vec::new(), bone, shade: None }
         })
         .collect()
 }

@@ -448,6 +448,36 @@ pub fn build_rig(spec: &Spec) -> Result<Rig, String> {
 
 /// The same with parts given as built, and the body mesh's grid step.
 pub fn build_rig_with(spec: &Spec, extra: Vec<(String, String, Part)>, step: f32) -> Result<Rig, String> {
+    build_rig_mounted(spec, extra, step, None)
+}
+
+/// The weapon's mount in the hand, from the motion tool's own account of a clip: the blade
+/// direction in the right hand's frame, averaged over the clip, and how far any frame is from it.
+fn hand_mount(rest: &[Vec3; COUNT], clip: &pose::Clip) -> Option<(Vec3, f32)> {
+    let mut sum = Vec3::ZERO;
+    let mut locals = Vec::new();
+    for frame in 0..clip.rotations.len().min(clip.check.len()) {
+        let p = pose::forward(rest, clip, frame);
+        let c = clip.check[frame];
+        let along = Vec3::new(c[3], c[4], c[5]).normalize_or_zero();
+        if along == Vec3::ZERO {
+            continue;
+        }
+        let local = p.rotation[body::R_HAND].inverse() * along;
+        sum += local;
+        locals.push(local);
+    }
+    let mean = sum.normalize_or_zero();
+    if locals.is_empty() || mean == Vec3::ZERO {
+        return None;
+    }
+    let spread = locals.iter().map(|l| l.dot(mean).clamp(-1.0, 1.0).acos().to_degrees()).fold(0.0f32, f32::max);
+    Some((mean, spread))
+}
+
+/// The same, with the weapon turned about the palm to lie as the clip holds it: its point along
+/// the blade the motion tool writes, its edge toward the knuckles.
+pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: f32, mount: Option<&pose::Clip>) -> Result<Rig, String> {
     let preset = figure::preset(&spec.body).ok_or_else(|| {
         let known: Vec<&str> = figure::presets().iter().map(|p| p.0.as_str()).collect();
         format!("no body preset `{}`; one of {}", spec.body, known.join(", "))
@@ -532,16 +562,52 @@ pub fn build_rig_with(spec: &Spec, extra: Vec<(String, String, Part)>, step: f32
 
     // Parts.
     let mut part_notes = Vec::new();
+    let mut mount_notes: Vec<serde_json::Value> = Vec::new();
+    let mut worn_stance = json!(null);
     for (kind, name, part) in &parts {
         let errors: Vec<String> = part.issues.iter().filter(|i| i.level == "error").map(|i| format!("{}: {}", i.code, i.message)).collect();
         if !errors.is_empty() {
             return Err(format!("part `{name}` ({kind}) has errors: {}", errors.join("; ")));
         }
         for piece in part.pieces.iter().filter(|p| !p.indices.is_empty()) {
-            let (positions, normals, skin) = to_t_pose(piece, &wearer, &rig.joints);
+            let (mut positions, mut normals, skin) = to_t_pose(piece, &wearer, &rig.joints);
+            if kind == "weapon" && piece.bone == BONES.iter().position(|b| b.0 == "rightHand").unwrap_or(usize::MAX) {
+                if let (Some(clip), Some(frame)) = (mount, part.meta.get("frame")) {
+                    let direction = |key: &str| -> Option<Vec3> {
+                        let a = frame.get(key)?.as_array()?;
+                        Some(Vec3::new(a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32))
+                    };
+                    if let (Some(point), Some(edge), Some((want, spread))) = (direction("point"), direction("edge"), hand_mount(&rig.joints, clip)) {
+                        // Where the weapon's axes stand in the T-pose hand now, and where they should.
+                        let hand = rig.joints[body::R_HAND];
+                        let palm = wearer.joint("rightHand").unwrap_or(Vec3::ZERO);
+                        let middle = wearer.joint("rightMiddleProximal").unwrap_or(palm + Vec3::new(0.0, -0.07, 0.0));
+                        let t_middle = rig.joints[body::finger(1, 2, 0)];
+                        let turn = Quat::from_rotation_arc((middle - palm).normalize_or(Vec3::NEG_Y), (t_middle - hand).normalize_or(Vec3::NEG_X));
+                        let (now_point, now_edge) = (turn * point, turn * edge);
+                        // Knuckles face up in the T-pose (palm down); keep the edge across the point.
+                        let knuckles = Vec3::Y;
+                        let want_edge = (knuckles - want * knuckles.dot(want)).normalize_or(Vec3::Y);
+                        let first = Quat::from_rotation_arc(now_point.normalize_or(Vec3::NEG_Z), want);
+                        let rolled = (first * now_edge).normalize_or(Vec3::Y);
+                        let roll = Quat::from_axis_angle(want, rolled.cross(want_edge).dot(want).atan2(rolled.dot(want_edge)));
+                        let q = roll * first;
+                        // About the palm's place in the T-pose hand.
+                        let pivot = hand + turn * (palm.lerp(middle, 0.8) - palm);
+                        for p in positions.iter_mut() {
+                            *p = pivot + q * (*p - pivot);
+                        }
+                        for n in normals.iter_mut() {
+                            *n = q * *n;
+                        }
+                        mount_notes.retain(|n| n["part"] != json!(name));
+                        mount_notes.push(json!({ "part": name, "blade_spread_deg": spread, "blade_in_hand": want.to_array() }));
+                    }
+                }
+            }
             let at = rig.textures.len();
             rig.textures.push(("lit", Image::new(4, 4, piece.color)));
-            rig.textures.push(("shade", Image::new(4, 4, piece.color.map(|v| (v as f32 * 0.68) as u8))));
+            rig.textures.push(("shade", Image::new(4, 4, piece.shade_color())));
             rig.materials.push(Material {
                 name: "part",
                 lit: at,
@@ -559,6 +625,11 @@ pub fn build_rig_with(spec: &Spec, extra: Vec<(String, String, Part)>, step: f32
             s.indices = piece.indices.clone();
             rig.surfaces.push(s);
         }
+        if let Some(stance) = part.meta.get("pose").filter(|_| kind == "shoes") {
+            // How the figure stands in these shoes: the sheets draw it so.
+            let number = |key: &str| stance.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            worn_stance = json!({ "foot_deg": number("foot_rotate_x_deg"), "toes_deg": number("toes_rotate_x_deg"), "rise_m": number("hips_up_m") });
+        }
         part_notes.push(json!({ "kind": kind, "name": name, "metrics": part.metrics }));
     }
     rig.notes = json!({
@@ -566,6 +637,8 @@ pub fn build_rig_with(spec: &Spec, extra: Vec<(String, String, Part)>, step: f32
         "head_scale": scale,
         "neck_widened_by": placement.neck,
         "parts": part_notes,
+        "weapon_mount": mount_notes,
+        "stance": worn_stance,
         "triangles": rig.surfaces.iter().map(|s| s.indices.len() / 3).sum::<usize>(),
     });
     let _ = NAMES;
@@ -585,7 +658,11 @@ pub struct Built {
 pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> Result<Built, String> {
     let start = std::time::Instant::now();
     let spec = parse_spec(text, base)?;
-    let rig = build_rig(&spec)?;
+    let mut mount = None;
+    if let Some(path) = clips.first() {
+        mount = Some(pose::Clip::parse(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)?);
+    }
+    let rig = build_rig_mounted(&spec, Vec::new(), STEP, mount.as_ref())?;
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", spec.name));
     let write = |p: &Path, b: &[u8]| std::fs::write(p, b).map_err(|e| format!("{}: {e}", p.display()));

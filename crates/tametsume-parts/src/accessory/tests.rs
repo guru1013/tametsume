@@ -371,7 +371,7 @@ fn a_piece_that_touches_nothing_is_detached() {
     // A bead floating a hand's width in front of the chest.
     let bead = shape::lump(vec3(0.0, 1.2, -0.25), glam::Mat3::IDENTITY, Vec3::splat(0.02), 1.0, 8);
     let normals = bead.normals();
-    made.pieces.push(crate::Piece { name: "bead".into(), color: [9, 9, 9], positions: bead.positions, normals, indices: bead.indices, weights: Vec::new(), bone: 2 });
+    made.pieces.push(crate::Piece { name: "bead".into(), color: [9, 9, 9], positions: bead.positions, normals, indices: bead.indices, weights: Vec::new(), bone: 2, shade: None });
     check::run(&body, std::slice::from_ref(&item), std::slice::from_ref(&made), 9000, &mut issues);
     assert!(issues.iter().any(|i| i.code == "detached" && i.message.contains("`bead`")));
 }

@@ -222,5 +222,5 @@ fn piece(head: &Head, section: &Section, surface: &Surface, name: String, color:
         })
         .collect();
     let normals = surface.normals.iter().map(|&v| vec3(-v.x, v.y, -v.z)).collect();
-    Piece { name, color, positions, normals, indices: surface.indices.clone(), weights, bone: h as usize }
+    Piece { name, color, positions, normals, indices: surface.indices.clone(), weights, bone: h as usize, shade: None }
 }

@@ -440,7 +440,7 @@ fn hand_made_part(wearer: &crate::Wearer) -> Part {
         let positions: Vec<Vec3> = (0..8).map(|i| at + vec3((i & 1) as f32 - 0.5, (i >> 1 & 1) as f32 - 0.5, (i >> 2 & 1) as f32 - 0.5) * size).collect();
         let normals = positions.iter().map(|p| (*p - at).normalize()).collect();
         let indices = vec![0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
-        Piece { name: name.into(), color: [200, 70, 70], positions, normals, indices, weights, bone }
+        Piece { name: name.into(), color: [200, 70, 70], positions, normals, indices, weights, bone, shade: None }
     };
     let head = cube(wearer.joint("head").unwrap() + vec3(0.0, 0.17, 0.0), Vec3::splat(0.08), "hat", 4, Vec::new());
     let hand = wearer.joint("leftHand").unwrap();
@@ -838,7 +838,7 @@ fn buried_part(wearer: &crate::Wearer) -> Part {
     let normals = positions.iter().map(|p| (*p - at).normalize()).collect();
     let indices = vec![0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
     let bone = BONES.iter().position(|b| b.0 == "chest").unwrap();
-    Part { pieces: vec![Piece { name: "blob".into(), color: [90, 90, 200], positions, normals, indices, weights: Vec::new(), bone }], ..Part::default() }
+    Part { pieces: vec![Piece { name: "blob".into(), color: [90, 90, 200], positions, normals, indices, weights: Vec::new(), bone, shade: None }], ..Part::default() }
 }
 
 #[test]

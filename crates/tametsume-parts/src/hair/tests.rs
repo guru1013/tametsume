@@ -267,7 +267,7 @@ fn smooth_helmet_fires_on_hair_with_no_lock_shapes_and_not_on_a_bob() {
         }
     }
     let normals = positions.iter().map(|p| (*p - head.centre).normalize()).collect();
-    let mut dome = Part { pieces: vec![Piece { name: "cap".into(), color: [90, 90, 90], positions, normals, indices, weights: Vec::new(), bone: 4 }], ..Part::default() };
+    let mut dome = Part { pieces: vec![Piece { name: "cap".into(), color: [90, 90, 90], positions, normals, indices, weights: Vec::new(), bone: 4, shade: None }], ..Part::default() };
     check::run(&mut dome, &wearer, 20000);
     fires(&dome, "smooth_helmet");
     assert!(dome.metrics["outline_shapes"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).sum::<u64>() < 4);
@@ -591,7 +591,7 @@ fn hugs_skull_fires_on_a_wig_and_the_presets_stand_off_the_head() {
         }
     }
     let normals = positions.iter().map(|p| (*p - head.centre).normalize()).collect();
-    let mut wig = Part { pieces: vec![Piece { name: "cap".into(), color: [90, 90, 90], positions, normals, indices, weights: Vec::new(), bone: 4 }], ..Part::default() };
+    let mut wig = Part { pieces: vec![Piece { name: "cap".into(), color: [90, 90, 90], positions, normals, indices, weights: Vec::new(), bone: 4, shade: None }], ..Part::default() };
     check::run(&mut wig, &wearer, 20000);
     fires(&wig, "hugs_skull");
     for name in names() {
@@ -608,7 +608,7 @@ fn shoulder_shelf_fires_on_a_flat_ledge_and_not_on_the_presets() {
     let at = |x: f32, z: f32| head.world(vec3(x, -0.7, z));
     let positions = vec![at(0.4, -0.3), at(0.9, -0.3), at(0.9, 0.3), at(0.4, 0.3)];
     let normals = vec![Vec3::Y; 4];
-    let mut ledge = Part { pieces: vec![Piece { name: "back".into(), color: [90, 90, 90], positions, normals, indices: vec![0, 1, 2, 0, 2, 3], weights: Vec::new(), bone: 4 }], ..Part::default() };
+    let mut ledge = Part { pieces: vec![Piece { name: "back".into(), color: [90, 90, 90], positions, normals, indices: vec![0, 1, 2, 0, 2, 3], weights: Vec::new(), bone: 4, shade: None }], ..Part::default() };
     check::run(&mut ledge, &wearer, 20000);
     fires(&ledge, "shoulder_shelf");
     for name in names() {

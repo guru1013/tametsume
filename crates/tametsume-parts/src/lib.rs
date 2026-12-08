@@ -89,6 +89,15 @@ pub struct Piece {
     /// piece rides `bone`.
     pub weights: Vec<[(u8, f32); 4]>,
     pub bone: usize,
+    /// The colour of the shadowed side. `None`: the colour at 0.68.
+    pub shade: Option<[u8; 3]>,
+}
+
+impl Piece {
+    /// The shadowed side's colour, which every sheet and file draws the piece with.
+    pub fn shade_color(&self) -> [u8; 3] {
+        self.shade.unwrap_or(self.color.map(|v| (v as f32 * 0.68) as u8))
+    }
 }
 
 #[derive(serde::Serialize, Clone)]

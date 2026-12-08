@@ -57,7 +57,7 @@ pub struct Made {
 impl Made {
     fn piece(&mut self, name: &str, color: [u8; 3], solid: Solid, bone: usize) -> usize {
         let normals = solid.normals();
-        self.pieces.push(Piece { name: name.into(), color, positions: solid.positions, normals, indices: solid.indices, weights: Vec::new(), bone });
+        self.pieces.push(Piece { name: name.into(), color, positions: solid.positions, normals, indices: solid.indices, weights: Vec::new(), bone, shade: None });
         self.pieces.len() - 1
     }
 

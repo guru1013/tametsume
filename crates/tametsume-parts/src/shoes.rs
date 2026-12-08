@@ -101,6 +101,7 @@ fn build_with(spec: &toml::Table, wearer: &Wearer, notch: make::Notch, flat: u8)
                 indices: if right { m.indices.chunks(3).flat_map(|t| [t[0], t[2], t[1]]).collect() } else { m.indices.clone() },
                 weights: weights.iter().map(|w| w.map(|(b, x)| (if right && x > 0.0 { b + 4 } else { b }, x))).collect(),
                 bone: if right { rig::FOOT as usize + 4 } else { rig::FOOT as usize },
+                shade: None,
             });
         }
     }
