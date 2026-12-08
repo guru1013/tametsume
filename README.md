@@ -148,6 +148,10 @@ gives. Rest axes, facing and `motion_scale` are read from the skeleton. Baked an
 `hit_1`, `hit_2`, ... and `cancel` markers. Tested in Godot 4.7 on a VRoid model and on a copy
 of it with humanoid names, random rest axes and +Z facing; not yet with the godot-vrm add-on.
 
+Expressions written in `[[face]]` drive blend shapes (VRM preset names are mapped to VRoid's).
+A VRoid file imported without an add-on loses the shape names; call
+`TametsumeClip.name_shapes($Model/Skeleton3D, "res://model.vrm")` once before playing or baking.
+
 ```gdscript
 var clip := TametsumeClip.load_file("res://katana_slash_a.clip.json")
 clip.apply($Model/Skeleton3D, time)                           # drive the skeleton directly

@@ -31,6 +31,8 @@ pub struct Clip {
     pub key_poses: Vec<String>,
     /// Ponytail points per frame, for the preview's secondary motion.
     pub tail: Vec<[Vec3; TAIL]>,
+    /// Expression weights per frame.
+    pub face: crate::face::Track,
 }
 
 pub const TAIL: usize = 7;
@@ -114,6 +116,8 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         keys.retain(|k| within(k.t));
     }
     let tail = ponytail(&frames);
+    let taken_over = previous.and_then(|p| Some(crate::face::at(&p.face, p.cancel_frame()?))).unwrap_or_default();
+    let face = crate::face::track(&spec.face, start, frames.len(), taken_over, spec.looping)?;
     if let Some(c) = spec.cancel {
         if c <= hits.last().copied().unwrap_or(0.0) || c > end - start {
             return Err(format!("`cancel` = {c} must be after the last hit and within the motion"));
@@ -134,6 +138,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         looping: spec.looping,
         key_times: keys.iter().map(|k| k.t - start).collect(),
         key_poses: spec.keys.iter().map(|k| k.pose.clone()).collect(),
+        face,
     })
 }
 
@@ -175,6 +180,8 @@ pub fn join(clips: &[Clip]) -> Clip {
         key_times: Vec::new(),
         key_poses: Vec::new(),
         tail: Vec::new(),
+        // The preview mannequin has no face.
+        face: Vec::new(),
     };
     for (i, clip) in clips.iter().enumerate() {
         // The cancel frame itself is dropped: it is the next clip's first frame.
@@ -255,6 +262,9 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         "stepped": clip.stepped,
         "loop": clip.looping,
         "bones": NAMES,
+        // Weights per frame of each expression the motion uses.
+        "face": clip.face.iter().map(|(name, w)| (name.clone(), serde_json::json!(w.iter().map(|v| round(*v)).collect::<Vec<_>>())))
+            .collect::<serde_json::Map<_, _>>(),
         // Right wrist and blade direction, so an importer can verify it reproduces the pose.
         "check": clip.frames.iter().map(|f| {
             let w = f.position[Bone::RHand as usize];

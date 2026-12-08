@@ -17,6 +17,8 @@ var stepped := false
 ## The last frame is the first again.
 var looping := false
 var bones: Array = []
+## Expression name -> weight per frame.
+var face: Dictionary = {}
 var rotations: Array = []
 var hips: Array = []
 var data: Dictionary
@@ -37,6 +39,7 @@ static func load_file(path: String) -> TametsumeClip:
 	if json.get("cancel") != null:
 		clip.cancel = json["cancel"]
 	clip.bones = json["bones"]
+	clip.face = json.get("face", {})
 	clip.rotations = json["rotations"]
 	clip.hips = json["hips"]
 	return clip
@@ -52,6 +55,10 @@ func apply(skel: Skeleton3D, time: float) -> void:
 	var b := mini(a + 1, rotations.size() - 1)
 	var k := 0.0 if stepped else at - a
 	var turned := faces_back(skel)
+	for name: String in face:
+		var weight := lerpf(face[name][a], face[name][b], k)
+		for shape in find_shapes(skel, name):
+			shape[0].set_blend_shape_value(shape[1], weight)
 	for i in bones.size():                      # parents come before children
 		var bone := find_bone(skel, bones[i])
 		if bone < 0: continue
@@ -66,6 +73,54 @@ func apply(skel: Skeleton3D, time: float) -> void:
 			if turned: offset = Vector3(-offset.x, offset.y, -offset.z)
 			var frame := skel.get_bone_global_pose(parent) if parent >= 0 else Transform3D.IDENTITY
 			skel.set_bone_pose_position(bone, frame.affine_inverse() * (skel.get_bone_global_rest(bone).origin + offset))
+
+
+## VRoid's blend shapes behind the VRM preset names.
+const VROID := {
+	"happy": "Fcl_ALL_Joy", "angry": "Fcl_ALL_Angry", "sad": "Fcl_ALL_Sorrow", "relaxed": "Fcl_ALL_Fun",
+	"surprised": "Fcl_ALL_Surprised", "neutral": "Fcl_ALL_Neutral", "aa": "Fcl_MTH_A", "ih": "Fcl_MTH_I",
+	"ou": "Fcl_MTH_U", "ee": "Fcl_MTH_E", "oh": "Fcl_MTH_O", "blink": "Fcl_EYE_Close",
+	"blinkLeft": "Fcl_EYE_Close_L", "blinkRight": "Fcl_EYE_Close_R",
+}
+
+
+## [mesh, blend shape index] for every mesh beside this skeleton that has the expression,
+## under its own name or VRoid's.
+static func find_shapes(skel: Skeleton3D, name: String) -> Array:
+	var out := []
+	var top: Node = skel.get_parent() if skel.get_parent() else skel
+	for mesh: MeshInstance3D in top.find_children("*", "MeshInstance3D", true, false):
+		var index := _shape(mesh, name)
+		if index < 0 and VROID.has(name):
+			index = _shape(mesh, VROID[name])
+		if index >= 0:
+			out.append([mesh, index])
+	return out
+
+
+## A shape called `wanted`, or ending in it after a model's own prefix.
+static func _shape(mesh: MeshInstance3D, wanted: String) -> int:
+	var names: Array = mesh.get_meta("tametsume_shapes", [])
+	for i in mesh.get_blend_shape_count():
+		var name: String = names[i] if i < names.size() else String(mesh.mesh.get_blend_shape_name(i))
+		if name == wanted or name.ends_with("_" + wanted) or name.ends_with("." + wanted):
+			return i
+	return -1
+
+
+## VRoid writes blend shape names where Godot's glTF reader does not look, so they arrive as
+## `morph_0`... Without an add-on that restores them, call this once with the model's file.
+static func name_shapes(skel: Skeleton3D, model_path: String) -> void:
+	var bytes := FileAccess.get_file_as_bytes(model_path)
+	if bytes.size() < 20: return
+	var json: Variant = JSON.parse_string(bytes.slice(20, 20 + bytes.decode_u32(12)).get_string_from_utf8())
+	if not json is Dictionary: return
+	for entry: Dictionary in json.get("meshes", []):
+		var names: Array = entry["primitives"][0].get("extras", {}).get("targetNames", [])
+		if names.is_empty(): continue
+		for mesh: MeshInstance3D in skel.get_parent().find_children("*", "MeshInstance3D", true, false):
+			if mesh.get_blend_shape_count() == names.size():
+				mesh.set_meta("tametsume_shapes", names)
 
 
 ## The bone of this skeleton that a clip's J_Bip name means, or -1.

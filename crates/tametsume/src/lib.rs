@@ -3,6 +3,7 @@
 pub mod anime;
 pub mod check;
 pub mod compile;
+pub mod face;
 pub mod hand;
 pub mod limits;
 pub mod mcp;

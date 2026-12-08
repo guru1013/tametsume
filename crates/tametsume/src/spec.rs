@@ -195,4 +195,24 @@ pub struct MotionSpec {
     pub weapon: Weapon,
     pub poses: BTreeMap<String, PoseSpec>,
     pub keys: Vec<KeySpec>,
+    /// Expressions over time.
+    #[serde(default)]
+    pub face: Vec<FaceKey>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FaceKey {
+    /// Seconds, on the same clock as the body keys. The face is complete at this time.
+    pub t: f32,
+    /// Seconds the change takes, ending at `t`.
+    #[serde(default = "face_over")]
+    pub over: f32,
+    /// Expression or blend shape name to weight, 0..1. Empty is the resting face.
+    #[serde(default)]
+    pub set: BTreeMap<String, f32>,
+}
+
+fn face_over() -> f32 {
+    0.08
 }

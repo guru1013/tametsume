@@ -94,3 +94,23 @@ pose = "zanshin"
 [[keys]]
 t = 1.30
 pose = "stance"
+
+# The face: set the jaw, shout on the blow, ease off in zanshin.
+[[face]]
+t = 0.30
+over = 0.15
+set = { angry = 0.6 }
+
+[[face]]
+t = 0.54
+over = 0.06
+set = { angry = 1.0, aa = 0.9 }
+
+[[face]]
+t = 0.92
+over = 0.2
+set = { angry = 0.35 }
+
+[[face]]
+t = 1.30
+over = 0.3

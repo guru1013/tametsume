@@ -753,3 +753,25 @@ fn the_vrma_puts_the_wrist_where_the_clip_does() {
     }
 }
 
+#[test]
+fn the_face_holds_then_changes_just_before_its_key() {
+    let key = |t: f32, set: &[(&str, f32)]| crate::spec::FaceKey {
+        t,
+        over: 0.1,
+        set: set.iter().map(|(n, w)| (n.to_string(), *w)).collect(),
+    };
+    let keys = [key(0.5, &[("angry", 1.0)]), key(1.0, &[("aa", 0.5)])];
+    let track = crate::face::track(&keys, 0.0, 91, Default::default(), false).unwrap();
+    let at = |frame| crate::face::at(&track, frame);
+    assert_eq!(at(23)["angry"], 0.0);
+    assert_eq!(at(30)["angry"], 1.0);
+    assert_eq!(at(53)["angry"], 1.0);
+    // What a key does not name is off.
+    assert_eq!((at(60)["angry"], at(60)["aa"]), (0.0, 0.5));
+    // A loop begins on the face it ends with.
+    let looped = crate::face::track(&keys, 0.0, 91, Default::default(), true).unwrap();
+    assert_eq!(crate::face::at(&looped, 0), crate::face::at(&looped, 90));
+    let error = crate::face::track(&[key(0.0, &[("angy", 1.0)])], 0.0, 2, Default::default(), false);
+    assert!(error.unwrap_err().contains("angy"));
+}
+

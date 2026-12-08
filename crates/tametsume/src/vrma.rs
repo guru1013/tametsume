@@ -1,9 +1,11 @@
 //! The clip as a VRM Animation (`.vrma`, `VRMC_vrm_animation` 1.0), which VRM 1.0 players
 //! retarget onto any humanoid. A binary glTF: the T-pose as a node tree, one rotation
 //! channel per bone and one translation channel for the hips. VRM 1.0 faces +Z, so
-//! everything is turned half round. Hit times and the weapon stay in `clip.json`.
+//! everything is turned half round. An expression is a node of its own whose x translation is
+//! the weight. Hit times and the weapon stay in `clip.json`.
 
 use crate::compile::{Clip, FPS};
+use crate::face::PRESETS;
 use crate::skeleton::{vrm_name, Bone, Skeleton, COUNT, NAMES, PARENTS};
 use glam::{Quat, Vec3};
 use serde_json::{json, Map, Value};
@@ -78,12 +80,29 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> Vec<u8> {
     let output = push(&mut bin, &mut views, &mut accessors, "VEC3", frames, &values);
     channel(output, hips, "translation");
 
+    let (mut presets, mut custom) = (Map::new(), Map::new());
+    let mut roots = vec![hips];
+    for (name, weights) in &clip.face {
+        let node = nodes.len();
+        nodes.push(json!({ "name": name }));
+        roots.push(node);
+        let kind = if PRESETS.contains(&name.as_str()) { &mut presets } else { &mut custom };
+        kind.insert(name.clone(), json!({ "node": node }));
+        let values: Vec<f32> = weights.iter().flat_map(|&w| [w, 0.0, 0.0]).collect();
+        let output = push(&mut bin, &mut views, &mut accessors, "VEC3", frames, &values);
+        channel(output, node, "translation");
+    }
+    let mut extension = json!({ "specVersion": "1.0", "humanoid": { "humanBones": bones } });
+    if !clip.face.is_empty() {
+        extension["expressions"] = json!({ "preset": presets, "custom": custom });
+    }
+
     let gltf = json!({
         "asset": { "version": "2.0", "generator": "tametsume" },
         "extensionsUsed": ["VRMC_vrm_animation"],
-        "extensions": { "VRMC_vrm_animation": { "specVersion": "1.0", "humanoid": { "humanBones": bones } } },
+        "extensions": { "VRMC_vrm_animation": extension },
         "scene": 0,
-        "scenes": [{ "nodes": [hips] }],
+        "scenes": [{ "nodes": roots }],
         "nodes": nodes,
         "animations": [{ "name": clip.name, "samplers": samplers, "channels": channels }],
         "buffers": [{ "byteLength": bin.len() }],

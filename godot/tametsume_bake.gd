@@ -33,6 +33,16 @@ static func bake(skel: Skeleton3D, clip: Clip, skeleton_path := "Skeleton3D") ->
 		# The player multiplies position tracks by motion_scale, which a retargeted
 		# skeleton sets to its hips height.
 		anim.position_track_insert_key(position, time, skel.get_bone_pose_position(hips) / skel.motion_scale)
+	# Expressions: one blend shape track per mesh that has it, found as the skeleton's parent
+	# sees it, which is where `skeleton_path` starts from.
+	for name: String in clip.face:
+		for shape in Clip.find_shapes(skel, name):
+			var mesh: MeshInstance3D = shape[0]
+			var path := skeleton_path.trim_suffix(String(skel.name)) + String(skel.get_parent().get_path_to(mesh))
+			var track := anim.add_track(Animation.TYPE_BLEND_SHAPE)
+			anim.track_set_path(track, NodePath("%s:%s" % [path, mesh.mesh.get_blend_shape_name(shape[1])]))
+			for i in clip.face[name].size():
+				anim.blend_shape_track_insert_key(track, i / clip.fps, clip.face[name][i])
 	# Markers show in the animation editor and work with play_section_with_markers().
 	if anim.has_method("add_marker"):
 		for i in clip.hits.size():

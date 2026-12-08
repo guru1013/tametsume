@@ -62,6 +62,29 @@ it keeps creeping (`drift`).
   pose looks unfinished. Check the close-up row at the bottom of the sheet.
 - A long weapon has two ends: the butt points opposite the head. Check where it goes.
 
+## The face
+
+`[[face]]` keys sit beside `[[keys]]`, on the same clock, and write an expression onto the
+motion. A key is the whole face from its `t` on (anything unnamed is off), reached over `over`
+seconds before it (0.08).
+
+```toml
+[[face]]
+t = 0.18
+set = { angry = 0.7 }
+[[face]]
+t = 0.31          # the hit: mouth open on the shout
+over = 0.05
+set = { angry = 1.0, aa = 0.8 }
+[[face]]
+t = 0.8
+```
+
+Names are the VRM presets (`happy angry sad relaxed surprised aa ih ou ee oh blink blinkLeft
+blinkRight lookUp lookDown lookLeft lookRight`) or the model's own blend shapes, which on a
+VRoid model move one part at a time (`Fcl_BRW_Angry`, `Fcl_EYE_Spread`, `Fcl_MTH_Small`, ...).
+The sheet cannot show a face; check it on the character.
+
 ## Reading the report
 
 | code | what to change |
