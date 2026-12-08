@@ -53,7 +53,7 @@ waist_low = { y = 0.616, width = 236, front = 74, back = 70 }
 waist = { y = 0.657, width = 188, front = 67, back = 59 }
 underbust = { y = 0.712, width = 196, front = 77, back = 70 }
 bust = { y = 0.748, width = 198, front = 84, back = 76 }
-chest = { y = 0.770, width = 190, front = 74, back = 70 }
+chest = { y = 0.770, width = 190, front = 80, back = 70 }
 shoulder = { y = 0.808, width = 334, front = 54, back = 60 }
 neck_base = { y = 0.836, width = 100, front = 44, back = 48 }
 neck = { y = 0.862, width = 88, front = 46, back = 46 }
@@ -202,15 +202,15 @@ seat = { y = 0.579, width = 292, front = 92, back = 104 }
 hip = { y = 0.606, width = 286, front = 90, back = 98 }
 waist_low = { y = 0.645, width = 280, front = 86, back = 82 }
 waist = { y = 0.672, width = 272, front = 84, back = 82 }
-underbust = { y = 0.731, width = 304, front = 98, back = 94 }
-bust = { y = 0.760, width = 322, front = 106, back = 100 }
-chest = { y = 0.784, width = 318, front = 100, back = 98 }
-shoulder = { y = 0.824, width = 440, front = 76, back = 90 }
+underbust = { y = 0.731, width = 304, front = 102, back = 94 }
+bust = { y = 0.760, width = 322, front = 108, back = 100 }
+chest = { y = 0.784, width = 318, front = 106, back = 98 }
+shoulder = { y = 0.824, width = 400, front = 76, back = 90 }
 neck_base = { y = 0.852, width = 150, front = 66, back = 74 }
 neck = { y = 0.880, width = 130, front = 62, back = 66 }
 
 [preset.leg]
-thigh_top = { front = 100, back = 112, inner = 72, outer = 82 }
+thigh_top = { front = 100, back = 112, inner = 80, outer = 82 }
 thigh = { front = 104, back = 96, inner = 74, outer = 90 }
 thigh_low = { front = 92, back = 76, inner = 80, outer = 76 }
 above_knee = { front = 64, back = 54, inner = 72, outer = 50 }
@@ -229,14 +229,14 @@ wrist = { front = 32, back = 32, inner = 22, outer = 22 }
 
 [preset.bust]
 spacing = 70
-projection = 14
+projection = 0
 size = 72
 
 [preset.crotch]
 y = 0.518
-mound = 40
-cleft = 40
-length = 110
+mound = 70
+cleft = 70
+length = 80
 
 [preset.foot]
 heel = 48

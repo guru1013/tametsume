@@ -481,11 +481,13 @@ pub fn limit(cage: &Cage) -> Vec<Vec3> {
 }
 
 /// Move the cage so that its limit surface passes through `targets` at its vertices.
-fn fit(cage: &mut Cage, targets: &[Vec3], rounds: usize) {
+fn fit(cage: &mut Cage, targets: &[Vec3], free: &[u32], rounds: usize) {
     for _ in 0..rounds {
         let now = limit(cage);
-        for (p, (t, l)) in cage.positions.iter_mut().zip(targets.iter().zip(&now)) {
-            *p += *t - *l;
+        for (i, (p, (t, l))) in cage.positions.iter_mut().zip(targets.iter().zip(&now)).enumerate() {
+            if !free.contains(&(i as u32)) {
+                *p += *t - *l;
+            }
         }
     }
 }
@@ -553,8 +555,8 @@ fn trunk_point(r: &Ring, k: usize, height: f32, square: f32) -> Vec3 {
 /// at the `bust` loop (the apex), a slope above it into the chest.
 fn bust_share(ring: &str) -> f32 {
     match ring {
-        "underbust" => 0.2,
-        "bust_low" => 0.62,
+        "underbust" => 0.3,
+        "bust_low" => 0.72,
         "bust" => 1.0,
         "chest" => 0.96,
         "upper_chest" => 0.45,
@@ -567,11 +569,15 @@ fn bust_lift(b: &Bust, p: Vec3, share: f32) -> f32 {
     if p.z > 0.0 || b.projection <= 0.0 || share <= 0.0 {
         return 0.0;
     }
-    // Full over the apex, a soft valley toward the midline, falling away outside.
+    // Full over the apex, a valley toward the midline (two mounds, not a shelf across the chest),
+    // falling away outside.
     let (x, spacing) = (p.x.abs(), b.spacing / 1000.0);
     let across = if x < spacing {
         let t = 1.0 - x / spacing;
-        1.0 - 0.15 * t * t
+        // On the midline every loop carries at most half the projection, so the valley runs
+        // down between the two sides without a fold of its own under the cleavage.
+        let middle = share.min(0.5) / share;
+        1.0 - (1.0 - middle) * t * t
     } else {
         let dx = (x - spacing) / (b.size / 1000.0);
         (-(dx * dx)).exp()
@@ -629,6 +635,9 @@ struct Built {
     cage: Cage,
     /// The same cage without arms (the armholes closed), for the checks that leave them off.
     bare: Cage,
+    /// Vertices of the full cage left free when it is fitted: the armhole's ring, so the arm's
+    /// join to the chest is the subdivision's own curve rather than one pulled through points.
+    free: Vec<u32>,
 }
 
 /// The skeleton of a spec.
@@ -636,7 +645,36 @@ pub fn skeleton(spec: &Spec) -> Skeleton {
     Skeleton::new(&spec.figure_preset())
 }
 
-fn build(spec: &Spec) -> Built {
+/// How far along `dir` from `from` the last of `faces` is crossed (the outer side of a closed
+/// piece round `from`), if any face lies on that ray within 8 cm.
+fn farthest_hit(faces: &[Face], from: Vec3, dir: Vec3) -> Option<f32> {
+    let mut best: Option<f32> = None;
+    for (p, _) in faces {
+        let (e1, e2) = (p[1] - p[0], p[2] - p[0]);
+        let h = dir.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let s = from - p[0];
+        let u = s.dot(h) / det;
+        if !(0.0..=1.0).contains(&u) {
+            continue;
+        }
+        let q = s.cross(e1);
+        let v = dir.dot(q) / det;
+        if v < 0.0 || u + v > 1.0 {
+            continue;
+        }
+        let t = e2.dot(q) / det;
+        if t > 0.0 && t < 0.08 {
+            best = Some(best.map_or(t, |b: f32| b.max(t)));
+        }
+    }
+    best
+}
+
+fn build(spec: &Spec, hands: &[Face]) -> Built {
     let sk = skeleton(spec);
     let j = &sk.joints;
     let h = spec.height;
@@ -805,9 +843,13 @@ fn build(spec: &Spec) -> Built {
     // from across the ankle, down over the heel, to across the foot at the ball. The instep's
     // top stands `foot.instep` over the floor half way along.
     let ins = f.instep / 1000.0;
+    // The second ring's front lies half way between the ankle's front and the instep in height,
+    // so the top of the foot falls from the shin to the toes without a step.
+    let ankle_top = 0.62 * ankle.y + ankle_l.front / 1000.0 * 28f32.to_radians().sin();
+    let instep_front = (((ankle_top + ins) / 2.0 - 0.36 * ankle.y) / 55f32.to_radians().sin() * 1000.0).clamp(f.instep * 0.3, f.instep * 0.62);
     let foot_rings: [(f32, f32, f32, [f32; 4]); 4] = [
-        (0.62 * ankle.y, -0.02, 18.0, [ankle_l.front * 1.0, f.heel * 0.85, ankle_l.inner * 1.05, ankle_l.outer * 1.08]),
-        (0.36 * ankle.y, 0.06, 52.0, [f.instep * 0.62, f.heel * 0.72, f.width * 0.34, f.width * 0.38]),
+        (0.62 * ankle.y, 0.0, 28.0, [ankle_l.front * 1.0, f.heel * 0.85, ankle_l.inner * 1.05, ankle_l.outer * 1.08]),
+        (0.36 * ankle.y, 0.09, 55.0, [instep_front, f.heel * 0.72, f.width * 0.34, f.width * 0.38]),
         (0.5 * ins, 0.5, 84.0, [f.instep * 0.5, f.instep * 0.5, f.width * 0.45, f.width * 0.47]),
         (0.32 * ins, 0.92, 90.0, [f.instep * 0.34, f.instep * 0.32, f.width * 0.52, f.width * 0.47]),
     ];
@@ -819,7 +861,9 @@ fn build(spec: &Spec) -> Built {
         let l = Limb { at: 0.0, front: r[0], back: r[1], inner: r[2], outer: r[3] };
         left_rings.push((0..12).map(|jj| {
             let mut p = limb_point(centre, front, -Vec3::X, &l, leg_phi(jj));
-            p.y = p.y.max(0.003);
+            // Down to the floor softly: a hard clamp would leave a tight edge round the sole.
+            let k = 0.005 * sc;
+            p.y = 0.002 + k * (1.0 + ((p.y - 0.002) / k).exp()).ln();
             (p, w)
         }).collect());
     }
@@ -838,7 +882,7 @@ fn build(spec: &Spec) -> Built {
         }
         let ball = vec3(if side { -ankle.x } else { ankle.x }, 0.03 * sc, ankle.z - 1.04 * lf);
         let _ = ball;
-        cage.cap(&previous, -Vec3::Z, 0.006 * sc, |p| p);
+        cage.cap(&previous, -Vec3::Z, 0.02 * sc, |p| p);
         leg_rings.push(previous);
     }
     // The bare cage shares the trunk; copy the legs over so it is closed too.
@@ -869,7 +913,7 @@ fn build(spec: &Spec) -> Built {
         let axis = front.cross(outer).normalize();
         if name == "upper_arm" {
             // Tip the loop so that its inner side passes under the armpit.
-            let limit = armpit_y - 0.012 * sc;
+            let limit = armpit_y - 0.03 * sc;
             let inner_y = |beta: f32| limb_point(centre, front, outer * beta.cos() + axis * beta.sin(), &l, 1.5 * std::f32::consts::PI).y;
             let (mut lo, mut hi) = (0.0f32, 1.3f32);
             if inner_y(0.0) > limit {
@@ -882,7 +926,41 @@ fn build(spec: &Spec) -> Built {
                 outer = outer * beta.cos() + axis * beta.sin();
             }
         }
-        arm_rings.push((0..8).map(|jj| (limb_point(centre, front, outer, &l, jj as f32 * std::f32::consts::FRAC_PI_4), w)).collect());
+        let mut ring: Vec<(Vec3, Weights)> = (0..8).map(|jj| (limb_point(centre, front, outer, &l, jj as f32 * std::f32::consts::FRAC_PI_4), w)).collect();
+        if name == "upper_arm" {
+            // The arm's inner side stands clear of the trunk's side below the armpit, so the two
+            // part in a rounded hollow instead of leaving the armpit as one folded sheet.
+            let side_at = |y: f32| {
+                let r = rings.windows(2).find(|p| p[0].y * h <= y && y <= p[1].y * h).map_or(rings[rings.len() - 1], |p| {
+                    let t = (y - p[0].y * h) / ((p[1].y - p[0].y) * h);
+                    Ring { y: y / h, width: p[0].width + (p[1].width - p[0].width) * t, front: 0.0, back: 0.0 }
+                });
+                r.width / 2000.0
+            };
+            let gap = 0.02 * sc;
+            let short = ring.iter().map(|(p, _)| side_at(p.y) + gap - (-p.x)).fold(0.0f32, f32::max);
+            // The inner side moves the whole way, the outer (deltoid) side not at all.
+            for (jj, (p, _)) in ring.iter_mut().enumerate() {
+                let phi = jj as f32 * std::f32::consts::FRAC_PI_4;
+                p.x -= short * (0.5 - 0.5 * phi.sin());
+            }
+        }
+        if name == "wrist" {
+            // The figure's hand is set on the wrist: the loop takes at least the hand's own
+            // section a little past the wrist joint, so the forearm runs into the hand's back and
+            // palm without a step, and the cap closing the arm hides inside the hand.
+            let plane = hand + (tip - hand).normalize() * 0.012 * sc;
+            let c = ring.iter().map(|(p, _)| *p).sum::<Vec3>() / 8.0;
+            for (p, _) in &mut ring {
+                let d = (*p - c).normalize_or(Vec3::X);
+                let reach = (*p - c).length();
+                *p = match farthest_hit(hands, plane, d) {
+                    Some(r) => plane + d * (r - 0.0003),
+                    None => c + d * reach,
+                };
+            }
+        }
+        arm_rings.push(ring);
     }
     // The front and back of the armhole lie half way to the arm's own front and back, so the
     // chest runs into the arm without a fold.
@@ -963,11 +1041,13 @@ fn build(spec: &Spec) -> Built {
     let arm_only: Vec<bool> = cage.weights.iter().map(|w| w[UPPER_ARM] + w[LOWER_ARM] + w[HAND] > 0.8 || w[UPPER_ARM + 6] + w[LOWER_ARM + 6] + w[HAND + 6] > 0.8).collect();
     bare_full.faces.retain(|f| !f.iter().any(|&v| arm_only[v as usize]));
     let _ = heads_rings;
+    let free_at: Vec<Vec3> = (a..=a + 2).flat_map(|r| [3usize, 4, 5, 11, 12, 13].map(|k| cage.positions[grid[r][k] as usize])).collect();
     cage.compact();
     cage.orient();
     bare_full.compact();
     bare_full.orient();
-    Built { cage, bare: bare_full }
+    let free: Vec<u32> = (0..cage.positions.len() as u32).filter(|&i| free_at.contains(&cage.positions[i as usize])).collect();
+    Built { cage, bare: bare_full, free }
 }
 
 /// A body type's cage fitted so its limit surface passes through the written loops, and the
@@ -980,15 +1060,15 @@ pub struct Body {
     pub head: f32,
 }
 
-pub fn body(spec: &Spec) -> Body {
-    let Built { mut cage, mut bare } = build(spec);
+pub fn body(spec: &Spec, hands: &[Face]) -> Body {
+    let Built { mut cage, mut bare, free } = build(spec, hands);
     // Cages are fitted against where they were placed: the loops are where the surface goes.
     // The arm faces in the bare cage were dropped and its armhole closed from the same points,
     // so both fit to their own vertices.
-    for c in [&mut cage, &mut bare] {
-        let targets = c.positions.clone();
-        fit(c, &targets, 12);
-    }
+    let targets = cage.positions.clone();
+    fit(&mut cage, &targets, &free, 12);
+    let targets = bare.positions.clone();
+    fit(&mut bare, &targets, &[], 12);
     let skeleton = skeleton(spec);
     Body { head: spec.height / spec.heads, spec: spec.clone(), cage, bare, skeleton }
 }
@@ -1564,8 +1644,20 @@ impl<'a> Probe<'a> {
 /// face is the mean of its corners' normals, which is what the renderer blends; a surface
 /// smooth to the second order turns little from face to face, a crease or a facet turns at once.
 /// Only the outline that shows counts: an edge where the faces turn from and away from the
-/// viewer whose place on the picture (1.5 mm cells) borders the background.
-pub fn curvature_jump(faces: &[Face], view: Vec3) -> (f32, f32, usize) {
+/// viewer whose place on the picture (1.5 mm cells) borders the background. The picture is
+/// drawn from `cover` as well (the hands and toes), so body edges hidden under them do not count.
+pub fn curvature_jump(faces: &[Face], cover: &[Face], view: Vec3) -> (f32, f32, usize) {
+    let mut jumps: Vec<f32> = outline_jumps(faces, cover, view).into_iter().map(|j| j.0).collect();
+    if jumps.is_empty() {
+        return (0.0, 0.0, 0);
+    }
+    jumps.sort_by(f32::total_cmp);
+    let n = jumps.len();
+    (jumps[n - 1], jumps[(n * 99 / 100).min(n - 1)], n)
+}
+
+/// The turn across every visible outline edge, with the edge's middle.
+pub fn outline_jumps(faces: &[Face], cover: &[Face], view: Vec3) -> Vec<(f32, Vec3)> {
     let right = Vec3::Y.cross(view).normalize();
     let flat = |p: Vec3| (p.dot(right), p.y);
     let cell = 0.0015;
@@ -1580,7 +1672,7 @@ pub fn curvature_jump(faces: &[Face], view: Vec3) -> (f32, f32, usize) {
     let (w, h) = (((hi.0 - lo.0) / cell) as usize + 3, ((hi.1 - lo.1) / cell) as usize + 3);
     let mut mask = vec![false; w * h];
     let at = |u: f32, v: f32| (((u - lo.0) / cell) + 1.0, ((v - lo.1) / cell) + 1.0);
-    for (p, _) in faces {
+    for (p, _) in faces.iter().chain(cover) {
         let c = p.map(|q| { let (u, v) = flat(q); at(u, v) });
         let (x0, x1) = (c.iter().map(|q| q.0).fold(f32::MAX, f32::min).floor() as usize, c.iter().map(|q| q.0).fold(f32::MIN, f32::max).ceil() as usize);
         let (y0, y1) = (c.iter().map(|q| q.1).fold(f32::MAX, f32::min).floor() as usize, c.iter().map(|q| q.1).fold(f32::MIN, f32::max).ceil() as usize);
@@ -1622,17 +1714,100 @@ pub fn curvature_jump(faces: &[Face], view: Vec3) -> (f32, f32, usize) {
         (p[1] - p[0]).cross(p[2] - p[0]).dot(view)
     };
     let shading = |i: usize| (faces[i].1[0] + faces[i].1[1] + faces[i].1[2]).normalize_or(Vec3::Y);
-    let mut jumps: Vec<f32> = by_edge
+    by_edge
         .values()
         .filter(|(m, f)| f.len() == 2 && facing(f[0]) * facing(f[1]) < 0.0 && outline(*m))
-        .map(|(_, f)| shading(f[0]).dot(shading(f[1])).clamp(-1.0, 1.0).acos().to_degrees())
-        .collect();
-    if jumps.is_empty() {
-        return (0.0, 0.0, 0);
+        .map(|(m, f)| (shading(f[0]).dot(shading(f[1])).clamp(-1.0, 1.0).acos().to_degrees(), *m))
+        .collect()
+}
+
+/// How sharply the surface folds as the viewer sees it: the faces are drawn from `view` into a
+/// 1 mm normal buffer, and at every covered cell the shading normal is compared with the cells
+/// 2 mm away. Cells near the outline or a depth step (one surface in front of another) are left
+/// out, and so are cells turned more than 66 degrees from the viewer (the edge-on side of the
+/// trunk and the arm's inner side, whose meeting is an outline, not a fold), so only folds facing
+/// the viewer count. Returns the largest turn in degrees per mm with
+/// its place (screen-right, height), and the 99.9th percentile, over the box `low..high` (the
+/// screen-right coordinate and the height, metres). A smooth anime surface turns slowly; a crease
+/// or a cut-in fold under the bust turns at once.
+pub fn fold_sharpness(faces: &[Face], view: Vec3, low: (f32, f32), high: (f32, f32)) -> (f32, (f32, f32), f32) {
+    let right = Vec3::Y.cross(view).normalize();
+    let cell = 0.001;
+    let (w, h) = (((high.0 - low.0) / cell) as usize + 1, ((high.1 - low.1) / cell) as usize + 1);
+    let mut depth = vec![f32::MAX; w * h];
+    let mut normal = vec![Vec3::ZERO; w * h];
+    let at = |p: Vec3| ((p.dot(right) - low.0) / cell, (p.y - low.1) / cell, -p.dot(view));
+    for (p, n) in faces {
+        let c = p.map(at);
+        let (x0, x1) = (c.iter().map(|q| q.0).fold(f32::MAX, f32::min).floor().max(0.0) as usize, c.iter().map(|q| q.0).fold(f32::MIN, f32::max).ceil().max(0.0) as usize);
+        let (y0, y1) = (c.iter().map(|q| q.1).fold(f32::MAX, f32::min).floor().max(0.0) as usize, c.iter().map(|q| q.1).fold(f32::MIN, f32::max).ceil().max(0.0) as usize);
+        let det = (c[1].0 - c[0].0) * (c[2].1 - c[0].1) - (c[2].0 - c[0].0) * (c[1].1 - c[0].1);
+        if det.abs() < 1e-9 || x0 >= w || y0 >= h {
+            continue;
+        }
+        for y in y0..=y1.min(h - 1) {
+            for x in x0..=x1.min(w - 1) {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let a = ((c[1].0 - px) * (c[2].1 - py) - (c[2].0 - px) * (c[1].1 - py)) / det;
+                let b = ((c[2].0 - px) * (c[0].1 - py) - (c[0].0 - px) * (c[2].1 - py)) / det;
+                let g = 1.0 - a - b;
+                if a < -1e-4 || b < -1e-4 || g < -1e-4 {
+                    continue;
+                }
+                let z = a * c[0].2 + b * c[1].2 + g * c[2].2;
+                let k = y * w + x;
+                if z < depth[k] {
+                    depth[k] = z;
+                    normal[k] = (n[0] * a + n[1] * b + n[2] * g).normalize_or(Vec3::Y);
+                }
+            }
+        }
     }
-    jumps.sort_by(f32::total_cmp);
-    let n = jumps.len();
-    (jumps[n - 1], jumps[(n * 99 / 100).min(n - 1)], n)
+    // Cells whose 5x5 neighbourhood is all covered and has no depth step of over 4 mm.
+    let inside = |x: usize, y: usize| {
+        if x < 4 || y < 4 || x + 4 >= w || y + 4 >= h {
+            return false;
+        }
+        let d = depth[y * w + x];
+        (-4i64..=4).all(|dy| (-4i64..=4).all(|dx| {
+            let e = depth[(y as i64 + dy) as usize * w + (x as i64 + dx) as usize];
+            e < f32::MAX && (e - d).abs() < 0.004 + 0.0012 * (dx.abs() + dy.abs()) as f32
+        }))
+    };
+    let mut turns = Vec::new();
+    let (mut worst, mut place) = (0.0f32, (0.0, 0.0));
+    for y in 0..h {
+        for x in 0..w {
+            if !inside(x, y) {
+                continue;
+            }
+            let n = normal[y * w + x];
+            if n.dot(view) < 0.4 {
+                continue;
+            }
+            let t = [normal[y * w + x + 2], normal[(y + 2) * w + x]]
+                .iter()
+                .filter(|m| m.dot(view) >= 0.4)
+                .map(|m| n.dot(*m).clamp(-1.0, 1.0).acos().to_degrees() / 2.0)
+                .fold(0.0f32, f32::max);
+            turns.push(t);
+            if t > worst {
+                worst = t;
+                place = (low.0 + x as f32 * cell, low.1 + y as f32 * cell);
+            }
+        }
+    }
+    if turns.is_empty() {
+        return (0.0, (0.0, 0.0), 0.0);
+    }
+    turns.sort_by(f32::total_cmp);
+    let n = turns.len();
+    (worst, place, turns[(n * 999 / 1000).min(n - 1)])
+}
+
+/// The chest box the fold check reads: from the waist to the shoulder loop, across the shoulders.
+pub fn chest_box(spec_height: f32, waist: f32, shoulder: f32, half_width: f32) -> ((f32, f32), (f32, f32)) {
+    ((-half_width, waist * spec_height), (half_width, shoulder * spec_height))
 }
 
 // ---- Reading the loops back -------------------------------------------------------------------
@@ -1902,13 +2077,14 @@ pub struct Made {
 }
 
 pub fn make(spec: &Spec, levels: usize) -> Made {
-    let body = body(spec);
-    let full = smooth(&body.cage, levels);
-    let bare = smooth(&body.bare, levels);
     let fp = spec.figure_preset();
     let mannequin = Mannequin::new(&fp, &figure::resolve(&fp, &BTreeMap::new()).expect("cage skeleton"));
+    let small = hands_and_toes(&mannequin);
+    let body = body(spec, &small);
+    let full = smooth(&body.cage, levels);
+    let bare = smooth(&body.bare, levels);
     let mut drawn = full.triangles();
-    drawn.extend(hands_and_toes(&mannequin));
+    drawn.extend(small);
     Made { body, full, bare, drawn, mannequin }
 }
 
@@ -2013,7 +2189,7 @@ pub fn checks(name: &str, probe: &Probe, drawn: &[Face], body: &[Face]) -> Value
     let proportions = figure::check_proportions(name, &probe.proportions());
     let (flat, share, _) = probe.flat_underside(-0.9);
     let jump = |v: Vec3| {
-        let (max, p99, n) = curvature_jump(body, v);
+        let (max, p99, n) = curvature_jump(body, drawn, v);
         json!({ "max_deg": crate::thousandths(max), "p99_deg": crate::thousandths(p99), "edges": n })
     };
     json!({
@@ -2024,11 +2200,32 @@ pub fn checks(name: &str, probe: &Probe, drawn: &[Face], body: &[Face]) -> Value
         "flat_underside_share": crate::thousandths(share),
         "shade_islands": islands(drawn),
         "curvature_jump": { "front": jump(-Vec3::Z), "side": jump(-Vec3::X) },
+        "fold_deg_per_mm": folds(name, body),
         "proportions_failed": proportions.iter().filter(|f| f.gated && !f.ok()).map(|f| json!({ "measure": f.name, "value": crate::thousandths(f.value), "range": f.range })).collect::<Vec<_>>(),
         "proportions_warned": proportions.iter().filter(|f| !f.gated && !f.ok()).map(|f| json!({ "measure": f.name, "value": crate::thousandths(f.value), "range": f.range })).collect::<Vec<_>>(),
         "proportions": proportions.iter().map(|f| (f.name.to_string(), json!(crate::thousandths(f.value)))).collect::<serde_json::Map<_, _>>(),
     })
 }
+
+/// The steepest fold facing the viewer over the chest, armpits and shoulders (`fold_sharpness`)
+/// from the front and from 40 degrees round, with where it is. Over `FOLD_LIMIT` is a crease.
+pub fn folds(name: &str, body: &[Face]) -> Value {
+    let Some(s) = spec(name) else { return Value::Null };
+    let t = &s.trunk;
+    let (low, high) = chest_box(s.height, t["waist"].y, t["shoulder"].y, t["shoulder"].width / 2000.0);
+    let mut out = serde_json::Map::new();
+    for (label, yaw) in [("front", 0.0f32), ("turned_40", 40.0)] {
+        let r = yaw.to_radians();
+        let (max, at, p999) = fold_sharpness(body, vec3(-r.sin(), 0.0, -r.cos()), low, high);
+        out.insert(label.into(), json!({ "max": crate::thousandths(max), "at_m": [crate::thousandths(at.0), crate::thousandths(at.1)], "p999": crate::thousandths(p999), "crease": max > FOLD_LIMIT }));
+    }
+    Value::Object(out)
+}
+
+/// A fold turning faster than this (degrees of shading normal per millimetre on the picture) is
+/// a crease: a radius under about 3 mm. The current figure body peaks at 24 (the man's armpit
+/// seen from 40 degrees) and the women at 15; the cage of round 1 had 31 to 50 at the armpit.
+pub const FOLD_LIMIT: f32 = 20.0;
 
 /// The arm's inner side against the trunk below the armpit: the least room in millimetres
 /// (negative where the arm sinks into the trunk).
@@ -2189,9 +2386,9 @@ mod tests {
             }
             out
         };
-        let (smooth_max, _, n) = curvature_jump(&tube(false), -Vec3::Z);
+        let (smooth_max, _, n) = curvature_jump(&tube(false), &[], -Vec3::Z);
         assert!(n > 50 && smooth_max < 20.0, "ellipse {smooth_max} over {n}");
-        let (crease_max, _, _) = curvature_jump(&tube(true), -Vec3::Z);
+        let (crease_max, _, _) = curvature_jump(&tube(true), &[], -Vec3::Z);
         assert!(crease_max > 60.0, "lens {crease_max}");
     }
 
@@ -2232,9 +2429,45 @@ mod tests {
             let failed: Vec<_> = figure::check_proportions(&s.name, &probe.proportions()).into_iter().filter(|c| c.gated && !c.ok()).map(|c| (c.name, c.value)).collect();
             assert!(failed.is_empty(), "{}: {failed:?}", s.name);
             assert!(arm_clearance(&made) > 0.0, "{}: arm in the trunk", s.name);
+            let (low, high) = chest_box(s.height, s.trunk["waist"].y, s.trunk["shoulder"].y, s.trunk["shoulder"].width / 2000.0);
+            let body = made.full.triangles();
+            for yaw in [0.0f32, 40.0] {
+                let r = yaw.to_radians();
+                let (fold, at, _) = fold_sharpness(&body, vec3(-r.sin(), 0.0, -r.cos()), low, high);
+                assert!(fold <= FOLD_LIMIT, "{}: a crease of {fold} deg/mm seen from {yaw} at {at:?}", s.name);
+            }
+            // Against the figure body: the crotch no flatter, the side outline no more broken
+            // (the women's cage stays under 35 degrees, round 1's level).
+            let (flat, _, _) = probe.flat_underside(-0.9);
+            let (cm, cur, cur_body) = current(&s.name, 0.005);
+            let p = figure::preset(&s.name).expect("figure preset");
+            let cf = |q: Vec3| cm.field(q, 3);
+            let (cur_flat, _, _) = Probe::new(&cf, &cm, p.height / p.heads).flat_underside(-0.9);
+            assert!(flat <= cur_flat, "{}: flat underside {flat} mm2, the figure body {cur_flat}", s.name);
+            let (side, _, _) = curvature_jump(&body, &made.drawn, -Vec3::X);
+            let (cur_side, _, _) = curvature_jump(&cur[..cur_body], &cur, -Vec3::X);
+            assert!(side <= cur_side.max(35.0), "{}: side outline turns {side} at once, the figure body {cur_side}", s.name);
             let (table, _, stretch) = skinning(&made);
             assert!(table["total_mass_kg"].as_f64().unwrap_or(0.0) > 20.0, "{}: {table}", s.name);
             assert!(stretch < 12.0, "{}: stretch {stretch}", s.name);
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn print_folds() {
+        let only = std::env::var("CAGE_PRESET").ok();
+        for s in specs().iter().filter(|s| only.as_deref().is_none_or(|n| n == s.name)) {
+            let made = make(s, 3);
+            let (t, w) = (&s.trunk, s.height);
+            let (low, high) = chest_box(w, t["waist"].y, t["shoulder"].y, t["shoulder"].width / 2000.0);
+            let (_, cur, cur_body) = current(&s.name, 0.005);
+            for (what, faces) in [("cage", made.drawn.clone()), ("current", cur[..cur_body].to_vec())] {
+                for (view, name) in [(-Vec3::Z, "front"), ((-Vec3::Z + -Vec3::X).normalize(), "40")] {
+                    let (m, at, p) = fold_sharpness(&faces, view, low, high);
+                    println!("{} {what} {name}: max {m:.2} at ({:.3}, {:.3}) p999 {p:.2}", s.name, at.0, at.1);
+                }
+            }
         }
     }
 
@@ -2255,6 +2488,50 @@ mod tests {
             println!("{edge} {}", line.join(" "));
         }
         println!("crotch gaps {:?} corners {:?}", probe.crotch_gaps(), figure::judge(&probe.crotch_gaps()));
+        let body = made.full.triangles();
+        let mut j = outline_jumps(&body, &made.drawn, -Vec3::X);
+        j.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!("side jumps {:?}", &j[..6.min(j.len())]);
+        println!("flat underside {:?} flaws {:?}", probe.flat_underside(-0.9), probe.flaws().iter().map(|f| (f.place, f.kind, f.degrees)).collect::<Vec<_>>());
+    }
+
+    /// The fold check passes a broad round surface and fails a crease: a horizontal cylinder
+    /// of 40 mm radius facing the viewer, and the same with a sharp fold (two flat halves
+    /// meeting along a line, as the bust's fold and the armpit of round 1 were).
+    #[test]
+    fn fold_sharpness_finds_a_crease_and_passes_a_round_surface() {
+        let strip = |crease: bool| -> Vec<Face> {
+            let (r, n) = (0.04f32, 160usize);
+            let at = |t: f32| -> (Vec3, Vec3) {
+                // t in -1..1 across the strip, upward.
+                if crease {
+                    let a = 0.6f32 * t.signum();
+                    let nrm = vec3(0.0, a.sin(), -a.cos());
+                    let p = vec3(0.0, t * r, -0.03 + t.abs() * r * 0.7);
+                    (p, nrm)
+                } else {
+                    let a = t * 0.9;
+                    (vec3(0.0, r * a.sin(), -r * a.cos()), vec3(0.0, a.sin(), -a.cos()))
+                }
+            };
+            let mut out = Vec::new();
+            for i in 0..n {
+                let (t0, t1) = (-1.0 + 2.0 * i as f32 / n as f32, -1.0 + 2.0 * (i + 1) as f32 / n as f32);
+                let (a, b) = (at(t0), at(t1));
+                for k in 0..60 {
+                    let (x0, x1) = (-0.06 + k as f32 * 0.002, -0.06 + (k + 1) as f32 * 0.002);
+                    let q = |s: (Vec3, Vec3), x: f32| (s.0 + Vec3::X * x, s.1);
+                    let c = [q(a, x0), q(a, x1), q(b, x1), q(b, x0)];
+                    out.push(([c[0].0, c[1].0, c[2].0], [c[0].1, c[1].1, c[2].1]));
+                    out.push(([c[0].0, c[2].0, c[3].0], [c[0].1, c[2].1, c[3].1]));
+                }
+            }
+            out
+        };
+        let (round, _, _) = fold_sharpness(&strip(false), -Vec3::Z, (-0.05, -0.03), (0.05, 0.03));
+        assert!(round > 0.5 && round < FOLD_LIMIT, "round {round}");
+        let (crease, _, _) = fold_sharpness(&strip(true), -Vec3::Z, (-0.05, -0.03), (0.05, 0.03));
+        assert!(crease > FOLD_LIMIT, "crease {crease}");
     }
 
     #[test]
