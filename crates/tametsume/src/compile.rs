@@ -25,6 +25,8 @@ pub struct Clip {
     pub frames: Vec<Solved>,
     pub hits: Vec<f32>,
     pub key_times: Vec<f32>,
+    /// The pose each of `key_times` names.
+    pub key_poses: Vec<String>,
     /// Ponytail points per frame, for the preview's secondary motion.
     pub tail: Vec<[Vec3; TAIL]>,
 }
@@ -90,6 +92,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         frames,
         hits,
         key_times: keys.iter().map(|k| k.t - start).collect(),
+        key_poses: spec.keys.iter().map(|k| k.pose.clone()).collect(),
     })
 }
 
@@ -128,6 +131,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         frames: Vec::new(),
         hits: Vec::new(),
         key_times: Vec::new(),
+        key_poses: Vec::new(),
         tail: Vec::new(),
     };
     for (i, clip) in clips.iter().enumerate() {
@@ -143,6 +147,8 @@ pub fn join(clips: &[Clip]) -> Clip {
             out.stops.push(*stop);
         }
         out.key_times.extend(clip.key_times.iter().filter(kept).map(|t| t + offset));
+        let named = clip.key_times.iter().zip(&clip.key_poses).filter(|(t, _)| kept(t));
+        out.key_poses.extend(named.map(|(_, pose)| pose.clone()));
         out.poses.extend_from_slice(&clip.poses[..cut]);
         out.frames.extend_from_slice(&clip.frames[..cut]);
     }

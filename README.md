@@ -57,6 +57,11 @@ only what differs from the pose named in `from`.
 name = "katana_slash_a"
 cancel = 0.48                     # the next combo attack may take over here
 
+[poses.stance]
+two_handed = true
+right_hand = [0.08, 0.98, 0.29]
+blade = [-0.1, 0.45, 1.0]
+
 [poses.impact]
 from = "stance"
 hips = [-0.02, -0.17, 0.14]       # drop and drive forward
@@ -65,16 +70,24 @@ right_hand = [0.02, 1.08, 0.48]
 blade = [-0.15, 0.0, 1.0]
 
 [[keys]]
+t = 0.0
+pose = "stance"
+
+[[keys]]
 t = 0.31
 pose = "impact"
 ease = "in"                       # arrive at full speed
 hit = true
 stop = 0.06                       # suggested hit-stop for the game
+
+[[keys]]
+t = 0.8
+pose = "stance"
 ```
 
 Keys: `ease` (`smooth`, `out`, `in`, `snap`, `linear`), `follow` (overshoot after arriving).
 A strike is usually wind-up `out` → hold → impact `in` → follow-through `snap` → zanshin → recover.
-The file is the reference: see [spec.rs](crates/tametsume/src/spec.rs) for every field.
+Every field, with its units and signs, is in [docs/motion-file.md](docs/motion-file.md).
 
 ### What the compiler adds
 

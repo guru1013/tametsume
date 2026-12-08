@@ -5,10 +5,10 @@ use crate::preview::{self, Image};
 use crate::skeleton::Skeleton;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const GUIDE: &str = include_str!("../../../AGENTS.md");
-const README: &str = include_str!("../../../README.md");
+const FORMAT: &str = include_str!("../../../docs/motion-file.md");
 
 pub fn serve(input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
     for line in input.lines() {
@@ -95,9 +95,11 @@ fn tools() -> Value {
 }
 
 fn guide() -> String {
-    let from = README.find("## The motion file").unwrap_or(0);
-    let to = README.find("## Playing a clip").unwrap_or(README.len());
-    format!("{}\n{GUIDE}", &README[from..to])
+    // The working guide is written for a shell; say what stands in for it here.
+    format!(
+        "{FORMAT}\nOver MCP, where the guide below runs a command, call `compile` instead: it returns the \
+         report and the sheet. Pass `moments` to see the hit large.\n\n{GUIDE}"
+    )
 }
 
 fn text(body: impl Into<String>) -> Value {
@@ -109,7 +111,8 @@ fn picture(image: &Image) -> Result<Value, String> {
 }
 
 fn compile(args: &Value) -> Result<Vec<Value>, String> {
-    let out = PathBuf::from(args["out"].as_str().unwrap_or("out"));
+    // The caller may not share the server's directory, so the paths reported are whole.
+    let out = std::path::absolute(args["out"].as_str().unwrap_or("out")).map_err(|e| e.to_string())?;
     let skeleton = match args["skeleton"].as_str() {
         Some(path) => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;

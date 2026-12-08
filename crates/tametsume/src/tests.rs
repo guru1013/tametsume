@@ -485,3 +485,47 @@ hit=true"
     assert!(over(-0.18) > 70, "{}", over(-0.18));
     assert!(over(0.18) < 30, "{}", over(0.18));
 }
+
+#[test]
+fn every_whole_motion_file_in_the_documents_compiles() {
+    let mut seen = 0;
+    for document in [include_str!("../../../README.md"), include_str!("../../../docs/motion-file.md")] {
+        let document = document.replace('\r', "");
+        for block in document.split("```toml\n").skip(1) {
+            let motion = block.split("```").next().unwrap();
+            // Fragments that only show a field have no name.
+            if !motion.starts_with("name = ") && !motion.contains("
+name = ") {
+                continue;
+            }
+            let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+            crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 2);
+}
+
+#[test]
+fn a_warning_names_the_poses_and_the_foot_to_edit() {
+    let motion = r#"
+name = "drag"
+[poses.here]
+left_foot = [-0.1, 0.04, 0.0]
+[poses.there]
+from = "here"
+left_foot = [-0.1, 0.04, 0.35]
+[[keys]]
+t = 0.0
+pose = "here"
+[[keys]]
+t = 0.4
+pose = "there"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let report = check(&clip, None);
+    let slide = report.issues.iter().find(|i| i.code == "foot_slide").unwrap();
+    assert!(slide.message.starts_with("the left foot"), "{}", slide.message);
+    assert!(slide.message.ends_with("(between poses `here` and `there`)"), "{}", slide.message);
+}

@@ -49,6 +49,9 @@ it keeps creeping (`drift`).
   away only the outline reads: at the hit and follow-through keep the weapon arm long and the
   blade across the screen, and the legs apart. Two hands bunched at the chest look small however
   well timed. `silhouette_m2` measures this; compare it with the motion you are replacing.
+- A thrust has no swing: pull the hand straight back along the line it will travel, keep `blade`
+  on that line through wind-up and hit, and drive with the hips and the front foot. A hand that
+  moves across the blade turns the stab into a slap (`flat_cut`).
 - The free arm balances the swing; it is not a second thing to look at. Flung straight out or
   up for a bigger outline, it reads as a pose, not a blow.
 - Give the free hand a shape that says something (`left_fingers`: `claw` gathering power,
@@ -69,7 +72,7 @@ it keeps creeping (`drift`).
 | `arms_cross` | the forearms pass through each other, usually with both hands carried across the body. Point the elbow hints apart, or carry the hands less far to that side |
 | `raised_elbow` | an elbow above the shoulder over a low hand. Aim the elbow hint more downward, or raise the hand |
 | `blink_swing` | the weapon jumps round between two frames and the arc is lost. Start the swing earlier so it takes more frames; keep the hit time |
-| `hand_off_haft` | the second hand is not touching the weapon. Keep the right hand near the middle of the body and close enough for the left arm, or set `two_handed = 0` there |
+| `hand_off_haft` | the second hand is not touching the weapon. Keep the right hand near the middle of the body and close enough for the left arm, or set `two_handed = false` there |
 | `wrist_snap` | the hand whips round in one frame: spread the change over more time, or turn `blade` less between the two keys |
 | `hand_jump` | a hand crosses most of an arm's length in one frame, which no professional clip does. Give the two keys more time or put the hand positions closer; changing the ease alone rarely cures it. Usually clears the `limb_snap` beside it |
 | `limb_snap` | a shoulder, elbow, hip, knee or the head jumps further in one frame than any professional clip does. Give the change more frames, move less between the two keys, or replace `snap`, which puts over half the motion into the first frame of a short move. If the message says the arm rolls over, start with the elbow hint or `blade`, not the timing |

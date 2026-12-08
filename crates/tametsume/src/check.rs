@@ -205,13 +205,25 @@ fn swing_turn(clip: &Clip, bone: Bone) -> Option<f32> {
         .reduce(f32::max)
 }
 
+/// The key pose at `t`, or the two it falls between.
+fn place(clip: &Clip, t: f32) -> Option<String> {
+    let keys = || clip.key_times.iter().zip(&clip.key_poses);
+    if let Some((_, pose)) = keys().find(|(k, _)| (**k - t).abs() < 1.5 / FPS as f32) {
+        return Some(format!("at pose `{pose}`"));
+    }
+    let (_, from) = keys().filter(|(k, _)| **k < t).last()?;
+    let (_, to) = keys().find(|(k, _)| **k > t)?;
+    Some(format!("between poses `{from}` and `{to}`"))
+}
+
 pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     use Bone::*;
     let dt = 1.0 / FPS as f32;
     let frames = &clip.frames;
     let mut issues = Vec::new();
     let mut clearance = (f32::MAX, 0.0, "");
-    let mut slide = 0.0;
+    // Per foot, left then right: distance, worst single step, its time.
+    let mut slid = [(0.0f32, 0.0f32, 0.0f32); 2];
     let mut over = (0.0f32, 0.0, 0, Vec3::ZERO);
     let mut wrist = (0.0f32, 0.0);
     // Worst gap between the second hand and the haft, its time, and frames over 3 cm.
@@ -289,14 +301,18 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
                 peak = (speed, t);
             }
             // A foot is planted while its toes are down, whether or not its heel is.
-            for (foot, toe) in [(LFoot, LToe), (RFoot, RToe)] {
+            for (side, (foot, toe)) in [(LFoot, LToe), (RFoot, RToe)].into_iter().enumerate() {
                 let floor = clip.skeleton.rest[toe as usize].y + 0.007;
                 if last.position[toe as usize].y < floor && p(toe).y < floor {
                     // Pivoting on the heel or the toes is not sliding: both ends must travel.
                     let travel = |b: Bone| ((p(b) - last.position[b as usize]) * Vec3::new(1.0, 0.0, 1.0)).length();
                     let moved = travel(foot).min(travel(toe));
                     if moved > 0.004 {
-                        slide += moved;
+                        let s = &mut slid[side];
+                        s.0 += moved;
+                        if moved > s.1 {
+                            (s.1, s.2) = (moved, t);
+                        }
                     }
                 }
             }
@@ -343,20 +359,24 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     let (degrees, t, count, _) = gave[1];
     if count >= 3 {
         issue("warning", "left_hand_adjusted", t, format!(
-            "the left hand cannot take that grip ({count} frames, {degrees:.0} degrees off at worst); move `right_hand`, change the blade, or let go with `two_handed = 0`"));
+            "the left hand cannot take that grip ({count} frames, {degrees:.0} degrees off at worst); move `right_hand`, change the blade, or let go with `two_handed = false`"));
     }
     if haft.2 >= 3 {
         issue("warning", "hand_off_haft", haft.1, format!(
-            "the left hand is {:.0} cm off the weapon at worst, for {} frames; keep `right_hand` near the middle of the body, within the left arm's reach, or let go with `two_handed = 0`",
+            "the left hand is {:.0} cm off the weapon at worst, for {} frames; keep `right_hand` near the middle of the body, within the left arm's reach, or let go with `two_handed = false`",
             haft.0 * 100.0, haft.2));
     }
     if wrist.0 > 80.0 {
         issue("warning", "wrist_bent", wrist.1, format!(
             "wrist bends {:.0} degrees; point `blade` more across the forearm or move `right_elbow`", wrist.0));
     }
+    let slide = slid[0].0 + slid[1].0;
     if slide > 0.04 {
-        issue("warning", "foot_slide", 0.0,
-            format!("planted feet slide {:.0} cm in total", slide * 100.0));
+        let (worse, other) = if slid[0].0 >= slid[1].0 { (0, 1) } else { (1, 0) };
+        let [name, rest] = [["left", "right"][worse], ["left", "right"][other]];
+        issue("warning", "foot_slide", slid[worse].2, format!(
+            "the {name} foot drags {:.0} cm while planted (the {rest} {:.0} cm); give `{name}_foot` the same value in both poses, or lift it (a larger up value) on the way",
+            slid[worse].0 * 100.0, slid[other].0 * 100.0));
     }
     for &hit in &clip.hits {
         if (peak.1 - hit).abs() > 0.07 {
@@ -421,7 +441,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             if let Some((off, t)) = edge_off(frames, hit) {
                 if off > 35.0 {
                     issue("warning", "flat_cut", t, format!(
-                        "the edge is {off:.0} degrees off the way the blade travels, so it slaps instead of cutting; let the elbow trail the swing, or make `blade` and hand travel the way the fist can face"));
+                        "the edge is {off:.0} degrees off the way the blade travels, so it slaps instead of cutting; let the elbow trail the swing, or make `blade` and hand travel the way the fist can face. For a thrust, the hand must travel along `blade`: start it straight behind where it ends"));
                 }
             }
         }
@@ -484,6 +504,13 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         if drop < 0.04 && spread(at) - spread(&frames[0]) < 0.08 && frames[0].kind != Kind::Pistol {
             issue("hint", "stiff_hit", hit,
                 "the hit stands like the first pose; drop the hips, widen the stance or step into it".into());
+        }
+    }
+
+    // Say which poses to edit: a time alone does not tell the author where to look.
+    for found in &mut issues {
+        if let Some(place) = place(clip, found.t) {
+            found.message = format!("{} ({place})", found.message);
         }
     }
 
