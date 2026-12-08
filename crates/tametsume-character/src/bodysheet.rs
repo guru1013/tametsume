@@ -211,7 +211,7 @@ fn volumes(model: &mut Model, rig: &Rig, list: &[Placed], pose: &Pose) {
 }
 
 /// A view of a box given in the file's frame, from `yaw`.
-fn look(low: Vec3, high: Vec3, yaw: f32, width: usize, height: usize) -> View {
+pub(crate) fn look(low: Vec3, high: Vec3, yaw: f32, width: usize, height: usize) -> View {
     let (a, b) = (drawn(low), drawn(high));
     let (centre, size) = ((a + b) / 2.0, (a - b).abs());
     let yaw_rad = yaw.to_radians();
@@ -541,7 +541,7 @@ fn projected(view: &View, p: Vec3) -> (f32, f32) {
     (view.width as f32 / 2.0 + q.x * focal / depth, view.height as f32 / 2.0 - q.y * focal / depth)
 }
 
-fn mesh_model(triangles: &[([Vec3; 3], [Vec3; 3])]) -> Model {
+pub(crate) fn mesh_model(triangles: &[([Vec3; 3], [Vec3; 3])]) -> Model {
     let mut model = scene();
     for material in &mut model.materials {
         material.outline_width = material.outline_width.min(0.0035);
@@ -863,4 +863,65 @@ pub fn mannequins(out: &Path) -> Result<(Vec<PathBuf>, Value), String> {
         }));
     }
     Ok((written, json!({ "presets": stats, "bands": bands })))
+}
+
+// Brought over for the cage experiment (from the body-cage base).
+
+/// Small patches of shade standing alone inside the body in a front view under the sheet's
+/// light: not a shape anyone drew but a groove or dent where two volumes meet. `(x, y, area)`
+/// in pixels. Shade touching the silhouette, or large enough to be a form, is left alone.
+pub fn shade_islands(picture: &Image) -> Vec<(usize, usize, usize)> {
+    let (w, h) = (picture.width, picture.height);
+    let kind = |x: usize, y: usize| {
+        let [r, g, b] = picture.get(x, y).map(|v| v as i32);
+        let lum = (r * 3 + g * 6 + b) / 10;
+        // 0 not body (background and outline), 1 lit, 2 shade
+        if r < b + 3 || lum < 95 {
+            0
+        } else if lum > 172 {
+            1
+        } else {
+            2
+        }
+    };
+    let grid: Vec<u8> = (0..w * h).map(|i| kind(i % w, i / w)).collect();
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    for start in 0..w * h {
+        if grid[start] != 2 || seen[start] {
+            continue;
+        }
+        let (mut stack, mut cells, mut touches) = (vec![start], Vec::new(), false);
+        seen[start] = true;
+        while let Some(i) = stack.pop() {
+            cells.push(i);
+            let (x, y) = (i % w, i / w);
+            for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                    let j = ny as usize * w + nx as usize;
+                    if grid[j] == 2 && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+            if !touches {
+                'near: for dy in -3i32..=3 {
+                    for dx in -3i32..=3 {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx < 0 || ny < 0 || nx as usize >= w || ny as usize >= h || grid[ny as usize * w + nx as usize] == 0 {
+                            touches = true;
+                            break 'near;
+                        }
+                    }
+                }
+            }
+        }
+        if !touches && (10..500).contains(&cells.len()) {
+            let n = cells.len();
+            out.push((cells.iter().map(|i| i % w).sum::<usize>() / n, cells.iter().map(|i| i / w).sum::<usize>() / n, n));
+        }
+    }
+    out
 }
