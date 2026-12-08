@@ -134,14 +134,18 @@ Override from the command line: `--set punch=0.2 --set step_fps=12`, or `--weigh
   turned as far as it must be and the report says so, with the direction it used.
 - One file fits characters of any size: positions are scaled to the target skeleton.
   `--skeleton model.vrm` reads a VRM 0.x or 1.0 file (or a VRoid `.glb`) directly.
-  Clips are written facing -Z, as VRM 0.x does; the Godot scripts do not yet turn them for a
-  VRM 1.0 model.
+  Clips are written facing -Z, as VRM 0.x does; the Godot scripts turn them for a model that
+  faces +Z.
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.
 - `spin` turns the whole character, feet and weapons included.
 
 ## Playing a clip in Godot 4
 
-The rig is the VRoid / VRM humanoid naming (`J_Bip_*`).
+Copy the two scripts in `godot/` into your project. Bones may be named as VRoid names them
+(`J_Bip_*`) or as Godot's `SkeletonProfileHumanoid` does, which is what a retargeted import
+gives. Rest axes, facing and `motion_scale` are read from the skeleton. Baked animations carry
+`hit_1`, `hit_2`, ... and `cancel` markers. Tested in Godot 4.7 on a VRoid model and on a copy
+of it with humanoid names, random rest axes and +Z facing; not yet with the godot-vrm add-on.
 
 ```gdscript
 var clip := TametsumeClip.load_file("res://katana_slash_a.clip.json")
