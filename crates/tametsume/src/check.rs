@@ -65,7 +65,35 @@ pub struct Report {
     /// game can fire from the muzzle along the barrel.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shots: Vec<Shot>,
+    /// Per hit: how hard the blow lands, for the game to scale hit-stop, shake and knockback.
+    pub impact: Vec<Impact>,
     pub issues: Vec<Issue>,
+}
+
+#[derive(Serialize)]
+pub struct Impact {
+    pub t: f32,
+    /// The striking end's speed over the last frames before the hit, m/s.
+    pub speed_mps: f32,
+    /// Weapon mass times that speed, kg m/s. Anime timing is faster than life, so compare
+    /// blows within one set of motions (to scale hit-stop, shake or knockback between them),
+    /// not with physical measurements.
+    pub momentum: f32,
+}
+
+fn impacts(clip: &Clip) -> Vec<Impact> {
+    let frames = &clip.frames;
+    clip.hits
+        .iter()
+        .filter_map(|&t| {
+            let i = ((t * FPS as f32).round() as usize).min(frames.len() - 1);
+            (i >= 2).then(|| {
+                let speed = frames[i].tip.distance(frames[i - 2].tip) * FPS as f32 / 2.0;
+                let r = |v: f32| (v * 10.0).round() / 10.0;
+                Impact { t, speed_mps: r(speed), momentum: r(clip.weapon_mass * speed) }
+            })
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -891,6 +919,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         });
     }
     let shots = shots(clip);
+    let impact = impacts(clip);
     if let Some(s) = shots.iter().max_by(|a, b| a.off_deg[0].hypot(a.off_deg[1]).total_cmp(&b.off_deg[0].hypot(b.off_deg[1]))) {
         let [yaw, up] = s.off_deg;
         if yaw.hypot(up) > 5.0 {
@@ -909,6 +938,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     }
     Report {
         shots,
+        impact,
         body: clip.skeleton.volumes,
         load: clip.load.clone(),
         name: clip.name.clone(),

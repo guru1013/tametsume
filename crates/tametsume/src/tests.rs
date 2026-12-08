@@ -1353,3 +1353,18 @@ pose = "land"
     let (first, last) = (&clip.frames[0], clip.frames.last().unwrap());
     assert!(first.position[head].distance(last.position[head]) < 0.03);
 }
+
+#[test]
+fn each_hit_reports_how_hard_it_lands() {
+    let report = |name: &str| {
+        let path = format!("{}/../../motions/{name}.toml", env!("CARGO_MANIFEST_DIR"));
+        let clip = load(std::path::Path::new(&path), &Skeleton::default(), &[]).unwrap().clip;
+        check(&clip, None)
+    };
+    let (cut, smash) = (report("katana/slash_a"), report("hammer/smash"));
+    assert_eq!(cut.impact.len(), 1);
+    let (c, s) = (&cut.impact[0], &smash.impact[0]);
+    assert!(c.speed_mps > 5.0 && (c.momentum - 1.1 * c.speed_mps).abs() < 0.2, "{} {}", c.speed_mps, c.momentum);
+    // Six times the mass: the hammer lands harder even if it moves no faster.
+    assert!(s.momentum > c.momentum * 2.0, "{} vs {}", s.momentum, c.momentum);
+}

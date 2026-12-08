@@ -188,6 +188,8 @@ braking when it lands, while the arm arrives at full speed, as in a real strike 
 arm, weapon); on the hit frame every part is exactly on its authored pose. 0 keeps the old even
 lead, under which the hips at the hit were already 45 ms into the follow-through.
 
+The report's `impact` has one entry per hit: `speed_mps`, how fast the striking end arrives, and `momentum`, that times the weapon's mass (a bare fist counts 1.5 kg). Anime timing is faster than life, so compare blows within one set of motions, for instance to scale hit-stop, shake and knockback between a combo's hits, not with measurements of real strikes. A finisher landing with less momentum than the light hit before it is worth a look.
+
 The report's `chain` has one entry per hit: `peak_ms`, when the hips, chest, upper arm, forearm
 and weapon turn fastest, in milliseconds from the hand's fastest moment (`fastest_ms` from the
 hit); `trunk_share`, how much of the hand's speed into the hit the trunk carries (captured real

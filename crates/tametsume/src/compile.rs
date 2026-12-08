@@ -39,6 +39,8 @@ pub struct Clip {
     pub load: Option<crate::physics::Load>,
     /// Where a pistol's shot goes, `[right, up, forward]`.
     pub fires: glam::Vec3,
+    /// What the weapon weighs, kg (the fist and forearm for a bare hand).
+    pub weapon_mass: f32,
 }
 
 pub const TAIL: usize = 7;
@@ -160,6 +162,10 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         face,
         load,
         fires: glam::Vec3::from(spec.weapon.fires).normalize(),
+        weapon_mass: match spec.weapon.kind {
+            crate::spec::Kind::Empty => 1.5,
+            _ => crate::physics::weapon_mass(&spec.weapon),
+        },
     })
 }
 
@@ -206,6 +212,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         face: Vec::new(),
         load: None,
         fires: glam::Vec3::Z,
+        weapon_mass: clips.first().map_or(1.1, |c| c.weapon_mass),
     };
     for (i, clip) in clips.iter().enumerate() {
         // The cancel frame itself is dropped: it is the next clip's first frame.
