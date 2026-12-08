@@ -33,9 +33,9 @@ color = "#e6b85c"
 shade = "#b57a3c"
 tie_color = "#b62a48"
 bangs = { style = "blunt", length = 0.46, clumps = 6 }
-sides = { length = 1.15, clumps = 1, curl = 0.35 }
+sides = { length = 1.15, clumps = 1, curl = 0.35, stiffness = 2.2, drag = 0.6 }
 back = { style = "gathered", clumps = 10 }
-tails = { count = 2, height = 0.72, angle = 82, length = 2.0, volume = 0.5, clumps = 5, curl = 0.3 }
+tails = { count = 2, height = 0.72, angle = 82, length = 2.0, volume = 0.5, clumps = 5, curl = 0.3, stiffness = 1.2, drag = 0.5 }
 ahoge = { length = 0.28, curl = 0.7 }
 
 [short_male]

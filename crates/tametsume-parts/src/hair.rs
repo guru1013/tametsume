@@ -5,6 +5,8 @@
 mod check;
 mod geo;
 mod ring;
+pub mod sim;
+mod spring;
 mod spec;
 mod styles;
 #[cfg(test)]
@@ -25,9 +27,10 @@ Lengths are head heights below the crown: 0.5 the top of the eyes, 1 the chin.
                   ring 0..1 (the angel ring, one highlight band round the head; 0 none);
                   triangle_budget 2000..40000
 [hair.bangs]      style none|blunt|parted|swept; length 0.15..1.2; cover 0.1..1; volume 0..1; clumps 3..10;
-                  curl -1..1 (+ turns in); tip pointed|sharp|round|blunt; part -1..1
+                  curl -1..1 (+ turns in); tip pointed|sharp|round|blunt; part -1..1;
+                  stiffness 0..4; drag 0..1; gravity 0..2 (spring bones of each lock)
 [hair.sides]      locks before the ears: length 0..2.6 (below 0.2 none); volume 0..1;
-                  clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1
+                  clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1; gravity 0..2
 [hair.back]       style hang|gathered (gathered needs tails); length 0.5..3.0; volume 0..1;
                   clumps 3..12; curl -1..1; tip; flare 0..1; stiffness; drag
 [hair.tails]      count 0..2 (2 needs angle >= 40); braid true|false; height 0..1 (nape to
@@ -53,6 +56,10 @@ Issues (all errors unless marked):
   hugs_skull        (warning) the hair lies on the skull like a wig: raise volume (outline wider than the skull by 1.2, crown rise 0.04)
   shoulder_shelf    (warning) hair lies flat at shoulder height instead of hanging: less flare, swell or lean
   bangs_short       the fringe stops above where bangs.length asks: the forehead shows bare
+  hair_in_body      swinging hair goes into the head, neck, shoulders or chest (spring simulation, head turn)
+  locks_cross       two locks pass through each other while swinging
+  spring_unstable   the springs do not settle or a joint stretches away
+  hair_stiff        (warning) hanging hair hardly moves in a head turn
   smooth_helmet     (warning) hardly any lock shapes in the outline at game size: pointed
                     tips, fewer and deeper clumps, bangs, tails or spikes
   too_many_triangles  over triangle_budget: fewer clumps, spikes or shorter hair
@@ -162,21 +169,20 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             json!({
                 "name": c.name,
                 "parent": "head",
+                "group": spring::group(&c.name),
                 "joints": c.joints.iter().map(|&p| world(p)).collect::<Vec<_>>(),
                 "stiffness": c.stiffness,
                 "drag": c.drag,
-                "gravity": 0.1,
+                "gravity": c.gravity,
                 "hit_radius": round(c.radius * head.size),
             })
         })
         .collect();
-    let joint = |name: &str| wearer.joint(name).unwrap_or(Vec3::ZERO);
-    let colliders = json!([
-        { "bone": "head", "from": head.centre.to_array(), "to": head.centre.to_array(), "radius": round(head.size * 0.42) },
-        { "bone": "neck", "from": joint("neck").to_array(), "to": joint("head").to_array(), "radius": round(head.size * 0.2) },
-        { "bone": "chest", "from": (joint("neck") - vec3(0.1, 0.05, 0.0)).to_array(), "to": (joint("neck") - vec3(-0.1, 0.05, 0.0)).to_array(), "radius": 0.062 },
-        { "bone": "chest", "from": joint("chest").to_array(), "to": (joint("neck") - vec3(0.0, 0.1, 0.0)).to_array(), "radius": 0.11 },
-    ]);
+    let mut groups = std::collections::BTreeMap::new();
+    for c in &hair.chains {
+        groups.entry(spring::group(&c.name)).or_insert([c.stiffness, c.drag, c.gravity]);
+    }
+    let (colliders, vrm0, vrm1) = spring::describe(wearer, &head, &hair.chains, &groups);
 
     let meta = json!({
         "colors": { "base": spec.text("color"), "shade": spec.text("shade"), "tie": spec.text("tie_color") },
@@ -184,8 +190,11 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             "chains": chains,
             "vertices": bindings,
             "colliders": colliders,
-            "how": "vertices[piece] rows are [vertex, chain, at, weight]: add weight times how far the chain has moved from rest at joint position `at` (interpolating between joints) to the skinned vertex.",
+            "scale": round(head.size / spring::REFERENCE_HEAD),
+            "how": "vertices[piece] rows are [vertex, chain, at, weight]: add weight times how far the chain has moved from rest at joint position `at` (interpolating between joints) to the skinned vertex. colliders are spheres on the named bone: offset from the bone's rest joint, radius in metres.",
         },
+        "vrm0": vrm0,
+        "vrm1": vrm1,
     });
     let mut meta = meta;
     if spec.text("bangs.style") != "none" {
@@ -195,6 +204,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     }
     let mut part = Part { pieces, meta, ..Part::default() };
     check::run(&mut part, wearer, spec.whole("triangle_budget"));
+    sim::sway_checks(&mut part, wearer);
     Ok(part)
 }
 
