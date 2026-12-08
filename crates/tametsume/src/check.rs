@@ -346,6 +346,10 @@ pub struct Staging {
     pub extent_m: [f32; 2],
     /// Frames the body holds nearly still just before the burst.
     pub held_frames: u32,
+    /// How far the spine curves (pelvis up against upper chest up), gathered and at the hit.
+    pub bend_deg: [f32; 2],
+    /// Whether the curve reverses between the gather and the hit: a coil away that whips through.
+    pub bend_flips: bool,
 }
 
 fn staging(clip: &Clip) -> Vec<Staging> {
@@ -367,6 +371,11 @@ fn staging(clip: &Clip) -> Vec<Staging> {
             ends.push(f.tip);
         }
         ends.iter().map(|p| p.distance(hips)).sum::<f32>() / ends.len() as f32
+    };
+    // The spine's curve as an axis scaled by its angle: pelvis up turned onto upper chest up.
+    let bend = |f: &Solved| {
+        let (a, b) = (f.rotation[Hips as usize] * Vec3::Y, f.rotation[UpperChest as usize] * Vec3::Y);
+        a.cross(b).normalize_or_zero() * a.angle_between(b)
     };
     let lean = |f: &Solved| (f.position[Neck as usize] - f.position[Hips as usize]).angle_between(Vec3::Y).to_degrees();
     clip.hits
@@ -391,6 +400,8 @@ fn staging(clip: &Clip) -> Vec<Staging> {
                 lean_deg: [lean(&frames[gather]).round(), lean(&frames[at]).round()],
                 extent_m: [round(extent(&frames[gather]), 100.0), round(extent(&frames[at]), 100.0)],
                 held_frames: held,
+                bend_deg: [bend(&frames[gather]).length().to_degrees().round(), bend(&frames[at]).length().to_degrees().round()],
+                bend_flips: bend(&frames[gather]).dot(bend(&frames[at])) < 0.0,
             })
         })
         .collect()
@@ -1003,6 +1014,15 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             }
             // The spread of the limbs (`extent_m`) is reported but not judged: a sword raised
             // overhead is as open as the hit and still a strong wind-up.
+            // A tilted but straight trunk still reads as a post: a blind comparison of these
+            // examples called every spine under 30 degrees of curve straight, and the one that
+            // folded 45 degrees the clearest gather. 30 is a floor, not enough: raising one cut
+            // from 20 to 38 was judged only slightly better and still not curved.
+            if st.bend_deg[0].max(st.bend_deg[1]) < 30.0 {
+                issue("hint", "stiff_spine", st.t, format!(
+                    "the spine curves {:.0} degrees gathered and {:.0} at the hit, which reads as a straight post; coil it 30 or more away from the target in the gather (`chest_turn` pitch or roll against `hips_turn`) and let it whip through the other way into the hit",
+                    st.bend_deg[0], st.bend_deg[1]));
+            }
             if st.lean_deg[0].max(st.lean_deg[1]) < 20.0 {
                 issue("hint", "upright_trunk", st.t, format!(
                     "the trunk leans {:.0} degrees gathered and {:.0} at the hit, which reads as standing up; lean the pelvis and chest 30 degrees or more into the gather or the blow (`hips_turn` and `chest_turn` pitch)",

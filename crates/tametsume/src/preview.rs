@@ -274,13 +274,18 @@ fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
     let p = |b: Bone| f.position[b as usize];
     let head = p(Head) + f.rotation[Head as usize] * Vec3::new(0.0, 0.08, 0.0);
     let face = f.rotation[Head as usize] * Vec3::new(0.0, 0.0, -1.0);
+    let rib = f.rotation[UpperChest as usize];
     const BODY: [u8; 3] = [214, 218, 228];
     const LEFT: [u8; 3] = [80, 150, 240];
     const RIGHT: [u8; 3] = [245, 140, 70];
     const HAIR: [u8; 3] = [150, 110, 200];
     let mut out = vec![
-        Prim::Capsule(p(Hips), p(Chest), 0.095, BODY),
-        Prim::Capsule(p(Chest), p(UpperChest), 0.115, BODY),
+        // A slim waist under a wide ribcage, with a mark down the breastbone: two round blobs
+        // hid how far the spine curved and which way the chest faced.
+        Prim::Capsule(p(Hips), p(Chest), 0.078, BODY),
+        Prim::Capsule(p(Chest), p(UpperChest), 0.09, BODY),
+        Prim::Capsule(p(UpperChest) + rib * Vec3::new(-0.075, -0.03, 0.0), p(UpperChest) + rib * Vec3::new(0.075, -0.03, 0.0), 0.095, BODY),
+        Prim::Capsule(p(UpperChest) + rib * Vec3::new(0.0, -0.01, -0.1), p(UpperChest) + rib * Vec3::new(0.0, -0.11, -0.085), 0.016, [40, 40, 55]),
         Prim::Capsule(p(LShoulder), p(LUpperArm), 0.05, BODY),
         Prim::Capsule(p(RShoulder), p(RUpperArm), 0.05, BODY),
         Prim::Capsule(p(UpperChest), p(Head), 0.035, BODY),

@@ -1676,6 +1676,12 @@ fn anime_staging_asks_for_a_held_gather_and_a_leaning_trunk() {
     assert!(has(&codes(motion(tight, creep, 35.0)), "no_tame"));
     // Bolt upright throughout.
     assert!(has(&codes(motion(tight, stop, 0.0)), "upright_trunk"));
+    // Tilted from the hips but straight: a post. Curled over in the gather: a spine.
+    let post = codes(motion(tight, stop, 35.0));
+    assert!(has(&post, "stiff_spine"), "{post:?}");
+    let curled = codes(motion(&format!("{tight}
+chest_turn = [0, 40, -10]"), stop, 35.0));
+    assert!(!has(&curled, "stiff_spine"), "{curled:?}");
 }
 
 #[test]
