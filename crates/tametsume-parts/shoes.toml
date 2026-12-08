@@ -1,0 +1,149 @@
+# Footwear presets. Lengths are millimetres on a 1.6 m figure and grow with the wearer.
+# A preset is `base` with its own table laid over it; a part file lays `[shoes]` over that.
+
+[base]
+upper = "closed"
+toe_round = 0.6
+toe_room = 14
+width = 5
+toe_depth = 6
+sole = 14
+heel = 20
+heel_shape = "wedge"
+welt = 2
+collar = 85
+throat = 60
+shaft = 0.0
+shaft_ease = 7
+flare = 0
+cuff = 0
+laces = 0
+straps = 0
+ankle_strap = false
+buckles = false
+toe_cap = false
+heel_cap = false
+plates = false
+color = "#c8404a"
+sole_color = "#f2efe8"
+accent = "#2b2f45"
+
+[preset.sneaker]
+toe_round = 0.85
+toe_room = 15
+width = 7
+toe_depth = 10
+sole = 24
+heel = 30
+welt = 4
+collar = 90
+throat = 72
+laces = 4
+toe_cap = true
+heel_cap = true
+
+[preset.loafer]
+toe_round = 0.6
+toe_room = 14
+width = 4
+toe_depth = 6
+sole = 11
+heel = 24
+heel_shape = "block"
+welt = 3
+collar = 74
+throat = 78
+straps = 1
+color = "#6b2f28"
+sole_color = "#2a1c1a"
+accent = "#d8b15a"
+
+[preset.knee_boot]
+toe_round = 0.5
+toe_room = 16
+width = 5
+toe_depth = 8
+sole = 15
+heel = 38
+heel_shape = "block"
+welt = 3
+shaft = 0.93
+shaft_ease = 6
+cuff = 34
+straps = 2
+buckles = true
+color = "#7b4a56"
+sole_color = "#2c2227"
+accent = "#e0b052"
+
+[preset.armoured_boot]
+toe_round = 0.25
+toe_room = 22
+width = 7
+toe_depth = 9
+sole = 26
+heel = 34
+welt = 4
+shaft = 0.86
+shaft_ease = 8
+plates = true
+color = "#b9c3d6"
+sole_color = "#38394a"
+accent = "#d9a83c"
+
+[preset.heels]
+toe_round = 0.15
+toe_room = 24
+width = 3
+toe_depth = 3
+sole = 6
+heel = 80
+heel_shape = "stiletto"
+welt = 0
+collar = 66
+throat = 112
+ankle_strap = true
+buckles = true
+color = "#c9233a"
+sole_color = "#3b1520"
+accent = "#f0c860"
+
+[preset.sandals]
+upper = "sandal"
+toe_room = 9
+width = 4
+sole = 16
+heel = 28
+welt = 3
+straps = 2
+ankle_strap = true
+buckles = true
+color = "#8a5230"
+sole_color = "#d9b98a"
+accent = "#d8b15a"
+
+[preset.geta]
+upper = "geta"
+toe_room = 10
+width = 7
+sole = 58
+heel = 58
+welt = 2
+color = "#c53a3a"
+sole_color = "#c89457"
+accent = "#6e4526"
+
+[preset.tabi]
+upper = "tabi"
+toe_round = 0.9
+toe_room = 12
+width = 2
+toe_depth = 3
+sole = 4
+heel = 4
+welt = 1
+shaft = 0.2
+shaft_ease = 3
+color = "#eef0f6"
+sole_color = "#34374d"
+accent = "#b99a4e"

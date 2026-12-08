@@ -1,0 +1,458 @@
+//! The judgement of a pair of shoes: it works on the finished pieces, not on how they were made.
+
+use super::rig::{Pose, Rig, Weights};
+use crate::{Issue, Piece, Wearer};
+use glam::{Vec3, vec3};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use tametsume_character::mesh::{Image, Material, Mesh as Surface, Model, Part as Kind, Primitive};
+use tametsume_character::render::{Renderer, View};
+
+/// Every code this harness can report, for the guide and its test.
+pub const CODES: [&str; 9] = ["foot_through", "ankle_cut", "toes_cut", "sole_floor", "not_mirrored", "too_small", "too_large", "unreadable", "steep_foot"];
+
+/// One side's mesh in the left foot's frame.
+pub struct Side {
+    pub name: String,
+    pub positions: Vec<Vec3>,
+    pub indices: Vec<u32>,
+    pub weights: Vec<Weights>,
+    /// Soles are not asked to keep out of the way of the foot.
+    pub is_sole: bool,
+}
+
+fn is_sole(name: &str) -> bool {
+    ["sole", "outsole", "heel", "teeth"].iter().any(|s| name.ends_with(s))
+}
+
+/// The pieces of one side, mirrored to the left if they are the right's.
+pub fn sides(pieces: &[Piece], right: bool) -> Vec<Side> {
+    let prefix = if right { "right_" } else { "left_" };
+    pieces
+        .iter()
+        .filter(|p| p.name.starts_with(prefix))
+        .map(|p| {
+            let flip = |v: Vec3| if right { vec3(-v.x, v.y, v.z) } else { v };
+            let n = p.positions.len();
+            let bone = |b: u8| if right { b - 4 } else { b };
+            Side {
+                name: p.name.clone(),
+                positions: p.positions.iter().map(|&v| flip(v)).collect(),
+                indices: if right { p.indices.chunks(3).flat_map(|t| [t[0], t[2], t[1]]).collect() } else { p.indices.clone() },
+                weights: (0..n).map(|i| p.weights.get(i).map_or([(bone(p.bone as u8), 1.0), (0, 0.0), (0, 0.0), (0, 0.0)], |w| w.map(|(b, x)| (if x > 0.0 { bone(b) } else { 0 }, x)))).collect(),
+                is_sole: is_sole(&p.name),
+            }
+        })
+        .collect()
+}
+
+fn issue(level: &'static str, code: &'static str, message: String) -> Issue {
+    Issue { level, code, message }
+}
+
+// ---- rays against the shoe, on a grid ------------------------------------------------------
+
+struct Triangles {
+    a: Vec<[Vec3; 3]>,
+    grid: HashMap<(i32, i32, i32), Vec<u32>>,
+}
+
+const CELL: f32 = 0.012;
+
+fn cell(p: Vec3) -> (i32, i32, i32) {
+    ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32, (p.z / CELL).floor() as i32)
+}
+
+impl Triangles {
+    fn new(a: Vec<[Vec3; 3]>) -> Triangles {
+        let mut grid: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+        for (i, t) in a.iter().enumerate() {
+            let (low, high) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            let (l, h) = (cell(low), cell(high));
+            for x in l.0..=h.0 {
+                for y in l.1..=h.1 {
+                    for z in l.2..=h.2 {
+                        grid.entry((x, y, z)).or_default().push(i as u32);
+                    }
+                }
+            }
+        }
+        Triangles { a, grid }
+    }
+
+    /// The nearest triangle along the ray that faces `facing` (dot above 0.3), and how far.
+    fn hit(&self, from: Vec3, way: Vec3, far: f32, facing: Vec3) -> Option<f32> {
+        let mut best: Option<f32> = None;
+        let mut seen: Vec<u32> = Vec::new();
+        let steps = (far / (CELL * 0.5)).ceil() as usize;
+        for s in 0..=steps {
+            let p = from + way * (s as f32 * CELL * 0.5).min(far);
+            let Some(list) = self.grid.get(&cell(p)) else { continue };
+            for &i in list {
+                if seen.contains(&i) {
+                    continue;
+                }
+                seen.push(i);
+                let [a, b, c] = self.a[i as usize];
+                let normal = (b - a).cross(c - a).normalize_or(Vec3::Y);
+                if normal.dot(facing) < 0.3 {
+                    continue;
+                }
+                // Moller-Trumbore.
+                let (e1, e2) = (b - a, c - a);
+                let q = way.cross(e2);
+                let det = e1.dot(q);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let inv = 1.0 / det;
+                let t = from - a;
+                let u = t.dot(q) * inv;
+                if !(0.0..=1.0).contains(&u) {
+                    continue;
+                }
+                let r = t.cross(e1);
+                let v = way.dot(r) * inv;
+                if v < 0.0 || u + v > 1.0 {
+                    continue;
+                }
+                let dist = e2.dot(r) * inv;
+                if dist >= 0.0 && dist <= far && best.is_none_or(|b| dist < b) {
+                    best = Some(dist);
+                }
+            }
+        }
+        best
+    }
+}
+
+/// The skin of the left leg and foot as little faces.
+pub struct Skin {
+    pub centres: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub faces: Vec<[Vec3; 3]>,
+}
+
+impl Skin {
+    pub fn new(wearer: &Wearer, rig: &Rig, up_to: f32) -> Skin {
+        let leg = tametsume_character::figure::Mannequin::leg(wearer.preset, &wearer.points);
+        let (faces, _) = leg.mesh(0.0065);
+        let mut out = Skin { centres: Vec::new(), normals: Vec::new(), faces: Vec::new() };
+        for (p, n) in faces {
+            let c = (p[0] + p[1] + p[2]) / 3.0;
+            if c.y < up_to + 0.03 && c.y > -0.001 && c.z > rig.ball.z - 0.2 {
+                out.centres.push(c);
+                out.normals.push((n[0] + n[1] + n[2]).normalize_or(Vec3::Y));
+                out.faces.push(p);
+            }
+        }
+        out
+    }
+}
+
+fn move_normal(m: glam::Mat3, n: Vec3) -> Vec3 {
+    (m.inverse().transpose() * n).normalize_or(n)
+}
+
+/// How far a pose cuts the skin through the shoe: the deepest and the number of places.
+fn cuts(skin: &Skin, shoe: &[Side], rig: &Rig, pose: Pose, toes_only: bool) -> (f32, usize, Vec3) {
+    let mut tris = Vec::new();
+    for s in shoe.iter().filter(|s| !s.is_sole) {
+        let posed: Vec<Vec3> = s.positions.iter().zip(&s.weights).map(|(&p, w)| rig.posed(p, w, pose)).collect();
+        for t in s.indices.chunks(3) {
+            tris.push([posed[t[0] as usize], posed[t[1] as usize], posed[t[2] as usize]]);
+        }
+    }
+    let tris = Triangles::new(tris);
+    let (mut deepest, mut count, mut at) = (0.0f32, 0usize, Vec3::ZERO);
+    for (c, n) in skin.centres.iter().zip(&skin.normals) {
+        let w = rig.skin(*c);
+        if toes_only && w[2].1 < 0.02 {
+            continue;
+        }
+        let (m, t) = rig.movement(&w, pose);
+        let (p, n) = (m * *c + t, move_normal(m, *n));
+        if tris.hit(p + n * 0.0004, n, 0.05, n).is_some() {
+            continue;
+        }
+        if let Some(d) = tris.hit(p - n * 0.0004, -n, 0.014, n) {
+            if d > 0.0025 {
+                count += 1;
+                if d > deepest {
+                    deepest = d;
+                    at = p;
+                }
+            }
+        }
+    }
+    (deepest, count, at)
+}
+
+// ---- the checks ----------------------------------------------------------------------------
+
+pub struct Findings {
+    pub issues: Vec<Issue>,
+    pub metrics: Value,
+}
+
+/// Judge the pieces of a pair. `pose` is what the shoes were made for.
+pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin) -> Findings {
+    let rig = Rig::new(wearer);
+    let k = rig.scale;
+    let mut issues = Vec::new();
+    let mut metrics = json!({});
+    let left = sides(pieces, false);
+    let right = sides(pieces, true);
+
+    // Left and right are one shoe and its mirror.
+    let mut fault = None;
+    if left.len() != right.len() {
+        fault = Some(format!("{} pieces on the left and {} on the right", left.len(), right.len()));
+    }
+    let mut drift = 0.0f32;
+    for (l, r) in left.iter().zip(&right) {
+        if l.name.strip_prefix("left_") != r.name.strip_prefix("right_") || l.positions.len() != r.positions.len() || l.indices.len() != r.indices.len() {
+            fault = Some(format!("`{}` and `{}` differ in make", l.name, r.name));
+            break;
+        }
+        for i in 0..l.positions.len() {
+            drift = drift.max(l.positions[i].distance(r.positions[i]));
+            let (a, b) = (&l.weights[i], &r.weights[i]);
+            if a.iter().zip(b).any(|(x, y)| x.0 != y.0 && x.1 > 0.0 || (x.1 - y.1).abs() > 0.01) {
+                fault = Some(format!("`{}`: vertex {i} is skinned to other bones than its mirror", l.name));
+            }
+        }
+    }
+    if fault.is_none() && drift > 0.0003 {
+        fault = Some(format!("`left` and `right` differ by {:.1} mm at the worst vertex", drift * 1000.0));
+    }
+    if let Some(f) = fault {
+        issues.push(issue("error", "not_mirrored", format!("{f}. The right shoe must be the left one mirrored in x, with its triangles turned and its bones swapped sides")));
+    }
+    metrics["mirror_error_mm"] = json!(r3(drift * 1000.0));
+
+    for (side, shoe) in [("left", &left), ("right", &right)] {
+        // Anything of the shoe inside the skin.
+        let mut worst = (0.0f32, String::new(), Vec3::ZERO);
+        let mut inside = 0;
+        for s in shoe.iter() {
+            let (to_world, base) = if side == "right" { (vec3(-1.0, 1.0, 1.0), true) } else { (Vec3::ONE, false) };
+            let _ = base;
+            // Corners are allowed a little more, for the sag of a flat face between vertices.
+            let mut test = |p: Vec3, slack: f32| {
+                let q = p * to_world;
+                let depth = -wearer.distance(q);
+                if depth > 0.0015 + slack {
+                    inside += 1;
+                    if depth > worst.0 {
+                        worst = (depth, s.name.clone(), q);
+                    }
+                }
+            };
+            for p in &s.positions {
+                test(*p, 0.0);
+            }
+            for t in s.indices.chunks(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| s.positions[i as usize]);
+                test((a + b + c) / 3.0, 0.001);
+                test((a + b) / 2.0, 0.001);
+            }
+        }
+        if inside > 0 {
+            issues.push(issue("error", "foot_through", format!(
+                "{side}: {inside} places of the shoe lie inside the skin, the worst {:.1} mm deep in `{}` near ({:.3}, {:.3}, {:.3}). Enlarge `width` or `toe_depth`, or `shaft_ease`; a strap or plate must lie on the skin, not in it",
+                worst.0 * 1000.0, worst.1, worst.2.x, worst.2.y, worst.2.z)));
+        }
+        metrics[format!("{side}_inside_count")] = json!(inside);
+    }
+
+    // Bending the ankle and the ball, shoe and skin each by their own weights.
+    let (mut worst_ankle, mut worst_toes) = ((0.0f32, 0usize, Vec3::ZERO), (0.0f32, 0usize, Vec3::ZERO));
+    let worn = Pose { rise: 0.0, ..pose };
+    let tries = [
+        (Pose { foot: 0.0, toes: 0.0, rise: 0.0 }, false),
+        (Pose { foot: 0.33, toes: 0.0, rise: 0.0 }, false),
+        (Pose { foot: -0.55, toes: 0.0, rise: 0.0 }, false),
+        (worn, false),
+        (Pose { foot: 0.0, toes: 0.6, rise: 0.0 }, true),
+    ];
+    for (p, toes) in tries {
+        let r = cuts(skin, &left, &rig, p, toes);
+        let slot = if toes { &mut worst_toes } else { &mut worst_ankle };
+        if r.0 > slot.0 {
+            *slot = r;
+        }
+    }
+    if worst_ankle.0 > 0.0 {
+        let static_cut = cuts(skin, &left, &rig, Pose::default(), false).1 > 0;
+        let code = if static_cut { "foot_through" } else { "ankle_cut" };
+        issues.push(issue("error", code, format!(
+            "when the ankle bends (to 19 degrees up or 31 down) the skin cuts {:.1} mm through the shoe in {} places, near ({:.3}, {:.3}, {:.3}). A shaft that follows the foot must follow the shin above the ankle: give more `shaft_ease`, a lower `shaft`, or keep the shoe weighted as the leg is",
+            worst_ankle.0 * 1000.0, worst_ankle.1, worst_ankle.2.x, worst_ankle.2.y, worst_ankle.2.z)));
+    }
+    if worst_toes.0 > 0.0 {
+        issues.push(issue("error", "toes_cut", format!(
+            "when the toes bend 34 degrees at the ball the foot cuts {:.1} mm through the shoe in {} places, near ({:.3}, {:.3}, {:.3}). Give the forefoot more `toe_depth` or `toe_room`, or soften the sole",
+            worst_toes.0 * 1000.0, worst_toes.1, worst_toes.2.x, worst_toes.2.y, worst_toes.2.z)));
+    }
+    metrics["ankle_cut_mm"] = json!(r3(worst_ankle.0 * 1000.0));
+    metrics["toes_cut_mm"] = json!(r3(worst_toes.0 * 1000.0));
+
+    // Standing in the stance the shoes ask for.
+    for (side, shoe) in [("left", &left), ("right", &right)] {
+        let mut low = f32::MAX;
+        let mut touch: Vec<Vec3> = Vec::new();
+        for s in shoe.iter() {
+            for (p, w) in s.positions.iter().zip(&s.weights) {
+                let q = rig.posed(*p, w, pose);
+                low = low.min(q.y);
+                if q.y < 0.0015 {
+                    touch.push(q);
+                }
+            }
+        }
+        let extent = |from: f32, to: f32| {
+            let xs: Vec<f32> = touch.iter().filter(|p| p.z >= from && p.z <= to).map(|p| p.x).collect();
+            if xs.is_empty() { 0.0 } else { xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min) }
+        };
+        let (fore, heel) = (extent(rig.ball.z - 0.04 * k, rig.ball.z + 0.02 * k), extent(0.0, 0.2));
+        let shoe_width = {
+            let xs: Vec<f32> = shoe.iter().flat_map(|s| s.positions.iter().map(|p| p.x)).collect();
+            xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min)
+        };
+        metrics[format!("{side}_lowest_mm")] = json!(r3(low * 1000.0));
+        metrics[format!("{side}_contact_mm")] = json!([r3(fore * 1000.0), r3(heel * 1000.0)]);
+        let say = if low < -0.0015 {
+            Some(format!("the sole sinks {:.1} mm below the floor", -low * 1000.0))
+        } else if low > 0.0015 {
+            Some(format!("the sole floats {:.1} mm above the floor", low * 1000.0))
+        } else if fore < 0.5 * shoe_width * 0.55 {
+            Some(format!("under the ball only {:.0} mm of sole touches the floor (the shoe is {:.0} mm wide): the sole is not flat across", fore * 1000.0, shoe_width * 1000.0))
+        } else if heel < 0.007 * k {
+            Some(format!("under the heel only {:.0} mm touches the floor: the heel does not stand", heel * 1000.0))
+        } else {
+            None
+        };
+        if let Some(say) = say {
+            issues.push(issue("error", "sole_floor", format!(
+                "{side}: {say}, with the foot pitched {:.1} degrees and the figure lifted {:.1} mm. Check `sole` against `heel`, and that `meta.pose` is applied",
+                -pose.foot.to_degrees(), pose.rise * 1000.0)));
+        }
+    }
+
+    // Size against the foot.
+    let (foot_len, foot_wide) = {
+        let toe = skin.faces.iter().flat_map(|f| f.iter().map(|p| p.z)).fold(f32::MAX, f32::min);
+        let back = skin.faces.iter().filter(|f| f[0].y < 0.07).flat_map(|f| f.iter().map(|p| p.z)).fold(f32::MIN, f32::max);
+        let wide = {
+            let xs: Vec<f32> = skin.faces.iter().filter(|f| f[0].y < 0.07 && f[0].z < 0.0).flat_map(|f| f.iter().map(|p| p.x)).collect();
+            xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min)
+        };
+        (back - toe, wide)
+    };
+    // A shoe's own extent: what lies at foot height.
+    let ground: Vec<Vec3> = left.iter().flat_map(|s| s.positions.iter().copied().filter(|p| p.y > -0.002 && p.y < 0.06)).collect();
+    let (zs, xs): (Vec<f32>, Vec<f32>) = (ground.iter().map(|p| p.z).collect(), ground.iter().map(|p| p.x).collect());
+    let span = |v: &[f32]| v.iter().cloned().fold(f32::MIN, f32::max) - v.iter().cloned().fold(f32::MAX, f32::min);
+    let (len, wide) = if ground.is_empty() { (0.0, 0.0) } else { (span(&zs), span(&xs)) };
+    // How far the shoe stands off the skin anywhere it is meant to cover.
+    let off = left
+        .iter()
+        .filter(|s| !s.is_sole && !s.name.contains("plate") && !s.name.contains("cuff") && !s.name.contains("laces") && !s.name.contains("buckles"))
+        .flat_map(|s| s.positions.iter())
+        .map(|p| skin.centres.iter().map(|c| c.distance_squared(*p)).fold(f32::MAX, f32::min).sqrt())
+        .fold(0.0f32, f32::max);
+    metrics["foot_length_mm"] = json!(r3(foot_len * 1000.0));
+    metrics["shoe_length_mm"] = json!(r3(len * 1000.0));
+    metrics["foot_width_mm"] = json!(r3(foot_wide * 1000.0));
+    metrics["shoe_width_mm"] = json!(r3(wide * 1000.0));
+    metrics["farthest_off_skin_mm"] = json!(r3(off * 1000.0));
+    if len < foot_len + 0.002 * k || wide < foot_wide + 0.0005 {
+        issues.push(issue("error", "too_small", format!(
+            "the shoe is {:.0} mm long and {:.0} mm wide on a foot {:.0} by {:.0} mm: it cannot hold the foot. Raise `toe_room` or `width`",
+            len * 1000.0, wide * 1000.0, foot_len * 1000.0, foot_wide * 1000.0)));
+    }
+    if len > foot_len * 1.34 || wide > foot_wide * 1.5 || off > 0.075 * k {
+        issues.push(issue("error", "too_large", format!(
+            "the shoe is {:.0} mm long, {:.0} mm wide, standing off the skin up to {:.0} mm, on a foot {:.0} by {:.0} mm: it looks clown-sized. Lower `toe_room`, `width`, `toe_depth` or `welt`",
+            len * 1000.0, wide * 1000.0, off * 1000.0, foot_len * 1000.0, foot_wide * 1000.0)));
+    }
+    let degrees = -pose.foot.to_degrees();
+    if degrees > 30.0 {
+        issues.push(issue("warning", "steep_foot", format!("the foot must be pitched {degrees:.0} degrees toes-down: a motion tool must allow that much at the ankle, and the stance reads as tiptoe")));
+    }
+    metrics["pitch_deg"] = json!(r3(degrees));
+    metrics["rise_mm"] = json!(r3(pose.rise * 1000.0));
+
+    // At the size of the game.
+    let (seen, total) = game_size(pieces, wearer, skin);
+    metrics["game_size_pixels"] = json!(seen);
+    if seen < 120 {
+        issues.push(issue("error", "unreadable", format!(
+            "at game size (a figure 150 pixels tall, seen from above) only {seen} pixels of the shoes differ from skin out of {total} that cover the feet. Give the shoes a colour that parts from the skin, or more sole and shaft"
+        )));
+    }
+    Findings { issues, metrics }
+}
+
+fn r3(v: f32) -> f64 {
+    (v as f64 * 1000.0).round() / 1000.0
+}
+
+const SKIN: [u8; 3] = [214, 204, 196];
+
+/// How many pixels the shoes change when the pair is drawn small, and how many they cover.
+fn game_size(pieces: &[Piece], wearer: &Wearer, skin: &Skin) -> (usize, usize) {
+    let turn = |v: Vec3| vec3(-v.x, v.y, -v.z);
+    let mut model = Model { primitives: Vec::new(), expressions: Vec::new(), materials: Vec::new(), textures: Vec::new(), toony: 0.95, shift: -0.05, scale: 1.0 };
+    let mut add = |color: [u8; 3], group: &'static str, positions: Vec<Vec3>, normals: Vec<Vec3>, indices: Vec<u32>| {
+        let at = model.textures.len();
+        model.textures.push(("lit", Image::new(4, 4, color)));
+        model.textures.push(("shade", Image::new(4, 4, color.map(|v| (v as f32 * 0.68) as u8))));
+        model.materials.push(Material { name: "shoe", lit: at, shade: at + 1, outline_color: color, outline_width: 0.0, double_sided: true, outline_mask: None, surface: Default::default() });
+        let mut mesh = Surface::default();
+        for (p, n) in positions.iter().zip(&normals) {
+            let v = mesh.push(turn(*p), glam::Vec2::ZERO, 1.0);
+            mesh.normals[v as usize] = turn(*n);
+        }
+        mesh.indices = indices;
+        model.primitives.push(Primitive { part: Kind::Outfit, group, mesh, material: model.materials.len() - 1 });
+    };
+    for flip in [1.0f32, -1.0] {
+        let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+        for (f, n) in skin.faces.iter().zip(&skin.normals) {
+            let first = positions.len() as u32;
+            for p in f {
+                positions.push(vec3(p.x * flip, p.y, p.z));
+                normals.push(vec3(n.x * flip, n.y, n.z));
+            }
+            indices.extend(if flip > 0.0 { [first, first + 1, first + 2] } else { [first, first + 2, first + 1] });
+        }
+        add(SKIN, "skin", positions, normals, indices);
+    }
+    for p in pieces {
+        add(p.color, "shoe", p.positions.clone(), p.normals.clone(), p.indices.clone());
+    }
+    let renderer = Renderer::new(&model);
+    // 100 pixels for the figure's height.
+    let ppm = 150.0 / wearer.height();
+    let view = View { yaw: 20.0, pitch: 28.0, target: vec3(0.0, 0.07, 0.0), half: 50.0 / ppm, width: 120, height: 100, light: (-28.0, 30.0) };
+    let frame = renderer.draw(&view, |_| true, false);
+    let (mut differs, mut covers) = (0, 0);
+    for (i, px) in frame.pixels.iter().enumerate() {
+        if px.group != "shoe" {
+            continue;
+        }
+        covers += 1;
+        let c = frame.image.get(i % view.width, i / view.width);
+        let far = |s: [u8; 3]| {
+            let d: f32 = (0..3).map(|k| (c[k] as f32 - s[k] as f32).powi(2)).sum::<f32>().sqrt();
+            d > 42.0
+        };
+        let shade = SKIN.map(|v| (v as f32 * 0.68) as u8);
+        if far(SKIN) && far(shade) {
+            differs += 1;
+        }
+    }
+    (differs, covers)
+}
