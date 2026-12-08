@@ -307,9 +307,9 @@ pub struct Verdict {
 }
 
 /// Every code this harness can report; the guide lists each.
-pub const CODES: [&str; 20] = [
+pub const CODES: [&str; 21] = [
     "skin_through", "bare_skin", "skin_posed", "fold_pinch", "layers_cross", "layers_cross_posed", "open_seam", "tears", "hem_in_legs",
-    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen", "body_hidden", "layer_poke", "flare_lost", "peplum", "layer_order_motion",
+    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen", "body_hidden", "layer_poke", "flare_lost", "peplum", "layer_order_motion", "hem_front_narrow",
 ];
 
 fn issue(level: &'static str, code: &'static str, message: String) -> Issue {
@@ -693,6 +693,13 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
                     format!("walking, {} would have to stretch {} edges by up to {:.0} percent (the fabric gives {:.0}) to let the legs through; make it wider (`flare`, `looseness`) or open at the front", label(outfit, sw.garment as u32), sw.overstretched, sw.worst_strain * 100.0, limit * 100.0),
                 ));
             }
+            if !overlap_under(outfit, sw.garment, &sw.rest, true).is_empty() {
+                issues.push(issue(
+                    "warning",
+                    "layer_order_motion",
+                    format!("{} lies under a garment that hangs free as well: the walk holds a skirt against skinned garments only, so how those two meet in motion is not checked", label(outfit, sw.garment as u32)),
+                ));
+            }
             if let Some((frames, f, count, deep, quarter)) = walk_order(outfit, &sw) {
                 issues.push(issue(
                     "error",
@@ -707,6 +714,15 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
                         "error",
                         "flare_lost",
                         format!("walking, {} closes up to {:.2} times as far from the axis at the hem as at the waist (frame {}, {bad} frames below {:.2}, which is 70 percent of the flare it was cut with, {:.2}): the pleats collapse under the stride", label(outfit, sw.garment as u32), low, f + 1, floor, cut),
+                    ));
+                }
+            }
+            if let Some((bad, low, f, _)) = walk_front(outfit, &sw) {
+                if bad > 5 {
+                    issues.push(issue(
+                        "warning",
+                        "hem_front_narrow",
+                        format!("walking, {} seen from the front closes to {:.0} percent of its standing hem width over hem depth (frame {}, {bad} frames under 80): the legs push the hem into an ellipse and it reads as a tube; let the pleats open sideways (`flare`, `pleats`)", label(outfit, sw.garment as u32), low * 100.0, f + 1),
                     ));
                 }
             }
@@ -919,7 +935,12 @@ pub fn hem_flare(outfit: &Outfit, g: usize, cut: bool) -> Option<f32> {
 /// The corners of garment `g`'s hanging cloth (welded `rest` positions) that lie under the cloth of the
 /// garments over it, in the top band: each with the horizontal direction out of the body there.
 pub fn overlap_band(outfit: &Outfit, g: usize, rest: &[Vec3]) -> Vec<(usize, Vec3)> {
-    let outer_rest = cloth_tris(outfit, None, |s| s.garment > g && !s.drape && !s.arm);
+    overlap_under(outfit, g, rest, false)
+}
+
+/// The same, under the garments over it that hang free too (`hanging`) or the ones that are skinned.
+pub fn overlap_under(outfit: &Outfit, g: usize, rest: &[Vec3], hanging: bool) -> Vec<(usize, Vec3)> {
+    let outer_rest = cloth_tris(outfit, None, |s| s.garment > g && s.drape == hanging && !s.arm);
     let top = rest.iter().map(|p| p.y).fold(f32::MIN, f32::max);
     let ring: Vec<Vec3> = rest.iter().filter(|p| p.y > top - 0.01).copied().collect();
     if ring.is_empty() {
@@ -1021,6 +1042,40 @@ pub fn walk_flare(outfit: &Outfit, sw: &super::motion::Swing) -> Option<(usize, 
         }
     }
     Some((bad, cut, floor, low.0, low.1))
+}
+
+/// Walking: how wide a flared skirt's hem is seen from the front against how deep it is from the side,
+/// in the hips' frame, over the same standing. The legs push the hem front and back, and a skirt that
+/// keeps its side flare opens sideways as they do, so the hem stays a bell and does not turn into a tube.
+/// Returns the frames under 80 percent of the standing ratio, that ratio at its lowest, the frame, and
+/// the standing width over depth.
+pub fn walk_front(outfit: &Outfit, sw: &super::motion::Swing) -> Option<(usize, f32, usize, f32)> {
+    let g = sw.garment;
+    if outfit.garments[g].kind != super::spec::Kind::Skirt || hem_flare(outfit, g, true)? < 1.15 {
+        return None;
+    }
+    let bottom = sw.rest.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    let down: Vec<usize> = (0..sw.rest.len()).filter(|&i| sw.rest[i].y < bottom + 0.03).collect();
+    let shape = |at: &dyn Fn(usize) -> Vec3| {
+        let ext = |ax: usize| {
+            let v: Vec<f32> = down.iter().map(|&i| at(i)[ax]).collect();
+            v.iter().cloned().fold(f32::MIN, f32::max) - v.iter().cloned().fold(f32::MAX, f32::min)
+        };
+        ext(0) / ext(2).max(0.01)
+    };
+    let standing = shape(&|i| sw.rest[i]);
+    let (mut bad, mut low) = (0usize, (f32::MAX, 0usize));
+    for (f, frame) in sw.frames.iter().enumerate() {
+        let inv = sw.hips[f].inverse();
+        let ratio = shape(&|i| inv.transform_point3(frame[i])) / standing;
+        if ratio < 0.8 {
+            bad += 1;
+        }
+        if ratio < low.0 {
+            low = (ratio, f);
+        }
+    }
+    Some((bad, low.0, low.1, standing))
 }
 
 /// For a fitted shirt, jacket or bodysuit: how far its cloth stands off the body at the chest and at

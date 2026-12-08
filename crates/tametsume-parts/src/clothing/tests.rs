@@ -654,3 +654,51 @@ fn flare_lost_in_motion_fires_when_the_pleats_collapse_under_the_stride() {
     let (bad, _, floor, low, _) = checks::walk_flare(&outfit, sw).unwrap();
     assert!(bad > 5 && low < floor, "{bad} {low} {floor}");
 }
+
+fn skirt_swing() -> (Outfit, motion::Swing) {
+    let (outfit, mut swings) = uniform_swing();
+    let i = swings.iter().position(|s| outfit.garments[s.garment].kind == spec::Kind::Skirt).unwrap();
+    let sw = swings.swap_remove(i);
+    (outfit, sw)
+}
+
+#[test]
+fn hem_front_narrow_fires_on_the_walk_and_clears_when_the_hem_opens() {
+    let (outfit, mut sw) = skirt_swing();
+    // The shipped pleated skirt is pushed into an ellipse by the stride: the check says so.
+    let (bad, low, ..) = checks::walk_front(&outfit, &sw).unwrap();
+    assert!(bad > 5 && low < 0.8, "{bad} {low}");
+    let v = verdict(&outfit, &wearer("standard"), &["walk"]);
+    assert!(v.issues.iter().any(|i| i.code == "hem_front_narrow" && i.level == "warning"));
+    // Open the hem sideways by a fifth and it passes.
+    let bottom = sw.rest.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    for f in 0..sw.frames.len() {
+        let (m, inv) = (sw.hips[f], sw.hips[f].inverse());
+        for i in (0..sw.rest.len()).filter(|&i| sw.rest[i].y < bottom + 0.06) {
+            let mut p = inv.transform_point3(sw.frames[f][i]);
+            p.x *= 1.25;
+            sw.frames[f][i] = m.transform_point3(p);
+        }
+    }
+    let (bad, low, ..) = checks::walk_front(&outfit, &sw).unwrap();
+    assert!(bad == 0 && low >= 0.8, "{bad} {low}");
+}
+
+#[test]
+fn the_wall_holds_only_skinned_garments_so_a_hanging_one_over_a_skirt_is_said_aloud() {
+    // Every shipped outfit puts only skinned cloth over its simulated skirt.
+    for name in presets() {
+        let w = wearer("standard");
+        let outfit = design(&table(&format!("preset = \"{name}\"")), &w).unwrap();
+        for g in 0..outfit.garments.len() {
+            let rest: Vec<glam::Vec3> = outfit.sheets.iter().filter(|s| s.garment == g && s.drape && s.role == Role::Cloth).flat_map(|s| s.mesh.positions.iter().copied()).collect();
+            if !rest.is_empty() {
+                assert!(checks::overlap_under(&outfit, g, &rest, true).is_empty(), "{name}: garment {} hangs under another hanging one", g + 1);
+            }
+        }
+    }
+    // A skirt under a long coat is not: the check names it.
+    let (outfit, w) = outfit_from("[[garment]]\ntype = \"skirt\"\npleats = 20\nflare = 0.5\nlength = 0.6\n[[garment]]\ntype = \"coat\"\nlength = 0.9\n", "standard");
+    let v = verdict(&outfit, &w, &["walk"]);
+    assert!(v.issues.iter().any(|i| i.code == "layer_order_motion" && i.level == "warning"), "{:?}", v.issues.iter().map(|i| (&i.code, &i.message)).collect::<Vec<_>>());
+}

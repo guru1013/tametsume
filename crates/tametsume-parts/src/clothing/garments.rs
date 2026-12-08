@@ -455,9 +455,9 @@ impl Tailor<'_> {
             };
             let w = spec.folds * (0.006 + 0.008 * spec.looseness);
             if end > elbow + 0.03 {
-                stroke(&mut folds, &field, &[at(elbow - 0.012, -25.0), at(elbow + 0.002, 20.0), at(elbow - 0.012, 70.0)], w);
-                stroke(&mut folds, &field, &[at(elbow + 0.028, -10.0), at(elbow + 0.016, 30.0), at(elbow + 0.040, 85.0)], w * 0.8);
-                stroke(&mut folds, &field, &[at(elbow - 0.045, 100.0), at(elbow - 0.020, 65.0), at(elbow - 0.020, 35.0)], w * 0.7);
+                stroke(&mut folds, &field, &[at(elbow - 0.012, -25.0), at(elbow + 0.002, 20.0), at(elbow - 0.012, 55.0)], w);
+                stroke(&mut folds, &field, &[at(elbow + 0.028, -10.0), at(elbow + 0.016, 30.0), at(elbow + 0.040, 60.0)], w * 0.8);
+                stroke(&mut folds, &field, &[at(elbow - 0.045, 62.0), at(elbow - 0.020, 50.0), at(elbow - 0.020, 35.0)], w * 0.7);
             }
             if spec.flare > 0.25 {
                 for degrees in [-30.0, 35.0, 100.0, 170.0, 240.0] {
