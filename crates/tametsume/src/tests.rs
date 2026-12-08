@@ -795,3 +795,25 @@ fn what_comes_later_does_not_move_the_first_frame() {
         assert!(a.dot(*b).abs() > 0.99999, "{}", crate::skeleton::NAMES[bone]);
     }
 }
+
+#[test]
+fn strength_carries_the_weapon_as_written_and_a_load_too_heavy_falls_short() {
+    let build = |physics: Option<(f32, f32)>| {
+        let text = std::fs::read_to_string(path("slash_a")).unwrap();
+        let mut spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+        if let Some((strength, mass)) = physics {
+            spec.weapon.mass = mass;
+            spec.physics = Some(toml::from_str(&format!("strength = {strength:.1}")).unwrap());
+        }
+        crate::compile::compile(&spec, &Skeleton::default(), None).unwrap()
+    };
+    let heavy = |clip: &crate::compile::Clip| {
+        check(clip, None).issues.iter().any(|i| i.code == "too_heavy")
+    };
+    let (drawn, strong, weak) = (build(None), build(Some((1.0, 1.1))), build(Some((0.5, 8.0))));
+    assert!(drawn.load.is_none() && !heavy(&drawn));
+    let short = |clip: &crate::compile::Clip| clip.load.as_ref().unwrap().hand_short_cm;
+    assert!(!heavy(&strong), "{} cm short", short(&strong));
+    assert!(heavy(&weak) && short(&weak) > short(&strong) + 10.0, "{} cm short", short(&weak));
+    assert!(check(&weak, None).peak_tip_speed_mps < check(&strong, None).peak_tip_speed_mps);
+}

@@ -124,6 +124,13 @@ Hair and clothing are not keyed; leave them to the engine's spring bones.
 
 Override from the command line: `--set punch=0.2 --set step_fps=12`, or `--weight 0.5`.
 
+### `[physics]`
+
+`weight` only softens the timing. For mass, gravity and limited strength add
+`[physics] strength = 1.0` and `[weapon] mass = 8`: the written poses become a goal the body can
+fall short of, and the report says by how much (`load`, `too_heavy`).
+[Details](docs/motion-file.md).
+
 ### Weapons, bodies, combos
 
 - `[weapon] kind` = `sword`, `dual`, `hammer`, `staff`, `pistol`, with `length`, `handle`,

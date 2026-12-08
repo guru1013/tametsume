@@ -62,6 +62,12 @@ it keeps creeping (`drift`).
   pose looks unfinished. Check the close-up row at the bottom of the sheet.
 - A long weapon has two ends: the butt points opposite the head. Check where it goes.
 
+## Weight and strength
+
+For a heavy weapon, a tired or small fighter or a robot's burden, add `[physics]` and
+`[weapon] mass` (docs/motion-file.md) rather than faking the lag in the poses. Write the poses as
+the motion intends; the simulation takes away what the body cannot do.
+
 ## The face
 
 `[[face]]` keys sit beside `[[keys]]`, on the same clock, and write an expression onto the
@@ -95,6 +101,7 @@ The sheet cannot show a face; check it on the character.
 | `loop_seam` | the ends of a loop differ. Key the same pose at both ends |
 | `limb_pop` | one joint jumps for a single frame among still ones: the limb found another solution. Turn that elbow hint about 20 degrees or move the hand or foot. In the first frames after `after`, the cause is where the previous motion left the arm: move its `cancel` or turn its elbow hint. Very visible in a slow or held pose |
 | `weapon_in_floor` | the weapon goes under the ground. Raise the hand or turn `blade` up; weapons keep their size on a small body |
+| `too_heavy` | only with `[physics]`: the body cannot carry the weapon through the motion. Give the blow more time and a wider wind-up, lighten the load, or raise `strength`. If the heaviness is the point, keep it and check the hit frame still reads |
 | `blade_adjusted` | no arm can hold that `blade` there, so it was turned. Look at the direction printed: author it, or move the hand and elbow. A blade pointing below a level forearm is the usual cause |
 | `left_hand_adjusted` | the second hand cannot wrap the haft; bring the hands to the body's midline or let go |
 | `flat_cut` | the blade slaps with its side or back. The edge faces where the knuckles do: let the elbow trail the swing, or change the path the hand and `blade` take through the hit. Backhand cuts with both hands are the hardest |

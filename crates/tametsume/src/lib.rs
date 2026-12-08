@@ -7,6 +7,7 @@ pub mod face;
 pub mod hand;
 pub mod limits;
 pub mod mcp;
+pub mod physics;
 pub mod pose;
 pub mod preview;
 pub mod skeleton;

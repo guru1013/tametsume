@@ -33,6 +33,8 @@ pub struct Clip {
     pub tail: Vec<[Vec3; TAIL]>,
     /// Expression weights per frame.
     pub face: crate::face::Track,
+    /// What `[physics]` asked of the body, if the motion has it.
+    pub load: Option<crate::physics::Load>,
 }
 
 pub const TAIL: usize = 7;
@@ -99,6 +101,11 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         FPS,
         spec.feel.weight,
     );
+    let load = spec.physics.map(|physics| {
+        let struck: Vec<usize> =
+            keys.iter().filter(|k| k.hit && k.t >= from).map(|k| ((k.t - from) * FPS as f32).round() as usize).collect();
+        crate::physics::apply(&mut poses, &physics, &spec.weapon, &struck, FPS)
+    });
     crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
     // A combo's arms carry on from the frame it cancelled out of.
     let arms = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].arms));
@@ -139,6 +146,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         key_times: keys.iter().map(|k| k.t - start).collect(),
         key_poses: spec.keys.iter().map(|k| k.pose.clone()).collect(),
         face,
+        load,
     })
 }
 
@@ -182,6 +190,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         tail: Vec::new(),
         // The preview mannequin has no face.
         face: Vec::new(),
+        load: None,
     };
     for (i, clip) in clips.iter().enumerate() {
         // The cancel frame itself is dropped: it is the next clip's first frame.

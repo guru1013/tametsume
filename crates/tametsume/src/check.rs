@@ -37,6 +37,9 @@ pub struct Report {
     /// Percent of the body's weight over the left foot at each hit, the rest over the right:
     /// where the centre of mass falls between the two. Reported, not judged.
     pub weight_on_left_at_hit: Vec<u8>,
+    /// With `[physics]`: what the motors were asked, as multiples of what they have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load: Option<crate::physics::Load>,
     /// Largest joint jump from the previous attack's cancel frame to this one's start (cm).
     pub seam_cm: Option<f32>,
     pub issues: Vec<Issue>,
@@ -573,7 +576,26 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
+    if let Some(load) = &clip.load
+        && (load.hand_short_cm > 10.0 || load.weapon_short_deg > 15.0)
+    {
+        let part = [("arm", load.arm), ("wrist", load.wrist), ("waist", load.waist), ("legs", load.legs)]
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or(("arm", 0.0));
+        let at = clip.hits.first().copied().unwrap_or(0.0);
+        issues.push(Issue {
+            level: "warning",
+            code: "too_heavy",
+            t: at,
+            message: format!(
+                "at the hit the hand is {:.0} cm and the weapon {:.0} degrees short of the pose: the {} motor is asked                  for {:.1} times what it has. Raise `strength`, lighten the load, or give the swing more time and a wider                  wind-up; leave it if the blow is meant to labour",
+                load.hand_short_cm, load.weapon_short_deg, part.0, part.1
+            ),
+        });
+    }
     Report {
+        load: clip.load.clone(),
         name: clip.name.clone(),
         seconds: (frames.len() - 1) as f32 * dt,
         hit_at: clip.hits.clone(),

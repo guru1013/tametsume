@@ -137,7 +137,30 @@ positions were written for, if not the built-in body's.
 grip to butt (defaults 0.82 and 0.16), `gap` between the two hands (negative puts the second hand further up, as on a long gun), `head` the radius of a hammer head, and how it sits in the fist:
 `lean` tips the point toward the fingertips, so more in line with the forearm (about 15 for a
 katana, 35 for a level one-handed thrust, which otherwise droops), `tilt` the other way it can
-come off square. In a game, copy both from how the weapon model is attached.
+come off square. In a game, copy both from how the weapon model is attached. `mass` is in
+kilograms and matters only with `[physics]` (by kind if left out: sword 1.1, hammer 6, staff 1.5,
+pistol 0.9).
+
+`[physics]`: leave it out and the motion is played as drawn. With it, the written poses become the
+goal of a body with limited strength, carrying real masses under gravity. A body strong enough
+plays them as written; one that is not starts late, sags and overshoots.
+
+```toml
+[physics]
+strength = 1.0      # 1 is an action hero; 0.5 struggles with a quick full cut
+body_mass = 55      # kg
+gravity = 1.0       # 0.4 for a floating, low-gravity feel
+amount = 1.0        # blend between the drawn motion (0) and the simulated one (1)
+right_hand = 0.0    # extra kg hung on a hand (a gauntlet), likewise left_hand
+torso = 0.0         # extra kg on the trunk (armour, a pack)
+```
+
+The report's `load` gives what the motion asked of the arms, wrists, waist and legs, as a multiple
+of what they have, and how far the hand and weapon fell short. Anime timing asks for more than a
+body has for a frame or two, so judge by the shortfall (`too_heavy`), not the multiples. This is
+not a ragdoll: it moves the hips, chest, hands and weapon, and the solver keeps the limbs
+anatomical. It does not model balance or falling, and momentum does not carry into an `after`
+attack.
 
 `[feel]`: `weight` (0 anime, 1 physical), `punch` (exaggerate wind-up and follow-through),
 `drift` (how much a held pose keeps creeping), `step_fps` (12 for "on twos"), `breath`,

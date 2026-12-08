@@ -122,11 +122,13 @@ pub struct Weapon {
     pub gap: f32,
     /// Radius of a hammer's head, for the body and floor checks.
     pub head: f32,
+    /// Kilograms, for `[physics]`. 0 takes the usual weight of the kind.
+    pub mass: f32,
 }
 
 impl Default for Weapon {
     fn default() -> Self {
-        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06 }
+        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0 }
     }
 }
 
@@ -195,9 +197,34 @@ pub struct MotionSpec {
     pub weapon: Weapon,
     pub poses: BTreeMap<String, PoseSpec>,
     pub keys: Vec<KeySpec>,
+    /// Mass, gravity and strength. Absent, the poses are played as written.
+    pub physics: Option<Physics>,
     /// Expressions over time.
     #[serde(default)]
     pub face: Vec<FaceKey>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(default, deny_unknown_fields)]
+pub struct Physics {
+    /// All motors at once. 1 is an action hero who manages a katana with ease.
+    pub strength: f32,
+    /// Kilograms.
+    pub body_mass: f32,
+    /// 1 is the Earth's; less hangs in the air.
+    pub gravity: f32,
+    /// 0 plays the poses as written and only reports the load; 1 plays what the body manages.
+    pub amount: f32,
+    /// Extra kilograms carried: in each hand (a gauntlet), and on the trunk (armour, a pack).
+    pub right_hand: f32,
+    pub left_hand: f32,
+    pub torso: f32,
+}
+
+impl Default for Physics {
+    fn default() -> Self {
+        Self { strength: 1.0, body_mass: 55.0, gravity: 1.0, amount: 1.0, right_hand: 0.0, left_hand: 0.0, torso: 0.0 }
+    }
 }
 
 #[derive(Deserialize)]
