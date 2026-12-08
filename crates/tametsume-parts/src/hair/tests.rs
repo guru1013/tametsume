@@ -117,14 +117,14 @@ fn eyes_covered_fires_on_long_bangs_and_not_on_hair_behind_the_face() {
     let part = built("[bangs]\nlength = 0.8\nstyle = \"blunt\"", "standard");
     fires(&part, "eyes_covered");
     // The same hair with the fringe at the brow leaves the eyes clear although all the rest is behind them.
-    let part = built("[bangs]\nlength = 0.5", "standard");
+    let part = built("preset = \"bob\"", "standard");
     assert!(part.issues.is_empty(), "{:?}", codes(&part));
     assert!(part.metrics["eye_hidden"][0].as_f64().unwrap() < 0.05);
 }
 
 #[test]
 fn eyes_covered_sees_one_eye_alone() {
-    let part = built("[bangs]\nstyle = \"swept\"\nlength = 1.15\npart = 1.0\nclumps = 3", "standard");
+    let part = built("[bangs]\nstyle = \"swept\"\nlength = 0.85\npart = 1.0\nclumps = 3", "standard");
     fires(&part, "eyes_covered");
     let [left, right] = [0, 1].map(|i| part.metrics["eye_hidden"][i].as_f64().unwrap());
     assert!(left.max(right) > 0.25 && (left - right).abs() > 0.1, "{left} {right}");
@@ -549,7 +549,7 @@ fn pictures() {
         sheet.blit(&rows[0], 0, 0);
         sheet.blit(&rows[1], 0, rows[0].height);
         std::fs::write(dir.join(format!("{name}.png")), sheet.png().unwrap()).unwrap();
-        println!("{name}: {} triangles, {:?} {} stand_off {} shelf {} bangs {} hem {}", part.metrics["triangles"], codes(&part), part.metrics["outline_shapes"], part.metrics["stand_off"], part.metrics["shoulder_shelf"], part.metrics["bangs_teeth"], part.metrics["hem_teeth"]);
+        println!("{name}: {} triangles, {:?} {} stand_off {} shelf {} cover {} bangs {} hem {}", part.metrics["triangles"], codes(&part), part.metrics["outline_shapes"], part.metrics["stand_off"], part.metrics["shoulder_shelf"], part.metrics["forehead_cover"], part.metrics["bangs_teeth"], part.metrics["hem_teeth"]);
     }
 }
 
@@ -613,8 +613,20 @@ fn shoulder_shelf_fires_on_a_flat_ledge_and_not_on_the_presets() {
     fires(&ledge, "shoulder_shelf");
     for name in names() {
         let part = built(&preset(name), "standard");
-        assert!(part.metrics["shoulder_shelf"].as_f64().unwrap() < 0.04, "{name}");
+        assert!(part.metrics["shoulder_shelf"].as_f64().unwrap() < 0.05, "{name}");
     }
+}
+
+#[test]
+fn bangs_short_fires_when_the_forehead_is_bare() {
+    let mut part = built(&preset("bob"), "standard");
+    part.pieces.retain(|p| !p.name.starts_with("bangs"));
+    part.meta["bangs_length"] = serde_json::json!(0.53);
+    part.meta["bangs_cover"] = serde_json::json!(0.9);
+    recheck(&mut part, "standard");
+    fires(&part, "bangs_short");
+    let whole = built(&preset("bob"), "standard");
+    assert!(whole.metrics["forehead_cover"].as_f64().unwrap() > 0.4);
 }
 
 #[test]

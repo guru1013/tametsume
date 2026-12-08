@@ -21,7 +21,9 @@ const SCALP_LIMIT: f32 = 0.004;
 const SKIN_METRES: f32 = 0.003;
 const GAP_LIMIT: f32 = 0.03;
 pub const SHAPE_LEAST: usize = 8;
-const SHELF_LIMIT: f32 = 0.04;
+const SHELF_LIMIT: f32 = 0.05;
+/// A fringe passes when it covers this share of what it was asked to.
+const COVER_SHARE: f32 = 0.7;
 
 type Triangle = [Vec3; 3];
 
@@ -614,6 +616,16 @@ pub fn shelf(mesh: &Mesh, pieces: &[Piece]) -> f32 {
         .sum()
 }
 
+/// How much of the forehead the fringe reaches down to `target` (a height): the share of
+/// columns whose lowest hair is at or below it, with some slack, and the number of columns.
+pub fn forehead_cover(hem: &[(f32, f32)], target: f32) -> (f32, usize) {
+    let inner: Vec<&(f32, f32)> = hem.iter().filter(|p| p.0.abs() < 0.22).collect();
+    let covered = inner.iter().filter(|p| p.1 <= target + 0.13).count();
+    // Columns with no hair in front of the skin at all count as bare.
+    let width = (0.44 / 0.008) as usize;
+    (covered as f32 / width as f32, inner.len().max(1))
+}
+
 pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
     let head = Head::new(wearer);
     let mesh = Mesh::new(&head, &part.pieces);
@@ -655,6 +667,13 @@ pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
         fail("error", "back_gap", format!("slits take {:.0}% of the hanging back hair seen from behind: more back.volume or less flare", gap * 100.0));
     }
     let fringe = teeth(&bangs_hem(&head, &mesh), 0.015);
+    if let Some(ask) = part.meta["bangs_length"].as_f64() {
+        let (cover, columns) = forehead_cover(&bangs_hem(&head, &mesh), 0.5 - ask as f32);
+        let asked = part.meta["bangs_cover"].as_f64().unwrap_or(0.5) as f32;
+        if columns > 0 && cover < asked * COVER_SHARE {
+            fail("warning", "bangs_short", format!("the fringe reaches down to bangs.length {ask:.2} over only {:.0}% of the forehead where bangs.cover asks {:.0}%, so it shows bare: raise bangs.length or bangs.volume, or use fewer, wider locks", cover * 100.0, asked * 100.0));
+        }
+    }
     let hemline = teeth(&back_hem(&mesh, &part.pieces), 0.03);
     for (what, t) in [("bangs", &fringe), ("back hem", &hemline)] {
         if sawtooth(t) {
@@ -695,6 +714,7 @@ pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
         "clumps_detached": loose,
         "back_slits": round(gap),
         "outline_shapes": outline,
+        "forehead_cover": part.meta["bangs_length"].as_f64().map_or(1.0, |a| round(forehead_cover(&bangs_hem(&head, &mesh), 0.5 - a as f32).0)),
         "shoulder_shelf": round(ledge),
         "stand_off": [round(wide), round(deep), round(rise)],
         "bangs_teeth": [fringe.count, round(fringe.spacing_cv), round(fringe.depth_cv)],

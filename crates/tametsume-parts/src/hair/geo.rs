@@ -437,8 +437,8 @@ fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], 
     if shade_from < sides && rows >= 8 {
         // The shine: a ribbon on the crest that is narrow at both ends, starting and stopping
         // at a different place on each lock. And a fine dark line along the flow beside it.
-        strip(&mut out.light, nodes, band, 0.1 + 0.07 * h(7.3), -0.08 + 0.18 * (h(4.1) - 0.5), 0.006);
-        strip(&mut out.shade, nodes, line, 0.07, -0.34, 0.004);
+        strip(&mut out.light, nodes, band, 0.045 + 0.03 * h(7.3), -0.08 + 0.18 * (h(4.1) - 0.5), 0.006);
+        strip(&mut out.shade, nodes, line, 0.04, -0.34, 0.004);
     }
 }
 

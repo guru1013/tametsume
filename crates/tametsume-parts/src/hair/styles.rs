@@ -254,16 +254,16 @@ impl Hair<'_> {
             let wide = 1.0 + 0.5 * vary(i, 32.0).abs() + 0.25 * (i % 3) as f32;
             let theta = lerp(-1.05, 1.05, u) + jitter;
             // Long and short locks alternate, the middle ones longest, so tips stand at different heights.
-            let reach = [0.6, 0.95, 0.5, 1.0, 0.75, 0.55, 0.9][(i * 3 + clumps) % 7] + 0.12 * vary(i, 33.0);
+            let reach = [0.92, 1.18, 0.86, 1.12, 0.97, 0.9, 1.06][(i * 3 + clumps) % 7] + 0.12 * vary(i, 33.0);
             let (tip_theta, reach) = match style {
                 "parted" => {
                     let away = if theta > part * 0.55 { 1.0 } else { -1.0 };
                     let from_part = ((theta - part * 0.55).abs() / 1.1).min(1.0);
-                    (theta + away * 0.07, reach * (0.55 + 0.6 * from_part))
+                    (theta + away * 0.07, reach * (0.8 + 0.3 * from_part))
                 }
                 "swept" => {
                     let toward = if part >= 0.0 { 1.0 } else { -1.0 };
-                    (theta + toward * 0.3, reach * (0.6 + 0.5 * (0.5 + 0.5 * toward * u * 2.0 - 0.5 * toward)))
+                    (theta + toward * 0.3, reach * (0.85 + 0.35 * (0.5 + 0.5 * toward * u * 2.0 - 0.5 * toward)))
                 }
                 _ => (theta * 0.95, reach * (1.0 - 0.18 * (2.0 * u - 1.0).abs().powi(2))),
             };
@@ -376,7 +376,7 @@ impl Hair<'_> {
         let chains = self.curtain("back", "back", hanging, -0.2, |u| path(&head, &make(0, u, 0.0)));
         let mut section = Section { name: "back", ..Default::default() };
         // A shorter layer in the shade tone behind, so that no gap between the large locks shows the head.
-        let form = Sheet { clumps: 3, tip: Tip::Round, notch: 0.05, relief: 0.0, depth: 0.012, ring: false, soft: 0.5, under: true, toward: -Vec3::Z };
+        let form = Sheet { clumps: 3, tip: Tip::Round, notch: 0.05, relief: 0.0, depth: 0.012, ring: false, soft: 0.5, under: false, toward: -Vec3::Z };
         let head = &self.head;
         sheet(&mut section, head, &form, rows, |u, cut| path(head, &make(1, u, cut + 0.18)), |u, at, _| between(&chains, u, at));
         // The large locks. Every other one stands further out, overlapping its neighbours.

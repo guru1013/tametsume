@@ -4,6 +4,7 @@
 
 mod check;
 mod geo;
+mod ring;
 mod spec;
 mod styles;
 #[cfg(test)]
@@ -21,8 +22,9 @@ twin_tails, short_male, hime_cut, spiky, braid, and anything else set is laid ov
 Lengths are head heights below the crown: 0.5 the top of the eyes, 1 the chin.
 
 [hair]            color, shade, tie_color (\"#rrggbb\"); volume 0..1 (all hair off the head);
+                  ring 0..1 (the angel ring, one highlight band round the head; 0 none);
                   triangle_budget 2000..40000
-[hair.bangs]      style none|blunt|parted|swept; length 0.15..1.2; volume 0..1; clumps 3..10;
+[hair.bangs]      style none|blunt|parted|swept; length 0.15..1.2; cover 0.1..1; volume 0..1; clumps 3..10;
                   curl -1..1 (+ turns in); tip pointed|round|blunt; part -1..1
 [hair.sides]      locks before the ears: length 0..2.6 (below 0.2 none); volume 0..1;
                   clumps 1..5; curl -1..1; tip; stiffness 0..4; drag 0..1
@@ -50,6 +52,7 @@ Issues (all errors unless marked):
   sawtooth          (error) bangs or back hem end in many small teeth of one size: use 5 to 9 clumps of different lengths, or 3 to 6 big locks at the back
   hugs_skull        (warning) the hair lies on the skull like a wig: raise volume (outline wider than the skull by 1.2, crown rise 0.04)
   shoulder_shelf    (warning) hair lies flat at shoulder height instead of hanging: less flare, swell or lean
+  bangs_short       the fringe stops above where bangs.length asks: the forehead shows bare
   smooth_helmet     (warning) hardly any lock shapes in the outline at game size: pointed
                     tips, fewer and deeper clumps, bangs, tails or spikes
   too_many_triangles  over triangle_budget: fewer clumps, spikes or shorter hair
@@ -119,6 +122,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             }
         }
     }
+    ring::angel(&hair.head, &mut hair.sections, spec.num("ring"));
     let mut pieces = Vec::new();
     let mut bindings = serde_json::Map::new();
     for section in &hair.sections {
@@ -183,6 +187,11 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             "how": "vertices[piece] rows are [vertex, chain, at, weight]: add weight times how far the chain has moved from rest at joint position `at` (interpolating between joints) to the skinned vertex.",
         },
     });
+    let mut meta = meta;
+    if spec.text("bangs.style") != "none" {
+        meta["bangs_length"] = json!(spec.num("bangs.length"));
+        meta["bangs_cover"] = json!(spec.num("bangs.cover"));
+    }
     let mut part = Part { pieces, meta, ..Part::default() };
     check::run(&mut part, wearer, spec.whole("triangle_budget"));
     Ok(part)
