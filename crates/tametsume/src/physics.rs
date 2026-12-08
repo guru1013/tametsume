@@ -59,7 +59,7 @@ pub struct Load {
 }
 
 pub fn weapon_mass(weapon: &Weapon) -> f32 {
-    if weapon.mass > 0.0 {
+    if weapon.mass > 0.0 && weapon.kind != Kind::Empty {
         return weapon.mass;
     }
     match weapon.kind {
@@ -67,6 +67,7 @@ pub fn weapon_mass(weapon: &Weapon) -> f32 {
         Kind::Hammer => 6.0,
         Kind::Staff => 1.5,
         Kind::Pistol => 0.9,
+        Kind::Empty => 0.0,
     }
 }
 
@@ -132,10 +133,14 @@ pub fn apply(
     // Where the weapon's mass sits from the grip, and its inertia about the grip.
     let reach = match weapon.kind {
         Kind::Hammer => weapon.length * 0.85,
-        Kind::Pistol => 0.05,
+        Kind::Pistol | Kind::Empty => 0.05,
         _ => ((weapon.length - weapon.handle) * 0.5).abs().max(0.05),
     };
-    let spread = if weapon.kind == Kind::Hammer { 0.2 } else { weapon.length + weapon.handle };
+    let spread = match weapon.kind {
+        Kind::Hammer => 0.2,
+        Kind::Empty => 0.1,
+        _ => weapon.length + weapon.handle,
+    };
     let inertia = held * (reach * reach + spread * spread / 12.0) + 0.01;
     // Torso, arms and whatever is carried, turning about the spine.
     let twist = body_mass * 0.025 + physics.torso * 0.03;

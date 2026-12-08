@@ -134,13 +134,15 @@ At the top: `name`; `cancel`, the time from which the next combo attack may take
 hit); `loop = true` for a cycle such as an idle, whose last key names the same pose as its first (breath, leads and drags then carry across the seam); `after`, the file of the attack this one follows; `authored_hips`, the hips height the
 positions were written for, if not the built-in body's.
 
-`[weapon]`: `kind` (`sword`, `dual`, `hammer`, `staff`, `pistol`), `length` grip to tip, `handle`
+`[weapon]`: `kind` (`sword`, `dual`, `hammer`, `staff`, `pistol`, `empty`), `length` grip to tip, `handle`
 grip to butt (defaults 0.82 and 0.16), `gap` between the two hands (negative puts the second hand further up, as on a long gun), `head` the radius of a hammer head, and how it sits in the fist:
 `lean` tips the point toward the fingertips, so more in line with the forearm (about 15 for a
 katana, 35 for a level one-handed thrust, which otherwise droops), `tilt` the other way it can
 come off square. In a game, copy both from how the weapon model is attached. `mass` is in
 kilograms and matters only with `[physics]` (by kind if left out: sword 1.1, hammer 6, staff 1.5,
-pistol 0.9).
+pistol 0.9). `empty` (or `none`) is a bare hand for punches, slaps and swats: the hand follows the
+forearm, `blade`, `length` and `handle` are ignored, and `two_handed` is refused. Shape it with
+`right_fingers` (relaxed unless set).
 
 `[physics]`: leave it out and the motion is played as drawn. With it, the written poses become the
 goal of a body with limited strength, carrying real masses under gravity. A body strong enough

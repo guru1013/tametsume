@@ -107,6 +107,10 @@ pub enum Kind {
     Staff,
     /// `blade` aims the barrel: it continues the fingers.
     Pistol,
+    /// Nothing held: the hand follows the forearm, and the palm is what hits. `blade`,
+    /// `length` and `handle` are ignored.
+    #[serde(alias = "none")]
+    Empty,
 }
 
 #[derive(Deserialize, Clone, Copy)]

@@ -271,7 +271,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         match f.kind {
             // A long gun can go through a leg; a sidearm lives against the body.
             Kind::Pistol if f.tip.distance(f.grip) > 0.35 => parts.push((f.grip.lerp(f.tip, 0.3), f.tip, 0.015)),
-            Kind::Pistol => {}
+            Kind::Pistol | Kind::Empty => {}
             // A hammer hurts only at its head, which is fat; a staff is long at both ends.
             Kind::Hammer => parts.push((f.grip.lerp(f.tip, 0.8), f.tip, f.head)),
             Kind::Staff => {

@@ -306,12 +306,13 @@ fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
             out.push(Prim::Capsule(f.grip.lerp(f.tip, 0.93), f.tip, 0.07, [190, 150, 255]));
         }
         Kind::Pistol => out.push(Prim::Capsule(f.grip, f.tip, 0.028, [150, 160, 190])),
+        Kind::Empty => {}
     }
     if let Some([grip, tip]) = f.off {
         sword(&mut out, grip.lerp(tip, -0.18), grip, tip);
     }
     // Blade trail over the last few frames.
-    let reach = if f.kind == Kind::Pistol { 0 } else { 6.min(frame) };
+    let reach = if matches!(f.kind, Kind::Pistol | Kind::Empty) { 0 } else { 6.min(frame) };
     for k in 0..reach {
         let (a, b) = (&clip.frames[frame - k], &clip.frames[frame - k - 1]);
         if a.tip.distance(b.tip) < 0.03 {
@@ -366,7 +367,7 @@ fn hand_closeup(clip: &Clip, frame: usize, side: usize, w: usize, h: usize) -> I
     hand_shape(&mut prims, f, side, wrist, color);
     // The handle it holds, if any.
     let near = |p: Vec3| p.distance(wrist) < 0.2;
-    if side == 1 && near(f.grip) {
+    if side == 1 && f.kind != Kind::Empty && near(f.grip) {
         let axis = (f.tip - f.grip).normalize_or(Vec3::Y);
         prims.push(Prim::Capsule(f.grip - axis * 0.07, f.grip + axis * 0.07, 0.016, [110, 90, 80]));
     }

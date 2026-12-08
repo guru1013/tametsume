@@ -98,10 +98,14 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
     match spec.weapon.kind {
         Kind::Dual => pose.fingers[0] = Hand::GRIP,
         Kind::Pistol => pose.fingers[1] = Hand::TRIGGER,
+        Kind::Empty => pose.fingers[1] = Hand::RELAX,
         _ => {}
     }
     for p in chain.iter().rev() {
         apply(&mut pose, p)?;
+    }
+    if spec.weapon.kind == Kind::Empty && pose.two_handed > 0.0 {
+        return Err(format!("pose `{name}`: `two_handed` needs a weapon, and `kind` is \"empty\""));
     }
     // `chain` runs from this pose to its oldest ancestor: the nearest one that says wins.
     pose.waist_turn = chain.iter().find_map(|p| p.waist_turn).map_or(pose.chest_turn, Into::into);

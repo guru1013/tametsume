@@ -917,3 +917,41 @@ pose = \"hold\"
     assert!(codes("[0.2, 1.1, 0.35]", "[-1.0, 0.0, 0.0]", "[-0.2, 1.1, 0.35]").contains(&"blade_through_hand"));
     assert!(!codes("[0.2, 1.1, 0.35]", "[-1.0, 0.0, 0.0]", aside).contains(&"blade_through_hand"));
 }
+
+#[test]
+fn an_empty_hand_carries_no_weapon_and_follows_the_forearm() {
+    let text = |extra: &str| {
+        format!(
+            "name = \"swat\"
+[weapon]
+kind = \"empty\"
+[poses.a]
+right_hand = [0.35, 1.1, 0.1]
+blade = [0.0, 1.0, 0.0]
+[poses.b]
+right_hand = [0.0, 1.15, 0.4]
+blade = [0.0, -1.0, 0.0]
+{extra}
+[[keys]]
+t = 0.0
+pose = \"a\"
+[[keys]]
+t = 0.25
+pose = \"b\"
+ease = \"in\"
+hit = true
+"
+        )
+    };
+    let compile = |extra: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&text(extra)).unwrap();
+        crate::compile::compile(&spec, &Skeleton::default(), None)
+    };
+    let clip = compile("").unwrap();
+    // `blade` points opposite ways and changes nothing: the wrist stays straight.
+    let report = check(&clip, None);
+    assert!(report.max_wrist_bend_deg < 5.0);
+    assert!(!report.issues.iter().any(|i| ["blade_adjusted", "blade_off", "flat_cut"].contains(&i.code)));
+    assert!(clip.frames.iter().all(|f| f.grip.distance(f.tip) < 0.1));
+    assert!(compile("two_handed = true").is_err());
+}

@@ -488,8 +488,10 @@ fn right_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &W
     // points where the fingers do, slide up.
     let blade = pose.blade;
     let chest = frame.rotation[UpperChest as usize];
-    reaches(arm, target, pose.right_elbow, chest, 1.0, cut, |_| target, |forearm, _| {
-        if weapon.kind == Kind::Pistol {
+    reaches(arm, target, pose.right_elbow, chest, 1.0, cut, |_| target, |forearm, lower| {
+        if weapon.kind == Kind::Empty {
+            lower
+        } else if weapon.kind == Kind::Pistol {
             aim(Vec3::X, Vec3::NEG_Z, blade, Vec3::Y)
         } else {
             let fingers = grip.fingers(blade, forearm, blade.any_orthonormal_vector());
@@ -634,8 +636,11 @@ fn finish(
     let wrist_bend = (right.wrist - right.elbow).angle_between(right.hand * Vec3::X).to_degrees();
 
     let (grip, blade) = weapon_in(skeleton, &right, weapon);
-    let tip = grip + blade * weapon.length;
-    let pommel = grip - blade * weapon.handle;
+    // An empty hand strikes with itself: palm to fingertips.
+    let empty = weapon.kind == Kind::Empty;
+    let blade = if empty { (right.hand * Vec3::X).normalize() } else { blade };
+    let tip = grip + blade * if empty { 0.08 } else { weapon.length };
+    let pommel = if empty { grip } else { grip - blade * weapon.handle };
     let off = (weapon.kind == Kind::Dual).then(|| {
         let grip = left.wrist + left.hand * palm(skeleton, 0);
         [grip, grip + (left.hand * Vec3::new(-lean_sin, 0.0, -lean_cos)) * weapon.length]
@@ -705,7 +710,7 @@ fn finish(
     let (grip, tip, pommel) = (spin * grip, spin * tip, spin * pommel);
     let arms = [left.memory, right.memory];
     // A free hand has nothing authored to fall short of.
-    let gave = [if pose.two_handed > 0.5 || weapon.kind == Kind::Dual { left.gave } else { 0.0 }, right.gave];
+    let gave = [if pose.two_handed > 0.5 || weapon.kind == Kind::Dual { left.gave } else { 0.0 }, if empty { 0.0 } else { right.gave }];
     let blade_used = Vec3::new(blade.x, blade.y, -blade.z);
     let haft_gap = if pose.two_handed > 0.99 && weapon.kind != Kind::Dual {
         let from = left.wrist + left.hand * palm(skeleton, 0) - (right.wrist + right.hand * palm(skeleton, 1));
@@ -718,7 +723,7 @@ fn finish(
         rotation, position, grip, tip, pommel, kind: weapon.kind, off, free_hand, overreach, miss, wrist_bend,
         arms, gave, blade_used, haft_gap,
         air: pose.air,
-        blade_off: pose.blade.angle_between(blade).to_degrees(),
+        blade_off: if empty { 0.0 } else { pose.blade.angle_between(blade).to_degrees() },
         head: weapon.head,
     }
 }
