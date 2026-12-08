@@ -19,8 +19,9 @@ pub fn face_uv(x: f32, y: f32) -> Vec2 {
 /// Outline width over the face: none around the nose and mouth, a thin line elsewhere. The
 /// exported mask texture and the preview use this same function.
 pub fn outline_factor(x: f32, y: f32, layout: &Layout) -> f32 {
-    let middle = (-(x / 0.13).powi(2)).exp() * smooth(layout.chin_y + 0.035, layout.chin_y + 0.09, y);
-    0.85 * (1.0 - middle)
+    // Fainter around the nose and mouth, but enough to draw the profile from the side.
+    let middle = (-(x / 0.07).powi(2)).exp() * smooth(layout.chin_y + 0.035, layout.chin_y + 0.09, y);
+    0.85 * (1.0 - 0.55 * middle)
 }
 
 /// Where the features sit, in head heights.
@@ -99,8 +100,8 @@ impl<'a> Head<'a> {
     fn front(&self, h: f32) -> f32 {
         let base = spline(
             &[
-                (0.0, 0.304),
-                (0.022, 0.346),
+                (0.0, 0.292),
+                (0.022, 0.340),
                 (0.055, 0.354),
                 (0.10, 0.355),
                 (0.17, 0.373),
@@ -156,7 +157,7 @@ impl<'a> Head<'a> {
         }
         let cheek = self.n("face.cheek");
         // How far the section has fallen back from the front at about half and 5/6 width.
-        let flat = spline(&[(0.0, 0.10), (0.1, 0.10), (0.25, 0.072), (0.4, 0.056), (DOME, 0.12)], ring);
+        let flat = spline(&[(0.0, 0.10), (0.1, 0.10), (0.25, 0.095), (0.33, 0.12), (0.42, 0.14), (0.5, 0.11), (DOME, 0.12)], ring);
         let corner = spline(&[(0.0, 0.50), (0.1, 0.55), (0.22, 0.74), (0.3, 0.77), (0.4, 0.745), (0.5, 0.72), (DOME, 0.62)], ring)
             + 0.07 * cheek * bump(ring, 0.22, 0.1);
         let points = [
@@ -291,11 +292,21 @@ impl<'a> Head<'a> {
         let amount = self.n("shading.face_smoothing");
         let layout = self.layout();
         for (n, p) in mesh.normals.iter_mut().zip(&mesh.positions) {
-            // An upright egg-shaped proxy whose axis sits well behind the face.
+            // Behind the ears: an upright egg-shaped proxy.
             let rise = (p.y - 0.42) * if p.y > 0.42 { 0.9 } else { 0.35 };
-            let proxy = vec3(p.x * 1.9, rise, p.z + 0.2).normalize_or(Vec3::Z);
+            let behind = vec3(p.x * 1.9, rise, p.z + 0.2).normalize_or(Vec3::Z);
+            // In front: two broad planes meeting at the middle, turning away only near the
+            // edge, so a side light draws one crescent down the cheek and jaw, and a profile
+            // is not shaded down its whole front.
+            let width = self.width(self.ring_of(p.y).min(DOME)).max(0.05);
+            let across = (p.x.abs() / width).min(1.0);
+            // Above the cheekbone the face stays flat to the light.
+            let low = 1.0 - 0.55 * smooth(layout.eye_y - 0.12, layout.eye_y + 0.02, p.y);
+            let turn = 0.5 * smooth(0.0, 0.06, across) + 0.97 * low * smooth(0.6, 1.0, across);
+            let forward = vec3(turn.sin() * p.x.signum(), 0.12 * rise.clamp(-1.0, 1.0), turn.cos()).normalize_or(Vec3::Z);
+            let proxy = behind.lerp(forward, smooth(0.02, 0.2, p.z)).normalize_or(Vec3::Z);
             // The underside of the jaw keeps its own normals and falls into shadow.
-            let under = smooth(0.35, 0.8, -n.y) * (1.0 - smooth(layout.chin_y + 0.1, layout.chin_y + 0.2, p.y));
+            let under = smooth(0.5, 0.7, -n.y) * (1.0 - smooth(layout.chin_y + 0.08, layout.chin_y + 0.16, p.y));
             *n = n.lerp(proxy, amount * (1.0 - under)).normalize_or(proxy);
         }
     }

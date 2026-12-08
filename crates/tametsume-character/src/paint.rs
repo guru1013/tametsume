@@ -401,13 +401,18 @@ fn mouth(canvas: &mut Canvas, c: &Character, layout: &Layout, shaded: bool) {
     let line: Vec<Vec2> = (0..=32).map(|i| half * (i as f32 / 16.0 - 1.0)).map(|x| vec2(x, curve(x))).collect();
     // One pressed line, fine at the corners.
     let ink = mix(lip, [0.12, 0.02, 0.04], 0.82);
-    let shape = stroke(&line, |t| 0.0034 + 0.0040 * (t * PI).sin().powf(0.8));
+    let shape = stroke(&line, |t| 0.0030 + 0.0042 * (t * PI).sin().max(0.0).powf(0.8));
     canvas.fill(&shape, ink, 1.0);
-    // A tint inside the lips and a short shadow under the lower one.
-    canvas.glow(vec2(0.0, y - 0.012), vec2(half * 0.55, 0.011), lip, if shaded { 0.2 } else { 0.32 });
-    let under: Vec<Vec2> = (0..=12).map(|i| vec2(half * 0.32 * (i as f32 / 6.0 - 1.0), y - 0.029)).collect();
-    let shape = stroke(&under, |t| 0.004 * (t * PI).sin());
-    canvas.fill(&shape, mix(skin, [0.75, 0.42, 0.42], 0.45), 0.8);
+    // A tint inside the lips, and under the lower one a flat cel shadow as drawings have.
+    canvas.glow(vec2(0.0, y - 0.014), vec2(half * 0.62, 0.013), lip, if shaded { 0.25 } else { 0.5 });
+    let under = y - 0.030;
+    let shadow = [
+        vec2(-half * 0.38, under),
+        vec2(half * 0.38, under),
+        vec2(half * 0.14, under - 0.010),
+        vec2(-half * 0.14, under - 0.010),
+    ];
+    canvas.fill(&shadow, mix(skin, [0.72, 0.36, 0.34], 0.55), 0.95);
 }
 
 /// Where the front hair would throw its shadow on the face, as a coverage mask.
@@ -506,10 +511,10 @@ pub fn face(c: &Character, head: &Head, fringe: &[&Mesh], shaded: bool) -> Image
     }
     // The nose is a hint: a sliver of shadow on one side under the tip.
     let tip = layout.nose_y + 0.014;
-    let mark = [vec2(0.006, tip + 0.026), vec2(0.0185, tip - 0.002), vec2(0.002, tip - 0.005), vec2(0.009, tip + 0.002)];
-    canvas.fill(&mark, mix(shade, [0.62, 0.30, 0.30], 0.35), 0.9);
-    let dash = stroke(&[vec2(0.0115, tip - 0.006), vec2(0.0135, tip - 0.021)], |t| 0.0062 * (1.0 - 0.5 * t));
-    canvas.fill(&dash, rgb(c.color("eyes.lash.color")), 0.8);
+    let mark = [vec2(0.004, tip + 0.044), vec2(0.029, tip - 0.003), vec2(0.002, tip - 0.008), vec2(0.011, tip + 0.004)];
+    canvas.fill(&mark, mix(shade, [0.62, 0.28, 0.26], 0.45), 1.0);
+    let dash = stroke(&[vec2(0.0125, tip - 0.006), vec2(0.0045, tip - 0.016)], |t| 0.0085 * (1.0 - 0.55 * t));
+    canvas.fill(&dash, rgb(c.color("eyes.lash.color")), 0.95);
     canvas.glow(vec2(-0.004, tip + 0.012), vec2(0.007, 0.007), [1.0, 0.98, 0.96], if shaded { 0.1 } else { 0.55 });
     mouth(&mut canvas, c, &layout, shaded);
     for side in [-1.0, 1.0] {
@@ -540,7 +545,7 @@ pub fn skin_sheet(c: &Character, head: &Head, shaded: bool) -> Image {
     let uv = |u: f32, v: f32| vec2(u, 1.0 - v);
     let line = |points: [(f32, f32); 4]| sample(points.map(|(u, v)| uv(u, v)), 0.0, 1.0, 24);
     let ink = mix(shade, [0.60, 0.28, 0.30], 0.4);
-    let inner = stroke(&line([(0.19, 0.25), (0.46, 0.08), (0.43, 0.65), (0.25, 0.77)]), |t| 0.045 * (t * PI).sin().powf(0.6));
+    let inner = stroke(&line([(0.19, 0.25), (0.46, 0.08), (0.43, 0.65), (0.25, 0.77)]), |t| 0.045 * (t * PI).sin().max(0.0).powf(0.6));
     canvas.fill(&inner, ink, 0.9);
     canvas.glow(uv(0.20, 0.52), vec2(0.09, 0.17), ink, 0.55);
     let fold = stroke(&line([(0.15, 0.47), (0.31, 0.40), (0.30, 0.55), (0.21, 0.64)]), |t| 0.026 * (t * PI).sin());

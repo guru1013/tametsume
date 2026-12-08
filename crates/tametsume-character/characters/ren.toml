@@ -70,29 +70,30 @@ blush = 0.0
 color = "#3f4a5c"
 shade_color = "#1f2430"
 highlight_color = "#a9bccb"
-volume = 0.5
+volume = 0.65
 
 [hair.front]
 preset = "swept"
 count = 8
-length = 0.52
+length = 0.47
 width = 0.3
 taper = 1.0
 curl = 0.1
 part = -0.5
 
 [hair.side]
-count = 2
-length = 0.72
+count = 1
+length = 0.7
 taper = 1.0
-curl = 0.2
+curl = -0.2
+tuck = 1.0
 
 [hair.back]
-count = 13
-length = 0.74
-width = 0.34
+count = 11
+length = 0.76
+width = 0.45
 taper = 1.0
-curl = 0.3
+curl = -0.55
 
 [outfit]
 color = "#2b2d36"

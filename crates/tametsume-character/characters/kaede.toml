@@ -53,7 +53,7 @@ highlight_color = "#746b8c"
 
 [hair.front]
 preset = "blunt"
-count = 11
+count = 9
 length = 0.47
 width = 0.24
 taper = 0.45
@@ -66,7 +66,7 @@ taper = 0.4
 curl = 0.1
 
 [hair.back]
-count = 12
+count = 10
 length = 1.7
 width = 0.45
 taper = 0.6
