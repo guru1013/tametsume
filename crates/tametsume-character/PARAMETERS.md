@@ -361,10 +361,10 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 
 | volume point | on | at | front | back | inner | outer |
 |---|---|---|---|---|---|---|
-| `buttock_crease` | pelvis | -1.2 | 40 | 50 | 92 | 92 |
-| `buttock_under` | pelvis | -1 | 78 | 90 | 138 | 138 |
-| `buttock_apex` | pelvis | -0.55 | 80 | 100 | 155 | 155 |
-| `hip_widest` | pelvis | 0.05 | 79 | 97 | 146 | 146 |
+| `buttock_crease` | pelvis | -1.2 | 40 | 50 | 36 | 36 |
+| `buttock_under` | pelvis | -1 | 78 | 90 | 112 | 112 |
+| `buttock_apex` | pelvis | -0.55 | 80 | 100 | 136 | 136 |
+| `hip_widest` | pelvis | 0.05 | 79 | 97 | 132 | 132 |
 | `waistline` | pelvis | 0.9 | 74 | 70 | 124 | 124 |
 | `waist_narrow` | waist | 0.45 | 66 | 60 | 104 | 104 |
 | `waist_upper` | waist | 0.85 | 70 | 66 | 108 | 108 |
@@ -385,9 +385,9 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 | `wrist` | forearm | 0.99 | 24 | 24 | 16 | 16 |
 | `palm` | hand | 0.45 | 36 | 33 | 15 | 16 |
 | `fingers` | hand | 1.5 | 24 | 22 | 9 | 10 |
-| `thigh_root` | thigh | 0 | 76 | 88 | 60 | 72 |
-| `thigh_fullest` | thigh | 0.27 | 82 | 85 | 70 | 74 |
-| `thigh_middle` | thigh | 0.55 | 70 | 65 | 62 | 70 |
+| `thigh_root` | thigh | 0 | 76 | 88 | 84 | 68 |
+| `thigh_fullest` | thigh | 0.27 | 82 | 85 | 66 | 80 |
+| `thigh_middle` | thigh | 0.55 | 70 | 65 | 56 | 70 |
 | `above_knee` | thigh | 0.86 | 50 | 45 | 49 | 46 |
 | `knee` | calf | 0 | 50 | 41 | 48 | 45 |
 | `calf_upper` | calf | 0.16 | 43 | 53 | 47 | 45 |

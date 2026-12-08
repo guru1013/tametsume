@@ -1185,6 +1185,144 @@ impl Mannequin {
                 }
                 out.push(Flaw { edge, place, height_m: (height * 1000.0).round() / 1000.0, kind, degrees: degrees.round() });
             }
+            if edge == "side" {
+                out.extend(self.hip_flaws(low, &values));
+            }
+        }
+        out.extend(self.crotch_flaws());
+        out.extend(self.thigh_flaws());
+        out
+    }
+
+    /// The left thigh cut level at `t` of the way from hip to knee: the boundary every 10
+    /// degrees, as `(x, z)` metres from the thigh's own axis; angle 0 is the front (-z).
+    pub fn thigh_section(&self, t: f32) -> Vec<(f32, f32)> {
+        let j = &self.skeleton.joints;
+        let (hip, knee) = (j["UpperLeg"], j["LowerLeg"]);
+        let c = hip.lerp(knee, t);
+        (0..36)
+            .map(|k| {
+                let a = (k as f32 * 10.0).to_radians();
+                let d = vec3(a.sin(), 0.0, -a.cos());
+                let (mut low, mut r) = (0.0f32, 0.0f32);
+                while r < 0.16 && self.field(c + d * r, 3) < 0.0 {
+                    low = r;
+                    r += 0.002;
+                }
+                for _ in 0..6 {
+                    let m = (low + r) / 2.0;
+                    if self.field(c + d * m, 3) < 0.0 { low = m } else { r = m }
+                }
+                (d.x * r, d.z * r)
+            })
+            .collect()
+    }
+
+    /// The thighs seen from the front and cut across: each edge bulges out over most of its
+    /// length (no straight cone), and the sections are round (no flat face, no corner).
+    fn thigh_flaws(&self) -> Vec<Flaw> {
+        let j = &self.skeleton.joints;
+        let mut out = Vec::new();
+        let (hip, knee) = (j["UpperLeg"].y, j["LowerLeg"].y);
+        let mut flaw = |edge: &'static str, kind: &'static str, y: f32, value: f32| out.push(Flaw { edge, place: "thigh", height_m: (y * 1000.0).round() / 1000.0, kind, degrees: value });
+        for (edge, low, values) in self.outlines() {
+            // The outer edge bulges out (width falls short of the chord); the inner edge bulges in.
+            let sign = match edge {
+                "side" => -1.0,
+                "inner_leg" => 1.0,
+                _ => continue,
+            };
+            let from = if edge == "side" { ((hip - 0.02 - low) / ROW) as usize } else { ((knee + 0.04 - low) / ROW) as usize };
+            let to = ((knee + 0.04 - low) / ROW).max(0.0) as usize;
+            let to = if edge == "side" { to } else { (values.len() - 1).min(((hip - 0.06 - low) / ROW) as usize) };
+            let (a, b) = if edge == "side" { (to, from.min(values.len() - 1)) } else { (from, to) };
+            if b <= a + 14 {
+                continue;
+            }
+            let convex = (a + 5..b - 5).filter(|&i| sign * (values[i - 5] + values[i + 5] - 2.0 * values[i]) > 0.0003).count();
+            let share = convex as f32 / (b - a - 10) as f32;
+            if share < 0.5 {
+                flaw(edge, "thigh edge straight", low + a as f32 * ROW, (share * 100.0).round());
+            }
+        }
+        for t in [0.3, 0.55, 0.8] {
+            let section = self.thigh_section(t);
+            let y = hip + (knee - hip) * t;
+            let n = section.len();
+            let turns: Vec<f32> = (0..n)
+                .map(|i| {
+                    let (p, q, r) = (section[(i + n - 1) % n], section[i], section[(i + 1) % n]);
+                    let (u, v) = ((q.0 - p.0, q.1 - p.1), (r.0 - q.0, r.1 - q.1));
+                    (u.0 * v.1 - u.1 * v.0).atan2(u.0 * v.0 + u.1 * v.1).to_degrees().abs()
+                })
+                .collect();
+            if turns.iter().any(|d| *d > 28.0) {
+                flaw("section", "thigh section corner", y, turns.iter().cloned().fold(0.0, f32::max).round());
+            }
+            // A flat face: three steps in a row that hardly turn.
+            if (0..n).any(|i| (0..4).all(|k| turns[(i + k) % n] < 2.5)) {
+                flaw("section", "thigh section flat", y, 0.0);
+            }
+        }
+        out
+    }
+
+    /// The width of the thighs' gap, in millimetres at each outline row from 0.1 m below the
+    /// crotch up to it, from the front.
+    pub fn crotch_gaps(&self) -> Vec<f32> {
+        let top = self.crotch_ratio() * self.skeleton.height;
+        let seen = |x: f32, y: f32| (-12..=12).map(|i| self.field(vec3(x, y, i as f32 * 0.01), 3)).fold(f32::MAX, f32::min);
+        (0..26)
+            .map(|i| {
+                let y = top - 0.1 + i as f32 * ROW;
+                (0..100).find(|k| seen(*k as f32 * 0.001, y) < 0.0).unwrap_or(100) as f32
+            })
+            .collect()
+    }
+
+    /// The crotch closes in an arch between the thighs: at most one corner (its top), and not
+    /// a shelf, where the gap is wide right up to where it ends.
+    fn crotch_flaws(&self) -> Vec<Flaw> {
+        let gaps = self.crotch_gaps();
+        let top = self.crotch_ratio() * self.skeleton.height;
+        let mut out = Vec::new();
+        let corners: Vec<_> = judge(&gaps).into_iter().filter(|f| f.1 == "corner").collect();
+        if corners.len() > 1 {
+            out.push(Flaw { edge: "crotch", place: "crotch", height_m: (top * 1000.0).round() / 1000.0, kind: "corners", degrees: corners.len() as f32 });
+        }
+        let n = gaps.len();
+        if gaps[n - 3] > 24.0 {
+            out.push(Flaw { edge: "crotch", place: "crotch", height_m: (top * 1000.0).round() / 1000.0, kind: "shelf", degrees: gaps[n - 3] });
+        }
+        out
+    }
+
+    /// The hips seen from the front: wider than the waist by a hip's worth, widest near the
+    /// trochanters, and bulging out (convex) from the waist into them.
+    fn hip_flaws(&self, low: f32, side: &[f32]) -> Vec<Flaw> {
+        let h = self.skeleton.height;
+        let at = |y: f32| ((y - low) / ROW).round().max(0.0) as usize;
+        let (hip_from, hip_to) = (at(0.40 * h), at(0.62 * h).min(side.len() - 1));
+        let (waist_from, waist_to) = (hip_to, at(self.skeleton.joints["chest"].y).min(side.len() - 1));
+        if waist_from >= waist_to {
+            return Vec::new();
+        }
+        let hip = (hip_from..=hip_to).fold(hip_from, |a, i| if side[i] > side[a] + 0.0005 { i } else { a });
+        let waist = (waist_from..=waist_to).fold(waist_from, |a, i| if side[i] < side[a] { i } else { a });
+        let (y_hip, y_waist) = (low + hip as f32 * ROW, low + waist as f32 * ROW);
+        let _ = y_waist;
+        let mut out = Vec::new();
+        let mut flaw = |kind: &'static str, value: f32| out.push(Flaw { edge: "hip", place: "buttock and hip", height_m: (y_hip * 1000.0).round() / 1000.0, kind, degrees: value });
+        let flare = (side[hip] - side[waist]) / h;
+        if flare < 0.015 {
+            flaw("flat hip", (flare * 1000.0).round());
+        }
+        if !(0.44..=0.54).contains(&(y_hip / h)) {
+            flaw("hip too high", (y_hip / h * 1000.0).round());
+        }
+        let middle = (hip + waist) / 2;
+        if side[waist] < 0.74 * side[hip] && side[middle] < (side[hip] + side[waist]) / 2.0 - 0.005 {
+            flaw("hip hollow", ((side[middle] - (side[hip] + side[waist]) / 2.0) * 1000.0).round());
         }
         out
     }

@@ -20,7 +20,7 @@ height = 1.57
 heads = 7.2
 arms_out = 0.03
 knee_joint = 0.325
-hip_joint = 0.56
+hip_joint = 0.557
 shoulders = 0.95
 hips = 0.9
 chest = [0.72, 0.72, 0.62]
@@ -33,10 +33,10 @@ height = 1.66
 heads = 7.0
 shoulders = 1.0
 knee_joint = 0.325
-hip_joint = 0.56
+hip_joint = 0.557
 hips = 1.03
 chest = [1.2, 1.15, 1.28]
-scale = { waist = [0.92, 0.92, 0.94, 0.94], pelvis = [1.0, 1.1, 1.04, 1.04], thigh = [1.06, 1.1, 1.05, 1.04], knee = 0.98, calf = 1.02, ankle = 0.94, wrist = 0.94 }
+scale = { waist = [0.92, 0.92, 0.94, 0.94], pelvis = [1.0, 1.1, 1.0, 1.0], thigh = [1.06, 1.1, 1.05, 1.04], knee = 0.98, calf = 1.02, ankle = 0.94, wrist = 0.94 }
 
 [preset.point]
 waist_narrow = { front = 59, back = 54, outer = 94, inner = 94 }
@@ -65,7 +65,7 @@ form = [
   { name = "calf outer", on = "calf", at = 0.24, toward = [-1.0, 0.55], size = [144, 45, 48], out = 5 },
   { name = "calf inner", on = "calf", at = 0.32, toward = [-1.0, -0.6], size = [150, 48, 48], out = 5 },
 ]
-scale = { neck = 1.1, ribcage = [1.02, 1.06, 1.07, 1.07], waist = [0.98, 0.98, 1.08, 1.08], pelvis = [0.94, 1.0, 0.9, 0.9], shoulder = 1.18, upper_arm = 1.1, forearm = 1.08, thigh = [1.06, 1.03, 0.98, 1.0], calf = [1.0, 1.05, 1.06, 1.06], ankle = 0.95 }
+scale = { neck = 1.1, ribcage = [1.02, 1.06, 1.07, 1.07], waist = [0.98, 0.98, 1.08, 1.08], pelvis = [0.94, 1.0, 0.95, 0.95], shoulder = 1.18, upper_arm = 1.1, forearm = 1.08, thigh = [1.06, 1.03, 0.98, 1.0], calf = [1.0, 1.05, 1.06, 1.06], ankle = 0.95 }
 
 [preset.point]
 thigh_root = { front = 74 }
