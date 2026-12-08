@@ -1235,6 +1235,34 @@ fn outline_wobble_sees_ripples_and_kinks_and_leaves_a_smooth_line_alone() {
 }
 
 #[test]
+fn soft_motion_checks_find_what_they_are_for() {
+    use crate::figure::{preset, resolve, Mannequin};
+    use crate::softmotion::*;
+    use glam::vec3;
+    let found = preset("standard").unwrap();
+    let points = resolve(found, &Default::default()).unwrap();
+    let mannequin = Mannequin::new(found, &points);
+    let scale = mannequin.skeleton.height / 1.6;
+    let list = regions(&mannequin);
+    let kinds = |driver: &Driver, p: Params, tear: (f32, f32)| -> Vec<&'static str> { flaws(&simulate(&list, driver, p), driver, tear).iter().map(|f| f.kind).collect() };
+    let calm = shake(0.04);
+    let params = Params { softness: 0.5, damping: 0.3 };
+    let trace = simulate(&list, &calm, params);
+    let tear = tearing(&warp_at(&list, &trace, &calm, scale, 0.45));
+    assert!(kinds(&calm, params, tear).is_empty(), "a gentle shake is clean: {:?}", flaws(&trace, &calm, tear));
+    assert!(kinds(&impact(0.05), params, tear).is_empty());
+    // A violent shake carries a region past its limit.
+    assert!(kinds(&shake(0.4), params, tear).contains(&"soft_overshoot"));
+    // A spring with nearly no damping keeps moving long after the driver has stopped.
+    assert!(kinds(&calm, Params { softness: 0.5, damping: 0.01 }, tear).contains(&"soft_ringing"));
+    // A small region pulled far tears the surface at its border; a wide one does not.
+    let narrow = Warp { sway: Default::default(), bumps: vec![(vec3(0.05, 1.3, -0.08), 0.02, vec3(0.0, 0.0, 0.06))], scale };
+    assert!(kinds(&calm, params, tearing(&narrow)).contains(&"soft_tearing"));
+    let wide = Warp { bumps: vec![(vec3(0.05, 1.3, -0.08), 0.065, vec3(0.0, 0.0, 0.03))], ..narrow };
+    assert!(kinds(&calm, params, tearing(&wide)).is_empty());
+}
+
+#[test]
 fn a_flat_underside_between_the_thighs_is_found() {
     use crate::figure::{flat_underside_of, preset, resolve, Mannequin};
     use glam::vec3;

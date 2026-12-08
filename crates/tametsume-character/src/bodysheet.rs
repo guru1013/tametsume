@@ -211,7 +211,7 @@ fn volumes(model: &mut Model, rig: &Rig, list: &[Placed], pose: &Pose) {
 }
 
 /// A view of a box given in the file's frame, from `yaw`.
-fn look(low: Vec3, high: Vec3, yaw: f32, width: usize, height: usize) -> View {
+pub(crate) fn look(low: Vec3, high: Vec3, yaw: f32, width: usize, height: usize) -> View {
     let (a, b) = (drawn(low), drawn(high));
     let (centre, size) = ((a + b) / 2.0, (a - b).abs());
     let yaw_rad = yaw.to_radians();
@@ -541,7 +541,7 @@ fn projected(view: &View, p: Vec3) -> (f32, f32) {
     (view.width as f32 / 2.0 + q.x * focal / depth, view.height as f32 / 2.0 - q.y * focal / depth)
 }
 
-fn mesh_model(triangles: &[([Vec3; 3], [Vec3; 3])]) -> Model {
+pub(crate) fn mesh_model(triangles: &[([Vec3; 3], [Vec3; 3])]) -> Model {
     let mut model = scene();
     for material in &mut model.materials {
         material.outline_width = material.outline_width.min(0.0035);

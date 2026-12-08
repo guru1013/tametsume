@@ -672,15 +672,35 @@ pub struct Mannequin {
     ball_joints: bool,
     /// All of it (0), the left leg and foot (1), or the foot (2).
     part: u8,
+    /// The surface displaced, for soft regions in motion.
+    pub warp: Option<crate::softmotion::Warp>,
 }
 
 impl Mannequin {
+    /// The point of the surface furthest to the front (or back) at sideways position `x`
+    /// within the heights `ys`.
+    pub fn surface_extreme(&self, x: f32, ys: (f32, f32), front: bool) -> Vec3 {
+        let sign = if front { -1.0 } else { 1.0 };
+        let mut best = vec3(x, ys.0, 0.0);
+        for i in 0..=40 {
+            let y = ys.0 + (ys.1 - ys.0) * i as f32 / 40.0;
+            let mut z: f32 = sign * 0.3;
+            while self.field(vec3(x, y, z), 0) > 0.0 && z * sign > -0.1 {
+                z -= sign * 0.001;
+            }
+            if best.z == 0.0 || z * sign > best.z * sign {
+                best = vec3(x, y, z);
+            }
+        }
+        best
+    }
+
     pub fn new(preset: &Preset, points: &[Point]) -> Mannequin {
         let skeleton = Skeleton::new(preset);
         let lofts = std::array::from_fn(|i| Loft::new(i, &skeleton, points, preset.exponent));
         let forms = base_forms().iter().chain(&preset.form).filter_map(|f| Placed::new(f, &lofts, skeleton.height / 1.6)).collect();
         let hand = Mannequin::hand_of(&skeleton, &lofts);
-        Mannequin { skeleton, lofts, chest: preset.chest, forms, hand, ball_joints: preset.ball_joints, part: 0 }
+        Mannequin { skeleton, lofts, chest: preset.chest, forms, hand, ball_joints: preset.ball_joints, part: 0, warp: None }
     }
 
     fn hand(&self) -> &Hand {
@@ -741,6 +761,10 @@ impl Mannequin {
     /// Distance to the head, trunk and limbs of `part`, with the swells on them; hands and toes
     /// are made apart.
     pub fn field(&self, p: Vec3, part: u8) -> f32 {
+        let p = match &self.warp {
+            Some(warp) if part == 0 => warp.apply(p),
+            _ => p,
+        };
         let q = if part == 1 || part == 2 { p } else { vec3(-(p.x * p.x + 2.5e-4).sqrt(), p.y, p.z) };
         let d = self.bare(p, part);
         // Swells move the surface wherever it is, so they never end in an edge on one volume.
@@ -942,7 +966,7 @@ impl Mannequin {
     /// left off, as they hide the trunk.
     pub fn outlines(&self) -> Vec<(&'static str, f32, Vec<f32>)> {
         let j = &self.skeleton.joints;
-        let (ankle, hip, shoulder) = (j["Foot"].y, j["UpperLeg"].y, j["UpperArm"].y);
+        let (ankle, shoulder) = (j["Foot"].y, j["UpperArm"].y);
         // How far out the surface reaches along `direction` on one line, if past `beyond`.
         let line = |from: Vec3, direction: Vec3, beyond: f32| {
             let (mut a, mut last) = (0.34, 0.34);

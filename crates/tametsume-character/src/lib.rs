@@ -30,6 +30,7 @@ pub mod registry;
 pub mod render;
 pub mod sheet;
 pub mod sliders;
+pub mod softmotion;
 
 use serde_json::{Value, json};
 use std::path::Path;

@@ -143,6 +143,16 @@ fn run() -> Result<bool, String> {
         Some("marks") => return marks(&args[1..]).map(|()| true),
         Some("shot") => return shot(&args[1..]).map(|()| true),
         Some("body") => return body_sheets(&args[1..]).map(|()| true),
+        Some("soft") => {
+            let (preset, motion, dir) = match &args[1..] {
+                [preset, motion] => (preset, motion, None),
+                [preset, motion, flag, dir] if flag == "--frames" => (preset, motion, Some(PathBuf::from(dir))),
+                _ => return Err(USAGE.into()),
+            };
+            let report = tametsume_character::softmotion::run(preset, motion, dir.as_deref())?;
+            println!("{report}");
+            return Ok(true);
+        }
         Some("mannequins") => {
             let out = match &args[1..] {
                 [] => "out",
