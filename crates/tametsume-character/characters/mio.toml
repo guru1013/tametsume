@@ -3,9 +3,8 @@ name = "mio"
 
 [face]
 cheek = 0.45
-chin_length = -0.3
-jaw_width = -0.45
-width = -0.4
+chin_length = -0.15
+width = -0.3
 
 [eyes]
 line = 0.385

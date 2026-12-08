@@ -104,7 +104,11 @@ pub const EXPRESSIONS: [(Option<&str>, &str); 7] = [
 
 /// A copy of `model` wearing expression `name` in full; the copy has no morph targets.
 pub fn wearing(model: &Model, name: &str) -> Option<Model> {
-    let e = model.expressions.iter().find(|e| e.name == name)?;
+    Some(worn(model, model.expressions.iter().find(|e| e.name == name)?))
+}
+
+/// A copy of `model` wearing `e` in full.
+pub fn worn(model: &Model, e: &crate::expressions::Expression) -> Model {
     let mut primitives: Vec<Primitive> = model
         .primitives
         .iter()
@@ -115,7 +119,7 @@ pub fn wearing(model: &Model, name: &str) -> Option<Model> {
             *p += *d;
         }
     }
-    Some(Model {
+    Model {
         primitives,
         expressions: Vec::new(),
         materials: model.materials.clone(),
@@ -123,7 +127,7 @@ pub fn wearing(model: &Model, name: &str) -> Option<Model> {
         toony: model.toony,
         shift: model.shift,
         scale: model.scale,
-    })
+    }
 }
 
 /// The face from the brows to the chin, for an expression cell.

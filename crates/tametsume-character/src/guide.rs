@@ -131,6 +131,7 @@ read from anime drawings.
 | `stray_lid_marks` | with the eyes shut, lash or crease paint is left above the closed lid and stretched into grey streaks |
 | `lash_noise` | with the eyes shut, the lash is hair-fine scratches instead of a few bold strokes |
 | `face_proportions` | eye line, nose tip or mouth sit too high up the head, or the philtrum is long, against the VRoid sample avatars: the middle of the face reads realistic |
+| `jaw_corner` | a female face keeps its width down to the mouth and ends in a square jaw (the inverted pentagon). Narrow `face.jaw_width` |
 | `eyes_washed_out` | the iris is too pale to read at a distance |
 | `hair_blends_with_skin` | hair and skin are the same lightness |
 | `strand_inside_head` | a hand-placed lock goes into the skull |

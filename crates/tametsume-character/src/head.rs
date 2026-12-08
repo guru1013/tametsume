@@ -120,7 +120,7 @@ impl<'a> Head<'a> {
 
     /// Height in the model of ring `h` (0 chin, 1 crown); chin and forehead stretch.
     pub fn y(&self, h: f32) -> f32 {
-        h - 0.036 * self.n("face.chin_length") * (1.0 - smooth(0.0, 0.24, h))
+        h - 0.036 * (self.n("face.chin_length") + self.vline_chin()) * (1.0 - smooth(0.0, 0.24, h))
             + 0.05 * self.n("face.forehead") * smooth(0.5, 1.0, h)
     }
 
@@ -134,9 +134,33 @@ impl<'a> Head<'a> {
         (low + high) / 2.0
     }
 
+    /// How much narrower a female face is drawn than the template it is built on: a V-line.
+    /// The template's jaw stood about 1.25 eye-to-chin heights wide at the mouth, where the
+    /// female front references stand 1.03 to 1.09; that width for the face's length read as
+    /// an inverted pentagon. Narrower overall, and more so from the cheekbone to the chin, the
+    /// outline runs on toward a small chin instead of dropping and turning.
+    fn vline(&self, h: f32) -> f32 {
+        if !templated(self.c) {
+            return 1.0;
+        }
+        let eye = self.n("eyes.line");
+        // Hardly narrower at the eyes, where the far eye must still read at three quarters.
+        let overall = 0.015 * (1.0 - smooth(eye + 0.05, 0.62, h));
+        let taper = 0.075 * smooth(eye - 0.06, 0.13, h);
+        // The chin itself comes to a small point instead of a broad round end.
+        let point = 0.22 * (1.0 - smooth(0.0, 0.08, h));
+        (1.0 - overall) * (1.0 - taper) * (1.0 - point)
+    }
+
+    /// The V-line's longer chin, in units of `face.chin_length`: the rest of what the
+    /// references' longer lower face asks for, within the measured eye line and lower face.
+    fn vline_chin(&self) -> f32 {
+        if templated(self.c) { 0.42 } else { 0.0 }
+    }
+
     /// Half width of the front outline.
     pub fn width(&self, h: f32) -> f32 {
-        let base = outline(h);
+        let base = outline(h) * self.vline(h);
         let scale = 1.0
             + 0.09 * self.n("face.width")
             + 0.09 * self.n("face.cheek") * bump(h, 0.22, 0.11)
@@ -206,7 +230,7 @@ impl<'a> Head<'a> {
     fn template_scale(&self, h: f32) -> f32 {
         let eye = self.n("eyes.line");
         let fit = lerp(1.0, outline(eye) / self.sample(PI / 2.0, eye), smooth(0.1, eye, h));
-        fit * (1.0 + 0.09 * self.n("face.width") + 0.28 * self.n("face.jaw_width") * bump(h, 0.10, 0.10))
+        fit * self.vline(h) * (1.0 + 0.09 * self.n("face.width") + 0.28 * self.n("face.jaw_width") * bump(h, 0.10, 0.10))
     }
 
     fn axis(&self, h: f32) -> f32 {

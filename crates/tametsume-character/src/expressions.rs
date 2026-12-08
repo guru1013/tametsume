@@ -521,6 +521,48 @@ pub struct Expression {
     pub opens_mouth: bool,
 }
 
+/// How far an expression moves the brows and lids from rest, in eye heights, on the
+/// character's left (both sides move alike unless a part is sided).
+#[derive(Clone, Copy, Debug)]
+pub struct Strength {
+    /// The inner end of the brow, up (+) or down.
+    pub brow_inner: f32,
+    /// The brow's middle, up (+) or down.
+    pub brow_middle: f32,
+    /// The brow's slant, in degrees: + when the inner end comes down against the outer, as in anger.
+    pub brow_slant_deg: f32,
+    /// The upper lid at the eye's middle, down (+) or up.
+    pub lid: f32,
+    /// After the expression, how the brow runs from its inner end: degrees up toward the outer
+    /// end, over the whole brow and over its inner half. An angry brow rises from the nose.
+    pub brow_angle_deg: f32,
+    pub inner_half_deg: f32,
+}
+
+pub fn strength(c: &Character, parts: &Parts) -> Strength {
+    let head = Head::new(c);
+    let face = Face::new(c, &head);
+    let moved = |p: Vec2| {
+        let q = face.point(&head, vec3(p.x, p.y, head.depth_at(p.x, p.y)), parts);
+        vec2(q.x, q.y)
+    };
+    let (inner, outer, line) = &face.brows[0];
+    let middle = line[line.len() / 2];
+    let (inner2, outer2, middle2) = (moved(*inner), moved(*outer), moved(middle));
+    let eye = &face.eyes[0];
+    let slant = |a: Vec2, b: Vec2| ((b.y - a.y) / (b.x - a.x).abs().max(1e-6)).atan().to_degrees();
+    let centre = eye.centre;
+    let o = face.opening(0, centre.x, &Side(parts, 0));
+    Strength {
+        brow_inner: (inner2.y - inner.y) / eye.height,
+        brow_middle: (middle2.y - middle.y) / eye.height,
+        brow_slant_deg: slant(inner2, outer2) - slant(*inner, *outer),
+        lid: (o.was_upper - o.upper) / eye.height,
+        brow_angle_deg: slant(inner2, outer2),
+        inner_half_deg: slant(inner2, middle2),
+    }
+}
+
 /// For each expression, the share of skin triangles round the brows that the morph folds over
 /// or squeezes to under a third of their area. A folded brow region draws the brow as a dark
 /// smear with kinks at both ends.
@@ -567,11 +609,16 @@ pub fn brow_folds(c: &Character, extra: &[(String, Parts)]) -> Vec<(String, f32)
 
 /// The morph targets of every expression of `c` on its built primitives.
 pub fn build(c: &Character, head: &Head, primitives: &[Primitive]) -> Vec<Expression> {
+    build_list(c, head, primitives, of(c))
+}
+
+/// The morph targets of the given expressions.
+pub fn build_list(c: &Character, head: &Head, primitives: &[Primitive], list: Vec<(String, Parts)>) -> Vec<Expression> {
     let face = Face::new(c, head);
     let warp = Warp::new(c);
     let skin = head.unposed_mesh().positions;
     let mouth_rest = mouth_points(&face, head, &Parts::new());
-    of(c)
+    list
         .into_iter()
         .map(|(name, parts)| {
             let mut targets = Vec::new();

@@ -32,6 +32,7 @@ pub const CODES: &[&str] = &[
     "stray_lid_marks",
     "lash_noise",
     "face_proportions",
+    "jaw_corner",
     "eyes_washed_out",
     "hair_blends_with_skin",
     "strand_inside_head",
@@ -1012,6 +1013,209 @@ pub fn lash_noise(c: &Character, model: &Model) -> Vec<LashNoise> {
     out
 }
 
+/// The front outline of the face below the eyes.
+#[derive(Debug, Clone)]
+pub struct Jaw {
+    /// The sharpest bend of the outline between the widest point of the cheek and the chin,
+    /// in degrees between neighbouring samples 6% of the eye-to-chin height apart, worse side.
+    pub turn_deg: f32,
+    /// Where that bend is, from the eyes (0) to the chin (1).
+    pub turn_at: f32,
+    /// Width at the mouth over the widest cheek width.
+    pub jaw: f32,
+    /// Width 15% of the eye-to-chin height above the chin over the widest cheek width.
+    pub chin: f32,
+    /// The outline's direction at each sample, degrees from straight down, inward positive.
+    pub directions: Vec<f32>,
+    /// Half width over half the cheek width, every 2% from the eyes (0) to the chin (1).
+    pub profile: Vec<(f32, f32)>,
+    /// Eye-to-chin height over the cheek width.
+    pub length: f32,
+    /// Width at the mouth over the eye-to-chin height: what makes a jaw read square.
+    pub jaw_e: f32,
+    /// The outline's direction just above the chin, degrees from straight down: a broad,
+    /// round chin runs nearly flat (high), a pointed one steeper.
+    pub chin_deg: f32,
+}
+
+/// The female front references in `reports/anime-refs`, traced by hand: jaw at the mouth 1.03
+/// and 1.09 of the eye-to-chin height (the faces as built were 1.10 to 1.25 and read as an
+/// inverted pentagon), outline 58 to 59 degrees from straight down just above the chin. Their
+/// outline turns about as sharply as the built faces' at the jaw: what reads as a corner is
+/// the jaw's width for the face's length, not the bend.
+pub const JAW_WIDTH: f32 = 1.10;
+
+pub fn jaw(c: &Character, model: &Model) -> Option<Jaw> {
+    let layout = Head::new(c).layout();
+    let view = View { target: vec3(0.0, (layout.eye_y + layout.chin_y) / 2.0, 0.0), half: 0.36, ..View::face(0.0, 800, 800) };
+    let frame = Renderer::new(model).draw(&view, |p| p.part == Part::Face && p.group == "head", false);
+    let (w, h) = (view.width, view.height);
+    let face = |x: usize, y: usize| {
+        let p = &frame.pixels[y * w + x];
+        p.part == Some(Part::Face) && p.group == "head"
+    };
+    // Each row's outline, and the height on the head it shows.
+    let rows: Vec<Option<(f32, f32, f32)>> = (0..h)
+        .map(|y| {
+            let left = (0..w).find(|&x| face(x, y))?;
+            let right = (0..w).rev().find(|&x| face(x, y))?;
+            let middle = &frame.pixels[y * w + (left + right) / 2];
+            Some((left as f32, right as f32, middle.at.y))
+        })
+        .collect();
+    let row_at = |height: f32| rows.iter().position(|r| r.is_some_and(|r| r.2 <= height));
+    let eye = row_at(layout.eye_y)?;
+    let mouth = row_at(layout.mouth_y)?;
+    let chin = rows.iter().rposition(|r| r.is_some())?;
+    let span = (chin - eye) as f32;
+    let width = |y: usize| rows[y].map_or(0.0, |r| r.1 - r.0);
+    let cheek_row = (eye..mouth).max_by(|a, b| width(*a).total_cmp(&width(*b)))?;
+    let cheek = width(cheek_row);
+    let step = 0.06 * span;
+    let mut samples = Vec::new();
+    let mut y = cheek_row as f32;
+    while y < chin as f32 - 0.1 * span {
+        samples.push(y.round() as usize);
+        y += step;
+    }
+    let (mut turn, mut turn_row, mut directions) = (0.0f32, cheek_row, Vec::new());
+    for side in [0, 1] {
+        let x = |y: usize| rows[y].map_or(0.0, |r| if side == 0 { r.0 } else { w as f32 - r.1 });
+        let dirs: Vec<f32> = samples.windows(2).map(|p| (x(p[1]) - x(p[0])).atan2((p[1] - p[0]) as f32).to_degrees()).collect();
+        for (k, d) in dirs.windows(2).enumerate() {
+            if (d[1] - d[0]).abs() > turn {
+                turn = (d[1] - d[0]).abs();
+                turn_row = samples[k + 1];
+            }
+        }
+        if side == 0 {
+            directions = dirs;
+        }
+    }
+    let centre = rows[cheek_row].map_or(0.0, |r| (r.0 + r.1) / 2.0);
+    let profile = (0..=50)
+        .filter_map(|k| {
+            let t = k as f32 / 50.0;
+            let y = (eye as f32 + t * span).round() as usize;
+            rows[y.min(h - 1)].map(|r| (t, (centre - r.0).max(r.1 - centre) / (cheek / 2.0)))
+        })
+        .collect();
+    let edge = |t: f32| {
+        let y = ((eye as f32 + t * span).round() as usize).min(h - 1);
+        rows[y].map_or(0.0, |r| (r.1 - r.0) / 2.0)
+    };
+    let chin_deg = (edge(0.86) - edge(0.97)).atan2(0.11 * span).to_degrees();
+    Some(Jaw {
+        jaw_e: width(mouth) / span,
+        chin_deg,
+        length: span / cheek,
+        profile,
+        turn_deg: turn,
+        turn_at: (turn_row - eye) as f32 / span,
+        jaw: width(mouth) / cheek,
+        chin: width((chin as f32 - 0.15 * span) as usize) / cheek,
+        directions,
+    })
+}
+
+/// The expressions that must be told apart at a glance, with the resting face.
+pub const DISTINCT: &[&str] = &["neutral", "happy", "angry", "sad", "relaxed", "surprised", "blink", "squash_hit", "stretch_hit"];
+
+/// How different two expressions look: the share of the eye-and-brow and of the mouth region
+/// whose colour changes plainly between the two renders.
+pub struct Alike {
+    pub a: String,
+    pub b: String,
+    pub eyes: f32,
+    pub mouth: f32,
+    pub distance: f32,
+    pub floor: f32,
+}
+
+/// Any two of `DISTINCT` must differ by this much.
+pub const DISTINCT_FLOOR: f32 = 0.0;
+/// Pairs that are easily confused and must stay far apart.
+pub const FAR_APART: &[(&str, &str, f32)] = &[
+    ("relaxed", "blink", 0.0),
+    ("squash_hit", "blink", 0.0),
+    ("squash_hit", "relaxed", 0.0),
+    ("angry", "neutral", 0.0),
+];
+
+pub fn expression_distances(c: &Character, model: &Model) -> Vec<Alike> {
+    let head = Head::new(c);
+    let layout = head.layout();
+    // Squash and stretch scale the whole head: not something the face says, and it would
+    // count every moved pixel as a difference.
+    let mut list: Vec<(String, crate::expressions::Parts)> = vec![("neutral".into(), Default::default())];
+    list.extend(crate::expressions::of(c).into_iter().filter(|(name, _)| DISTINCT.contains(&name.as_str())).map(|(name, mut parts)| {
+        parts.remove("squash");
+        (name, parts)
+    }));
+    let expressions = crate::expressions::build_list(c, &head, &model.primitives, list);
+    let view = sheet::expression_view(c, 0.0, 280, 280);
+    let frames: Vec<(String, Frame)> =
+        expressions.iter().map(|e| (e.name.clone(), Renderer::new(&sheet::worn(model, e)).draw(&view, |_| true, true))).collect();
+    let Some((_, rest)) = frames.iter().find(|(name, _)| name == "neutral") else { return Vec::new() };
+    let half = crate::paint::mouth_half(c);
+    let region = |p: &Pixel| -> Option<usize> {
+        if p.part != Some(Part::Face) || p.group != "head" {
+            return None;
+        }
+        let eyes = (p.at.x.abs() - layout.eye_x).abs() < layout.eye_w * 0.85
+            && p.at.y > layout.eye_y - layout.eye_h * 1.0
+            && p.at.y < layout.brow_y + 0.04;
+        let mouth = p.at.x.abs() < half * 1.6 && (p.at.y - layout.mouth_y).abs() < 0.05;
+        if eyes {
+            Some(0)
+        } else if mouth {
+            Some(1)
+        } else {
+            None
+        }
+    };
+    let masks: Vec<Option<usize>> = rest.pixels.iter().map(region).collect();
+    let w = view.width;
+    let mut out = Vec::new();
+    for i in 0..frames.len() {
+        for j in i + 1..frames.len() {
+            let (a, b) = (&frames[i], &frames[j]);
+            let (mut all, mut changed) = ([0usize; 2], [0usize; 2]);
+            for (k, mask) in masks.iter().enumerate() {
+                let Some(r) = mask else { continue };
+                all[*r] += 1;
+                let (x, y) = (k % w, k / w);
+                let (p, q) = (lab(a.1.image.get(x, y)), lab(b.1.image.get(x, y)));
+                let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
+                changed[*r] += usize::from(d > 18.0);
+            }
+            let share = |r: usize| changed[r] as f32 / all[r].max(1) as f32;
+            let floor = FAR_APART
+                .iter()
+                .find(|(x, y, _)| (*x == a.0 && *y == b.0) || (*x == b.0 && *y == a.0))
+                .map_or(DISTINCT_FLOOR, |f| f.2);
+            let (eyes, mouth) = (share(0), share(1));
+            out.push(Alike { a: a.0.clone(), b: b.0.clone(), eyes, mouth, distance: 0.65 * eyes + 0.35 * mouth, floor });
+        }
+    }
+    out
+}
+
+fn jaw_corner(c: &Character, model: &Model, out: &mut Vec<Issue>) {
+    if c.choice("style.reference") != "female" {
+        return;
+    }
+    let Some(j) = jaw(c, model) else { return };
+    if j.jaw_e <= JAW_WIDTH {
+        return;
+    }
+    let message = format!(
+        "the jaw is {:.2} of the eye-to-chin height wide at the mouth: the cheek drops nearly straight and turns into a broad chin ({:.0} degrees just above it), an inverted pentagon instead of a V-line; narrow the jaw",
+        j.jaw_e, j.chin_deg
+    );
+    out.push(measured(issue("warning", "jaw_corner", message, vec![nudge(c, "face.jaw_width", -0.4)]), j.jaw_e, JAW_WIDTH));
+}
+
 fn closed_lash_noise(c: &Character, model: &Model, out: &mut Vec<Issue>) {
     let found = lash_noise(c, model);
     let Some(worst) = found.iter().max_by(|a, b| a.share.total_cmp(&b.share)) else { return };
@@ -1169,6 +1373,7 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     let renderer = Renderer::new(model);
     let eyes = [Eye::new(c, &layout, 1.0), Eye::new(c, &layout, -1.0)];
     eye_visibility(c, &renderer, &eyes, &mut issues);
+    jaw_corner(c, model, &mut issues);
     fringe(c, &renderer, &layout, &mut issues);
     shadows(c, &renderer, &layout, &mut issues);
     designed_shadow(c, &renderer, &layout, &mut issues);

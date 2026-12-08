@@ -230,6 +230,7 @@ fn every_check_catches_a_broken_file() {
         ("stray_lid_marks", &[("brows.height", "-1.5")]),
         ("lash_noise", &[("eyes.lash.thickness", "0.0")]),
         ("face_proportions", &[("eyes.line", "0.42")]),
+        ("jaw_corner", &[("face.jaw_width", "1.0")]),
         ("eyes_washed_out", &[("eyes.iris.top_color", "\"#cfe8ff\"")]),
         ("hair_blends_with_skin", &[("hair.color", "\"#f8ddcc\"")]),
         ("strand_inside_head", &[("hair.strand", "[{ points = [[0.0, 0.5, 0.1, 0.05, 0.01], [0.0, 0.4, 0.1, 0.0, 0.0]] }]")]),
@@ -1284,3 +1285,18 @@ fn brows_do_not_fold_in_any_expression() {
     assert!(worst.is_empty(), "brow skin folds: {worst:?}");
 }
 
+/// The female faces narrow from the cheek to a pointed chin instead of a square jaw (the inverted
+/// pentagon): jaw width at the mouth over eye-to-chin stays at or under the references' 1.03-1.09.
+/// The male face keeps his angular jaw.
+#[test]
+fn female_jaws_taper_and_the_male_stays_square() {
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        let j = crate::check::jaw(&c, &model::build(&c)).unwrap();
+        if c.choice("style.reference") == "female" {
+            assert!(j.jaw_e <= crate::check::JAW_WIDTH, "{} jaw {:.3}", c.name, j.jaw_e);
+        } else {
+            assert!(j.jaw_e > 1.15, "{} lost his jaw: {:.3}", c.name, j.jaw_e);
+        }
+    }
+}
