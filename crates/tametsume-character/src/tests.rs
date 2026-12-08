@@ -1322,4 +1322,16 @@ fn female_jaws_taper_and_the_male_stays_square() {
 }
 
 
-
+/// An expression at part weight must not lay its creases over the open eye: the squeeze stroke
+/// once crossed the iris at 0.3-0.6 (300-470 pixels in this view) before the lids had closed.
+#[test]
+fn partial_expressions_keep_strokes_off_open_eyes() {
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        let found: Vec<_> = check::strokes_over_open_eyes(&c, &model::build_expressive(&c))
+            .into_iter()
+            .filter(|x| x.2 > 200)
+            .collect();
+        assert!(found.is_empty(), "{} strokes over open eyes: {found:?}", c.name);
+    }
+}

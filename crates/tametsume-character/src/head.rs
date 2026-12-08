@@ -395,8 +395,23 @@ impl<'a> Head<'a> {
         for (from, to, steps) in [(0.0, 0.05, 7), (0.05, 0.30, 35), (0.30, 0.35, 5), (0.35, 0.47, 30), (0.47, 0.50, 3), (0.50, DOME, 5)] {
             out.extend((0..steps).map(|i| lerp(from, to, i as f32 / steps as f32)));
         }
-        // Evenly around the dome, so the crown stays round.
-        out.extend((0..=18).map(|i| DOME + (1.0 - DOME) * (i as f32 / 18.0 * PI / 2.0).sin()));
+        // Evenly around the dome, so the crown stays round. It is under the hair cap: ten
+        // steps of nine degrees are enough.
+        out.extend((0..=10).map(|i| DOME + (1.0 - DOME) * (i as f32 / 10.0 * PI / 2.0).sin()));
+        out
+    }
+
+    /// Angles round the head of the face's columns, from the back round the front to the back:
+    /// dense over the face, where the features move, and a few wide steps behind the ears,
+    /// where the round skull is under the hair (it was 16 of 80 steps).
+    fn columns() -> Vec<f32> {
+        const FRONT: usize = 64;
+        const BACK: usize = 2;
+        let theta = |u: f32| PI * (0.55 * u + 0.45 * u * u * u);
+        let edge = theta(0.8);
+        let mut out: Vec<f32> = (0..BACK).map(|i| lerp(-PI, -edge, i as f32 / BACK as f32)).collect();
+        out.extend((0..=FRONT).map(|i| theta(lerp(-0.8, 0.8, i as f32 / FRONT as f32))));
+        out.extend((1..=BACK).map(|i| lerp(edge, PI, i as f32 / BACK as f32)));
         out
     }
 
@@ -422,14 +437,13 @@ impl<'a> Head<'a> {
 
     /// The face before the sliders move it, with its texture coordinates.
     pub fn unposed_mesh(&self) -> Mesh {
-        const COLUMNS: usize = 81;
+        let thetas = Self::columns();
+        let columns = thetas.len();
         let mut mesh = Mesh::default();
         let rings = Self::rings();
         let layout = self.layout();
         for &h in &rings {
-            for c in 0..COLUMNS {
-                let u = c as f32 / (COLUMNS - 1) as f32 * 2.0 - 1.0;
-                let theta = PI * (0.55 * u + 0.45 * u * u * u);
+            for &theta in &thetas {
                 let p = self.surface(theta, h);
                 // Behind the sides, point the texture at plain skin.
                 let away = smooth(1.55, 2.1, theta.abs());
@@ -437,11 +451,11 @@ impl<'a> Head<'a> {
                 mesh.push(p, face_uv(x, p.y), outline_factor(x, p.y, &layout));
             }
         }
-        mesh.grid(0, rings.len(), COLUMNS);
+        mesh.grid(0, rings.len(), columns);
         // Close the underside of the chin.
-        let centre = (0..COLUMNS).map(|c| mesh.positions[c]).sum::<Vec3>() / COLUMNS as f32;
+        let centre = (0..columns).map(|c| mesh.positions[c]).sum::<Vec3>() / columns as f32;
         let tip = mesh.push(centre - Vec3::Y * 0.004, face_uv(0.0, centre.y), 0.6);
-        for c in 0..COLUMNS as u32 - 1 {
+        for c in 0..columns as u32 - 1 {
             mesh.tri(tip, c + 1, c);
         }
         mesh

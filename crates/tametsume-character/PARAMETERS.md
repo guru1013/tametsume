@@ -327,7 +327,7 @@ Each expression is amounts of the parts below and is exported as a VRM expressio
 | `angry` | brow_inner -1, brow_outer 0.6, brow_pinch 0.85, brow_y -0.3, eye_close 0.26, eye_lower 0.45, iris_size -0.2, mouth_corner -0.75, mouth_open 0.28, mouth_teeth 1, mouth_wide 0.1 |
 | `sad` | brow_inner 0.9, brow_outer -0.55, eye_close 0.24, gaze_y -0.5, mouth_corner -0.8, mouth_wide -0.25 |
 | `relaxed` | brow_inner 0.15, brow_y 0.3, eye_close 0.5, mouth_corner 0.6, mouth_wide 0.1 |
-| `surprised` | brow_arch 0.5, brow_y 0.9, eye_wide 1, iris_size -0.65, mouth_open 0.5, mouth_round 1, mouth_wide -0.15 |
+| `surprised` | brow_arch 0.5, brow_y 0.9, eye_wide 1, iris_size -0.35, mouth_open 0.4, mouth_round 1, mouth_wide -0.3 |
 | `aa` | mouth_open 0.8, mouth_teeth 0.4 |
 | `ih` | mouth_open 0.24, mouth_teeth 1, mouth_wide 0.5 |
 | `ou` | mouth_open 0.3, mouth_round 1, mouth_wide -0.55 |
@@ -340,7 +340,7 @@ Each expression is amounts of the parts below and is exported as a VRM expressio
 | `cheek_press_l` | cheek_press_l 1, eye_lower_l 0.5 |
 | `cheek_press_r` | cheek_press_r 1, eye_lower_r 0.5 |
 | `squash_hit` | brow_inner -1, brow_pinch 0.25, brow_y -0.45, eye_close 1, eye_squeeze 1, mouth_corner -0.6, mouth_grit 1, mouth_wide 0.6, nose_wrinkle 1, squash 0.8 |
-| `stretch_hit` | eye_wide 0.7, iris_size -0.4, mouth_open 0.5, mouth_round 0.7, squash -0.8 |
+| `stretch_hit` | brow_inner 0.9, brow_outer -0.3, brow_y 0.3, eye_wide 0.8, iris_size -1, mouth_open 0.6, mouth_teeth 0.8, mouth_wide 0.3, squash -0.8 |
 
 ## [body]: regions of a full-body avatar
 

@@ -859,6 +859,41 @@ pub fn closed_white(c: &Character, model: &Model) -> Vec<(String, usize)> {
     out
 }
 
+/// For each expression at part weight, the pixels where the strokes the mouth piece draws
+/// (a squeezed eye's lower stroke, the lid line, creases) lie over an eye that is still open
+/// there: an in-between frame with a stroke across the iris reads as broken.
+pub fn strokes_over_open_eyes(c: &Character, model: &Model) -> Vec<(String, f32, usize)> {
+    let layout = Head::new(c).layout();
+    let eyes = [1.0, -1.0].map(|side| crate::paint::Eye::new(c, &layout, side));
+    let view = View {
+        target: vec3(0.0, layout.eye_y + 0.015, 0.33),
+        half: 0.17,
+        ..View::face(0.0, 766, 218)
+    };
+    let size = crate::head::FACE_MAX - crate::head::FACE_MIN;
+    let mut out = Vec::new();
+    for e in &model.expressions {
+        for weight in [0.3, 0.6] {
+            let worn = sheet::worn_at(model, e, weight);
+            let renderer = Renderer::new(&worn);
+            let with = renderer.draw(&view, |_| true, false);
+            let without = renderer.draw(&view, |p| p.group != "mouth", false);
+            let mut over = 0;
+            for (a, b) in with.pixels.iter().zip(&without.pixels) {
+                // The strokes only: not the mouth, nor the line along a closing lid.
+                let stroke = a.group == "mouth" && (a.uv.y - crate::expressions::STROKE_V).abs() < 0.05 && (a.at.y - layout.mouth_y).abs() > 0.06;
+                if !stroke || b.group != "head" {
+                    continue;
+                }
+                let at = glam::vec2(crate::head::FACE_MIN.x + b.uv.x * size.x, crate::head::FACE_MAX.y - b.uv.y * size.y);
+                over += usize::from(eyes.iter().any(|eye| eye.contains(at)));
+            }
+            out.push((e.name.clone(), weight, over));
+        }
+    }
+    out
+}
+
 pub fn closed_lids(c: &Character, model: &Model) -> Vec<ClosedLid> {
     let layout = Head::new(c).layout();
     let view = View {
@@ -1180,6 +1215,7 @@ pub const FAR_APART: &[(&str, &str, f32)] = &[
     ("squash_hit", "blink", 0.12),
     ("squash_hit", "relaxed", 0.12),
     ("angry", "neutral", 0.13),
+    ("surprised", "stretch_hit", 0.12),
 ];
 
 fn expressions_alike(c: &Character, model: &Model, out: &mut Vec<Issue>) {

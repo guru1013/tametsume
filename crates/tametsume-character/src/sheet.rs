@@ -109,6 +109,11 @@ pub fn wearing(model: &Model, name: &str) -> Option<Model> {
 
 /// A copy of `model` wearing `e` in full.
 pub fn worn(model: &Model, e: &crate::expressions::Expression) -> Model {
+    worn_at(model, e, 1.0)
+}
+
+/// The same at part weight, as a player blends it in.
+pub fn worn_at(model: &Model, e: &crate::expressions::Expression, weight: f32) -> Model {
     let mut primitives: Vec<Primitive> = model
         .primitives
         .iter()
@@ -116,7 +121,7 @@ pub fn worn(model: &Model, e: &crate::expressions::Expression) -> Model {
         .collect();
     for (index, offsets) in &e.targets {
         for (p, d) in primitives[*index].mesh.positions.iter_mut().zip(offsets) {
-            *p += *d;
+            *p += *d * weight;
         }
     }
     Model {

@@ -354,7 +354,13 @@ impl Face {
         // A brow that droops at rest reads as worried, and an angry slant only levels it: the
         // slant asked for raises its outer end further.
         let slant = (0.032 * s.n("brow_outer") - 0.040 * s.n("brow_inner")).max(0.0);
-        let mut up = 0.034 * s.n("brow_y")
+        // Lowered, a brow comes down toward the lash: a brow set high above the eye travels
+        // further, or an angry look on a high-browed face stays a mild one.
+        let lids = &self.lids[i];
+        let lash_top = height_at(&lids.upper, p.x.clamp(lids.from, lids.to)) + self.lash * 1.6 + 0.008;
+        let gap = by_x - self.brow_weight * 0.8 - lash_top;
+        let y = s.n("brow_y");
+        let mut up = if y < 0.0 { y * (0.45 * gap).max(0.034) } else { 0.034 * y }
             + 0.040 * s.n("brow_inner") * (1.0 - t).powf(1.3)
             + (0.032 * s.n("brow_outer") + 0.7 * slant * self.droop[i]) * t
             + 0.022 * s.n("brow_arch") * 4.0 * t * (1.0 - t);
@@ -364,9 +370,7 @@ impl Face {
         // and a move with no room for it is made smaller.
         const PLATEAU: f32 = 0.012;
         const SQUEEZE: f32 = 2.5;
-        let lids = &self.lids[i];
-        let lash_top = height_at(&lids.upper, p.x.clamp(lids.from, lids.to)) + self.lash * 1.6 + 0.008;
-        let room = (by_x - self.brow_weight * 0.8 - lash_top).max(0.048);
+        let room = gap.max(0.048);
         let (down, top) = (
             (PLATEAU + SQUEEZE * (-up).max(0.0)).clamp(0.048, room),
             (PLATEAU + SQUEEZE * up.max(0.0)).clamp(0.085, 0.14),
@@ -518,10 +522,16 @@ fn mouth_points(face: &Face, head: &Head, parts: &Parts) -> Vec<Vec3> {
 /// The strokes after the mouth, as the points along each: the lower stroke of each squeezed
 /// eye, two creases on the nose, a line along each shut lid, then the clenched teeth.
 const STROKES: [usize; 7] = [3, 3, 5, 5, 9, 9, 9];
-/// Texture u of the mouth's bands, the lash colour and the clenched teeth.
-const MOUTH_U: f32 = 4.0 / 24.0;
-const LASH_U: f32 = 12.0 / 24.0;
-const GRIT_U: f32 = 20.0 / 24.0;
+/// The mouth texture: the mouth's bands, the lash colour, then the clenched teeth across.
+const MOUTH_TEXELS: usize = 80;
+const MOUTH_U: f32 = 4.0 / MOUTH_TEXELS as f32;
+const LASH_U: f32 = 12.0 / MOUTH_TEXELS as f32;
+/// The teeth run across texels 16 to 80, from one corner of the mouth to the other.
+const TEETH_FROM: f32 = 16.5 / MOUTH_TEXELS as f32;
+const TEETH_TO: f32 = 79.5 / MOUTH_TEXELS as f32;
+/// Texture v of the lines along shut lids, and of the other strokes.
+pub const LID_LINE_V: f32 = 0.3;
+pub const STROKE_V: f32 = 0.7;
 
 /// Lines the face does not draw at rest, each a strip folded flat to nothing until its part is
 /// set: per strip a bottom row and a top row of points.
@@ -535,7 +545,9 @@ fn strokes(face: &Face, head: &Head, parts: &Parts) -> Vec<Vec3> {
                 let u = k as f32 / (n - 1) as f32;
                 let (below, above) = thick(u);
                 let p = centre(u) + vec2(0.0, if row == 0 { -below } else { above });
-                out.push(vec3(p.x, p.y, head.depth_at(p.x, p.y) + 0.003));
+                // As far off the skin as the mouth piece: the mesh between its rows stands
+                // proud of the true surface by more than a stroke's offset near the eye corners.
+                out.push(vec3(p.x, p.y, head.depth_at(p.x, p.y) + 0.0065));
             }
         }
     };
@@ -546,7 +558,11 @@ fn strokes(face: &Face, head: &Head, parts: &Parts) -> Vec<Vec3> {
         let amount = s.n("eye_squeeze") * s.n("eye_close");
         let (inner, outer) = if lids.from.abs() < lids.to.abs() { (lids.from, lids.to) } else { (lids.to, lids.from) };
         let x = |u: f32| lerp(inner, outer, 0.04 + 0.90 * u);
-        strip(&|u| vec2(x(u), squeeze_line(eye, lids, x(u), -1.0)), &|u| even(face.lash * 1.8 * (1.0 - 0.7 * u) * amount));
+        // At rest it lies along the lower lid and rises with it, so a part weight never draws it
+        // across an eye still open.
+        strip(&|u| vec2(x(u), lerp(height_at(&lids.lower, x(u)) - 0.004, squeeze_line(eye, lids, x(u), -1.0) + 0.5 * face.lash, amount)), &|u| {
+            (face.lash * 1.5 * (1.0 - 0.55 * u) * amount, 0.0)
+        });
     }
     let wrinkle = Side(parts, 0).n("nose_wrinkle");
     let eye = &face.eyes[0];
@@ -602,7 +618,7 @@ pub fn mouth_texture(c: &Character, shaded: bool) -> Image {
     let tooth = [0.99, 0.97, 0.96];
     let dim = |color: [f32; 3]| if shaded { crate::paint::mix(color, [0.35, 0.18, 0.22], 0.22) } else { color };
     let lash = dim(crate::paint::rgb(c.color("eyes.lash.color")));
-    let mut image = Image::new(24, 64, [0; 3]);
+    let mut image = Image::new(MOUTH_TEXELS, 64, [0; 3]);
     for y in 0..64 {
         let v = (y as f32 + 0.5) / 64.0;
         let color = match v {
@@ -612,20 +628,35 @@ pub fn mouth_texture(c: &Character, shaded: bool) -> Image {
             v if v < 0.875 => crate::paint::mix(dark, tongue, smooth(0.66, 0.76, v)),
             _ => ink,
         };
-        // Clenched teeth: lip line, upper teeth, the bite, lower teeth, lip line.
-        let shade = crate::paint::mix(tooth, [0.70, 0.62, 0.66], 0.5);
-        let grit = match v {
-            v if v < 0.15 => ink,
-            v if v < 0.20 => shade,
-            v if v < 0.45 => tooth,
-            v if v < 0.55 => ink,
-            v if v < 0.85 => tooth,
-            _ => ink,
-        };
         for x in 0..8 {
             image.put(x, y, crate::paint::bytes(dim(color)));
             image.put(x + 8, y, crate::paint::bytes(lash));
-            image.put(x + 16, y, crate::paint::bytes(dim(grit)));
+        }
+        // Clenched teeth as drawn: two rows of teeth cel-shaded under the lips and into the
+        // corners, a dark bite between them and thin gaps between the teeth, staggered.
+        let shade = crate::paint::mix(tooth, [0.62, 0.55, 0.62], 0.55);
+        let gap = crate::paint::mix(tooth, ink, 0.45);
+        for x in 0..64 {
+            let across = (x as f32 + 0.5) / 64.0;
+            let corner = 1.0 - smooth(0.0, 0.16, across.min(1.0 - across));
+            let upper = v < 0.47;
+            // Tooth gaps: the front teeth widest, every eighth of the way, staggered below.
+            let at = if upper { across } else { across + 1.0 / 16.0 };
+            let in_gap = ((at * 8.0).fract() - 0.5).abs() > 0.43 && (0.12..0.88).contains(&across);
+            let color = match v {
+                v if v < 0.13 => ink,
+                v if v < 0.47 => {
+                    let lit = if v < 0.24 || corner > 0.5 { shade } else { tooth };
+                    if in_gap && v > 0.20 { gap } else { lit }
+                }
+                v if v < 0.55 => ink,
+                v if v < 0.86 => {
+                    let lit = if v > 0.76 || corner > 0.5 { shade } else { tooth };
+                    if in_gap && v < 0.80 { gap } else { lit }
+                }
+                _ => ink,
+            };
+            image.put(16 + x, y, crate::paint::bytes(dim(color)));
         }
     }
     image
@@ -646,10 +677,15 @@ pub fn mouth_mesh(c: &Character, head: &Head) -> Mesh {
         let uv = if i < ROWS * COLUMNS {
             vec2(MOUTH_U, ROW_V[ROWS - 1 - i / COLUMNS])
         } else if i >= grit {
-            // Bottom row, then top.
-            vec2(GRIT_U, if i - grit < last { 0.985 } else { 0.015 })
+            // Bottom row, then top, each from one corner to the other.
+            let k = (i - grit) % last;
+            let u = lerp(TEETH_FROM, TEETH_TO, k as f32 / (last - 1) as f32);
+            vec2(u, if i - grit < last { 0.985 } else { 0.015 })
         } else {
-            vec2(LASH_U, 0.5)
+            // The lash colour is the same all down its column: v tells the lines along shut lids
+            // (which only thicken the lash) from the strokes drawn on the face.
+            let lid_lines = ROWS * COLUMNS + 2 * STROKES[..4].iter().sum::<usize>();
+            vec2(LASH_U, if i >= lid_lines { LID_LINE_V } else { STROKE_V })
         };
         mesh.push(warp.point(Part::Face, p), uv, 0.0);
     }
