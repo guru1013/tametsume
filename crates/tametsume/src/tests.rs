@@ -1307,3 +1307,49 @@ pose='down'
     let (landed, missed) = (wrist(true), wrist(false));
     assert!(landed < missed * 0.7, "{landed} vs {missed}");
 }
+
+#[test]
+fn a_flip_turns_the_whole_body_head_over_heels_about_the_pelvis() {
+    let motion = r#"
+name = "backflip"
+[weapon]
+kind = "empty"
+[poses.stand]
+[poses.tuck]
+air = true
+flip = -180
+hips = [0.0, 0.0, 0.0]
+left_foot = [-0.1, 0.55, 0.2]
+right_foot = [0.1, 0.55, 0.2]
+[poses.round]
+from = "tuck"
+flip = -360
+[poses.land]
+flip = -360
+[[keys]]
+t = 0.0
+pose = "stand"
+[[keys]]
+t = 0.3
+pose = "tuck"
+[[keys]]
+t = 0.55
+pose = "round"
+[[keys]]
+t = 0.7
+pose = "land"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let at = |t: f32| &clip.frames[(t * 60.0).round() as usize];
+    let (hips, head) = (Bone::Hips as usize, Bone::Head as usize);
+    // Upside down halfway, the pelvis where it was, and the head behind it on the way over.
+    let top = at(0.3);
+    assert!(top.position[head].y < top.position[hips].y - 0.3, "{:?}", top.position[head]);
+    assert!((top.position[hips].y - clip.frames[0].position[hips].y).abs() < 0.05);
+    let rising = at(0.15);
+    assert!(rising.position[head].z > rising.position[hips].z + 0.1, "a back flip goes back (+Z): {:?}", rising.position[head]);
+    // A whole turn later it stands as it began.
+    let (first, last) = (&clip.frames[0], clip.frames.last().unwrap());
+    assert!(first.position[head].distance(last.position[head]) < 0.03);
+}

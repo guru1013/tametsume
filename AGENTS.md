@@ -56,6 +56,9 @@ it keeps creeping (`drift`).
   hit within the first 0.1 s and check `early_travel_cm` (a parry that has not moved has met nothing).
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
 - Spins use `spin`, counting past 360. Lift the feet while turning.
+- Flips use `flip` (head over heels, negative for a back flip) and cartwheels `tumble`, both
+  about the pelvis and counting past 360. Tuck the feet toward the hips while upside down and
+  key `air = true` from take-off to landing; the pelvis stays put and the game carries the body.
 - Off the ground (jumps, dives) set `air = true` on those poses. The game moves the body, so keep
   the hips at standing height and tuck or trail the feet; the floor checks and foot planting are
   off there. Drop it again on the landing pose.

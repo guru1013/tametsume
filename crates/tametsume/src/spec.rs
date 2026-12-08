@@ -26,6 +26,12 @@ pub struct PoseSpec {
     /// Degrees the whole character is rotated, feet and weapons included: spins. Positive
     /// turns right; keep counting past 360 so the turn does not unwind.
     pub spin: Option<f32>,
+    /// Degrees the whole body turns head over heels about the pelvis: flips. Positive goes
+    /// forward (a front flip), negative back; count past 360 as with `spin`. Off the ground.
+    pub flip: Option<f32>,
+    /// Degrees the whole body rolls sideways about the pelvis: cartwheels and side flips.
+    /// Positive rolls toward the right hand.
+    pub tumble: Option<f32>,
     /// Chest twist and bend relative to the pelvis.
     pub chest_turn: Option<V3>,
     /// The lower back, as `chest_turn`, when it should bend differently from the chest: an

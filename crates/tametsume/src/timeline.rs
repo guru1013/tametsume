@@ -168,6 +168,8 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     out.chest_turn = v(a.chest_turn, b.chest_turn, x);
     let (a, b, x) = at(t);
     out.spin = a.spin + (b.spin - a.spin) * x;
+    out.flip = a.flip + (b.flip - a.flip) * x;
+    out.tumble = a.tumble + (b.tumble - a.tumble) * x;
     out.right_hand = arc(a.right_hand, b.right_hand, PIVOT, x);
     out.left_hand = arc(a.left_hand, b.left_hand, PIVOT, x);
     out.right_elbow = dir(a.right_elbow, b.right_elbow, x);

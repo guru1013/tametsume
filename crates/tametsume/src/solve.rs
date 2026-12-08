@@ -726,12 +726,18 @@ fn finish(
 
     let free_hand = (pose.two_handed < 0.01 && weapon.kind != Kind::Dual)
         .then(|| [left.wrist, left.wrist + left.hand * palm(skeleton, 0)]);
+    // Spins turn the whole character about the floor under it; flips and tumbles turn it
+    // about the pelvis, which stays where it is (the game carries the body through the air).
     let spin = turn(Vec3::new(pose.spin, 0.0, 0.0));
+    let over = turn(Vec3::new(0.0, pose.flip, pose.tumble));
+    let pivot = position[Hips as usize];
+    let whole = |p: Vec3| spin * (pivot + over * (p - pivot));
+    let spin = spin * over;
     let rotation = rotation.map(|q| spin * q);
-    let position = position.map(|p| spin * p);
-    let off = off.map(|o| o.map(|p| spin * p));
-    let free_hand = free_hand.map(|h| h.map(|p| spin * p));
-    let (grip, tip, pommel) = (spin * grip, spin * tip, spin * pommel);
+    let position = position.map(whole);
+    let off = off.map(|o| o.map(whole));
+    let free_hand = free_hand.map(|h| h.map(whole));
+    let (grip, tip, pommel) = (whole(grip), whole(tip), whole(pommel));
     let arms = [left.memory, right.memory];
     // A free hand has nothing authored to fall short of.
     let gave = [if pose.two_handed > 0.5 || weapon.kind == Kind::Dual { left.gave } else { 0.0 }, if empty { 0.0 } else { right.gave }];

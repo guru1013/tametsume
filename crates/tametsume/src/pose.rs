@@ -13,6 +13,9 @@ pub fn model(v: V3) -> Vec3 {
 pub struct Pose {
     pub hips: Vec3,
     pub spin: f32,
+    /// Whole-body turns about the pelvis: head over heels, and sideways.
+    pub flip: f32,
+    pub tumble: f32,
     /// Yaw, pitch, roll in degrees.
     pub hips_turn: Vec3,
     pub chest_turn: Vec3,
@@ -40,6 +43,8 @@ impl Default for Pose {
         Pose {
             hips: Vec3::ZERO,
             spin: 0.0,
+            flip: 0.0,
+            tumble: 0.0,
             hips_turn: Vec3::ZERO,
             chest_turn: Vec3::ZERO,
             waist_turn: Vec3::ZERO,
@@ -63,6 +68,8 @@ fn apply(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
     let direction = |v: V3| model(v).normalize_or_zero();
     if let Some(v) = s.hips { pose.hips = model(v) }
     if let Some(v) = s.spin { pose.spin = v }
+    if let Some(v) = s.flip { pose.flip = v }
+    if let Some(v) = s.tumble { pose.tumble = v }
     if let Some(v) = s.hips_turn { pose.hips_turn = v.into() }
     if let Some(v) = s.chest_turn { pose.chest_turn = v.into() }
     if let Some(v) = s.head_turn { pose.head_turn = v.into() }

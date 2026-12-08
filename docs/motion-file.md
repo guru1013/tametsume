@@ -102,6 +102,8 @@ the default: standing straight, arms down, sword in the right hand.
 | `hips_turn`, `chest_turn`, `head_turn` | `[yaw, pitch, roll]` degrees. Positive: turn right, lean forward, lean right. The chest is relative to the pelvis; the head is relative to the character, so the eyes stay on target. Negative pitch arches back |
 | `waist_turn` | the lower back, when it should bend differently from the chest (an S curve) |
 | `spin` | degrees the whole character turns, feet included; positive turns right, count past 360 |
+| `flip` | degrees the whole body turns head over heels about the pelvis; positive is a front flip, negative a back flip; count past 360. Use with `air = true` |
+| `tumble` | degrees the whole body rolls sideways about the pelvis (cartwheels, side flips); positive rolls toward the right hand |
 | `right_hand`, `left_hand` | wrist position. `left_hand` is ignored while `two_handed` |
 | `right_elbow`, `left_elbow` | direction the elbow points: `[0.8, -0.6, -0.4]` is out, down and back. For the left arm "out" is a negative first number |
 | `blade` | direction the weapon points from the grip |
