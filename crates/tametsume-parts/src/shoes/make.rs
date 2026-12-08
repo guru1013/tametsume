@@ -48,7 +48,8 @@ fn shade(c: [u8; 3], k: f32) -> [u8; 3] {
     c.map(|v| (v as f32 * k).min(255.0) as u8)
 }
 
-pub fn make(wearer: &crate::Wearer, d: &Design) -> Shoe {
+/// `notch` false leaves a tabi's toe whole, for the test that a drawn-only split is caught.
+pub fn make_with(wearer: &crate::Wearer, d: &Design, notch: bool) -> Shoe {
     let last = Last::new(wearer, d);
     let rig = last.rig;
     let k = rig.scale;
@@ -63,7 +64,7 @@ pub fn make(wearer: &crate::Wearer, d: &Design) -> Shoe {
 
     let closed = matches!(d.upper, Upper::Closed | Upper::Tabi);
     if closed {
-        let (upper, trim) = upper(&last, d);
+        let (upper, trim) = upper(&last, d, notch);
         let body = if d.plates { d.sole_color } else { d.color };
         let (cap_toe, rest) = if d.toe_cap || d.plates {
             let z = rig.ball.z - mm(if d.plates { 4.0 } else { 7.0 });
@@ -84,7 +85,7 @@ pub fn make(wearer: &crate::Wearer, d: &Design) -> Shoe {
         for (name, color, mesh) in trim {
             add(name, color, mesh, Skin::Flex);
         }
-        if d.upper == Upper::Tabi {
+        if d.upper == Upper::Tabi && !notch {
             add("seam", d.sole_color, tabi_seam(&last), Skin::Flex);
         }
         for (name, color, mesh) in decorations(&last, d) {
@@ -130,22 +131,26 @@ fn rows_of(last: &Last) -> Vec<f32> {
 
 const COLUMNS: usize = 72;
 
-fn upper(last: &Last, d: &Design) -> (Mesh, Vec<(&'static str, [u8; 3], Mesh)>) {
+fn upper(last: &Last, d: &Design, notch: bool) -> (Mesh, Vec<(&'static str, [u8; 3], Mesh)>) {
     let k = last.rig.scale;
     let mm = |v: f32| v * k / 1000.0;
     let rows = rows_of(last);
     let grid = samples(rows.len() * COLUMNS, |i| last.at(rows[i / COLUMNS], (i % COLUMNS) as f32 * 360.0 / COLUMNS as f32));
     let mut mesh = Mesh::grid(rows.len(), COLUMNS, true, |r, c| grid[r * COLUMNS + c]);
 
-    if d.upper == Upper::Tabi {
-        // The split between the big toe and the others: the tip's allowance is drawn back.
-        let split = last.rig.ankle.x + mm(11.0);
-        for p in &mut mesh.positions {
-            if p.z < last.toe - 0.001 {
-                let near = 1.0 - smooth(0.0, mm(9.0), (p.x - split).abs());
-                p.z += near * (last.toe - 0.0016 - p.z).max(0.0);
-            }
-        }
+    if d.upper == Upper::Tabi && notch {
+        // The split between the big toe and the others: a V cut back from the tip, through
+        // the whole toe, so that two lobes stand apart.
+        let (split, half, back) = last.tabi_split();
+        let tip = last.front - mm(4.0);
+        // Above the sole only: the board under the toes stays whole.
+        let base = mm(d.sole + 7.0);
+        mesh = mesh
+            .split(|p| {
+                let across = ((p.x - split).abs() / half).min(1.0);
+                (back - (back - tip) * across - p.z).min(p.y - base)
+            })
+            .0;
     }
     let mut trim = Vec::new();
     let open = if last.top > 0.0 {
@@ -341,11 +346,18 @@ fn laces(last: &Last, d: &Design) -> Vec<(&'static str, [u8; 3], Mesh)> {
                 let a = i as f32 / 18.0 * std::f32::consts::TAU;
                 let (u, phi) = (u_b + mm(7.0) * a.sin(), 90.0 + s * 13.0 * (1.0 - a.cos()));
                 let (p, nrm) = last.at(u, phi);
-                p + nrm * (lift + mm(1.2) * (1.0 - a.cos()))
+                p + nrm * (mm(3.6) + mm(0.5) * (1.0 - a.cos()))
             })
             .collect();
         cords.append(&Mesh::tube(&loop_path, mm(1.9), true));
-        let tail: Vec<Vec3> = [(0.0f32, 0.0f32), (0.010, 8.0), (0.019, 12.0)].iter().map(|&(du, dphi)| point(u_b + mm(du * 1000.0), 90.0 + s * dphi)).collect();
+        // The tails lie down on the vamp, toward the toe and out to the sides.
+        let tail: Vec<Vec3> = [(0.0f32, 4.0f32), (-8.0, 16.0), (-17.0, 30.0), (-25.0, 44.0)]
+            .iter()
+            .map(|&(du, dphi)| {
+                let (p, nrm) = last.at((u_b + mm(du)).max(u_a * 0.5), 90.0 + s * dphi);
+                p + nrm * mm(3.3)
+            })
+            .collect();
         cords.append(&Mesh::tube(&tail, mm(1.8), false));
     }
     vec![("tongue", d.color, tongue), ("laces", d.sole_color, cords)]
@@ -495,9 +507,9 @@ fn footprint(last: &Last, d: &Design) -> Vec<(f32, f32, f32)> {
     }
     // Round both ends of the plan.
     let (z0, z1) = (raw[0].0, raw[raw.len() - 1].0);
-    let cap = mm(11.0);
     for r in &mut raw {
-        let near = (r.0 - z0).min(z1 - r.0);
+        let (near_front, near_back) = (r.0 - z0, z1 - r.0);
+        let (near, cap) = if near_front < near_back { (near_front, mm(11.0)) } else { (near_back, mm(4.0)) };
         if near < cap {
             let f = (1.0 - (1.0 - near / cap).powi(2)).max(0.0).sqrt();
             let mid = (r.1 + r.2) / 2.0;
@@ -657,12 +669,15 @@ fn sole(last: &Last, d: &Design, pose: Pose) -> Vec<(&'static str, [u8; 3], Mesh
 
     if d.heel_shape == Heel::Stiletto && !rigid {
         // A tapered spike under the back of the foot, standing straight on the floor.
-        let z0 = last.rear - mm(19.0);
-        let foot = vec3(rig.ankle.x, 0.0, z0);
         let w = weights(0.0, 0.0);
-        let at = rig.posed(foot, &w, pose);
-        let top = (at.y - shank).max(mm(8.0));
         let (r_top, r_tip) = (mm(14.5), mm(6.0));
+        // The post stands under the back of the counter: its back face is the counter's.
+        let rear_worn = [0.0f32, 0.02, 0.04, 0.06].iter().map(|&y| rig.posed(vec3(rig.ankle.x, y * k, last.rear), &w, pose).z).fold(f32::MIN, f32::max);
+        let z_centre = rear_worn - r_top * 1.1;
+        let z0 = last.rear - (rear_worn - z_centre);
+        let mut at = rig.posed(vec3(rig.ankle.x, 0.0, z0), &w, pose);
+        at.z = z_centre;
+        let top = (at.y - shank).max(mm(8.0));
         let rings = 12;
         let sides = 14;
         let mut m = Mesh::default();

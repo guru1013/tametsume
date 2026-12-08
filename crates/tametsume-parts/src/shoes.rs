@@ -60,18 +60,25 @@ degrees up or 31 down, each skinned by its own weights), `toes_cut` (the same at
 does not stand), `not_mirrored`, `too_small` (cannot hold the foot), `too_large` (clown\n\
 sized: over 1.34 times the foot's length, 1.5 its width, or standing off the skin 75 mm),\n\
 `unreadable` (at game size almost nothing of the shoes differs from skin: colour or size),\n\
-`steep_foot` (warning: pitched over 30 degrees).\n\
+`steep_foot` (warning: pitched over 30 degrees), `toe_split` (a tabi's gap between the big\n\
+toe and the rest is under 6 mm deep seen from above: it is drawn, not cut), `heel_post` (a\n\
+heel post whose back face is not in line with the counter, or that leans forward over 8 mm).\n\
 \n\
-What the checks cannot see: whether it reads well, hidden faces inside the shoe, toe splits\n\
-(tabi's is drawn on the outside only), and any wearer but the mannequin presets.\n";
+What the checks cannot see: whether it reads well, hidden faces inside the shoe, and any\n\
+wearer but the mannequin presets.\n";
 
 fn shade_tone(c: [u8; 3]) -> [u8; 3] {
     [(c[0] as f32 * 0.6) as u8, (c[1] as f32 * 0.62) as u8, (c[2] as f32 * 0.72 + 10.0).min(255.0) as u8]
 }
 
 pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
+    build_with(spec, wearer, true)
+}
+
+/// `notch` false leaves a tabi's toe whole: the tests use it to see that a drawn split is caught.
+fn build_with(spec: &toml::Table, wearer: &Wearer, notch: bool) -> Result<Part, String> {
     let d = design::Design::new(spec)?;
-    let shoe = make::make(wearer, &d);
+    let shoe = make::make_with(wearer, &d, notch);
     let rig = shoe.last.rig;
     let mut pieces: Vec<Piece> = Vec::new();
     for item in &shoe.items {
@@ -95,7 +102,8 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     }
     let top = pieces.iter().flat_map(|p| p.positions.iter().map(|v| v.y)).fold(0.0f32, f32::max);
     let skin = check::Skin::new(wearer, &rig, top);
-    let found = check::judge(&pieces, wearer, shoe.pose, &skin);
+    let split = (d.upper == design::Upper::Tabi).then(|| shoe.last.tabi_split());
+    let found = check::judge(&pieces, wearer, shoe.pose, &skin, split);
     let mut materials = Vec::new();
     for p in &pieces {
         materials.push(json!({ "piece": p.name, "lit": hex(p.color), "shade": hex(shade_tone(p.color)) }));
@@ -115,6 +123,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
         "sole_heel_m": r3(d.heel * k / 1000.0),
         "rigid_sole": d.upper == design::Upper::Geta,
         "materials": materials,
+        "toe_split": split.map(|(x, half, back)| json!({ "x": r3(x), "half_width_m": r3(half), "back_z": r3(back) })),
         "units": "metres, bind pose of the skeleton",
     });
     let mut part = Part { pieces, issues: found.issues, metrics: found.metrics, meta };
@@ -142,7 +151,8 @@ fn pose_of(meta: &Value) -> Pose {
 fn rejudge(pieces: &[Piece], meta: &Value, wearer: &Wearer) -> Vec<crate::Issue> {
     let rig = Rig::new(wearer);
     let top = pieces.iter().flat_map(|p| p.positions.iter().map(|v| v.y)).fold(0.0f32, f32::max);
-    check::judge(pieces, wearer, pose_of(meta), &check::Skin::new(wearer, &rig, top)).issues
+    let split = meta["toe_split"]["x"].as_f64().map(|x| (x as f32, meta["toe_split"]["half_width_m"].as_f64().unwrap() as f32, meta["toe_split"]["back_z"].as_f64().unwrap() as f32));
+    check::judge(pieces, wearer, pose_of(meta), &check::Skin::new(wearer, &rig, top), split).issues
 }
 
 /// A picture of the pair standing in its stance on a posed mannequin: front, three quarters,

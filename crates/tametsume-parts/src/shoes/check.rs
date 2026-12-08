@@ -9,7 +9,7 @@ use tametsume_character::mesh::{Image, Material, Mesh as Surface, Model, Part as
 use tametsume_character::render::{Renderer, View};
 
 /// Every code this harness can report, for the guide and its test.
-pub const CODES: [&str; 9] = ["foot_through", "ankle_cut", "toes_cut", "sole_floor", "not_mirrored", "too_small", "too_large", "unreadable", "steep_foot"];
+pub const CODES: [&str; 11] = ["foot_through", "ankle_cut", "toes_cut", "sole_floor", "not_mirrored", "too_small", "too_large", "unreadable", "steep_foot", "toe_split", "heel_post"];
 
 /// One side's mesh in the left foot's frame.
 pub struct Side {
@@ -155,7 +155,7 @@ fn move_normal(m: glam::Mat3, n: Vec3) -> Vec3 {
 }
 
 /// How far a pose cuts the skin through the shoe: the deepest and the number of places.
-fn cuts(skin: &Skin, shoe: &[Side], rig: &Rig, pose: Pose, toes_only: bool) -> (f32, usize, Vec3) {
+fn cuts(skin: &Skin, shoe: &[Side], rig: &Rig, pose: Pose, toes_only: bool, split: Option<Split>) -> (f32, usize, Vec3) {
     let mut tris = Vec::new();
     for s in shoe.iter().filter(|s| !s.is_sole) {
         let posed: Vec<Vec3> = s.positions.iter().zip(&s.weights).map(|(&p, w)| rig.posed(p, w, pose)).collect();
@@ -166,6 +166,9 @@ fn cuts(skin: &Skin, shoe: &[Side], rig: &Rig, pose: Pose, toes_only: bool) -> (
     let tris = Triangles::new(tris);
     let (mut deepest, mut count, mut at) = (0.0f32, 0usize, Vec3::ZERO);
     for (c, n) in skin.centres.iter().zip(&skin.normals) {
+        if in_notch(split, *c) {
+            continue;
+        }
         let w = rig.skin(*c);
         if toes_only && w[2].1 < 0.02 {
             continue;
@@ -196,7 +199,15 @@ pub struct Findings {
 }
 
 /// Judge the pieces of a pair. `pose` is what the shoes were made for.
-pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin) -> Findings {
+/// Where a tabi's split lies in the bind pose: across, half width at the tip, and how far back.
+pub type Split = (f32, f32, f32);
+
+/// Inside the cut of a tabi's split, where the shoe is meant to be missing and the whole foot shows.
+fn in_notch(split: Option<Split>, p: Vec3) -> bool {
+    split.is_some_and(|(x, half, back)| (p.x - x).abs() < half + 0.004 && p.z < back + 0.003)
+}
+
+pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin, split: Option<Split>) -> Findings {
     let rig = Rig::new(wearer);
     let k = rig.scale;
     let mut issues = Vec::new();
@@ -250,12 +261,17 @@ pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin) -> Find
                 }
             };
             for p in &s.positions {
-                test(*p, 0.0);
+                if !in_notch(split, *p) {
+                    test(*p, 0.0);
+                }
             }
             for t in s.indices.chunks(3) {
                 let [a, b, c] = [t[0], t[1], t[2]].map(|i| s.positions[i as usize]);
-                test((a + b + c) / 3.0, 0.001);
-                test((a + b) / 2.0, 0.001);
+                for (m, q) in [((a + b + c) / 3.0, (a + b + c) / 3.0), ((a + b) / 2.0, (a + b) / 2.0)] {
+                    if !in_notch(split, q) {
+                        test(m, 0.001);
+                    }
+                }
             }
         }
         if inside > 0 {
@@ -277,14 +293,14 @@ pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin) -> Find
         (Pose { foot: 0.0, toes: 0.6, rise: 0.0 }, true),
     ];
     for (p, toes) in tries {
-        let r = cuts(skin, &left, &rig, p, toes);
+        let r = cuts(skin, &left, &rig, p, toes, split);
         let slot = if toes { &mut worst_toes } else { &mut worst_ankle };
         if r.0 > slot.0 {
             *slot = r;
         }
     }
     if worst_ankle.0 > 0.0 {
-        let static_cut = cuts(skin, &left, &rig, Pose::default(), false).1 > 0;
+        let static_cut = cuts(skin, &left, &rig, Pose::default(), false, split).1 > 0;
         let code = if static_cut { "foot_through" } else { "ankle_cut" };
         issues.push(issue("error", code, format!(
             "when the ankle bends (to 19 degrees up or 31 down) the skin cuts {:.1} mm through the shoe in {} places, near ({:.3}, {:.3}, {:.3}). A shaft that follows the foot must follow the shin above the ankle: give more `shaft_ease`, a lower `shaft`, or keep the shoe weighted as the leg is",
@@ -337,6 +353,63 @@ pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin) -> Find
             issues.push(issue("error", "sole_floor", format!(
                 "{side}: {say}, with the foot pitched {:.1} degrees and the figure lifted {:.1} mm. Check `sole` against `heel`, and that `meta.pose` is applied",
                 -pose.foot.to_degrees(), pose.rise * 1000.0)));
+        }
+    }
+
+    // A heel post stands under the back of the heel, not under the arch.
+    for s in left.iter().filter(|s| s.name.ends_with("_heel")) {
+        let posed: Vec<Vec3> = s.positions.iter().zip(&s.weights).map(|(&p, w)| rig.posed(p, w, pose)).collect();
+        let (top, bottom) = (posed.iter().map(|p| p.y).fold(f32::MIN, f32::max), posed.iter().map(|p| p.y).fold(f32::MAX, f32::min));
+        let back = posed.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+        let mean = |keep: &dyn Fn(f32) -> bool| {
+            let zs: Vec<f32> = posed.iter().filter(|p| keep(p.y)).map(|p| p.z).collect();
+            zs.iter().sum::<f32>() / zs.len().max(1) as f32
+        };
+        let rake = mean(&|y| y > top - 0.004 * k) - mean(&|y| y < bottom + 0.004 * k);
+        let counter = left
+            .iter()
+            .filter(|u| !u.is_sole)
+            .flat_map(|u| u.positions.iter().zip(&u.weights).map(|(&p, w)| rig.posed(p, w, pose)))
+            .filter(|p| p.y > top - 0.012 * k && p.y < top + 0.04 * k)
+            .map(|p| p.z)
+            .fold(f32::MIN, f32::max);
+        metrics["heel_post_back_mm"] = json!(r3((back - counter) * 1000.0));
+        metrics["heel_post_rake_mm"] = json!(r3(rake * 1000.0));
+        if back < counter - 0.010 * k || back > counter + 0.003 * k {
+            issues.push(issue("error", "heel_post", format!(
+                "the heel post's back face lies {:.0} mm {} the back of the counter: it must stand under the back of the heel, in line with the counter (10 mm in at most, 3 mm out). Move the post back with the heel, not under the arch",
+                (back - counter).abs() * 1000.0, if back < counter { "in front of" } else { "behind" })));
+        } else if rake > 0.008 * k {
+            issues.push(issue("error", "heel_post", format!(
+                "the heel post leans forward {:.0} mm from top to bottom (8 mm at most): it must stand nearly upright under the back of the heel", rake * 1000.0)));
+        }
+    }
+
+    // A tabi's split must be cut through the shoe, not drawn on it.
+    if let Some((sx, half, back_z)) = split {
+        let uppers: Vec<[Vec3; 3]> = left
+            .iter()
+            .filter(|s| !s.is_sole)
+            .flat_map(|s| s.indices.chunks(3).map(move |t| [t[0], t[1], t[2]].map(|i| s.positions[i as usize])))
+            .collect();
+        let tris = Triangles::new(uppers);
+        let toe = back_z - 0.040 * k;
+        let height = |x: f32, z: f32| tris.hit(vec3(x, 0.3, z), -Vec3::Y, 0.4, Vec3::Y).map(|d| 0.3 - d);
+        let (mut least, mut judged) = (f32::MAX, 0);
+        for z in [toe + 0.012 * k, toe + 0.020 * k] {
+            let lobe = [-1.0f32, 1.0].iter().filter_map(|s| height(sx + s * (half + 0.004 * k), z)).fold(f32::MIN, f32::max);
+            if lobe == f32::MIN {
+                continue;
+            }
+            let mid = height(sx, z).unwrap_or(0.0);
+            least = least.min(lobe - mid);
+            judged += 1;
+        }
+        metrics["toe_split_dip_mm"] = json!(r3(if judged > 0 { least * 1000.0 } else { 0.0 }));
+        if judged == 0 || least < 0.006 * k {
+            issues.push(issue("error", "toe_split", format!(
+                "the gap between the big toe and the others is only {:.1} mm deep from above at the close-up size (6 mm needed): a tabi's split must be cut through the shoe, not drawn on it. Keep the notch at the tip of the toe section",
+                if judged > 0 { least * 1000.0 } else { 0.0 })));
         }
     }
 

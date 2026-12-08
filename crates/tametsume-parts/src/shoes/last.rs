@@ -256,6 +256,13 @@ impl Last {
         (p, n)
     }
 
+    /// The split of a tabi, in the bind pose: where it lies across, how wide it opens at the
+    /// tip, and how far back it runs.
+    pub fn tabi_split(&self) -> (f32, f32, f32) {
+        let k = self.rig.scale;
+        (self.rig.ankle.x + 0.011 * k, 0.0105 * k, self.toe + 0.040 * k)
+    }
+
     /// A level ring round the shaft: `phi` 90 is the front of the shin, 0 the inner side.
     pub fn ring_at(&self, y: f32, phi: f32) -> (Vec3, Vec3) {
         let field = |p: Vec3| self.distance(p);

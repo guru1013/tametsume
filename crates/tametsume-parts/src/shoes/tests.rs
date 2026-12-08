@@ -367,3 +367,26 @@ fn sweep() {
 
 
 
+
+#[test]
+fn a_tabi_split_that_is_only_drawn_is_caught() {
+    let wearer = Wearer::new("standard").unwrap();
+    let (part, _) = made("tabi", "standard");
+    assert!(!judged(&part, &wearer).contains(&"toe_split"), "{:?}", part.issues.iter().map(|i| i.message.clone()).collect::<Vec<_>>());
+    assert!(part.meta["toe_split"]["x"].is_number());
+    // The same shoe with a whole toe: the split would be a seam and a colour at most.
+    let whole = build_with(&spec("tabi", ""), &wearer, false).unwrap();
+    assert!(codes(&whole.issues).contains(&"toe_split"), "{:?}", codes(&whole.issues));
+}
+
+#[test]
+fn a_heel_post_under_the_arch_is_caught() {
+    let (mut part, wearer) = made("heels", "standard");
+    assert!(!judged(&part, &wearer).contains(&"heel_post"), "{:?}", part.issues.iter().map(|i| i.message.clone()).collect::<Vec<_>>());
+    reshape(&mut part, |name, p, _| if name.ends_with("_heel") { vec3(p.x, p.y, p.z - 0.025) } else { p });
+    assert!(judged(&part, &wearer).contains(&"heel_post"));
+    let (mut part, wearer) = made("heels", "standard");
+    // Raked: the foot of the post a long way ahead of its top.
+    reshape(&mut part, |name, p, _| if name.ends_with("_heel") { vec3(p.x, p.y, p.z - (0.05 - p.y).max(0.0) * 0.8) } else { p });
+    assert!(judged(&part, &wearer).contains(&"heel_post"));
+}
