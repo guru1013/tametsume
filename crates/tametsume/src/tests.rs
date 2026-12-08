@@ -1723,3 +1723,18 @@ fn a_kick_is_timed_on_the_foot_that_lands_it() {
     assert!(!by_foot.issues.iter().any(|i| i.code == "weak_impact"), "{:?}", by_foot.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
     assert!(by_foot.chain.is_empty(), "the arm chain is not judged on a kick");
 }
+
+#[test]
+fn a_held_key_does_not_wobble_with_follow_through() {
+    // Follow-through on a key that is then held would creep through the hold.
+    let spec: crate::spec::MotionSpec = toml::from_str(
+        "name = \"h\"\n[poses.a]\nright_hand = [0.2, 1.0, 0.3]\n[poses.b]\nright_hand = [0.3, 1.4, -0.1]\nchest_turn = [0, 30, 0]\n\
+         [[keys]]\nt = 0\npose = \"a\"\n[[keys]]\nt = 0.2\npose = \"b\"\nease = \"snap\"\nfollow = 1.0\nhold = 0.3\n\
+         [[keys]]\nt = 0.8\npose = \"a\"\n").unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let hand = |f: usize| clip.frames[f].position[Bone::RHand as usize];
+    // Well inside the hold (0.2 .. 0.5 s at 60 fps): leave a few frames for the chain to settle.
+    let (from, to) = (20, 29);
+    let worst = (from..to).map(|f| hand(f).distance(hand(f + 1))).fold(0.0, f32::max);
+    assert!(worst < 0.003, "the hand moves {worst} m a frame inside the hold");
+}

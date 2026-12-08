@@ -34,6 +34,12 @@ pub fn keys(spec: &MotionSpec) -> Result<Vec<Key>, String> {
             held: k.held,
         });
     }
+    // A key that is held still has no follow-through: the wobble would creep through the hold.
+    for i in 0..out.len().saturating_sub(1) {
+        if out[i + 1].held {
+            out[i].follow = 0.0;
+        }
+    }
     Ok(out)
 }
 
