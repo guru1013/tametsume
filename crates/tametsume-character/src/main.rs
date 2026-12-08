@@ -16,6 +16,7 @@ const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir] 
     tametsume-character marks <picture.ref.toml> <out.png>\n       \
     tametsume-character mcp | guide | params\n       \
     tametsume-character body <character.toml> [--out dir]\n       \
+    tametsume-character mannequins [--out dir]\n       \
     tametsume-character shot <character.toml> <out.png> [--yaw deg] [--pitch deg] [--size px] [--chin x,y] [--eye-chin px] [--no-hair] [--still] [--expression name[=weight]]...";
 
 /// One view framed by landmarks, to lay beside a drawing: the chin lands on `chin` and the
@@ -142,6 +143,17 @@ fn run() -> Result<bool, String> {
         Some("marks") => return marks(&args[1..]).map(|()| true),
         Some("shot") => return shot(&args[1..]).map(|()| true),
         Some("body") => return body_sheets(&args[1..]).map(|()| true),
+        Some("mannequins") => {
+            let out = match &args[1..] {
+                [] => "out",
+                [flag, out] if flag == "--out" => out.as_str(),
+                _ => return Err(USAGE.into()),
+            };
+            let (written, figures) = tametsume_character::bodysheet::mannequins(Path::new(out))?;
+            written.iter().for_each(|p| eprintln!("{}", p.display()));
+            println!("{figures}");
+            return Ok(true);
+        }
         _ => {}
     }
     let mut out = PathBuf::from("out");

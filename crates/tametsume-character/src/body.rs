@@ -12,6 +12,7 @@
 //! All coordinates are the VRM 0.x file's: metres, facing -Z, the character's left toward -X.
 
 use crate::curve::smooth;
+use crate::figure::{self, Point, PointSet, Profile};
 use crate::glb::Glb;
 use glam::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use serde::Deserialize;
@@ -91,32 +92,21 @@ pub struct Band {
     pub width_mm: f32,
     #[serde(default = "depth")]
     pub depth_mm: f32,
-    /// Which edge has bare skin beside it, where the flesh spills: toward the bone's `start`
-    /// (a stocking top, a thigh strap) or its `end` (a long glove or sleeve cuff).
+    /// Which edge has bare skin beside it: toward the bone's `start` (a stocking top, a thigh
+    /// strap) or its `end` (a long glove or sleeve cuff). The other side is under fabric.
     #[serde(default = "open_start")]
     open: String,
-    /// 1 taut and elastic .. 0 loose, hanging over the edge. The material's if not given. It
-    /// sets the five below together; each can still be given on its own.
-    firmness: Option<f32>,
-    /// Height of the lip over the resting surface, at the depth of 5 mm.
-    lip_mm: Option<f32>,
-    /// How far from the edge the lip is highest.
-    lip_peak_mm: Option<f32>,
-    /// From the edge to where the skin is as it was.
-    lip_width_mm: Option<f32>,
-    /// How far the lip hangs back over the edge.
-    overhang_mm: Option<f32>,
-    /// How much fuller the lip is on the limb's soft side than opposite it.
-    uneven: Option<f32>,
-    /// Swell on the covered side as a part of the lip.
-    #[serde(default = "covered")]
-    covered_swell: f32,
-    /// Times the lip's height, to draw it larger than life; the shoulder widens and rounds
-    /// with it, and the overhang does not grow.
-    #[serde(default = "twice")]
+    /// Stiffness of the flesh, 0..1. The material's if not given.
+    pub firmness: Option<f32>,
+    /// Times stiffer the covered side is for its fabric; 1 for a bare strap.
+    #[serde(default = "fabric")]
+    fabric: f32,
+    /// How much softer the limb's soft side is than the side opposite.
+    #[serde(default = "uneven")]
+    uneven: f32,
+    /// Times the swell the solve gives. 1 leaves the physics alone.
+    #[serde(default = "once")]
     exaggerate: f32,
-    /// Height of the line of shade drawn under the lip, whatever the light; 0 for none.
-    contact_mm: Option<f32>,
 }
 
 fn depth() -> f32 {
@@ -127,176 +117,32 @@ fn open_start() -> String {
     "start".into()
 }
 
-fn covered() -> f32 {
-    0.05
+fn fabric() -> f32 {
+    3.0
 }
 
-fn twice() -> f32 {
-    2.0
+fn uneven() -> f32 {
+    0.2
 }
 
-/// Metres over which the covered side's swell dies away.
-const SETTLE: f32 = 0.045;
-
-/// A band's cross-section, settled: metres.
-#[derive(Clone, Copy, Debug)]
-pub struct Lip {
-    width: f32,
-    depth: f32,
-    height: f32,
-    peak: f32,
-    /// How long the fade from the top is, for the lip of average height.
-    fade: f32,
-    /// How far the covered side takes to come back from under the band: long enough that a
-    /// tapering limb's outline never turns out again.
-    release: f32,
-    back: f32,
-    covered: f32,
-    uneven: f32,
-    contact: f32,
-    /// 0 the loose shape .. 1 the taut one.
-    taut: f32,
-    /// 0..1: how far the shoulder is toward a quarter circle, as a swollen lip's is.
-    round: f32,
-    pub firmness: f32,
-}
-
-/// A fall from 0 to 1: rounded for the first 35%, straight, rounded for the last 25%.
-fn ramp(x: f32) -> f32 {
-    const A: f32 = 0.35;
-    const B: f32 = 0.25;
-    let slope = 1.0 / (1.0 - (A + B) / 2.0);
-    let x = x.clamp(0.0, 1.0);
-    if x < A {
-        slope * x * x / (2.0 * A)
-    } else if x < 1.0 - B {
-        slope * (x - A / 2.0)
-    } else {
-        1.0 - slope * (1.0 - x) * (1.0 - x) / (2.0 * B)
-    }
-}
-
-impl Lip {
-    /// Where skin that rested `u` metres past the open edge goes, as `(past the edge, out of
-    /// the resting surface)`. `u` is negative under the band (down to `-width`) and beyond it
-    /// on the covered side. `full` is how full the limb is on this side (1 on average).
-    pub fn at(&self, u: f32, full: f32) -> (f32, f32) {
-        let (depth, height) = (self.depth, self.height * full);
-        if u < -self.width {
-            let v = -self.width - u;
-            let swell = self.covered * height;
-            let release = self.release;
-            let out = if v < release {
-                -depth + (depth + swell) * ramp(v / release)
-            } else {
-                swell * (1.0 - smooth(release, release + SETTLE, v))
-            };
-            return (u, out);
-        }
-        if u <= 0.0 || depth <= 0.0 {
-            // Held flat and even.
-            return (u, if u <= 0.0 { -depth } else { 0.0 });
-        }
-        let top = self.peak;
-        if u >= top {
-            // A fuller side fades over a longer way, so its slope is no steeper.
-            let x = (u - top) / (self.fade * full).max(1e-4);
-            let fall = smooth(0.0, 1.0, x) * (1.0 - self.taut) + ramp(x) * self.taut;
-            return (u, height * (1.0 - fall));
-        }
-        // The shoulder: a cubic Bezier from the edge to the top, arriving level. Taut, it
-        // leaves the edge straight out; loose, it leaves backward and hangs over.
-        let mix = |loose: f32, taut: f32| loose + (taut - loose) * self.taut;
-        let rounded = |v: f32, circle: f32| v + (circle - v) * self.round;
-        let (leave, arrive) = (rounded(mix(0.2, 0.6), 0.5), rounded(mix(0.15, 0.3), 0.45) * top);
-        let back = self.back * full;
-        let along = |k: f32, t: f32| 3.0 * (1.0 - t) * (1.0 - t) * t * -k + 3.0 * (1.0 - t) * t * t * arrive + t * t * t * top;
-        let lowest = |k: f32| (0..=40).map(|i| along(k, i as f32 / 40.0)).fold(0.0, f32::min);
-        let (mut low, mut high) = (0.0, 4.0 * back + top);
-        for _ in 0..20 {
-            let k = (low + high) / 2.0;
-            if -lowest(k) < back { low = k } else { high = k }
-        }
-        let t = u / top;
-        let s = 1.0 - t;
-        let rise = height + depth;
-        let out = -depth * s * s * s + (-depth + leave * rise) * 3.0 * s * s * t + height * (3.0 * s * t * t + t * t * t);
-        (along(low, t), out)
-    }
-
-    /// Up to which `u` the lip is drawn in shade: its lowest `contact`. One level for the
-    /// whole way round, so the line has no steps.
-    fn shaded_to(&self) -> f32 {
-        if self.contact <= 0.0 || self.depth < 0.0005 {
-            return 0.0;
-        }
-        // Heights along the limb, which is what a level view sees: the foot of the shoulder.
-        let points: Vec<(f32, f32)> = (1..=45).map(|i| self.peak * i as f32 / 60.0).map(|u| (u, self.at(u, 1.0).0)).collect();
-        let below = points.iter().fold(0.0f32, |a, p| a.min(p.1)) + self.contact;
-        points.iter().rev().find(|p| p.1 <= below).map_or(0.0, |p| p.0)
-    }
-
-    /// Where, in `u`, the mesh needs a ring of vertices for the profile to be round.
-    fn rings(&self) -> Vec<f32> {
-        let (width, top) = (self.width, self.peak);
-        let mut at = Vec::new();
-        at.extend([0.33, 0.66, 1.0].map(|k| -width - self.release - SETTLE * k));
-        at.extend([0.12, 0.25, 0.38, 0.52, 0.66, 0.78, 0.9, 1.0].map(|k| -width - self.release * k));
-        // Two close together at the open edge, so the contact stays a crisp line.
-        at.extend([-width, -width / 2.0, -0.0001, 0.0001]);
-        at.extend([0.06, 0.13, 0.22, 0.33, 0.46, 0.61, 0.79, 1.0].map(|k| top * k));
-        at.extend([0.07, 0.15, 0.25, 0.36, 0.48, 0.6, 0.72, 0.84, 0.94, 1.04, 1.18].map(|k| top + self.fade * k));
-        // And a close pair where the line under the lip ends, to keep its edge clean.
-        let line = self.shaded_to();
-        if line > 0.0003 {
-            at.extend([line - 0.0001, line + 0.0001]);
-        }
-        at
-    }
+fn once() -> f32 {
+    1.0
 }
 
 impl Band {
-    /// The settled cross-section on a material that gives `give` and is `firmness` taut.
-    pub fn lip(&self, give: f32, firmness: f32) -> Lip {
-        let firmness = self.firmness.unwrap_or(firmness);
-        // Most of the way to taut by 0.7.
-        let taut = 1.0 - (1.0 - firmness) * (1.0 - firmness);
-        let mix = |loose: f32, firm: f32| loose + (firm - loose) * taut;
-        let deep = self.depth_mm / 5.0;
-        let height = self.lip_mm.unwrap_or(mix(6.0, 3.5)) * deep * self.exaggerate * give / 1000.0;
-        // A higher lip turns over a wider shoulder, so it grows rounder, not boxier.
-        let swell = (self.exaggerate - 1.0).max(0.0);
-        let peak = self.lip_peak_mm.unwrap_or(mix(8.0, 7.0) * (1.0 + 1.2 * swell)) / 1000.0;
-        // The fade is as long as the lip is high, so its slope stays the same at any depth.
-        let fade = match self.lip_width_mm {
-            Some(reach) => (reach / 1000.0 - peak).max(0.012),
-            None => (height * mix(32.0 / 6.0, 18.5)).clamp(0.012, 0.15),
-        };
-        Lip {
-            width: self.width_mm / 1000.0,
-            depth: self.depth_mm / 1000.0 * give,
-            height,
-            peak,
-            fade,
-            release: (18.0 * (self.depth_mm / 1000.0 * give + self.covered_swell * height)).clamp(0.02, 0.18),
-            back: self.overhang_mm.unwrap_or(mix(3.0, 0.0) * deep.min(1.4)) * give / 1000.0,
-            covered: self.covered_swell,
-            uneven: self.uneven.unwrap_or(mix(0.35, 0.2)),
-            contact: self.contact_mm.unwrap_or(mix(2.0, 1.6)) / 1000.0,
-            taut,
-            round: swell.min(1.0),
-            firmness,
-        }
-    }
-
     fn sign(&self) -> f32 {
         if self.open == "start" { -1.0 } else { 1.0 }
     }
 
     /// `u` of a point beside a bone: metres past the open edge.
-    fn past(&self, p: Vec3, from: Vec3, to: Vec3) -> f32 {
+    pub fn past(&self, p: Vec3, from: Vec3, to: Vec3) -> f32 {
         let (t, ..) = axial(p, from, to);
         self.sign() * (t - self.at) * from.distance(to) - self.width_mm / 2000.0
+    }
+
+    /// Metres along a bone of `length` of the place `u` past the open edge.
+    pub fn along(&self, u: f32, length: f32) -> f32 {
+        self.at * length + self.sign() * (u + self.width_mm / 2000.0)
     }
 }
 
@@ -305,6 +151,11 @@ impl Band {
 #[serde(deny_unknown_fields)]
 pub struct Body {
     material: Option<String>,
+    /// A body type of `presets.toml`.
+    pub preset: Option<String>,
+    /// Volume points set over the preset's, `[body.point.<name>]`.
+    #[serde(default)]
+    point: BTreeMap<String, PointSet>,
     #[serde(default)]
     region: BTreeMap<String, Region>,
     #[serde(default)]
@@ -337,6 +188,13 @@ pub fn parse(table: &toml::Value) -> Result<Body, String> {
             return Err(format!("[body.region.{name}]: stiffness is 0..4, damping 0..1, travel 0..0.8"));
         }
     }
+    if let Some(name) = &body.preset
+        && figure::preset(name).is_none()
+    {
+        let names: Vec<&str> = figure::presets().iter().map(|p| p.0.as_str()).collect();
+        return Err(format!("[body]: unknown preset `{name}`; presets are {}", names.join(", ")));
+    }
+    figure::resolve(body.build(), &body.point).map_err(|e| format!("[body]: {e}"))?;
     for band in &body.band {
         if volume_named(&band.region).is_none_or(|v| v.shape != "capsule") {
             return Err(format!("[[body.band]]: `{}` is not a limb or trunk segment", band.region));
@@ -348,50 +206,68 @@ pub fn parse(table: &toml::Value) -> Result<Body, String> {
 
 fn check_band(band: &Band) -> Result<(), String> {
     let inside = |v: f32, low: f32, high: f32| (low..=high).contains(&v);
-    let given = |v: Option<f32>, low: f32, high: f32| v.is_none_or(|v| inside(v, low, high));
     let ok = inside(band.at, 0.0, 1.0)
         && inside(band.width_mm, 3.0, 200.0)
         && inside(band.depth_mm, 0.0, 15.0)
-        && given(band.firmness, 0.0, 1.0)
-        && given(band.lip_mm, 0.0, 15.0)
-        && given(band.lip_peak_mm, 4.0, 20.0)
-        && given(band.lip_width_mm, band.lip_peak_mm.unwrap_or(8.0) + 8.0, 150.0)
-        && given(band.overhang_mm, 0.0, 4.0)
-        && given(band.uneven, 0.0, 0.8)
-        && given(band.contact_mm, 0.0, 5.0)
-        && inside(band.covered_swell, 0.0, 0.4)
-        && inside(band.exaggerate, 0.5, 2.5)
+        && band.firmness.is_none_or(|v| inside(v, 0.0, 1.0))
+        && inside(band.fabric, 1.0, 20.0)
+        && inside(band.uneven, 0.0, 0.8)
+        && inside(band.exaggerate, 0.5, 3.0)
         && matches!(band.open.as_str(), "start" | "end");
     if ok {
         return Ok(());
     }
-    Err("[[body.band]]: at 0..1, width_mm 3..200, depth_mm 0..15, firmness 0..1, lip_mm 0..15, lip_peak_mm 4..20, \
-         lip_width_mm peak+8..150, overhang_mm 0..4, uneven 0..0.8, contact_mm 0..5, covered_swell 0..0.4, exaggerate 0.5..2.5, \
-         open \"start\" or \"end\""
-        .into())
+    Err("[[body.band]]: at 0..1, width_mm 3..200, depth_mm 0..15, firmness 0..1, fabric 1..20, uneven 0..0.8, exaggerate 0.5..3, open \"start\" or \"end\"".into())
 }
 
 impl Body {
-    /// A band's cross-section on the material of its region.
-    pub fn lip_of(&self, band: &Band) -> Lip {
-        let material = self.material_of(&band.region);
-        band.lip(material.press, material.firmness)
-    }
-
-    /// The first band, for checks on the limb made in code.
-    #[cfg(test)]
-    pub fn test_band(&self) -> Band {
+    /// The first band, for the limb made in code.
+    pub fn first(&self) -> Band {
         self.band[0].clone()
     }
 
+    /// The body type it starts from.
+    pub fn build(&self) -> &'static figure::Preset {
+        self.preset.as_deref().and_then(figure::preset).unwrap_or_else(figure::standard)
+    }
+
+    /// Its volume points.
+    pub fn points(&self) -> Vec<Point> {
+        figure::resolve(self.build(), &self.point).expect("checked when read")
+    }
+
+    /// Whether the points differ from the standard's, so the avatar has to change.
+    fn reshapes(&self) -> bool {
+        !self.point.is_empty() || self.preset.as_deref().is_some_and(|p| p != "standard")
+    }
+
+    /// A region's volume setting; the preset's chest if the character gives none.
+    fn amount(&self, region: &str) -> f32 {
+        match self.region.get(region) {
+            Some(r) if r.volume != 0.0 => r.volume,
+            _ if region == "chest" && self.reshapes() => {
+                let chest = self.build().chest;
+                (((chest[0] * chest[1] * chest[2]).max(0.0).cbrt() - 1.0) / 0.36).clamp(-1.0, 1.0)
+            }
+            _ => 0.0,
+        }
+    }
+
+    fn named_material(&self, region: &str) -> Option<&String> {
+        self.region.get(region).and_then(|r| r.material.as_ref()).or(self.material.as_ref()).or(self.build().material.as_ref())
+    }
+
     fn material_of(&self, region: &str) -> Material {
-        let named = self.region.get(region).and_then(|r| r.material.as_ref()).or(self.material.as_ref());
-        catalogue().materials[named.map_or("soft", String::as_str)]
+        catalogue().materials[self.named_material(region).map_or("soft", String::as_str)]
+    }
+
+    /// Set rigid by the character: then a preset does not reshape it either.
+    fn rigid_by_hand(&self, region: &str) -> bool {
+        self.region.get(region).and_then(|r| r.material.as_ref()).is_some_and(|n| n == "rigid")
     }
 
     fn rigid(&self, region: &str) -> bool {
-        let named = self.region.get(region).and_then(|r| r.material.as_ref()).or(self.material.as_ref());
-        named.is_some_and(|n| n == "rigid")
+        self.named_material(region).is_some_and(|n| n == "rigid")
     }
 }
 
@@ -726,6 +602,140 @@ pub struct Placed {
     pub shape: Shape,
     /// Mean distance of the skin it was fitted to from its surface, millimetres.
     pub fit_mm: Option<f32>,
+    /// The cross-sections along it, for a limb or trunk segment.
+    pub section: Option<Section>,
+}
+
+/// The volume points of a segment's chain, set on this skeleton.
+#[derive(Clone)]
+pub struct Section {
+    /// The chain's segments as (volume, start along this one, length), metres.
+    segments: Vec<(&'static str, f32, f32)>,
+    /// Radii fitted to the skin, by metres from this segment's start.
+    pub fitted: Profile,
+    /// Which way the outer side points.
+    outer: Vec3,
+    /// Figure scale against 1.6 m.
+    scale: f32,
+    /// Per point on this segment: name and how many of its four sides the skin gave.
+    pub followed: Vec<(String, usize)>,
+}
+
+impl Section {
+    /// The points as written, on these bones.
+    pub fn of(&self, points: &[Point]) -> Profile {
+        let samples: Vec<([f32; 4], [f32; 4], f32)> = points
+            .iter()
+            .filter_map(|p| {
+                let &(_, start, length) = self.segments.iter().find(|s| s.0 == p.on)?;
+                Some((figure::along(p, start, length), p.radii.map(|r| r / 1000.0 * self.scale), p.arch / 1000.0 * self.scale))
+            })
+            .collect();
+        Profile::new(&samples)
+    }
+}
+
+impl Placed {
+    /// The front and outer directions of its cross-sections.
+    pub fn axes(&self) -> (Vec3, Vec3) {
+        let Shape::Capsule { from, to, .. } = self.shape else { return (-Vec3::Z, Vec3::X) };
+        let outer = self.section.as_ref().map_or(vec3(if self.side < 0 { 1.0 } else { -1.0 }, 0.0, 0.0), |s| s.outer);
+        figure::frame((to - from).normalize_or(Vec3::Y), outer)
+    }
+
+    /// The resting radius at metres along it and an angle from front toward outer.
+    pub fn radius_at(&self, along: f32, angle: f32) -> f32 {
+        let Shape::Capsule { from, to, ends, .. } = self.shape else { return 0.0 };
+        match &self.section {
+            Some(s) => figure::reach(s.fitted.at(along), angle.cos(), angle.sin(), 2.0),
+            None => ends[0] + (ends[1] - ends[0]) * (along / from.distance(to).max(1e-3)).clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// Set the volume points of `points` on the placed segments, sized to the skin where it shows
+/// them: each side of each point from the skin vertices near it.
+fn sections(rig: &Rig, skin: &[Vec3], points: &[Point], out: &mut [Placed]) {
+    let scale = rig.at("head").map_or(1.6, |h| (h.y + 0.17).max(0.5)) / 1.6;
+    for (_, volumes) in figure::CHAINS {
+        for side in [1, -1, 0] {
+            // The chain's segments on this side, with their starts along it.
+            let mut found: Vec<(usize, &'static str, Vec3, Vec3, f32)> = Vec::new();
+            let mut start = 0.0;
+            for &volume in volumes {
+                let Some(i) = out.iter().position(|p| p.name == volume && p.side == side) else { continue };
+                let Shape::Capsule { from, to, .. } = out[i].shape else { continue };
+                found.push((i, out[i].name, from, to, start));
+                start += from.distance(to);
+            }
+            let outer = vec3(if side < 0 { 1.0 } else { -1.0 }, 0.0, 0.0);
+            for &(index, name, from, to, own) in &found {
+                let segments: Vec<(&'static str, f32, f32)> = found.iter().map(|f| (f.1, f.4 - own, f.2.distance(f.3))).collect();
+                let mut section = Section { segments, fitted: Profile::default(), outer, scale, followed: Vec::new() };
+                let length = from.distance(to).max(1e-3);
+                let axis = (to - from) / length;
+                let (front, out_dir) = figure::frame(axis, outer);
+                // Skin beside this segment, as (along, front part, outer part).
+                let near: Vec<(f32, f32, f32)> = skin
+                    .iter()
+                    .filter_map(|&p| {
+                        let (t, rho, on) = axial(p, from, to);
+                        let beside = side == 0 || p.x * -(side as f32) > 0.0;
+                        (beside && (-0.3..1.3).contains(&t) && rho < 0.22 * scale).then(|| {
+                            let v = p - on;
+                            let outer_part = v.dot(out_dir);
+                            (t * length, v.dot(front), if side == 0 { outer_part.abs() } else { outer_part })
+                        })
+                    })
+                    .collect();
+                // Every point of the chain, fitted where it lies on this segment.
+                let mut samples = Vec::new();
+                let mut ratios = Vec::new();
+                let mut missing = Vec::new();
+                for point in points {
+                    let Some(&(_, start, len)) = section.segments.iter().find(|s| s.0 == point.on) else { continue };
+                    let at = figure::along(point, start, len);
+                    let written = point.radii.map(|r| r / 1000.0 * scale);
+                    let mut radii = written;
+                    let mut from_skin = [false; 4];
+                    for (k, (f, o)) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0), (0.0, 1.0)].into_iter().enumerate() {
+                        // On the trunk both sides are the same one.
+                        let o = if side == 0 && k == 2 { 1.0 } else { o };
+                        let reach: Vec<f32> = near
+                            .iter()
+                            .filter_map(|&(s, cf, co)| {
+                                let rho = (cf * cf + co * co).sqrt();
+                                ((s - at[k]).abs() < 0.022 * scale && rho > 1e-4 && (cf * f + co * o) / rho > 0.85 && rho < 2.0 * written[k]).then_some(rho)
+                            })
+                            .collect();
+                        if reach.len() >= 4
+                            && let Some(r) = median(reach)
+                        {
+                            radii[k] = r.clamp(0.5 * written[k], 2.0 * written[k]);
+                            from_skin[k] = true;
+                            ratios.push(radii[k] / written[k]);
+                        }
+                    }
+                    if point.on == name {
+                        section.followed.push((point.name.clone(), from_skin.iter().filter(|f| **f).count()));
+                    }
+                    missing.push(from_skin);
+                    samples.push((at, radii, point.arch / 1000.0 * scale));
+                }
+                // Sides the skin does not show take the size of those it does.
+                let size = median(ratios).unwrap_or(1.0);
+                for (sample, found) in samples.iter_mut().zip(&missing) {
+                    for (r, found) in sample.1.iter_mut().zip(found) {
+                        if !found {
+                            *r *= size;
+                        }
+                    }
+                }
+                section.fitted = Profile::new(&samples);
+                out[index].section = Some(section);
+            }
+        }
+    }
 }
 
 fn bone_name(v: &Volume, bone: &str, side: i32) -> String {
@@ -750,7 +760,7 @@ fn median(mut v: Vec<f32>) -> Option<f32> {
 }
 
 /// Place the catalogue's volumes on an avatar, sized to its skin.
-pub fn fit(rig: &Rig, surface: &Surface) -> Vec<Placed> {
+pub fn fit(rig: &Rig, surface: &Surface, points_of: &[Point]) -> Vec<Placed> {
     let points: Vec<Vec3> = surface.buffers.iter().flat_map(|b| b.positions.iter().zip(&b.moves).filter(|(_, m)| **m).map(|(p, _)| *p)).collect();
     // The skin is what is under the clothes; fall back to everything if the file hides it.
     let skin: Vec<Vec3> = surface
@@ -820,9 +830,10 @@ pub fn fit(rig: &Rig, surface: &Surface) -> Vec<Placed> {
                 let error = reach.iter().map(|d| (d / scale - 1.0).abs()).sum::<f32>() / reach.len().max(1) as f32 * mean * 1000.0;
                 (Shape::Ellipsoid { centre, radii }, (!reach.is_empty() && v.name != "head").then_some(error))
             };
-            out.push(Placed { name: &v.name, side, bone, shape, fit_mm });
+            out.push(Placed { name: &v.name, side, bone, shape, fit_mm, section: None });
         }
     }
+    sections(rig, &skin, points_of, &mut out);
     out
 }
 
@@ -842,12 +853,63 @@ fn weight(placed: &Placed, p: Vec3) -> f32 {
     }
 }
 
+/// The standard and the character's profiles of each segment, where they differ.
+fn reshaping(body: &Body, volumes: &[Placed]) -> Vec<Option<(Profile, Profile)>> {
+    let (plain, own) = (figure::resolve(figure::standard(), &BTreeMap::new()).expect("the standard"), body.points());
+    volumes
+        .iter()
+        .map(|placed| {
+            let section = placed.section.as_ref()?;
+            (body.reshapes() && !body.rigid_by_hand(placed.name)).then(|| (section.of(&plain), section.of(&own)))
+        })
+        .collect()
+}
+
+/// Where the volume points take a rest position: out from each bone by as much as the radius
+/// there is to grow. The windows of neighbouring segments add up to one across a joint.
+fn pointed(volumes: &[Placed], shapes: &[Option<(Profile, Profile)>], p: Vec3) -> Vec3 {
+    let (mut sum, mut total) = (Vec3::ZERO, 0.0);
+    for (placed, shape) in volumes.iter().zip(shapes) {
+        let (Some((plain, own)), Shape::Capsule { from, to, .. }) = (shape, &placed.shape) else { continue };
+        let (t, rho, on) = axial(p, *from, *to);
+        let length = from.distance(*to);
+        let s = t * length;
+        let section = placed.section.as_ref().expect("a reshaped segment");
+        let first = section.segments.first().is_some_and(|f| f.0 == placed.name);
+        let last = section.segments.last().is_some_and(|f| f.0 == placed.name);
+        let (low, high) = plain.range();
+        let (low, high) = (if first { low.min(0.0) } else { 0.0 }, if last { high.max(length) } else { length });
+        let along = smooth(low - 0.04, low + 0.04, s) * (1.0 - smooth(high - 0.04, high + 0.04, s));
+        let beside = if placed.side == 0 { 1.0 } else { smooth(-0.004, 0.022, p.x * -(placed.side as f32)) };
+        if along * beside <= 0.0 || rho < 1e-4 {
+            continue;
+        }
+        let (front, outer) = placed.axes();
+        let v = p - on;
+        let (cf, co) = (v.dot(front), v.dot(outer));
+        let co = if placed.side == 0 { co.abs() } else { co };
+        let was = figure::reach(plain.at(s), cf, co, 2.0);
+        let will = figure::reach(own.at(s), cf, co, 2.0);
+        let w = along * beside * (1.0 - smooth(1.35 * was, 2.0 * was, rho));
+        if w > 0.0 {
+            sum += v * ((will / was.max(1e-4) - 1.0) * w);
+            total += w;
+        }
+    }
+    // Where chains meet (trunk and thigh) they share rather than add.
+    let share: f32 = 0.5 * (total + 1.0) + 0.5 * ((total - 1.0) * (total - 1.0) + 0.01f32).sqrt();
+    let mut d = sum / share;
+    if d.x * p.x < 0.0 {
+        d.x *= smooth(0.0, 0.035, p.x.abs());
+    }
+    p + d
+}
+
 /// Where the volume settings take a rest position.
-fn moved(body: &Body, volumes: &[Placed], p: Vec3) -> Vec3 {
-    let mut out = p;
+fn moved(body: &Body, volumes: &[Placed], shapes: &[Option<(Profile, Profile)>], p: Vec3) -> Vec3 {
+    let mut out = pointed(volumes, shapes, p);
     for placed in volumes {
-        let setting = body.region.get(placed.name);
-        let amount = setting.map_or(0.0, |r| r.volume);
+        let amount = body.amount(placed.name);
         if amount != 0.0 {
             let w = weight(placed, p);
             if w > 0.0 {
@@ -869,68 +931,67 @@ fn moved(body: &Body, volumes: &[Placed], p: Vec3) -> Vec3 {
     out
 }
 
-/// How full the limb is on the side `outward` points to: more on its soft side.
-fn fullness(placed: &Placed, lip: &Lip, outward: Vec3) -> f32 {
-    match volume_named(placed.name).and_then(|v| v.soft_at) {
-        Some([_, out, up, front]) => 1.0 + lip.uneven * outward.dot(vec3(-(placed.side as f32) * out, up, -front).normalize_or_zero()),
-        None => 1.0,
-    }
-}
-
-/// Where a band takes a position.
-fn pressed_by(placed: &Placed, band: &Band, lip: &Lip, p: Vec3) -> Vec3 {
-    let Shape::Capsule { from, to, radius, .. } = placed.shape else { return p };
-    let (_, rho, on) = axial(p, from, to);
-    let beside = if placed.side == 0 { 1.0 } else { smooth(-0.004, 0.022, p.x * -(placed.side as f32)) };
-    let near = beside * (1.0 - smooth(1.5 * radius, 2.1 * radius, rho));
-    if near <= 0.0 || lip.depth <= 0.0 || rho < 1e-4 {
-        return p;
-    }
-    let outward = (p - on) / rho;
-    let u = band.past(p, from, to);
-    let (past, out) = lip.at(u, fullness(placed, lip, outward));
-    let axis = (to - from).normalize_or(Vec3::Y) * band.sign();
-    p + (axis * (past - u) + outward * out) * near
+/// The physics of a band on a segment.
+pub fn solved(body: &Body, placed: &Placed, band: &Band) -> Option<crate::band::Solved> {
+    let Shape::Capsule { from, to, .. } = placed.shape else { return None };
+    let material = body.material_of(&band.region);
+    let length = from.distance(to).max(1e-3);
+    let (front, outer) = placed.axes();
+    let soft = volume_named(placed.name).and_then(|v| v.soft_at).map_or(0.0, |[_, out, _, ahead]| {
+        crate::band::angle(front * ahead + outer * out, Vec3::ZERO, front, outer)
+    });
+    let setting = crate::band::Setting {
+        centre: band.at * length,
+        width: band.width_mm / 1000.0,
+        depth: band.depth_mm / 1000.0 * material.press,
+        bare: band.sign(),
+        firmness: band.firmness.unwrap_or(material.firmness),
+        fabric: band.fabric,
+        uneven: band.uneven,
+        exaggerate: band.exaggerate,
+    };
+    (setting.depth > 0.0).then(|| crate::band::solve(length, |along, angle| placed.radius_at(along, angle), soft, &setting))
 }
 
 /// Press every band into the surface. A normal turns as the press turns the surface at its
 /// vertex, which depends on the place alone, so vertices in one place stay in agreement.
 pub fn press(surface: &mut Surface, body: &Body, volumes: &[Placed]) {
     for placed in volumes {
-        let Shape::Capsule { from, to, ends, .. } = placed.shape else { continue };
+        let Shape::Capsule { from, to, radius, ends } = placed.shape else { continue };
         for band in body.band.iter().filter(|b| b.region == placed.name) {
-            let lip = body.lip_of(band);
+            let Some(solved) = solved(body, placed, band) else { continue };
             let length = from.distance(to).max(1e-3);
-            let axis = (to - from) / length * band.sign();
-            let taper = (ends[1] - ends[0]) / length * band.sign();
-            let line = lip.shaded_to();
-            let go = |p: Vec3| pressed_by(placed, band, &lip, p);
+            let axis = (to - from) / length;
+            let taper = (ends[1] - ends[0]) / length;
+            let (front, outer) = placed.axes();
+            let go = |p: Vec3| {
+                let (t, rho, on) = axial(p, from, to);
+                let beside = if placed.side == 0 { 1.0 } else { smooth(-0.004, 0.022, p.x * -(placed.side as f32)) };
+                let near = beside * (1.0 - smooth(1.5 * radius, 2.1 * radius, rho));
+                if near <= 0.0 || rho < 1e-4 {
+                    return p;
+                }
+                let out = solved.at(t * length, crate::band::angle(p, on, front, outer));
+                p + (p - on) / rho * (out * near)
+            };
             for b in &mut surface.buffers {
                 for ((p, n), moves) in b.positions.iter_mut().zip(&mut b.normals).zip(&b.moves) {
-                    let (_, rho, on) = axial(*p, from, to);
-                    if !*moves || rho < 1e-4 {
+                    let (t, rho, on) = axial(*p, from, to);
+                    if !*moves || rho < 1e-4 || !(-0.05..=1.05).contains(&t) {
                         continue;
                     }
                     let to_now = go(*p);
-                    if to_now == *p {
-                        continue;
-                    }
                     let outward = (*p - on) / rho;
-                    // Two directions along the resting limb, a hundredth of a millimetre.
-                    let along = (axis + outward * taper).normalize_or(axis) * 1e-5;
-                    let around = along.cross(outward).normalize_or(Vec3::X) * 1e-5;
+                    // Two directions along the resting limb, a tenth of a millimetre.
+                    let along = (axis + outward * taper).normalize_or(axis) * 1e-4;
+                    let around = along.cross(outward).normalize_or(Vec3::X) * 1e-4;
                     let was = around.cross(along).normalize_or(outward);
                     let flip = if was.dot(outward) < 0.0 { -1.0 } else { 1.0 };
-                    let now = (go(*p + around) - to_now).cross(go(*p + along) - to_now).normalize_or(was);
-                    let turn = Quat::from_rotation_arc(was * flip, now * flip);
-                    // Drawn, not lit: the shade sees a smoother limb than the outline does,
-                    // so its edge crosses the lip as one gentle curve ...
-                    *n = Quat::IDENTITY.slerp(turn, 1.0 - 0.7 * lip.taut) * *n;
-                    // ... and the foot of the lip faces the band, in shade wherever the
-                    // light is above.
-                    let u = band.past(*p, from, to);
-                    if u > 0.0 && u < line {
-                        *n = (outward * 0.15 - axis).normalize();
+                    let across = go(*p + around) - go(*p - around);
+                    let up = go(*p + along) - go(*p - along);
+                    let now = across.cross(up).normalize_or(was);
+                    if now.dot(was) < 0.999_999 {
+                        *n = Quat::from_rotation_arc(was * flip, now * flip) * *n;
                     }
                     *p = to_now;
                 }
@@ -1012,16 +1073,20 @@ fn refine(surface: &mut Surface, body: &Body, volumes: &[Placed]) {
     ring(surface, body, volumes);
 }
 
-/// Cut the rings each band's profile needs.
+/// Millimetres from a band's edge at which the mesh needs a ring of vertices.
+const RINGS: [f32; 18] = [0.1, 0.6, 1.3, 2.2, 3.3, 4.7, 6.3, 8.3, 10.5, 13.0, 16.0, 20.0, 25.0, 31.0, 39.0, 49.0, 62.0, 78.0];
+
+/// Cut the rings each band needs, on both sides of it.
 pub fn ring(surface: &mut Surface, body: &Body, volumes: &[Placed]) {
     for placed in volumes {
         let Shape::Capsule { from, to, radius, .. } = placed.shape else { continue };
         for band in body.band.iter().filter(|b| b.region == placed.name && b.depth_mm > 0.0) {
-            let lip = body.lip_of(band);
-            if lip.depth <= 0.0 {
+            if body.material_of(&band.region).press <= 0.0 {
                 continue;
             }
-            for level in lip.rings() {
+            let width = band.width_mm / 1000.0;
+            let levels = RINGS.iter().flat_map(|r| [r / 1000.0, -width - r / 1000.0]).chain([0.0, -width, -width / 2.0]);
+            for level in levels {
                 surface.cut(|p| {
                     let (_, rho, _) = axial(p, from, to);
                     let side = placed.side == 0 || p.x * -(placed.side as f32) > -0.004;
@@ -1168,16 +1233,30 @@ fn springs(glb: &mut Glb, rig: &Rig, surface: &mut Surface, body: &Body, volumes
     done
 }
 
+/// For each volume point on one side: how many of its four sides the skin showed. The rest are
+/// the written shape scaled, as where shoes or clothes hide the skin or the mesh is too sparse.
+fn point_fit(volumes: &[Placed]) -> Vec<Value> {
+    volumes
+        .iter()
+        .filter(|v| v.side >= 0)
+        .filter_map(|v| v.section.as_ref())
+        .flat_map(|s| s.followed.iter())
+        .map(|(name, sides)| json!({ "point": name, "sides_from_skin": sides }))
+        .collect()
+}
+
 /// Shape the avatar in `glb` as the character's `[body]` says and report how the surface fared.
 pub fn apply(glb: &mut Glb, body: &Body) -> Value {
     let rig = Rig::new(glb);
     let mut surface = Surface::read(glb);
-    let volumes = fit(&rig, &surface);
+    let points = body.points();
+    let volumes = fit(&rig, &surface, &points);
     let untouched = surface.clone();
     refine(&mut surface, body, &volumes);
     // The same refinement without the shaping, to measure the shaping alone.
     let split = surface.clone();
-    deform(&mut surface, |p| moved(body, &volumes, p));
+    let shapes = reshaping(body, &volumes);
+    deform(&mut surface, |p| moved(body, &volumes, &shapes, p));
     press(&mut surface, body, &volumes);
     let continuity = crate::bodycheck::continuity(&untouched, &split, &surface, &volumes);
     let clip = body.test_clip.as_deref().map(|path| crate::bodycheck::Clip::read(std::path::Path::new(path), &rig, glb));
@@ -1197,7 +1276,12 @@ pub fn apply(glb: &mut Glb, body: &Body) -> Value {
         "triangles": [untouched.triangles().count(), surface.triangles().count()],
         "springs": springs,
         "volume_fit": fit,
-        "band_profiles": body.band.iter().map(|b| crate::bodycheck::profile(b, &body.lip_of(b))).collect::<Vec<_>>(),
+        "band_profiles": volumes
+            .iter()
+            .flat_map(|v| body.band.iter().filter(|b| b.region == v.name).filter_map(|b| solved(body, v, b).map(|s| crate::bodycheck::profile(b, v, &s))))
+            .collect::<Vec<_>>(),
+        "preset": body.preset.as_ref().map(|name| json!({ "name": name, "applied": "radii, chest and material; the skeleton is not moved, so height, shoulder and hip spacing, leg length and joint balls are not" })),
+        "point_fit": point_fit(&volumes),
         "continuity": continuity,
         "posed": posed,
         "test_clip_error": clip_error,
@@ -1210,27 +1294,39 @@ pub fn apply(glb: &mut Glb, body: &Body) -> Value {
 pub fn sidecar(glb: &Glb, body: &Body) -> Value {
     let rig = Rig::new(glb);
     let surface = Surface::read(glb);
-    let list: Vec<Value> = fit(&rig, &surface)
+    let points = body.points();
+    // The file is the shaped one, so what is read off its skin already holds the settings.
+    let list: Vec<Value> = fit(&rig, &surface, &points)
         .iter()
         .map(|v| {
             let meta = volume_named(v.name).expect("catalogue");
             let at = rig.at(&v.bone).unwrap_or(Vec3::ZERO);
             let round = |p: Vec3| p.to_array().map(crate::thousandths);
-            let scale = 1.0 + 0.3 * body.region.get(v.name).map_or(0.0, |r| r.volume);
             let (shape, volume) = match v.shape {
                 Shape::Capsule { from, to, radius, ends } => {
-                    let radius = radius * scale;
-                    let [a, b] = ends.map(|r| r * scale);
                     let length = from.distance(to);
-                    let shape = json!({
+                    let mut shape = json!({
                         "type": "capsule", "from": round(from - at), "to": round(to - at),
-                        "radius": crate::thousandths(radius), "radius_from": crate::thousandths(a), "radius_to": crate::thousandths(b),
+                        "radius": crate::thousandths(radius), "radius_from": crate::thousandths(ends[0]), "radius_to": crate::thousandths(ends[1]),
                     });
-                    // A cut cone.
-                    (shape, std::f32::consts::PI / 3.0 * (a * a + a * b + b * b) * length)
+                    // A cut cone: mass stays as the radius fields say, which the points only refine.
+                    let volume = std::f32::consts::PI / 3.0 * (ends[0] * ends[0] + ends[0] * ends[1] + ends[1] * ends[1]) * length;
+                    if let Some(section) = &v.section {
+                        let mut at: Vec<f32> = vec![0.0, length];
+                        at.extend(points.iter().filter(|p| p.on == v.name).map(|p| (p.at * length).clamp(0.0, length)));
+                        at.sort_by(f32::total_cmp);
+                        at.dedup_by(|a, b| *a - *b < 1e-4);
+                        let row = |s: f32| {
+                            let [front, back, inner, outer] = section.fitted.at(s).map(crate::thousandths);
+                            json!({ "at": crate::thousandths(s / length.max(1e-4)), "front": front, "back": back, "inner": inner, "outer": outer })
+                        };
+                        shape["profile"] = at.iter().map(|&s| row(s)).collect::<Vec<_>>().into();
+                        shape["front"] = v.axes().0.to_array().map(crate::thousandths).to_vec().into();
+                        shape["outer"] = v.axes().1.to_array().map(crate::thousandths).to_vec().into();
+                    }
+                    (shape, volume)
                 }
                 Shape::Ellipsoid { centre, radii } => {
-                    let radii = radii * scale;
                     let shape = json!({ "type": "ellipsoid", "centre": round(centre - at), "radii": round(radii) });
                     (shape, 4.0 / 3.0 * std::f32::consts::PI * radii.x * radii.y * radii.z)
                 }
@@ -1247,7 +1343,7 @@ pub fn sidecar(glb: &Glb, body: &Body) -> Value {
                 "node": rig.bones.get(&v.bone).and_then(|&n| glb.json["nodes"][n]["name"].as_str()),
                 "shape": shape,
                 "density": meta.density,
-                "material": body.region.get(v.name).and_then(|r| r.material.as_ref()).or(body.material.as_ref()),
+                "material": body.named_material(v.name),
                 "mass_kg": crate::thousandths(volume * meta.density),
             });
             if let Some(of) = &meta.of {
@@ -1272,13 +1368,24 @@ pub fn document() -> String {
     let mut out = String::from(
         "\n## [body]: regions of a full-body avatar\n\nOnly a `[base]` avatar has a body; a generated head and shoulders takes none of this. \
          `[body.region.<name>]` takes `volume` (-1..1), `softness` (0..1; 0, the default, adds no spring), `material`, `detail` (0..3 times split) \
-         and `stiffness` / `damping` / `travel` to override the material. `[body] material` sets one for the whole figure. \
-         `[[body.band]]` presses a strap or stocking top into a limb, drawn as anime draws it: flat under a crisp edge, one tight rounded shoulder on the bare side and a long fade into the limb. \
-         It takes `region`, `at` (0..1 along the bone), `width_mm`, and optionally `depth_mm` (5), `open` (`\"start\"` or `\"end\"`: which side is bare) and \
-         `firmness` (0..1: 1 taut and elastic, 0 loose and hanging over; soft material 0.7, firm 0.85). Firmness sets `lip_mm`, `lip_peak_mm`, `lip_width_mm`, `overhang_mm` and `uneven` \
-         together; each can also be given. Further: `covered_swell` (0.05), `exaggerate` (2, times the lip height, rounder as it grows), `contact_mm` (the line of shade under the lip).\n\n\
-         | region | volume | spring |\n|---|---|---|\n",
+         and `stiffness` / `damping` / `travel` to override the material. `[body] material` sets one for the whole figure.\n\n\
+         `[body] preset` picks a body type, and `[body.point.<name>]` sets any volume point over it (`front`, `back`, `inner`, `outer` in mm on a \
+         1.6 m figure, `at` along the bone, `arch`; a new name with `on`, `at` and all four adds a point). On an avatar the radii, chest and \
+         material apply; the skeleton is not moved.\n\n\
+         `[[body.band]]` presses a strap or stocking top into a limb, solved as incompressible flesh under skin: what the band pushes in comes up \
+         beside it. It takes `region`, `at` (0..1 along the bone), `width_mm`, and optionally `depth_mm` (5), `open` (`\"start\"` or `\"end\"`: \
+         which side is bare), `firmness` (stiffness, 0..1; soft material 0.7, firm 0.85), `fabric` (3, times stiffer under the fabric), `uneven` \
+         (0.2) and `exaggerate` (1: the physics as it is).\n\n| preset | height | heads |\n|---|---|---|\n",
     );
+    for (name, p) in figure::presets() {
+        out += &format!("| `{name}` | {} | {} |\n", p.height, p.heads);
+    }
+    out += "\n| volume point | on | at | front | back | inner | outer |\n|---|---|---|---|---|---|---|\n";
+    for p in figure::points() {
+        let [f, b, i, o] = p.radii;
+        out += &format!("| `{}` | {} | {} | {f} | {b} | {i} | {o} |\n", p.name, p.on, p.at);
+    }
+    out += "\n| region | volume | spring |\n|---|---|---|\n";
     for v in c.volume.iter().filter(|v| v.region) {
         let shape = if v.shape == "spring" { "" } else { "yes" };
         let spring = match &v.spring_bones {
@@ -1367,17 +1474,33 @@ pub fn skinned(rig: &Rig, glb: &Glb, surface: &Surface, pose: &Pose) -> (Surface
     (out, world.into_iter().map(|w| w.0).collect())
 }
 
-/// A limb made in code to try a band on: a tapered cylinder as thick as a thigh, hanging along
-/// -Y, with the band as a strap round it and a sleeve of fabric below. The pieces are, in
-/// order, skin, band and fabric.
-pub fn test_limb(band: &Band) -> (Surface, Vec<Placed>) {
+/// A limb made in code to try a band on: the standard figure's thigh from the volume points,
+/// oval in section (or, `straight`, the old tapered round one), hanging along -Y with its outer
+/// side toward -X. The pieces are, in order, skin, band and fabric.
+pub fn test_limb(band: &Band, straight: bool) -> (Surface, Vec<Placed>) {
     const AROUND: usize = 72;
-    let (from, to, ends) = (vec3(0.0, 0.16, 0.0), vec3(0.0, -0.16, 0.0), [0.085, 0.056]);
-    let length = from.distance(to);
+    let skeleton = figure::Skeleton::new(figure::standard());
+    let thigh = skeleton.joints["UpperLeg"].distance(skeleton.joints["LowerLeg"]);
+    let (from, to) = (vec3(0.0, thigh / 2.0, 0.0), vec3(0.0, -thigh / 2.0, 0.0));
+    let volume = volume_named("thigh").expect("catalogue");
+    let mut placed = Placed { name: &volume.name, side: 0, bone: String::new(), shape: Shape::Capsule { from, to, radius: 0.07, ends: [0.085, 0.056] }, fit_mm: None, section: None };
+    if !straight {
+        let points = figure::resolve(figure::standard(), &BTreeMap::new()).expect("the standard");
+        let lower = skeleton.joints["LowerLeg"].distance(skeleton.joints["Foot"]);
+        let mut section =
+            Section { segments: vec![("thigh", 0.0, thigh), ("calf", thigh, lower)], fitted: Profile::default(), outer: -Vec3::X, scale: skeleton.height / 1.6, followed: Vec::new() };
+        section.fitted = section.of(&points);
+        placed.section = Some(section);
+        let mean = |s: f32| placed.radius_at(s, 0.0) / 2.0 + placed.radius_at(s, std::f32::consts::FRAC_PI_2) / 2.0;
+        let ends = [mean(0.0), mean(thigh)];
+        placed.shape = Shape::Capsule { from, to, radius: mean(thigh / 2.0), ends };
+    }
+    let (front, outer) = placed.axes();
+    let length = thigh;
     // Heights along the limb of a place `u` past the band's open edge.
-    let t_of = |u: f32| band.at + band.sign() * (u + band.width_mm / 2000.0) / length;
+    let t_of = |u: f32| band.along(u, length) / length;
     let sheet = |low: f32, high: f32, off: f32, material: &str, number: usize| {
-        let rows = (((high - low) * length / 0.012).ceil() as usize).max(2);
+        let rows = (((high - low) * length / 0.008).ceil() as usize).max(2);
         let mut b = Buffer {
             from: [number; 5],
             positions: Vec::new(),
@@ -1389,15 +1512,20 @@ pub fn test_limb(band: &Band) -> (Surface, Vec<Placed>) {
             moves: Vec::new(),
             rewrite: false,
         };
+        let point = |t: f32, a: f32| from.lerp(to, t) + (front * a.cos() + outer * a.sin()) * (placed.radius_at(t * length, a) + off);
         for i in 0..=rows {
             let t = low + (high - low) * i as f32 / rows as f32;
             // One column more than around, for a UV seam as real meshes have.
             for j in 0..=AROUND {
                 let a = (j % AROUND) as f32 / AROUND as f32 * std::f32::consts::TAU;
-                let outward = vec3(a.cos(), 0.0, a.sin());
-                let radius = ends[0] + (ends[1] - ends[0]) * t + off;
-                b.positions.push(from.lerp(to, t) + outward * radius);
-                b.normals.push((outward + Vec3::Y * (ends[1] - ends[0]) / length).normalize());
+                b.positions.push(point(t, a));
+                let around = point(t, a + 0.002) - point(t, a - 0.002);
+                let down = point(t + 0.001, a) - point(t - 0.001, a);
+                let mut n = around.cross(down).normalize_or(front);
+                if n.dot(point(t, a) - from.lerp(to, t)) < 0.0 {
+                    n = -n;
+                }
+                b.normals.push(n);
                 b.uvs.push(vec2(j as f32 / AROUND as f32 * 0.5, t * 0.5));
                 b.joints.push([0; 4]);
                 b.weights.push([1.0, 0.0, 0.0, 0.0]);
@@ -1429,15 +1557,13 @@ pub fn test_limb(band: &Band) -> (Surface, Vec<Placed>) {
         sheet(far.min(end), far.max(end), 0.0004, "test_sleeve_CLOTH", 2),
     ];
     let (buffers, pieces) = made.into_iter().unzip();
-    let volume = volume_named("thigh").expect("catalogue");
-    let placed = Placed { name: &volume.name, side: 0, bone: String::new(), shape: Shape::Capsule { from, to, radius: (ends[0] + ends[1]) / 2.0, ends }, fit_mm: None };
     (Surface { buffers, pieces }, vec![placed])
 }
 
 /// The test limb with `body`'s bands (the first shapes the strap) pressed into it.
 pub fn pressed_limb(body: &Body) -> Result<(Surface, Surface), String> {
     let band = body.band.first().ok_or("no [[band]]")?;
-    let (mut surface, volumes) = test_limb(band);
+    let (mut surface, volumes) = test_limb(band, false);
     ring(&mut surface, body, &volumes);
     let rest = surface.clone();
     press(&mut surface, body, &volumes);

@@ -4,15 +4,24 @@
 //! `body_layers.png`        skeleton, volumes, surface and checker; at rest and bent.
 //! `surface_continuity.png` one upper arm alone, checker and hard two-tone.
 //! `body_regions.png`       the same limbs with less and more volume.
-//! `band_profile.png`       a band on a limb made in code, never on the avatar.
+//!
+//! And from code alone, never from an avatar (`mannequins`):
+//!
+//! `volume_points.png`      a leg and foot with their volume points and cross-sections.
+//! `body_presets.png`       every body type lofted from its points.
+//! `thigh_profile.png`      the oval thigh beside the old round one.
+//! `band_compare.png`       a band's physics at three firmnesses.
 
 use crate::body::{self, Body, Placed, Pose, Rig, Shape, Surface};
 use crate::bodycheck;
+use crate::figure::{self, Mannequin};
 use crate::glb::Glb;
 use crate::mesh::{Image, Material, Mesh, Model, Part, Primitive, Surface as Paint};
 use crate::registry::Character;
-use crate::render::{Renderer, View};
+use crate::render::{Renderer, View, camera};
 use glam::{Vec2, Vec3, vec3};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Drawing units per metre.
@@ -283,7 +292,7 @@ pub fn write(c: &Character, out: &Path) -> Result<Vec<PathBuf>, String> {
     let body = c.body.clone().unwrap_or_default();
     let plain = figure(c, None)?;
     let shaped = figure(c, Some(&body))?;
-    let fitted = body::fit(&plain.rig, &plain.surface);
+    let fitted = body::fit(&plain.rig, &plain.surface, &body.points());
     let find = |name: &str| fitted.iter().find(|v| v.name == name && v.side == 1).ok_or(format!("the avatar has no {name}"));
     let (thigh, arm) = (find("thigh")?, find("upper_arm")?);
     let mut written = Vec::new();
@@ -395,8 +404,6 @@ pub fn write(c: &Character, out: &Path) -> Result<Vec<PathBuf>, String> {
         }
     }
     save("body_regions.png", grid(3, 440, 440, cells))?;
-    save("band_profile.png", band_sheet()?)?;
-    save("band_exaggerate.png", exaggeration_sheet()?)?;
     Ok(written)
 }
 
@@ -427,167 +434,371 @@ fn limb_model(surface: &Surface, checker: bool) -> Model {
     model
 }
 
-/// Separate patches of shade on the skin, as the toon step draws it. One is the aim: the shade
-/// side of the limb, joined by the line under the lip.
-pub fn shade_patches(surface: &Surface, view: &View) -> usize {
-    let model = limb_model(surface, false);
-    // Skin only, so the strap does not cover the line under the lip.
-    let only_skin = |p: &Primitive| p.material == CLAY;
-    let frame = Renderer::new(&model).draw(view, only_skin, false);
-    let (w, h) = (view.width, view.height);
-    let mut dark: Vec<bool> = frame.pixels.iter().map(|p| p.part.is_some() && p.lit < 0.5).collect();
-    let mut patches = 0;
-    for start in 0..w * h {
-        if !dark[start] {
-            continue;
-        }
-        dark[start] = false;
-        let (mut queue, mut size) = (vec![start], 0);
-        while let Some(i) = queue.pop() {
-            size += 1;
-            let (x, y) = ((i % w) as isize, (i / w) as isize);
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)] {
-                let (nx, ny) = (x + dx, y + dy);
-                if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
-                    let n = ny as usize * w + nx as usize;
-                    if dark[n] {
-                        dark[n] = false;
-                        queue.push(n);
-                    }
-                }
-            }
-        }
-        patches += usize::from(size > 6);
-    }
-    patches
-}
-
-/// The view of the test limb round the band, from `yaw`.
-pub fn band_view(yaw: f32, width: usize, height: usize) -> View {
-    let reach = vec3(0.085, 0.07, 0.085);
-    let centre = vec3(0.0, 0.0, 0.0);
+/// The view of the test limb round a band `up` metres, from `yaw`.
+pub fn band_view_at(yaw: f32, up: f32, width: usize, height: usize) -> View {
+    let reach = vec3(0.095, 0.075, 0.095);
+    let centre = vec3(0.0, up, 0.0);
     look(centre - reach, centre + reach, yaw, width, height)
 }
 
-/// The silhouette drawn: the limb's own outline, resting in grey and pressed in dark, bare
-/// side up and stretched sideways three times so that a dip would show.
+/// Metres up of the band's centre on the test limb, and the limb's radius there.
+fn band_height(band: &body::Band) -> (f32, f32) {
+    let (_, volumes) = body::test_limb(band, false);
+    let Shape::Capsule { from, to, .. } = volumes[0].shape else { return (0.0, 0.07) };
+    let along = band.at * from.distance(to);
+    (from.y - along, volumes[0].radius_at(along, std::f32::consts::FRAC_PI_2))
+}
+
+/// The outline of the limb's outer side, resting in grey and pressed in dark, drawn on the
+/// right, bare skin up, stretched sideways three times so that any dip or swell shows.
 fn plot(body: &Body, width: usize, height: usize) -> Result<Image, String> {
     let (rest, pressed) = body::pressed_limb(body)?;
+    let (middle, radius) = band_height(&demo_band("")?.first());
     let mut image = Image::new(width, height, [236, 237, 241]);
-    // The side of the limb at +X: one column of the skin.
+    // The outer side is toward -X: one column of the skin.
     let outline = |surface: &Surface| -> Vec<(f32, f32)> {
         let mut points: Vec<(f32, f32, f32)> = rest.buffers[0]
             .positions
             .iter()
             .zip(&surface.buffers[0].positions)
-            .filter(|(r, _)| r.z.abs() < 1e-4 && r.x > 0.0)
-            .map(|(r, p)| (r.y, p.x, p.y))
+            .filter(|(r, _)| r.z.abs() < 1e-4 && r.x < 0.0)
+            .map(|(r, p)| (r.y, -p.x, p.y))
             .collect();
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
         points.iter().map(|p| (p.1, p.2)).collect()
     };
     // Pixels per metre upward, about the band.
     let scale = height as f32 / 0.17;
-    let pixel = |radius: f32, up: f32| (width as f32 * 0.5 + (radius - 0.0695) * scale * 3.0, height as f32 * 0.58 - up * scale);
-    for (line, color) in [(outline(&rest), [170, 172, 182]), (outline(&pressed), [60, 50, 70])] {
-        for pair in line.windows(2) {
-            let (a, b) = (pixel(pair[0].0, pair[0].1), pixel(pair[1].0, pair[1].1));
-            let steps = ((a.0 - b.0).abs().max((a.1 - b.1).abs()) as usize + 1) * 2;
-            for i in 0..=steps {
-                let k = i as f32 / steps as f32;
-                let (x, y) = (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
-                if x >= 1.0 && y >= 1.0 && (x as usize) < width - 2 && (y as usize) < height - 2 {
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1)] {
-                        image.put(x as usize + dx, y as usize + dy, color);
-                    }
-                }
-            }
+    let pixel = |r: f32, up: f32| (width as f32 * 0.5 + (r - radius) * scale * 3.0, height as f32 * 0.55 - (up - middle) * scale);
+    for (points, color) in [(outline(&rest), [170, 172, 182]), (outline(&pressed), [60, 50, 70])] {
+        for pair in points.windows(2) {
+            line(&mut image, pixel(pair[0].0, pair[0].1), pixel(pair[1].0, pair[1].1), color);
         }
     }
     crate::sheet::label(&mut image, 10, 10, "SILHOUETTE WIDE 3");
     Ok(image)
 }
 
-/// A band on the limb made in code at the default depth, loose to taut: close, turned, on a
-/// checker, its outline, and small.
-pub fn band_sheet() -> Result<Image, String> {
+fn line(image: &mut Image, a: (f32, f32), b: (f32, f32), color: [u8; 3]) {
+    let steps = ((a.0 - b.0).abs().max((a.1 - b.1).abs()) as usize + 1) * 2;
+    for i in 0..=steps {
+        let k = i as f32 / steps as f32;
+        let (x, y) = (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+        if x >= 1.0 && y >= 1.0 && (x as usize) < image.width - 2 && (y as usize) < image.height - 2 {
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1)] {
+                image.put(x as usize + dx, y as usize + dy, color);
+            }
+        }
+    }
+}
+
+/// The limb as small as a game shows it, `height` pixels.
+fn whole(height: usize) -> View {
+    look(vec3(-0.11, -0.195, -0.11), vec3(0.11, 0.195, 0.11), 0.0, height * 3 / 5, height)
+}
+
+/// Band settings side by side: front, turned, outline, and as small as a game shows it.
+fn band_columns(cases: &[(&str, String)]) -> Result<Image, String> {
     const W: usize = 440;
     const H: usize = 440;
-    let cases = [("FIRM 03", "firmness = 0.3\n"), ("FIRM 07", "firmness = 0.7\n"), ("FIRM 10", "firmness = 1.0\n")];
-    let mut cells = Vec::new();
-    let mut plots = Vec::new();
-    let mut surfaces = Vec::new();
-    for (name, settings) in cases {
+    let mut sheet = Image::new(cases.len() * (W + 2), 4 * (H + 2), [255; 3]);
+    for (column, (name, settings)) in cases.iter().enumerate() {
         let settings = demo_band(settings)?;
         let (_, pressed) = body::pressed_limb(&settings)?;
-        plots.push(plot(&settings, W, H)?);
-        surfaces.push((name, pressed));
-    }
-    for (yaw, view_name, checker) in [(0.0, "FRONT", false), (-60.0, "TURNED", false), (0.0, "CHECKER", true)] {
-        for (name, surface) in &surfaces {
-            cells.push((limb_model(surface, checker), band_view(yaw, W, H), format!("{name} {view_name}")));
-        }
-    }
-    let close = grid(3, W, H, cells);
-    // Outlines, then the whole limb as small as a game shows it.
-    let mut sheet = Image::new(close.width, close.height + (H + 2) * 2, [255; 3]);
-    sheet.blit(&close, 0, 0);
-    for (i, picture) in plots.iter().enumerate() {
-        sheet.blit(picture, i * (W + 2), close.height);
-    }
-    for (i, (name, surface)) in surfaces.iter().enumerate() {
-        let model = limb_model(surface, false);
+        let model = limb_model(&pressed, false);
         let renderer = Renderer::new(&model);
-        let mut cell = Image::new(W, H, [196, 199, 210]);
-        let mut x = 40;
-        for height in [240, 130, 70] {
-            let view = look(vec3(-0.09, -0.165, -0.09), vec3(0.09, 0.165, 0.09), 0.0, height * 3 / 5, height);
-            cell.blit(&renderer.picture(&view), x, 110);
-            x += height * 3 / 5 + 30;
+        let x = column * (W + 2);
+        let height = band_height(&settings.first()).0;
+        for (row, (yaw, text)) in [(0.0, "FRONT"), (-60.0, "TURNED")].into_iter().enumerate() {
+            let mut picture = renderer.picture(&band_view_at(yaw, height, W, H));
+            crate::sheet::label(&mut picture, 10, 10, &format!("{name} {text}"));
+            sheet.blit(&picture, x, row * (H + 2));
         }
-        crate::sheet::label(&mut cell, 10, 10, &format!("{name} SMALL"));
-        sheet.blit(&cell, i * (W + 2), close.height + H + 2);
+        sheet.blit(&plot(&settings, W, H)?, x, 2 * (H + 2));
+        // 130 pixels tall as it is, and the same pixels three times the size.
+        let game = renderer.picture(&whole(130));
+        let mut small = Image::new(W, H, [196, 199, 210]);
+        small.blit(&game, 30, 150);
+        for y in 0..game.height * 3 {
+            for dx in 0..game.width * 3 {
+                small.put(160 + dx, 30 + y, game.get(dx / 3, y / 3));
+            }
+        }
+        crate::sheet::label(&mut small, 10, 10, "130 PX AND 3X");
+        sheet.blit(&small, x, 3 * (H + 2));
     }
     Ok(sheet)
 }
 
-/// How far to exaggerate: firmness 0.7 at 1, 1.5 and 2; front, turned, as small as a game shows
-/// it, and that 130 pixel picture again with its pixels doubled.
-pub fn exaggeration_sheet() -> Result<Image, String> {
-    const W: usize = 440;
-    const H: usize = 440;
-    let mut models = Vec::new();
-    for (name, value) in [("TIMES 10", 1.0), ("TIMES 15", 1.5), ("TIMES 20", 2.0)] {
-        let (_, pressed) = body::pressed_limb(&demo_band(&format!("firmness = 0.7\nexaggerate = {value:.1}\n"))?)?;
-        models.push((name, limb_model(&pressed, false)));
+/// Where the picture of a place falls in a view of the drawn scene.
+fn projected(view: &View, p: Vec3) -> (f32, f32) {
+    let q = camera(view.yaw, view.pitch) * (drawn(p) - view.target);
+    let focal = view.height as f32 / 2.0 / view.half * 8.0;
+    let depth = 8.0 - q.z;
+    (view.width as f32 / 2.0 + q.x * focal / depth, view.height as f32 / 2.0 - q.y * focal / depth)
+}
+
+fn mesh_model(triangles: &[([Vec3; 3], [Vec3; 3])]) -> Model {
+    let mut model = scene();
+    for material in &mut model.materials {
+        material.outline_width = material.outline_width.min(0.0035);
     }
-    let mut sheet = Image::new(models.len() * (W + 2), 4 * (H + 2), [255; 3]);
-    for (column, (name, model)) in models.iter().enumerate() {
-        let renderer = Renderer::new(model);
+    let list: Vec<Triangle> = triangles.iter().map(|&(p, n)| (p, n, [Vec2::ZERO; 3])).collect();
+    add(&mut model, CLAY, &list);
+    model
+}
+
+/// One cross-section drawn, front up and outer right, `scale` pixels a millimetre.
+fn section_plot(image: &mut Image, centre: (f32, f32), scale: f32, r: [f32; 4], exponent: f32, color: [u8; 3]) {
+    let at = |i: usize| {
+        let a = i as f32 / 120.0 * std::f32::consts::TAU;
+        let l = figure::reach(r, a.cos(), a.sin(), exponent) * 1000.0 * scale;
+        (centre.0 + a.sin() * l, centre.1 - a.cos() * l)
+    };
+    for i in 0..120 {
+        line(image, at(i), at(i + 1), color);
+    }
+    let [f, b, i, o] = r.map(|v| v * 1000.0 * scale);
+    for end in [(0.0, -f), (0.0, b), (-i, 0.0), (o, 0.0)] {
+        line(image, centre, (centre.0 + end.0, centre.1 + end.1), [180, 180, 190]);
+    }
+}
+
+/// The left leg and foot with every volume point marked, and the sections.
+fn volume_points() -> Image {
+    let preset = figure::standard();
+    let points = figure::resolve(preset, &BTreeMap::new()).expect("the standard");
+    let mannequin = Mannequin::leg(preset, &points);
+    let (triangles, _) = mannequin.mesh(0.0025);
+    let mut model = mesh_model(&triangles);
+    // The points on the leg and foot, numbered from the hip: (loft, distance, name).
+    let mut marked: Vec<(usize, f32, String)> = Vec::new();
+    for (chain, loft) in [(2, &mannequin.lofts[2]), (3, &mannequin.lofts[3])] {
+        // The last of the calf's only closes the ankle into the foot.
+        for point in points.iter().filter(|p| figure::chain_of(&p.on) == Some(chain) && p.name != "ankle_base") {
+            let &(_, a, b, start) = loft.segments.iter().find(|g| g.0 == point.on).expect("its bone");
+            marked.push((chain, start + point.at * a.distance(b), point.name.replace('_', " ").to_uppercase()));
+        }
+    }
+    // Where each section's outline is, at an angle from front toward outer.
+    let surface_at = |chain: usize, s: f32, angle: f32| {
+        let loft = &mannequin.lofts[chain];
+        let (centre, front, outer) = loft.section(s);
+        let exponent = if chain == 3 && angle.cos() < 0.0 { 5.0 } else { preset.exponent };
+        let out = front * angle.cos() + outer * angle.sin();
+        let r = figure::reach(loft.profile.at(s), angle.cos(), angle.sin(), exponent);
+        let mut p = centre + out * r;
+        p.y = p.y.max(0.0);
+        p
+    };
+    for (chain, s, _) in &marked {
+        for i in 0..56 {
+            let p = surface_at(*chain, *s, i as f32 / 56.0 * std::f32::consts::TAU);
+            let big = i % 14 == 0;
+            ellipsoid(&mut model, if big { BAND } else { BONE }, p, Vec3::splat(if big { 0.0048 } else { 0.0022 }), glam::Mat3::IDENTITY);
+        }
+    }
+    let hip = mannequin.skeleton.joints["UpperLeg"];
+    let leg_box = (vec3(hip.x - 0.14, -0.01, -0.16), vec3(hip.x + 0.14, hip.y + 0.06, 0.12));
+    let foot_box = (vec3(hip.x - 0.09, -0.01, -0.19), vec3(hip.x + 0.09, 0.11, 0.07));
+    const W: usize = 440;
+    let mut sheet = Image::new(4 * (W + 2), 900 + 300 + 2 * 242 + 8, [255; 3]);
+    let renderer = Renderer::new(&model);
+    let numbered = |picture: &mut Image, view: &View, angle: f32, chains: &[usize]| {
+        for (number, (chain, s, _)) in marked.iter().enumerate().filter(|m| chains.contains(&m.1.0)) {
+            let at = projected(view, surface_at(*chain, *s, angle));
+            let x = (at.0 as usize + 10).min(picture.width - 26);
+            crate::sheet::label(picture, x, (at.1 as usize).saturating_sub(7), &format!("{}", number + 1));
+        }
+    };
+    // Whole leg: front, outer side, back; and the sole.
+    let leg_views = [(0.0, "FRONT", std::f32::consts::FRAC_PI_2), (90.0, "OUTER SIDE", std::f32::consts::PI), (180.0, "BACK", -std::f32::consts::FRAC_PI_2)];
+    for (i, (yaw, text, angle)) in leg_views.into_iter().enumerate() {
+        let view = look(leg_box.0, leg_box.1, yaw, W, 900);
+        let mut picture = renderer.picture(&view);
+        numbered(&mut picture, &view, angle, &[2]);
+        crate::sheet::label(&mut picture, 10, 10, text);
+        sheet.blit(&picture, i * (W + 2), 0);
+    }
+    // From below: toes up.
+    let flat = (vec3(foot_box.0.x, 0.0, foot_box.0.z), vec3(foot_box.1.x, 0.0, foot_box.1.z));
+    let sole = View { pitch: -90.0, light: (-20.0, 20.0), half: (flat.1.z - flat.0.z) * SCALE * 0.62, ..look(flat.0, flat.1, 0.0, W, 900) };
+    // The foot alone for the views along the leg.
+    let mut alone = mesh_model(&Mannequin::foot(preset, &points).mesh(0.0025).0);
+    for (chain, s, _) in marked.iter().filter(|m| m.0 == 3) {
+        for i in 0..56 {
+            let p = surface_at(*chain, *s, i as f32 / 56.0 * std::f32::consts::TAU);
+            ellipsoid(&mut alone, BONE, p, Vec3::splat(0.0016), glam::Mat3::IDENTITY);
+        }
+    }
+    let below = Renderer::new(&alone);
+    let mut picture = below.picture(&sole);
+    crate::sheet::label(&mut picture, 10, 10, "SOLE");
+    sheet.blit(&picture, 3 * (W + 2), 0);
+    let foot_views = [(-90.0, 0.0, "FOOT INNER", std::f32::consts::FRAC_PI_4 * 0.0), (90.0, 0.0, "FOOT OUTER", 0.0), (90.0, 89.0, "FOOT TOP", std::f32::consts::FRAC_PI_2), (35.0, 25.0, "FOOT TURNED", 0.0)];
+    for (i, (yaw, pitch, text, angle)) in foot_views.into_iter().enumerate() {
+        let view = View { pitch, ..look(foot_box.0, foot_box.1, yaw, W, 300) };
+        let mut picture = if pitch > 80.0 { below.picture(&view) } else { renderer.picture(&view) };
+        if i < 3 {
+            numbered(&mut picture, &view, angle, &[3]);
+        }
+        crate::sheet::label(&mut picture, 10, 10, text);
+        sheet.blit(&picture, i * (W + 2), 902);
+    }
+    // Cross-sections, all to one scale: eight to a row.
+    for (number, (chain, s, name)) in marked.iter().enumerate() {
+        let mut cell = Image::new(218, 240, [236, 237, 241]);
+        let exponent = preset.exponent;
+        section_plot(&mut cell, (109.0, 132.0), 1.0, mannequin.lofts[*chain].profile.at(*s), exponent, [60, 50, 70]);
+        crate::sheet::label(&mut cell, 6, 6, &format!("{} {name}", number + 1));
+        sheet.blit(&cell, (number % 8) * 220, 902 + 302 + (number / 8) * 242);
+    }
+    sheet
+}
+
+/// What a body type measures: from its points and its mesh.
+fn measured(name: &str, preset: &figure::Preset, points: &[figure::Point], volume: f32) -> Value {
+    let scale = preset.height / 1.6 / 1000.0;
+    let girth = |p: &figure::Point| figure::girth(p.radii.map(|r| r * scale), preset.exponent);
+    let of = |names: &[&str], pick: fn(f32, f32) -> f32, start: f32| points.iter().filter(|p| names.contains(&p.name.as_str())).fold(start, |a, p| pick(a, girth(p)));
+    let waist = of(&["waist_narrow", "waist_upper", "waistline"], f32::min, f32::MAX);
+    let hips = of(&["hip_widest", "buttock_apex"], f32::max, 0.0);
+    let thigh = of(&["thigh_fullest"], f32::max, 0.0);
+    let width = |name: &str| points.iter().find(|p| p.name == name).map_or(0.0, |p| p.radii[3] * scale);
+    let skeleton = figure::Skeleton::new(preset);
+    let shoulders = 2.0 * (skeleton.joints["UpperArm"].x.abs() + width("shoulder_cap"));
+    let hip_width = 2.0 * width("hip_widest").max(width("buttock_apex"));
+    let round = |v: f32| crate::thousandths(v);
+    json!({
+        "preset": name,
+        "height_m": round(preset.height),
+        "heads": round(preset.heads),
+        // Body tissue is about as dense as water.
+        "mass_kg": (volume * 1010.0 * 10.0).round() / 10.0,
+        "waist_over_hip": round(waist / hips),
+        "shoulder_over_hip_width": round(shoulders / hip_width),
+        "thigh_girth_cm": (thigh * 1000.0).round() / 10.0,
+        "thigh_girth_over_height": round(thigh / preset.height),
+    })
+}
+
+/// Every body type, front, side, back and small, all to one scale; and what each measures.
+fn body_presets() -> (Image, Vec<Value>) {
+    const W: usize = 300;
+    const H: usize = 820;
+    let all = figure::presets();
+    let mut sheet = Image::new(all.len() * (W + 2), 3 * (H + 2) + 190, [196, 199, 210]);
+    let mut stats = Vec::new();
+    let tallest = all.iter().map(|p| p.1.height).fold(0.0, f32::max);
+    let (low, high) = (vec3(-0.34, 0.0, -0.2), vec3(0.34, tallest + 0.03, 0.2));
+    for (column, (name, preset)) in all.iter().enumerate() {
+        let points = figure::resolve(preset, &BTreeMap::new()).expect("a preset");
+        let (triangles, volume) = Mannequin::new(preset, &points).mesh(0.005);
+        stats.push(measured(name, preset, &points, volume));
+        let model = mesh_model(&triangles);
+        let renderer = Renderer::new(&model);
         let x = column * (W + 2);
-        let whole = |height: usize| look(vec3(-0.09, -0.165, -0.09), vec3(0.09, 0.165, 0.09), 0.0, height * 3 / 5, height);
-        for (row, (yaw, text)) in [(0.0, "FRONT"), (-60.0, "TURNED")].into_iter().enumerate() {
-            let mut picture = renderer.picture(&band_view(yaw, W, H));
-            crate::sheet::label(&mut picture, 10, 10, &format!("{name} {text}"));
+        for (row, yaw) in [0.0, 90.0, 180.0].into_iter().enumerate() {
+            let mut picture = renderer.picture(&look(low, high, yaw, W, H));
+            if row == 0 {
+                crate::sheet::label(&mut picture, 10, 10, &name.replace('_', " ").to_uppercase());
+            }
             sheet.blit(&picture, x, row * (H + 2));
         }
-        let mut small = Image::new(W, H, [196, 199, 210]);
-        let mut at = 40;
-        for height in [240, 130, 70] {
-            small.blit(&renderer.picture(&whole(height)), at, 110);
-            at += height * 3 / 5 + 30;
-        }
-        crate::sheet::label(&mut small, 10, 10, &format!("{name} SMALL"));
-        sheet.blit(&small, x, 2 * (H + 2));
-        let game = renderer.picture(&whole(130));
-        let mut doubled = Image::new(W, H, [196, 199, 210]);
-        for y in 0..game.height * 2 {
-            for dx in 0..game.width * 2 {
-                doubled.put(140 + dx, 90 + y, game.get(dx / 2, y / 2));
-            }
-        }
-        crate::sheet::label(&mut doubled, 10, 10, &format!("{name} 130 DOUBLED"));
-        sheet.blit(&doubled, x, 3 * (H + 2));
+        // As far off as a game camera: 150 pixels for the tallest.
+        let far = renderer.picture(&look(low, high, 0.0, 90, 160));
+        sheet.blit(&far, x + (W - 90) / 2, 3 * (H + 2) + 15);
     }
-    Ok(sheet)
+    (sheet, stats)
+}
+
+/// The test limb's skin, old and new: front, outer side, and sections down it.
+fn thigh_profile() -> Result<Image, String> {
+    const W: usize = 440;
+    const H: usize = 700;
+    let band = demo_band("")?.first();
+    let mut sheet = Image::new(4 * (W + 2), H, [255; 3]);
+    for (column, (straight, name)) in [(true, "OLD ROUND"), (false, "NEW OVAL")].into_iter().enumerate() {
+        let (surface, _) = body::test_limb(&band, straight);
+        let mut model = scene();
+        for material in &mut model.materials {
+            material.outline_width = material.outline_width.min(0.0035);
+        }
+        skin(&mut model, &surface, |_, m, _| m.contains("SKIN").then_some(CLAY));
+        let renderer = Renderer::new(&model);
+        for (i, (yaw, text)) in [(0.0, "FRONT"), (90.0, "OUTER SIDE")].into_iter().enumerate() {
+            let mut picture = renderer.picture(&look(vec3(-0.11, -0.2, -0.11), vec3(0.11, 0.2, 0.11), yaw, W, H));
+            crate::sheet::label(&mut picture, 10, 10, &format!("{name} {text}"));
+            sheet.blit(&picture, (column * 2 + i) * (W + 2), 0);
+        }
+    }
+    // Sections: old in grey, new in dark, front up and outer right.
+    let mut sections = Image::new(sheet.width, 300, [236, 237, 241]);
+    let (_, old) = body::test_limb(&band, true);
+    let (_, new) = body::test_limb(&band, false);
+    let Shape::Capsule { from, to, .. } = new[0].shape else { return Ok(sheet) };
+    let length = from.distance(to);
+    for (i, (t, text)) in [(0.0, "ROOT"), (0.27, "FULLEST"), (0.55, "MIDDLE"), (0.86, "ABOVE KNEE")].into_iter().enumerate() {
+        let centre = (i as f32 * (W as f32 + 2.0) + 220.0, 165.0);
+        for (placed, color) in [(&old[0], [165, 168, 180]), (&new[0], [60, 50, 70])] {
+            let r = [0.0, 180.0, 270.0, 90.0f32].map(|a| placed.radius_at(t * length, a.to_radians()));
+            section_plot(&mut sections, centre, 1.3, r, 2.0, color);
+        }
+        crate::sheet::label(&mut sections, i * (W + 2) + 10, 10, &format!("{text} FRONT UP"));
+    }
+    let mut out = Image::new(sheet.width, H + 302, [255; 3]);
+    out.blit(&sheet, 0, 0);
+    out.blit(&sections, 0, H + 2);
+    Ok(out)
+}
+
+/// Volume inside a surface's first piece, a tube about the Y axis. The flux of `(x, 0, z) / 2`
+/// through its triangles; none passes the flat open ends, wherever their rims go.
+pub fn enclosed(surface: &Surface) -> f64 {
+    let piece = &surface.pieces[0];
+    let b = &surface.buffers[piece.buffer];
+    piece
+        .indices
+        .chunks(3)
+        .map(|t| {
+            let [p, q, r] = [0, 1, 2].map(|k| b.positions[t[k] as usize].as_dvec3());
+            let mut centre = (p + q + r) / 3.0;
+            centre.y = 0.0;
+            centre.dot((q - p).cross(r - p)) / 4.0
+        })
+        .sum()
+}
+
+/// The sheets made from code alone, and the figures behind them.
+pub fn mannequins(out: &Path) -> Result<(Vec<PathBuf>, Value), String> {
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut written = Vec::new();
+    let mut save = |name: &str, image: Image| -> Result<(), String> {
+        let path = out.join(name);
+        std::fs::write(&path, image.png()?).map_err(|e| format!("{}: {e}", path.display()))?;
+        written.push(path);
+        Ok(())
+    };
+    save("volume_points.png", volume_points())?;
+    let (presets, stats) = body_presets();
+    save("body_presets.png", presets)?;
+    save("thigh_profile.png", thigh_profile()?)?;
+    let physics = [("A FIRM 03", "firmness = 0.3\n"), ("A FIRM 07", "firmness = 0.7\n"), ("A FIRM 10", "firmness = 1.0\n")];
+    save("band_compare.png", band_columns(&physics.map(|(n, s)| (n, s.to_string())))?)?;
+    let mut bands = Vec::new();
+    for firmness in [0.3, 0.7, 1.0] {
+        let settings = demo_band(&format!("firmness = {firmness:.1}\n"))?;
+        let (rest, pressed) = body::pressed_limb(&settings)?;
+        let (_, volumes) = body::test_limb(&settings.first(), false);
+        let solved = body::solved(&settings, &volumes[0], &settings.first()).ok_or("no solve")?;
+        let change = enclosed(&pressed) - enclosed(&rest);
+        bands.push(json!({
+            "firmness": firmness,
+            "peak_mm": crate::thousandths(solved.peak_mm),
+            "displaced_cm3": crate::thousandths(solved.displaced_mm3 / 1000.0),
+            "volume_error_solve": solved.volume_error,
+            "volume_error_mesh": change.abs() / (solved.displaced_mm3 as f64 * 1e-9),
+        }));
+    }
+    Ok((written, json!({ "presets": stats, "bands": bands })))
 }

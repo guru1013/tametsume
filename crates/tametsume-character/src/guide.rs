@@ -89,15 +89,23 @@ region = "thigh"
 at = 0.35
 width_mm = 30
 depth_mm = 5
-firmness = 0.7      # 1 taut and elastic, 0 loose; left out, the material decides
+firmness = 0.7      # stiffness of the flesh; left out, the material decides
 ```
+
+A band is solved as incompressible flesh under skin: what it pushes in comes up beside it,
+further and lower the firmer the flesh. `exaggerate` (1) scales that swell; leave it at 1
+unless the result does not read at the size the game shows it.
+
+`[body] preset = "glamorous"` picks a body type (`params` lists them and the volume points);
+`[body.point.thigh_fullest] front = 90` sets a point over it. `tametsume-character mannequins
+--out dir` draws every body type and the points, from code alone.
 
 `material = "rigid"` (on `[body]` or a region) is for robots and armour: no springs, and the
 avatar's own are removed. The report's `body` gives cracks, normal jumps, texture stretch and
 what bending each joint does; `<name>.body.json` lists the volumes and masses.
 `test_clip = "x.clip.json"` under `[body]` bends the joints as that motion does, and
 `tametsume-character body <character.toml> --out dir` draws the layers, one upper arm on a
-checker and in two tones, volume comparisons, and a band on a limb made in code.
+checker and in two tones, and volume comparisons.
 
 ## Reading the report
 

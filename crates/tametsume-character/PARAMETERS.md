@@ -341,7 +341,65 @@ Each expression is amounts of the parts below and is exported as a VRM expressio
 
 ## [body]: regions of a full-body avatar
 
-Only a `[base]` avatar has a body; a generated head and shoulders takes none of this. `[body.region.<name>]` takes `volume` (-1..1), `softness` (0..1; 0, the default, adds no spring), `material`, `detail` (0..3 times split) and `stiffness` / `damping` / `travel` to override the material. `[body] material` sets one for the whole figure. `[[body.band]]` presses a strap or stocking top into a limb, drawn as anime draws it: flat under a crisp edge, one tight rounded shoulder on the bare side and a long fade into the limb. It takes `region`, `at` (0..1 along the bone), `width_mm`, and optionally `depth_mm` (5), `open` (`"start"` or `"end"`: which side is bare) and `firmness` (0..1: 1 taut and elastic, 0 loose and hanging over; soft material 0.7, firm 0.85). Firmness sets `lip_mm`, `lip_peak_mm`, `lip_width_mm`, `overhang_mm` and `uneven` together; each can also be given. Further: `covered_swell` (0.05), `exaggerate` (2, times the lip height, rounder as it grows), `contact_mm` (the line of shade under the lip).
+Only a `[base]` avatar has a body; a generated head and shoulders takes none of this. `[body.region.<name>]` takes `volume` (-1..1), `softness` (0..1; 0, the default, adds no spring), `material`, `detail` (0..3 times split) and `stiffness` / `damping` / `travel` to override the material. `[body] material` sets one for the whole figure.
+
+`[body] preset` picks a body type, and `[body.point.<name>]` sets any volume point over it (`front`, `back`, `inner`, `outer` in mm on a 1.6 m figure, `at` along the bone, `arch`; a new name with `on`, `at` and all four adds a point). On an avatar the radii, chest and material apply; the skeleton is not moved.
+
+`[[body.band]]` presses a strap or stocking top into a limb, solved as incompressible flesh under skin: what the band pushes in comes up beside it. It takes `region`, `at` (0..1 along the bone), `width_mm`, and optionally `depth_mm` (5), `open` (`"start"` or `"end"`: which side is bare), `firmness` (stiffness, 0..1; soft material 0.7, firm 0.85), `fabric` (3, times stiffer under the fabric), `uneven` (0.2) and `exaggerate` (1: the physics as it is).
+
+| preset | height | heads |
+|---|---|---|
+| `standard` | 1.62 | 7.2 |
+| `slender` | 1.63 | 7.5 |
+| `glamorous` | 1.66 | 7.4 |
+| `athletic` | 1.69 | 7.5 |
+| `soft` | 1.6 | 7 |
+| `muscular_male` | 1.83 | 7.9 |
+| `slim_male` | 1.77 | 7.7 |
+| `tall_model` | 1.78 | 8 |
+| `robot` | 1.72 | 7.6 |
+
+| volume point | on | at | front | back | inner | outer |
+|---|---|---|---|---|---|---|
+| `buttock_crease` | pelvis | -1.2 | 66 | 78 | 128 | 128 |
+| `buttock_apex` | pelvis | -0.55 | 76 | 116 | 158 | 158 |
+| `hip_widest` | pelvis | -0.2 | 80 | 108 | 168 | 168 |
+| `waistline` | pelvis | 0.95 | 74 | 70 | 124 | 124 |
+| `waist_narrow` | waist | 0.45 | 66 | 60 | 104 | 104 |
+| `waist_upper` | waist | 0.85 | 70 | 66 | 108 | 108 |
+| `rib_lower` | ribcage | 0.12 | 78 | 74 | 116 | 116 |
+| `rib_middle` | ribcage | 0.45 | 84 | 80 | 128 | 128 |
+| `rib_upper` | ribcage | 0.78 | 66 | 70 | 138 | 138 |
+| `shoulder_line` | ribcage | 0.98 | 46 | 56 | 102 | 102 |
+| `neck_base` | neck | 0.3 | 40 | 46 | 46 | 46 |
+| `neck_top` | neck | 1 | 38 | 42 | 40 | 40 |
+| `shoulder_cap` | upper_arm | 0.03 | 46 | 46 | 40 | 50 |
+| `arm_upper` | upper_arm | 0.3 | 40 | 40 | 36 | 43 |
+| `arm_middle` | upper_arm | 0.56 | 38 | 37 | 34 | 37 |
+| `arm_lower` | upper_arm | 0.84 | 31 | 31 | 30 | 31 |
+| `elbow` | forearm | 0 | 29 | 34 | 30 | 29 |
+| `forearm_upper` | forearm | 0.2 | 36 | 32 | 33 | 35 |
+| `forearm_middle` | forearm | 0.5 | 30 | 27 | 26 | 28 |
+| `forearm_lower` | forearm | 0.8 | 23 | 21 | 19 | 20 |
+| `wrist` | forearm | 0.99 | 24 | 24 | 16 | 16 |
+| `palm` | hand | 0.45 | 36 | 33 | 15 | 16 |
+| `fingers` | hand | 1.5 | 24 | 22 | 9 | 10 |
+| `thigh_root` | thigh | 0 | 72 | 82 | 66 | 82 |
+| `thigh_fullest` | thigh | 0.27 | 82 | 84 | 78 | 88 |
+| `thigh_middle` | thigh | 0.55 | 70 | 65 | 62 | 70 |
+| `above_knee` | thigh | 0.86 | 50 | 45 | 49 | 46 |
+| `knee` | calf | 0 | 54 | 40 | 48 | 44 |
+| `calf_upper` | calf | 0.16 | 41 | 53 | 47 | 45 |
+| `calf_belly` | calf | 0.31 | 39 | 66 | 52 | 50 |
+| `above_achilles` | calf | 0.74 | 28 | 31 | 29 | 28 |
+| `ankle` | calf | 0.96 | 29 | 28 | 36 | 34 |
+| `ankle_base` | calf | 1.09 | 30 | 30 | 28 | 27 |
+| `heel` | foot | -0.34 | 38 | 27 | 28 | 28 |
+| `foot_arch` | foot | 0.1 | 48 | 25 | 33 | 36 |
+| `instep` | foot | 0.52 | 32 | 20 | 37 | 40 |
+| `ball` | foot | 1.02 | 17 | 15 | 46 | 45 |
+| `big_toe` | foot | 1.34 | 13 | 12 | 42 | 34 |
+| `toe_tip` | foot | 1.6 | 9 | 8 | 28 | 14 |
 
 | region | volume | spring |
 |---|---|---|
@@ -357,7 +415,7 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 
 | material | stiffness | damping | travel | gives under a band |
 |---|---|---|---|---|
-| `firm` | 0.9 | 0.3 | 0.22 | 0.5 |
+| `firm` | 0.9 | 0.3 | 0.22 | 1 |
 | `rigid` | 0 | 1 | 0 | 0 |
 | `soft` | 0.35 | 0.12 | 0.45 | 1 |
 

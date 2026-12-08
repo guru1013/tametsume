@@ -10,19 +10,76 @@
 #          (ellipsoids: the centre).
 # of: a soft part that sits on a larger volume and adds no mass of its own.
 
+# The figure's volume points: cross-sections along the bones, smooth between them and across
+# joints. `radii` are [front, back, inner, outer] millimetres on a 1.6 m adult figure drawn anime
+# style. On the trunk the figure is symmetric and `outer` is the half width. A foot's are
+# [top, sole, inner, outer], its sole flat on the floor and `arch` the lift under the inner side.
+# `at` is along the bone named by `on` (0 start, 1 end; outside at the end of a chain).
+# More points can be added here, or per character in `[body.point.<name>]`.
+
+point = [
+  # Trunk: pelvis and buttock 4, waist 2, ribcage 3, shoulder line, neck 2.
+  { name = "buttock_crease", on = "pelvis", group = "pelvis", at = -1.2, radii = [66, 78, 128, 128] },
+  { name = "buttock_apex", on = "pelvis", group = "pelvis", at = -0.55, radii = [76, 116, 158, 158] },
+  { name = "hip_widest", on = "pelvis", group = "pelvis", at = -0.2, radii = [80, 108, 168, 168] },
+  { name = "waistline", on = "pelvis", group = "pelvis", at = 0.95, radii = [74, 70, 124, 124] },
+  { name = "waist_narrow", on = "waist", group = "waist", at = 0.45, radii = [66, 60, 104, 104] },
+  { name = "waist_upper", on = "waist", group = "waist", at = 0.85, radii = [70, 66, 108, 108] },
+  { name = "rib_lower", on = "ribcage", group = "ribcage", at = 0.12, radii = [78, 74, 116, 116] },
+  { name = "rib_middle", on = "ribcage", group = "ribcage", at = 0.45, radii = [84, 80, 128, 128] },
+  { name = "rib_upper", on = "ribcage", group = "ribcage", at = 0.78, radii = [66, 70, 138, 138] },
+  { name = "shoulder_line", on = "ribcage", group = "ribcage", at = 0.98, radii = [46, 56, 102, 102] },
+  { name = "neck_base", on = "neck", group = "neck", at = 0.3, radii = [40, 46, 46, 46] },
+  { name = "neck_top", on = "neck", group = "neck", at = 1.0, radii = [38, 42, 40, 40] },
+
+  # Arm: shoulder cap 1, upper arm 3, elbow 1, forearm 3, wrist 1, hand.
+  { name = "shoulder_cap", on = "upper_arm", group = "shoulder", at = 0.03, radii = [46, 46, 40, 50] },
+  { name = "arm_upper", on = "upper_arm", group = "upper_arm", at = 0.30, radii = [40, 40, 36, 43] },
+  { name = "arm_middle", on = "upper_arm", group = "upper_arm", at = 0.56, radii = [38, 37, 34, 37] },
+  { name = "arm_lower", on = "upper_arm", group = "upper_arm", at = 0.84, radii = [31, 31, 30, 31] },
+  { name = "elbow", on = "forearm", group = "elbow", at = 0.0, radii = [29, 34, 30, 29] },
+  { name = "forearm_upper", on = "forearm", group = "forearm", at = 0.2, radii = [36, 32, 33, 35] },
+  { name = "forearm_middle", on = "forearm", group = "forearm", at = 0.5, radii = [30, 27, 26, 28] },
+  { name = "forearm_lower", on = "forearm", group = "forearm", at = 0.8, radii = [23, 21, 19, 20] },
+  { name = "wrist", on = "forearm", group = "wrist", at = 0.99, radii = [24, 24, 16, 16] },
+  { name = "palm", on = "hand", group = "hand", at = 0.45, radii = [36, 33, 15, 16] },
+  { name = "fingers", on = "hand", group = "hand", at = 1.5, radii = [24, 22, 9, 10] },
+
+  # Leg: thigh 4, knee 1, calf 3, ankle 1. The thigh is a spindle, fullest a quarter to a third
+  # of the way down; the calf's belly is high on the back; the inner ankle bone sits higher.
+  { name = "thigh_root", on = "thigh", group = "thigh", at = 0.0, radii = [72, 82, 66, 82] },
+  { name = "thigh_fullest", on = "thigh", group = "thigh", at = 0.27, radii = [82, 84, 78, 88] },
+  { name = "thigh_middle", on = "thigh", group = "thigh", at = 0.55, radii = [70, 65, 62, 70] },
+  { name = "above_knee", on = "thigh", group = "thigh", at = 0.86, radii = [50, 45, 49, 46] },
+  { name = "knee", on = "calf", group = "knee", at = 0.0, radii = [54, 40, 48, 44] },
+  { name = "calf_upper", on = "calf", group = "calf", at = 0.16, radii = [41, 53, 47, 45] },
+  { name = "calf_belly", on = "calf", group = "calf", at = 0.31, radii = [39, 66, 52, 50] },
+  { name = "above_achilles", on = "calf", group = "calf", at = 0.74, radii = [28, 31, 29, 28] },
+  { name = "ankle", on = "calf", group = "ankle", at = 0.96, radii = [29, 28, 36, 34], inner_at = 0.945, outer_at = 0.99 },
+  { name = "ankle_base", on = "calf", group = "ankle", at = 1.09, radii = [30, 30, 28, 27] },
+
+  # Foot: heel, arch, instep, ball, big toe side, toe tip.
+  { name = "heel", on = "foot", group = "foot", at = -0.34, radii = [38, 27, 28, 28] },
+  { name = "foot_arch", on = "foot", group = "foot", at = 0.1, radii = [48, 25, 33, 36], arch = 13 },
+  { name = "instep", on = "foot", group = "foot", at = 0.52, radii = [32, 20, 37, 40], arch = 11 },
+  { name = "ball", on = "foot", group = "foot", at = 1.02, radii = [17, 15, 46, 45] },
+  { name = "big_toe", on = "foot", group = "foot", at = 1.34, radii = [13, 12, 42, 34] },
+  { name = "toe_tip", on = "foot", group = "foot", at = 1.6, radii = [9, 8, 28, 14] },
+]
+
 [materials.soft]
 stiffness = 0.35
 damping = 0.12
 travel = 0.45
 press = 1.0
-# How taut flesh under a band is drawn: 1 taut, 0 loose.
+# Stiffness of the flesh under a band, 0..1.
 firmness = 0.7
 
 [materials.firm]
 stiffness = 0.9
 damping = 0.30
 travel = 0.22
-press = 0.5
+press = 1.0
 firmness = 0.85
 
 # Robots and armour: no springs, nothing gives.

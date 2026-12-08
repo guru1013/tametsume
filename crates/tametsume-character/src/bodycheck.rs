@@ -70,19 +70,22 @@ fn splits(rest: &Surface, now: &Surface) -> (f32, f32, f32) {
     (crack * 1000.0, p99, added)
 }
 
-/// A band's cross-section as `[mm past the open edge, mm out of the resting surface]`.
-pub fn profile(band: &crate::body::Band, lip: &crate::body::Lip) -> Value {
+/// A band's solve: the volume it kept and, along its soft side's front, `[mm past the open
+/// edge, mm out of the resting surface]`.
+pub fn profile(band: &crate::body::Band, placed: &Placed, solved: &crate::band::Solved) -> Value {
+    let Shape::Capsule { from, to, .. } = placed.shape else { return Value::Null };
+    let length = from.distance(to);
     let width = band.width_mm / 1000.0;
-    let mut at = vec![-width - 0.06, -width - 0.04, -width - 0.025, -width - 0.01, -width, -width / 2.0, 0.0];
-    at.extend([0.0005, 0.001, 0.002, 0.003, 0.004, 0.006, 0.008, 0.012, 0.018, 0.025, 0.035, 0.045, 0.055, 0.065, 0.08]);
-    let points: Vec<[f64; 2]> = at
-        .into_iter()
-        .map(|u| {
-            let (past, out) = lip.at(u, 1.0);
-            [round(past * 1000.0), round(out * 1000.0)]
-        })
+    let round = |v: f32| crate::thousandths(v);
+    let points: Vec<Value> = (-40..=40)
+        .map(|i| i as f32 * 0.002)
+        .filter(|u| (0.0..=length).contains(&band.along(*u, length)) || *u >= -width)
+        .map(|u| json!([round(u * 1000.0), round(solved.at(band.along(u, length), 0.0) * 1000.0)]))
         .collect();
-    json!({ "region": band.region, "firmness": round(lip.firmness), "points_mm": points })
+    json!({
+        "region": band.region, "side": placed.side, "peak_mm": round(solved.peak_mm),
+        "displaced_mm3": solved.displaced_mm3.round(), "volume_error": solved.volume_error, "points_mm": points,
+    })
 }
 
 /// Singular values of the change of a triangle from `a` to `b`, in its own plane.

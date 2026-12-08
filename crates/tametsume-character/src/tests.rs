@@ -950,6 +950,15 @@ fn a_shaped_body_stays_whole() {
     let (fuller, _) = run("[region.thigh]\nvolume = 0.6\ndetail = 2\n");
     assert!(radius(&fuller, 0.55) > radius(&plain, 0.55) * 1.05);
 
+    // The standard preset changes nothing; another one reshapes without opening the surface.
+    let (same, _) = run("preset = \"standard\"\n");
+    assert_eq!(positions(&same), positions(&plain));
+    let (other, report) = run("preset = \"glamorous\"\n");
+    assert!(radius(&other, 0.55) > radius(&plain, 0.55) * 1.03, "{} {}", radius(&other, 0.55), radius(&plain, 0.55));
+    assert!(report["continuity"]["crack_mm"]["shaped"].as_f64().unwrap() < 0.02, "{}", report["continuity"]);
+    assert!(report["continuity"]["normal_jump_deg"]["added_by_shaping"].as_f64().unwrap() < 1.5, "{}", report["continuity"]);
+    assert!(report["point_fit"].as_array().unwrap().len() >= 35);
+
     // Rigid all over: the avatar's own springs of these parts go too.
     let (robot, _) = run("material = \"rigid\"\n");
     let swinging = |glb: &crate::glb::Glb| {
@@ -967,110 +976,128 @@ fn a_shaped_body_stays_whole() {
     assert!((20.0..90.0).contains(&mass), "{mass}");
     let volumes = table["volumes"].as_array().unwrap();
     assert!(volumes.iter().all(|v| v["mass_kg"].as_f64().unwrap() > 0.0 && v["node"].is_string()));
+    // Limbs carry their cross-sections beside the radius the motion tool reads.
+    let thigh = &volumes.iter().find(|v| v["name"] == "thigh").unwrap()["shape"];
+    assert!(thigh["radius"].as_f64().unwrap() > 0.03 && thigh["profile"].as_array().unwrap().len() >= 5, "{thigh}");
 }
 
 fn stocking(extra: &str) -> crate::body::Body {
     body_of(&format!("[[band]]\nregion = \"thigh\"\nat = 0.52\nwidth_mm = 30\n{extra}")).unwrap()
 }
 
-/// The cross-section as a drawing wants taut flesh: flat under the strap, one round shoulder
-/// leaving the edge outward with no droop, a long fade with no second ripple.
-#[test]
-fn a_band_has_one_clean_lip() {
-    let body = stocking("");
-    let lip = body.lip_of(&body.test_band());
-    assert_eq!(lip.firmness, 0.7, "the soft material's");
-    let report = crate::bodycheck::profile(&body.test_band(), &lip);
-    assert!(report["points_mm"].as_array().unwrap().len() > 15);
-    let curve: Vec<(f32, f32, f32)> = (-1500..=2000).map(|i| i as f32 / 10_000.0).map(|u| (u, lip.at(u, 1.0).0, lip.at(u, 1.0).1)).collect();
-    let heights = |low: f32, high: f32| curve.iter().filter(|c| c.0 >= low && c.0 <= high).map(|c| c.2).collect::<Vec<_>>();
-    // Under the strap: even.
-    assert!(heights(-0.030, 0.0).iter().all(|h| (h + 0.005).abs() < 1e-6));
-    // The bare side: up to one top, then down to nothing, never below.
-    let open = heights(0.0, 0.2);
-    let top = open.iter().copied().fold(f32::MIN, f32::max);
-    let at = open.iter().position(|h| *h == top).unwrap();
-    assert!(open[..=at].windows(2).all(|w| w[1] >= w[0] - 1e-6), "a ripple on the way up");
-    assert!(open[at..].windows(2).all(|w| w[1] <= w[0] + 1e-6), "a ripple on the way down");
-    assert!(open[at..].iter().all(|h| *h >= -1e-7), "an undershoot");
-    assert!((0.007..=0.008).contains(&top), "{top}");
-    assert!((0.013..=0.018).contains(&(at as f32 / 10_000.0)), "highest {} mm from the edge", at as f32 / 10.0);
-    // A long fade, and no droop to speak of, however much it is exaggerated.
-    let end = curve.iter().filter(|c| c.0 > 0.01 && c.2 > 1e-5).map(|c| c.0).fold(0.0, f32::max);
-    assert!((0.11..=0.15).contains(&end), "{end}");
-    let back = curve.iter().filter(|c| c.0 > 0.0).map(|c| c.1).fold(0.0, f32::min);
-    assert!(back > -0.0003, "{back}");
-    // The covered side rises once, to very little.
-    let mut covered = heights(-0.15, -0.030);
-    covered.reverse();
-    let swell = covered.iter().copied().fold(f32::MIN, f32::max);
-    let at = covered.iter().position(|h| *h == swell).unwrap();
-    assert!(swell < top * 0.1, "{swell} of {top}");
-    assert!(covered[..=at].windows(2).all(|w| w[1] >= w[0] - 1e-6) && covered[at..].windows(2).all(|w| w[1] <= w[0] + 1e-6));
-    // Loose is higher and hangs over; the firm material is taut; rigid gives nothing.
-    let loose = body.test_band().lip(1.0, 0.0);
-    assert!((1..80).map(|i| loose.at(i as f32 / 10_000.0, 1.0).0).fold(0.0, f32::min) < -0.002);
-    assert_eq!(body_of("material = \"firm\"\n[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\n").map(|b| b.lip_of(&b.test_band()).firmness), Ok(0.85));
-    let rigid = body.test_band().lip(0.0, 1.0);
-    assert!((-100..=100).all(|i| rigid.at(i as f32 / 2000.0, 1.0).1 == 0.0));
+/// The solve of a stocking top on the standard thigh.
+fn solved_band(extra: &str) -> (crate::body::Body, crate::band::Solved, f32) {
+    let body = stocking(extra);
+    let (_, volumes) = crate::body::test_limb(&body.first(), false);
+    let solved = crate::body::solved(&body, &volumes[0], &body.first()).expect("a soft limb gives");
+    let crate::body::Shape::Capsule { from, to, .. } = volumes[0].shape else { panic!("a limb") };
+    (body, solved, from.distance(to))
 }
 
-/// The outline itself, limb and lip together: from the edge of a taut band upward along a
-/// tapering limb it never turns back in, so nothing reads as a neck above the lip; nor does
-/// the covered side below pinch and widen again.
+/// What the physics promises: the skin is where the band holds it, what is pushed in comes up
+/// beside it, and firmer flesh spreads it further and lower.
 #[test]
-fn a_taut_lip_leaves_no_waist_in_the_silhouette() {
-    let cases = [(0.7, 3, 1.0), (0.7, 5, 1.5), (0.7, 5, 2.0), (0.7, 8, 1.5), (0.85, 5, 1.5), (1.0, 5, 2.0), (1.0, 8, 1.0)];
-    for (firmness, depth, times) in cases {
-        let settings = format!("firmness = {firmness:.2}\ndepth_mm = {depth}\nexaggerate = {times:.1}\n");
-        let (rest, pressed) = crate::body::pressed_limb(&stocking(&settings)).unwrap();
-        // The open edge is at height u = 0; every column of skin, bottom to top above it.
-        let edge = 0.16 - 0.32 * 0.52 + 0.015;
-        let mut columns: std::collections::BTreeMap<(i64, bool), Vec<(f32, f32)>> = Default::default();
-        for (r, p) in rest.buffers[0].positions.iter().zip(&pressed.buffers[0].positions) {
-            let (above, below) = (r.y > edge + 0.00005, r.y < edge - 0.03005);
-            if above || below {
-                let angle = (r.z.atan2(r.x) * 1000.0).round() as i64;
-                columns.entry((angle, above)).or_default().push((r.y, vec2(p.x, p.z).length()));
+fn a_band_keeps_the_volume_it_pushes_in() {
+    let mut peaks = Vec::new();
+    for firmness in [0.3, 0.7, 1.0] {
+        let (body, solved, length) = solved_band(&format!("firmness = {firmness:.1}\n"));
+        let band = body.first();
+        assert!(solved.volume_error < 1e-5, "{}", solved.volume_error);
+        for angle in [0.0, 1.6, 3.1, 4.7] {
+            // Held at the depth under the strap.
+            for u in [-0.025, -0.015, -0.005] {
+                let w = solved.at(band.along(u, length), angle);
+                assert!((w + 0.005).abs() < 0.0002, "{w} under the strap");
             }
+            // It comes up on both sides, and is nearly gone at the ends of the limb.
+            let curve: Vec<f32> = (1..=120).map(|i| solved.at(band.along(i as f32 / 1000.0, length), angle)).collect();
+            let top = curve.iter().copied().fold(f32::MIN, f32::max);
+            let at = curve.iter().position(|w| *w == top).unwrap();
+            assert!(top > 0.0008 && at < 50, "{top} at {at} mm");
+            // One rise and one fall: nothing here ripples.
+            assert!(curve[..=at].windows(2).all(|w| w[1] >= w[0] - 2e-5) && curve[at..].windows(2).all(|w| w[1] <= w[0] + 2e-5), "firmness {firmness}");
+            assert!(solved.at(0.001, angle).abs() < 0.0004 && solved.at(length - 0.001, angle).abs() < 0.0004);
         }
-        assert!(columns.len() > 80);
-        for ((angle, _), column) in &mut columns {
-            column.sort_by(|a, b| a.0.total_cmp(&b.0));
-            // No local minimum: after the radius has fallen it never rises again.
-            let mut fallen = false;
-            for pair in column.windows(2) {
-                fallen |= pair[1].1 < pair[0].1 - 2e-5;
-                assert!(!(fallen && pair[1].1 > pair[0].1 + 2e-5), "{firmness} {depth} mm x{times}, column {angle}: a dip at height {}", pair[0].0);
-            }
-        }
+        peaks.push(solved.peak_mm);
+        // The mesh keeps it too, near enough.
+        let (rest, pressed) = crate::body::pressed_limb(&body).unwrap();
+        let change = crate::bodysheet::enclosed(&pressed) - crate::bodysheet::enclosed(&rest);
+        assert!(change.abs() < 0.02 * solved.displaced_mm3 as f64 * 1e-9, "{change}");
     }
-}
-
-#[test]
-fn a_pressed_limb_is_whole_and_shades_in_one_piece() {
-    use crate::bodysheet::{band_view, shade_patches};
-    for settings in ["depth_mm = 4\n", "depth_mm = 7\n", "firmness = 0.3\n", "firmness = 1.0\n"] {
-        let (rest, pressed) = crate::body::pressed_limb(&stocking(settings)).unwrap();
-        // Rings cut across the lip, shared by the triangles on both sides.
-        let levels: std::collections::BTreeSet<i64> = rest.buffers[0].positions.iter().map(|p| (p.y * 1e5).round() as i64).collect();
-        let band = stocking(settings).test_band();
-        let lip = |y: &i64| {
-            let u = -((0.16 - *y as f32 / 1e5) / 0.32 - 0.52) * 0.32 - 0.015;
-            u > 0.0 && u <= 0.08
-        };
-        assert!(levels.iter().filter(|y| lip(y)).count() >= 8, "{band:?}");
-        let open = crate::bodycheck::open_mm(&rest);
-        let (plain, _) = crate::body::test_limb(&band);
-        assert!((open - crate::bodycheck::open_mm(&plain)).abs() < 1.0, "cutting opened edges");
-        for yaw in [0.0, -45.0, 30.0] {
-            let patches = shade_patches(&pressed, &band_view(yaw, 440, 440));
-            assert_eq!(patches, 1, "{settings} at {yaw}");
-        }
-    }
-    // Rigid: no change at all.
-    let (rest, same) = crate::body::pressed_limb(&body_of("material = \"rigid\"\n[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\ndepth_mm = 6\n").unwrap()).unwrap();
+    assert!(peaks[0] > peaks[1] && peaks[1] > peaks[2], "{peaks:?}");
+    // Nothing is added to the physics unless asked.
+    let (_, plain, _) = solved_band("");
+    let (_, once, _) = solved_band("exaggerate = 1.0\n");
+    let (_, twice, _) = solved_band("exaggerate = 2.0\n");
+    assert_eq!(plain.peak_mm, once.peak_mm);
+    assert!((twice.peak_mm / once.peak_mm - 2.0).abs() < 0.01 && twice.volume_error > 0.1);
+    // Rigid gives nothing.
+    let rigid = body_of("material = \"rigid\"\n[[band]]\nregion = \"thigh\"\nat = 0.5\nwidth_mm = 30\ndepth_mm = 6\n").unwrap();
+    let (rest, same) = crate::body::pressed_limb(&rigid).unwrap();
     for (a, b) in rest.buffers.iter().zip(&same.buffers) {
         assert_eq!(a.positions, b.positions);
+    }
+}
+
+#[test]
+fn a_pressed_limb_is_whole() {
+    for settings in ["depth_mm = 4\n", "depth_mm = 7\n", "firmness = 0.3\n", "firmness = 1.0\n"] {
+        let body = stocking(settings);
+        let (rest, pressed) = crate::body::pressed_limb(&body).unwrap();
+        // Rings cut beside the strap, shared by the triangles on both sides.
+        let band = body.first();
+        let (plain, volumes) = crate::body::test_limb(&band, false);
+        let crate::body::Shape::Capsule { from, to, .. } = volumes[0].shape else { panic!("a limb") };
+        let levels: std::collections::BTreeSet<i64> = rest.buffers[0].positions.iter().map(|p| (p.y * 1e5).round() as i64).collect();
+        let beside = |y: &&i64| (0.0..=0.05).contains(&band.past(glam::vec3(0.0, **y as f32 / 1e5, 0.0), from, to));
+        assert!(levels.iter().filter(beside).count() >= 8, "{band:?}");
+        assert!((crate::bodycheck::open_mm(&rest) - crate::bodycheck::open_mm(&plain)).abs() < 1.0, "cutting opened edges");
+        // The seam column and its twin stay together.
+        let b = &pressed.buffers[0];
+        for (i, p) in rest.buffers[0].positions.iter().enumerate() {
+            for (j, q) in rest.buffers[0].positions.iter().enumerate().skip(i + 1).filter(|(_, q)| q.distance(*p) < 1e-6) {
+                assert!(b.positions[i].distance(b.positions[j]) < 2e-5, "{q}");
+            }
+            if i > 3000 {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn volume_points_and_presets_hold_together() {
+    use crate::figure::{Curve, points, presets, resolve, standard};
+    // Smooth between points without overshooting them.
+    let curve = Curve::new(vec![(0.0, 1.0), (0.1, 3.0), (0.15, 3.0), (0.4, 0.5)]);
+    for i in 0..400 {
+        let (s, v) = (i as f32 / 1000.0, curve.at(i as f32 / 1000.0));
+        assert!((0.4999..=3.0001).contains(&v), "{v} at {s}");
+        assert!((curve.at(s + 0.0005) - v).abs() < 0.03);
+    }
+    // The make-up asked for.
+    let count = |names: &[&str]| points().iter().filter(|p| names.contains(&p.group.as_str())).count();
+    for (groups, least) in [
+        (&["neck"][..], 2), (&["shoulder"], 1), (&["upper_arm"], 3), (&["elbow"], 1), (&["forearm"], 3), (&["wrist"], 1), (&["ribcage"], 3),
+        (&["waist"], 2), (&["pelvis"], 4), (&["thigh"], 4), (&["knee"], 1), (&["calf"], 3), (&["ankle"], 1), (&["foot"], 6),
+    ] {
+        assert!(count(groups) >= least, "{groups:?}");
+    }
+    // The standard preset is the points as written; every other is an adult and differs.
+    let plain = resolve(standard(), &Default::default()).unwrap();
+    assert!(plain.iter().zip(points()).all(|(a, b)| a.radii == b.radii && a.at == b.at));
+    assert!(presets().len() >= 9);
+    for (name, preset) in presets() {
+        let made = resolve(preset, &Default::default()).unwrap();
+        assert!((7.0..=8.0).contains(&preset.heads) && preset.height >= 1.55, "{name}");
+        assert!(name == "standard" || made.iter().zip(&plain).any(|(a, b)| a.radii != b.radii), "{name}");
+    }
+    // A character's own points go over the preset's, and may add one.
+    let body = body_of("preset = \"glamorous\"\n[point.thigh_fullest]\nfront = 95\n[point.extra]\non = \"calf\"\nat = 0.5\nfront = 40\nback = 40\ninner = 40\nouter = 40\n").unwrap();
+    let made = body.points();
+    assert_eq!(made.iter().find(|p| p.name == "thigh_fullest").unwrap().radii[0], 95.0);
+    assert!(made.iter().any(|p| p.name == "extra"));
+    for bad in ["preset = \"giant\"", "[point.thigh_fullest]\nfront = 900", "[point.nowhere]\nfront = 40", "[point.knee]\non = \"thigh\""] {
+        assert!(body_of(bad).is_err(), "{bad}");
     }
 }

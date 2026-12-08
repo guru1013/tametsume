@@ -1,6 +1,7 @@
 //! Anime-style character heads generated from a text parameter file. All geometry and
 //! textures are made by this code.
 
+pub mod band;
 pub mod base;
 pub mod body;
 pub mod bodycheck;
@@ -11,6 +12,7 @@ pub mod curve;
 pub mod datalog;
 pub mod expressions;
 pub mod face_template;
+pub mod figure;
 pub mod glb;
 pub mod gltf;
 pub mod guide;
