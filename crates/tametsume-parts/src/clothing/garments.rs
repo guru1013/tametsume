@@ -46,6 +46,8 @@ pub struct Sheet {
     pub weights: Vec<Weights>,
     /// Edges that are meant to be open. Any other edge must be hidden by the same garment.
     pub openings: Vec<Cut>,
+    /// The corners as cut, before the cloth was let fall: openings are measured there.
+    pub pattern: Vec<Vec3>,
     /// Hangs free of the body: a skirt or coat tails.
     pub drape: bool,
     /// Fitted to the arm's skin rather than the trunk and legs'.
@@ -300,7 +302,8 @@ impl Tailor<'_> {
             _ => {}
         }
         let name = format!("{}_{}_{name}", self.garment + 1, self.spec.kind.name());
-        self.sheets.push(Sheet { garment: self.garment, name, role, color, mesh, weights, openings, drape: matches!(skin, Skin::Drape), arm: matches!(skin, Skin::Arm) });
+        let pattern = mesh.positions.clone();
+        self.sheets.push(Sheet { garment: self.garment, name, role, color, mesh, weights, openings, pattern, drape: matches!(skin, Skin::Drape), arm: matches!(skin, Skin::Arm) });
     }
 
     /// The same sheet on both sides of the body.
@@ -1052,7 +1055,7 @@ impl Tailor<'_> {
         let hem = self.down(spec.length);
         // The coat's own body is already a layer: the tails go just outside it.
         let off = 0.009 + spec.looseness * 0.016;
-        let radial = self.hung(off + 0.002, top, hem, 0.05 + spec.flare * 0.7);
+        let radial = self.hung(off + 0.002, top, hem, 0.03 + spec.flare * 0.2);
         let width = self.front_width();
         let open = spec.open;
         let shape = radial.clone();
@@ -1072,8 +1075,14 @@ impl Tailor<'_> {
                 mesh.vertex(heading(theta) * radial.at(theta, y) + Vec3::Y * y, heading(theta));
             }
         }
+        // A vent up the back, so the legs can stride.
+        const VENT: usize = 6;
+        let vent_y = top + (hem - top) * VENT as f32 / ROWS as f32;
         for row in 0..ROWS {
             for i in 0..N {
+                if row >= VENT && (33..39).contains(&i) {
+                    continue;
+                }
                 let at = (row * (N + 1) + i) as u32;
                 let below = at + N as u32 + 1;
                 mesh.indices.extend([at, below, below + 1, at, below + 1, at + 1]);
@@ -1084,7 +1093,26 @@ impl Tailor<'_> {
             let half = half.clone();
             Arc::new(move |p| (PI - (theta_of(p) - PI).abs()) - half(p.y))
         };
-        let openings: Vec<Cut> = vec![Arc::new(move |p| p.y - top), Arc::new(move |p| p.y - hem), edge];
+        let vent_side: Cut = {
+            let half = half.clone();
+            Arc::new(move |p| {
+                if p.y > vent_y + 0.01 {
+                    return 1.0;
+                }
+                let g = half(p.y);
+                let u = (theta_of(p) - g) / (TAU - 2.0 * g) * N as f32;
+                ((u - 36.0).abs() - 3.0) * 0.012
+            })
+        };
+        let vent_top: Cut = {
+            let half = half.clone();
+            Arc::new(move |p| {
+                let g = half(p.y);
+                let u = (theta_of(p) - g) / (TAU - 2.0 * g) * N as f32;
+                if (u - 36.0).abs() <= 3.3 { p.y - vent_y } else { 1.0 }
+            })
+        };
+        let openings: Vec<Cut> = vec![Arc::new(move |p| p.y - top), Arc::new(move |p| p.y - hem), edge, vent_side, vent_top];
         let mut trim = Mesh::default();
         let gap = half(top);
         ring(&mut trim, 72, &[top + 0.016, top, top - 0.016], |theta, y| radial.at(theta, y.min(top)) + 0.0042, gap, TAU - gap);
@@ -1212,6 +1240,86 @@ fn flat_pleat_normals(mesh: &mut Mesh) {
     }
 }
 
+/// The pieces of a garment sewn into one cloth: corners at one place become one corner.
+/// Returns the corners, the triangles on them, and for each corner of each piece (in order) its place in the list.
+pub fn weld_pieces(sheets: &[Sheet], pieces: &[usize]) -> (Vec<Vec3>, Vec<u32>, Vec<u32>) {
+    let all: Vec<Vec3> = pieces.iter().flat_map(|&i| sheets[i].mesh.positions.iter().copied()).collect();
+    let joined = super::shell::weld_map(&all, WELD);
+    let mut slot: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    let mut unique: Vec<Vec3> = Vec::new();
+    let mut at = Vec::with_capacity(all.len());
+    for (k, &j) in joined.iter().enumerate() {
+        let u = *slot.entry(j).or_insert_with(|| {
+            unique.push(all[k]);
+            (unique.len() - 1) as u32
+        });
+        at.push(u);
+    }
+    let mut indices: Vec<u32> = Vec::new();
+    let mut offset = 0usize;
+    for &i in pieces {
+        indices.extend(sheets[i].mesh.indices.iter().map(|&v| at[offset + v as usize]));
+        offset += sheets[i].mesh.positions.len();
+    }
+    (unique, indices, at)
+}
+
+/// Hanging cloth is let go at the waist and falls under gravity on the body and what is
+/// worn under it (see `cloth.rs`); what it settles to is the rest shape. Trims and drawn
+/// folds of the same garment follow the cloth they lie on.
+fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garment: usize, spec: &Garment) {
+    let Some(fabric) = super::cloth::fabric(spec.fabric) else { return };
+    let hung: Vec<usize> = (0..sheets.len()).filter(|&i| sheets[i].garment == garment && sheets[i].drape).collect();
+    if hung.is_empty() {
+        return;
+    }
+    let body: Field = over(
+        {
+            let form = form.clone();
+            Arc::new(move |p| form.body(p))
+        },
+        under,
+        false,
+    );
+    // One cloth for the garment, its pieces sewn: corners at one place are one corner.
+    let pieces: Vec<usize> = hung.iter().copied().filter(|&i| sheets[i].role == Role::Cloth).collect();
+    let (unique, indices, at) = weld_pieces(sheets, &pieces);
+    let top = unique.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+    let mut cloth = super::cloth::Cloth::new(&unique, &unique, &indices, fabric);
+    for (k, p) in unique.iter().enumerate() {
+        if p.y > top - 0.004 {
+            cloth.pin(k);
+        }
+    }
+    super::cloth::settle(&mut cloth, &body, 0.006, 90);
+    let mut moved: Vec<(Vec<Vec3>, Vec<Vec3>)> = Vec::new();
+    let mut offset = 0usize;
+    for &i in &pieces {
+        let before = sheets[i].mesh.positions.clone();
+        let after: Vec<Vec3> = (0..before.len()).map(|v| cloth.pos[at[offset + v] as usize]).collect();
+        offset += before.len();
+        sheets[i].mesh.positions = after.clone();
+        moved.push((before, after));
+    }
+    for &i in &hung {
+        if sheets[i].role == Role::Cloth {
+            continue;
+        }
+        for p in sheets[i].mesh.positions.iter_mut() {
+            let mut best = (f32::MAX, Vec3::ZERO);
+            for (before, after) in &moved {
+                for (b, a) in before.iter().zip(after) {
+                    let d = b.distance_squared(*p);
+                    if d < best.0 {
+                        best = (d, *a - *b);
+                    }
+                }
+            }
+            *p += best.1;
+        }
+    }
+}
+
 /// Weights averaged with those of the neighbours a few times over, as far as `amount` says.
 fn smooth_weights(mesh: &Mesh, weights: &mut [Weights], rounds: usize, amount: impl Fn(Vec3) -> f32) {
     let n = weights.len();
@@ -1255,6 +1363,7 @@ pub fn make(form: Form, garments: Vec<Garment>, detail: f32) -> Outfit {
     let mut sheets = Vec::new();
     let mut springs = Vec::new();
     for (garment, spec) in garments.iter().enumerate() {
+        let under = layers.len();
         let mut tailor = Tailor { form: form.clone(), layers, sheets, garment, spec, detail };
         let mut chains = Vec::new();
         match spec.kind {
@@ -1270,6 +1379,7 @@ pub fn make(form: Form, garments: Vec<Garment>, detail: f32) -> Outfit {
         }
         springs.push(chains);
         (layers, sheets) = (tailor.layers, tailor.sheets);
+        drape_on_body(&form, &layers[..under], &mut sheets, garment, spec);
     }
     let _ = mirrored_bone;
     Outfit { detail, form, sheets, garments, springs, layers }

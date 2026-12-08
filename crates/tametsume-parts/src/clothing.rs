@@ -3,8 +3,10 @@
 //! figure. See `spec.rs` for the file, `garments.rs` for the cloth, `checks.rs` for the judging.
 
 mod checks;
+mod cloth;
 mod form;
 mod garments;
+mod motion;
 mod shell;
 mod spec;
 #[cfg(test)]
@@ -22,6 +24,7 @@ preset = \"uniform\"      # optional outfit to start from: uniform, suit, casual
 detail = 1.0             # 0.6 to 2, how fine the cloth is meshed
 [[clothing.garment]]     # up to 7; added after the preset's garments
 type = \"shirt\"         # shirt jacket coat trousers shorts skirt bodysuit stockings gloves
+fabric = \"cotton\"     # cotton wool denim silk leather armour: how it stretches, bends and hangs (a default per type)
 color = \"#f0f0f4\"      # shade (default: a darker tone of color) and trim are colors too
 
 Numbers, each checked against its range (a wrong key or number says what is allowed):
@@ -47,7 +50,9 @@ Issues (error unless marked warning; each message says what to change):
   layers_cross_posed   (warning) the same in a pose
   open_seam            an open edge that is not a hem, cuff, neck or front, or a stray triangle: a hole
   tears                skin weights stretch cloth to over three times its length in a pose (a warning when the body's own skin stretches as much)
-  hem_in_legs          a skirt or coat tail is walked through by the legs
+  hem_in_legs          the cloth, let fall under gravity and walked on in a stride, is stretched past its fabric's limit by the legs
+  cloth_unstable       the cloth simulation blew up (not finite, or its energy ran away): stiffer fabric or fewer details
+  cloth_frozen         (warning) hanging cloth did not move at all when the body did: pinned or inside the body
   arm_in_cloth         (warning) a hanging hem reaches the arms at rest
   hidden               a garment is mostly inside the body and never shows
   covered_up           (warning) a garment lies wholly under the ones over it

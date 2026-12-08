@@ -326,8 +326,9 @@ type = \"jacket\"
 }
 
 #[test]
-fn arm_in_cloth_is_reported_for_a_wide_skirt() {
-    let (outfit, w) = outfit_from("[[garment]]\ntype = \"skirt\"\nflare = 1.0\nlength = 0.8\nlooseness = 1.0\n", "standard");
+fn arm_in_cloth_is_reported_for_a_long_coat() {
+    let (outfit, w) = outfit_from("preset = \"traveler\"
+", "standard");
     let v = verdict(&outfit, &w, &[]);
     assert!(v.issues.iter().any(|i| i.code == "arm_in_cloth" && i.level == "warning"));
 }

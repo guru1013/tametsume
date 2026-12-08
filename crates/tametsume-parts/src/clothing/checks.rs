@@ -307,9 +307,9 @@ pub struct Verdict {
 }
 
 /// Every code this harness can report; the guide lists each.
-pub const CODES: [&str; 13] = [
+pub const CODES: [&str; 15] = [
     "skin_through", "bare_skin", "skin_posed", "fold_pinch", "layers_cross", "layers_cross_posed", "open_seam", "tears", "hem_in_legs",
-    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles",
+    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen",
 ];
 
 fn issue(level: &'static str, code: &'static str, message: String) -> Issue {
@@ -547,7 +547,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
         for outer in 1..outfit.garments.len() {
             let hangs = outfit.sheets.iter().any(|s| s.garment == outer && s.drape && s.role == Role::Cloth);
             // A hanging hem is not carried by the legs: it is judged walking, below.
-            if m.is_some() && hangs && pose != "walk" {
+            if m.is_some() && hangs {
                 continue;
             }
             let over_all = cloth_tris(outfit, m, |s| s.garment == outer);
@@ -611,7 +611,6 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
         let posed_body = body.posed(&m);
         let (found, at) = pokes(outfit, &body, &covered, Some(&m), Some(&posed_body));
         let mut entry = serde_json::Map::new();
-        let hem = pose.name == "walk";
         for (&g, &(n, depth, _, at)) in &cloth_in_skin(outfit, &body, Some(&m), Some(Fault::Fold)) {
             entry.insert(format!("fold_pinch_{}", g + 1), json!({ "points": n, "max_mm": depth * 1000.0 }));
             if n > 60 {
@@ -675,48 +674,30 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
             issues.push(issue(if stretched > 20 + own / 4 && worst.0 >= 5.0 { "error" } else { "warning" }, "tears", format!("in `{}` {stretched} edges of cloth stretch to over three times their length (worst x{:.1} in `{}`): its skin weights pull it apart", pose.name, worst.0, worst.1)));
         }
 
-        // A hanging hem against the legs.
-        let hanging = cloth_tris(outfit, Some(&m), |s| s.drape);
-        let rest_hanging = cloth_tris(outfit, None, |s| s.drape);
-        if !hanging.tri.is_empty() {
-            let mut through: BTreeMap<u32, (usize, f32)> = BTreeMap::new();
-            for s in body.samples.iter().filter(|s| s.area.is_some_and(|a| a.0.contains("Leg") || a.0 == "hips")) {
-                let (p, _) = skin(&m, &s.w, s.p, s.n);
-                let axis = vec3(0.0, s.p.y, 0.0);
-                let crossed = |tris: &Tris, from: Vec3, to: Vec3| {
-                    let d = to - from;
-                    let length = d.length();
-                    let mut who = None;
-                    tris.along(from, d / length.max(1e-6), 0.0, (length - 0.004).max(0.0), |t, owner, facing| {
-                        if facing > 0.0 {
-                            who = Some((owner, length - t));
-                        }
-                    });
-                    who
-                };
-                if crossed(&rest_hanging, axis, s.p).is_some() {
-                    continue;
-                }
-                // A hip that moved sideways takes the axis with it.
-                let (centre, _) = skin(&m, &form_hip_weights(), axis, Vec3::Y);
-                if let Some((g, d)) = crossed(&hanging, vec3(centre.x, p.y, centre.z), p) {
-                    let e = through.entry(g).or_insert((0, 0.0));
-                    e.0 += 1;
-                    e.1 = e.1.max(d);
-                }
+        pose_report.insert(pose.name.into(), Value::Object(entry));
+    }
+
+    // Hanging cloth under a stride: the cloth of `cloth.rs` carried by the hips, the legs in its way.
+    if only.is_none_or(|o| o.contains(&"walk")) {
+        let walk = poses().into_iter().find(|p| p.name == "walk").unwrap();
+        let mut report = Vec::new();
+        for sw in super::motion::simulate(outfit, wearer, &walk, 30, 15, 4) {
+            let limit = super::cloth::fabric(outfit.garments[sw.garment].fabric).map_or(0.05, |f| f.limit);
+            report.push(json!({ "garment": sw.garment + 1, "overstretched_edges": sw.overstretched, "worst_strain": sw.worst_strain, "peak_energy_j": sw.peak_energy, "travelled_m": sw.travelled }));
+            if !sw.finite || sw.peak_energy > 50.0 {
+                issues.push(issue("error", "cloth_unstable", format!("{} blows up under the stride (peak energy {:.1} J): its pattern has edges that cannot be satisfied together", label(outfit, sw.garment as u32), sw.peak_energy)));
+            } else if sw.overstretched > 12 {
+                issues.push(issue(
+                    "error",
+                    "hem_in_legs",
+                    format!("walking, {} would have to stretch {} edges by up to {:.0} percent (the fabric gives {:.0}) to let the legs through; make it wider (`flare`, `looseness`) or open at the front", label(outfit, sw.garment as u32), sw.overstretched, sw.worst_strain * 100.0, limit * 100.0),
+                ));
             }
-            for (&g, &(n, depth)) in &through {
-                entry.insert(format!("hem_in_legs_{}", g + 1), json!({ "samples": n, "max_mm": depth * 1000.0 }));
-                if hem && n > 14 {
-                    issues.push(issue(
-                        "error",
-                        "hem_in_legs",
-                        format!("walking, the legs go through {} in {n} places, up to {:.0} mm; make it wider (`flare`, `looseness`) or open at the front", label(outfit, g), depth * 1000.0),
-                    ));
-                }
+            if sw.travelled < 0.004 {
+                issues.push(issue("warning", "cloth_frozen", format!("{} does not move when the body does: it is pinned or too stiff to swing", label(outfit, sw.garment as u32))));
             }
         }
-        pose_report.insert(pose.name.into(), Value::Object(entry));
+        metrics.insert("walk_cloth".into(), json!(report));
     }
 
     // Open edges.
@@ -770,14 +751,11 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
     Ok(Verdict { issues, metrics: Value::Object(metrics), covers })
 }
 
-fn form_hip_weights() -> Weights {
-    [(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]
-}
 
 /// Open and unusual edges of a garment's cloth, welded by position.
 pub fn open_edges(outfit: &Outfit, g: usize) -> (usize, usize, usize, Option<Vec3>) {
     let sheets: Vec<&Sheet> = outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth).collect();
-    let mut edges: HashMap<(u32, u32), Vec<(usize, Vec3, Vec3)>> = HashMap::new();
+    let mut edges: HashMap<(u32, u32), Vec<(usize, Vec3, Vec3, Vec3)>> = HashMap::new();
     let mut stray = 0;
     let every: Vec<Vec3> = sheets.iter().flat_map(|s| s.mesh.positions.iter().copied()).collect();
     let joined = super::shell::weld_map(&every, super::garments::WELD);
@@ -792,7 +770,7 @@ pub fn open_edges(outfit: &Outfit, g: usize) -> (usize, usize, usize, Option<Vec
             for k in 0..3 {
                 let (a, b) = (w[k], w[(k + 1) % 3]);
                 let (pa, pb) = (s.mesh.positions[t[k] as usize], s.mesh.positions[t[(k + 1) % 3] as usize]);
-                edges.entry((a.min(b), a.max(b))).or_default().push((si, (pa + pb) / 2.0, s.mesh.normals[t[k] as usize]));
+                edges.entry((a.min(b), a.max(b))).or_default().push((si, (pa + pb) / 2.0, s.mesh.normals[t[k] as usize], (s.pattern[t[k] as usize] + s.pattern[t[(k + 1) % 3] as usize]) / 2.0));
             }
         }
         offset += s.mesh.positions.len();
@@ -807,8 +785,8 @@ pub fn open_edges(outfit: &Outfit, g: usize) -> (usize, usize, usize, Option<Vec
         if list.len() != 1 {
             continue;
         }
-        let (si, mid, n) = list[0];
-        if sheets[si].openings.iter().any(|f| f(mid).abs() < 0.005) {
+        let (si, mid, n, cut) = list[0];
+        if sheets[si].openings.iter().any(|f| f(cut).abs() < 0.005) {
             continue;
         }
         // Buried in the same garment: a join that is meant to be hidden.

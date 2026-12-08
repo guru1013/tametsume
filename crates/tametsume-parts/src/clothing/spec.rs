@@ -78,6 +78,8 @@ pub struct Garment {
     pub pleats: u32,
     pub rise: f32,
     pub top: f32,
+    /// Which cloth it is cut from (`cloth.rs`): how heavy, how it folds, how far it gives.
+    pub fabric: &'static str,
 }
 
 /// A number's name, its range for a kind, and what it means.
@@ -127,6 +129,13 @@ fn base(kind: Kind) -> Garment {
         pleats: 0,
         rise: 0.5,
         top: 0.25,
+        fabric: match kind {
+            Kind::Coat | Kind::Jacket | Kind::Skirt => "wool",
+            Kind::Trousers => "denim",
+            Kind::Bodysuit | Kind::Stockings => "silk",
+            Kind::Gloves => "leather",
+            _ => "cotton",
+        },
     };
     match kind {
         Kind::Shirt => {
@@ -223,6 +232,12 @@ pub fn parse_garment(table: &toml::Table) -> Result<Garment, String> {
                     _ => shade = Some(c),
                 }
             }
+            "fabric" => {
+                let text = value.as_str().unwrap_or("");
+                g.fabric = super::cloth::FABRICS.iter().find(|f| f.name == text).map(|f| f.name).ok_or_else(|| {
+                    format!("{name}: fabric `{text}`; one of {}", super::cloth::FABRICS.map(|f| f.name).join(", "))
+                })?;
+            }
             "collar" => {
                 let text = value.as_str().unwrap_or("");
                 if !kind.collars().contains(&text) {
@@ -243,7 +258,7 @@ pub fn parse_garment(table: &toml::Table) -> Result<Garment, String> {
             }
             _ => {
                 if !kind.numbers().contains(&key) {
-                    let mut known: Vec<&str> = vec!["type", "color", "shade", "trim"];
+                    let mut known: Vec<&str> = vec!["type", "color", "shade", "trim", "fabric"];
                     if !kind.collars().is_empty() {
                         known.push("collar");
                     }
