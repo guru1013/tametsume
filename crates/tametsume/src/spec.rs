@@ -28,6 +28,9 @@ pub struct PoseSpec {
     pub spin: Option<f32>,
     /// Chest twist and bend relative to the pelvis.
     pub chest_turn: Option<V3>,
+    /// The lower back, as `chest_turn`, when it should bend differently from the chest: an
+    /// S curve or a pushed-out belly. Without it the spine bends evenly.
+    pub waist_turn: Option<V3>,
     /// Head direction relative to the character, not the chest: the eyes stay on target.
     pub head_turn: Option<V3>,
     /// Right wrist, measured from the ground point under the pelvis.

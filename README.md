@@ -30,6 +30,24 @@ Exit code 0: fine. 1: the weapon passes through the body. 2: bad input. `--video
 
 ![contact sheet](docs/sheet.png)
 
+### As an MCP server
+
+`tametsume mcp` speaks the Model Context Protocol on stdin and stdout, for agents without a
+shell. Build once, then register the binary with your client, for example:
+
+```
+cargo build --release
+claude mcp add tametsume -- /path/to/target/release/tametsume mcp
+```
+
+| tool | does |
+|---|---|
+| `guide` | the motion file format and what to change for each issue |
+| `compile` | takes the motion's text or path; returns the report, the contact sheet and any `moments` large |
+| `judge` | checks a finished `*.clip.json`, from this tool or another |
+
+Relative paths are read from the directory the client starts the server in.
+
 ## The motion file
 
 Positions are `[right, up, forward]` in metres from the character's point of view. A pose lists
@@ -68,7 +86,8 @@ The file is the reference: see [spec.rs](crates/tametsume/src/spec.rs) for every
 
 Clips drive 52 joints: 22 for the body and 15 in each hand. You do not key them one by one.
 Collarbones follow the arms, the twist climbs the spine, toes point once a foot leaves the
-floor, and a hand is one word:
+floor, and a hand is one word. The spine follows `chest_turn` evenly; give `waist_turn` as
+well to bend the lower back differently, for an S curve:
 
 ```toml
 left_fingers = "seal"                    # two fingers up

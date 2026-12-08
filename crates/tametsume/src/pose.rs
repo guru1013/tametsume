@@ -99,7 +99,8 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
     for p in chain.iter().rev() {
         apply(&mut pose, p)?;
     }
-    pose.waist_turn = pose.chest_turn;
+    // `chain` runs from this pose to its oldest ancestor: the nearest one that says wins.
+    pose.waist_turn = chain.iter().find_map(|p| p.waist_turn).map_or(pose.chest_turn, Into::into);
     Ok(pose)
 }
 

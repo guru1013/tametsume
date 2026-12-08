@@ -5,6 +5,7 @@ pub mod check;
 pub mod compile;
 pub mod hand;
 pub mod limits;
+pub mod mcp;
 pub mod pose;
 pub mod preview;
 pub mod skeleton;
@@ -49,6 +50,41 @@ fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], de
     };
     let clip = compile::compile(&spec, skeleton, previous.as_ref()).map_err(fail)?;
     Ok(Loaded { clip, previous })
+}
+
+/// A motion compiled, judged and written out.
+pub struct Built {
+    pub clip: Clip,
+    pub report: serde_json::Value,
+    /// No issue is an error.
+    pub ok: bool,
+}
+
+/// A motion's name goes into file names, so it cannot be a path.
+pub(crate) fn safe_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") {
+        return Err(format!("`name` = \"{name}\" cannot be used as a file name"));
+    }
+    Ok(())
+}
+
+/// Compile the motion at `path`, judge it, and write `<name>.clip.json` and
+/// `<name>.sheet.png` into `out`.
+pub fn build(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Built, String> {
+    let start = std::time::Instant::now();
+    let Loaded { clip, previous } = load(path, skeleton, set)?;
+    safe_name(&clip.name)?;
+    let report = check::check(&clip, previous.as_ref());
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));
+    std::fs::write(file(".clip.json"), compile::export(&clip, skeleton).to_string()).map_err(|e| e.to_string())?;
+    preview::sheet(&clip).save(&file(".sheet.png"))?;
+    let ok = !report.issues.iter().any(|i| i.level == "error");
+    let mut report = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+    report["clip"] = file(".clip.json").display().to_string().into();
+    report["sheet"] = file(".sheet.png").display().to_string().into();
+    report["ms"] = (start.elapsed().as_millis() as u64).into();
+    Ok(Built { clip, report, ok })
 }
 
 /// Joint-limit report for a `*.clip.json`, whether this tool made it or an exporter did.

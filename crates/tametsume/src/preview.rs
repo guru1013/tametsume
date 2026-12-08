@@ -117,15 +117,34 @@ impl Image {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.w as u32, self.h as u32);
+        std::fs::write(path, self.png()?).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Half the size each way, averaging, for sending over a wire.
+    pub fn half(&self) -> Image {
+        let mut out = Image::new(self.w / 2, self.h / 2);
+        for y in 0..out.h {
+            for x in 0..out.w {
+                for k in 0..3 {
+                    let at = |dx: usize, dy: usize| self.rgb[((2 * y + dy) * self.w + 2 * x + dx) * 3 + k] as u16;
+                    out.rgb[(y * out.w + x) * 3 + k] = ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
+                }
+            }
+        }
+        out
+    }
+
+    pub fn png(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, self.w as u32, self.h as u32);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
         encoder
             .write_header()
             .and_then(|mut w| w.write_image_data(&self.rgb))
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        Ok(bytes)
     }
 }
 
@@ -376,10 +395,18 @@ pub fn sheet(clip: &Clip) -> Image {
     out
 }
 
+/// One frame from the three-quarter and side views, side by side.
+pub fn moment(clip: &Clip, frame: usize) -> Image {
+    let (w, h) = (480, 600);
+    let mut out = Image::new(w * 2, h);
+    out.blit(&render(clip, frame, THREE_QUARTER, w, h), 0, 0);
+    out.blit(&render(clip, frame, SIDE, w, h), w, 0);
+    out
+}
+
 /// Two views side by side, one PNG per frame, for encoding to video.
 pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let (w, h) = (480, 600);
     let mut written = 0;
     for i in 0..clip.frames.len() {
         // Hold the hit frame for its hit-stop.
@@ -387,9 +414,7 @@ pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
             .filter(|(t, _)| (**t * FPS as f32).round() as usize == i)
             .map(|(_, s)| *s)
             .sum();
-        let mut out = Image::new(w * 2, h);
-        out.blit(&render(clip, i, THREE_QUARTER, w, h), 0, 0);
-        out.blit(&render(clip, i, SIDE, w, h), w, 0);
+        let out = moment(clip, i);
         for _ in 0..=(stop * FPS as f32).round() as usize {
             out.save(&dir.join(format!("{written:04}.png")))?;
             written += 1;

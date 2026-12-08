@@ -407,3 +407,24 @@ fn forearms_through_each_other_are_reported() {
     assert!(crossed(0.0));
     assert!(!crossed(0.07));
 }
+
+#[test]
+fn the_lower_back_can_bend_against_the_chest() {
+    let spec: crate::spec::MotionSpec = toml::from_str(
+        "name='s'
+[poses.a]
+waist_turn=[0.0, 60.0, 0.0]
+chest_turn=[0.0, -20.0, 0.0]
+[[keys]]
+t=0.0
+pose='a'
+[[keys]]
+t=0.2
+pose='a'",
+    )
+    .unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    // Forward is -Z: the lower back leans into it while the upper chest leans away.
+    let lean = |b: Bone| -(clip.frames[0].rotation[b as usize] * glam::Vec3::Y).z;
+    assert!(lean(Bone::Spine) > 0.2 && lean(Bone::UpperChest) < -0.2, "{} {}", lean(Bone::Spine), lean(Bone::UpperChest));
+}

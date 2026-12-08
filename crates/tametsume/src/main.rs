@@ -1,11 +1,13 @@
 //! `tametsume <motion.toml>... [--out dir] [--skeleton skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]`
+//! `tametsume mcp` serves the Model Context Protocol on stdin and stdout.
 
-use tametsume::compile::{Clip, FPS, export, join};
+use tametsume::compile::{Clip, FPS, join};
 use tametsume::skeleton::Skeleton;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume <motion.toml>... [--out dir] [--skeleton skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]";
+const USAGE: &str = "usage: tametsume <motion.toml>... [--out dir] [--skeleton skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]
+       tametsume mcp";
 
 fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
     let frames = out.join(format!("{}-frames", clip.name));
@@ -23,29 +25,21 @@ fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
 }
 
 fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, set: &[(String, f32)]) -> Result<(bool, Clip), String> {
-    let start = std::time::Instant::now();
-    let tametsume::Loaded { clip, previous } = tametsume::load(Path::new(path), skeleton, set)?;
-    let report = tametsume::check::check(&clip, previous.as_ref());
-
-    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));
-    std::fs::write(file(".clip.json"), export(&clip, skeleton).to_string())
-        .map_err(|e| e.to_string())?;
-    tametsume::preview::sheet(&clip).save(&file(".sheet.png"))?;
+    let built = tametsume::build(Path::new(path), out, skeleton, set)?;
     if video {
-        video_of(&clip, out)?;
+        video_of(&built.clip, out)?;
     }
-
-    let ok = !report.issues.iter().any(|i| i.level == "error");
-    let mut json = serde_json::to_value(&report).map_err(|e| e.to_string())?;
-    json["sheet"] = file(".sheet.png").display().to_string().into();
-    json["ms"] = (start.elapsed().as_millis() as u64).into();
-    println!("{json}");
-    Ok((ok, clip))
+    println!("{}", built.report);
+    Ok((built.ok, built.clip))
 }
 
 fn run() -> Result<bool, String> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "mcp") {
+        let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
+        tametsume::mcp::serve(input, output).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     let mut files = Vec::new();
     let mut out = PathBuf::from("out");
     let mut skeleton = Skeleton::default();
