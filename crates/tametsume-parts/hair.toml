@@ -8,7 +8,7 @@ shade = "#80573f"
 volume = 0.6
 bangs = { style = "parted", length = 0.53, clumps = 7, part = 0.2 }
 sides = { length = 1.1, clumps = 2, curl = 0.6 }
-back = { length = 1.12, clumps = 5, curl = 0.7, volume = 0.65, flare = 0.4 }
+back = { length = 1.12, clumps = 5, curl = 0.7, volume = 0.5, flare = 0.1 }
 
 [long_straight]
 color = "#33406b"

@@ -49,6 +49,7 @@ Issues (all errors unless marked):
   back_gap          slits in the hanging back hair seen from behind: more back.volume
   sawtooth          (error) bangs or back hem end in many small teeth of one size: use 5 to 9 clumps of different lengths, or 3 to 6 big locks at the back
   hugs_skull        (warning) the hair lies on the skull like a wig: raise volume (outline wider than the skull by 1.2, crown rise 0.04)
+  shoulder_shelf    (warning) hair lies flat at shoulder height instead of hanging: less flare, swell or lean
   smooth_helmet     (warning) hardly any lock shapes in the outline at game size: pointed
                     tips, fewer and deeper clumps, bangs, tails or spikes
   too_many_triangles  over triangle_budget: fewer clumps, spikes or shorter hair
@@ -62,7 +63,7 @@ hit radius), the vertices that follow them, and head, neck and chest colliders.
 pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     let spec = spec::Spec::parse(spec)?;
     let mut head = Head::new(wearer);
-    head.puff = 0.02 + 0.07 * spec.num("volume");
+    head.puff = 0.015 + 0.045 * spec.num("volume");
     let mut hair = styles::Hair { head, spec: &spec, sections: Vec::new(), chains: Vec::new() };
     hair.cap();
     hair.bangs();
@@ -86,7 +87,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
         };
         // Tails hang round the skull as well as the shoulders.
         let all = section.name == "tails";
-        for surface in [&mut section.lit, &mut section.shade] {
+        for surface in [&mut section.lit, &mut section.shade, &mut section.light] {
             for p in &mut surface.positions {
                 if p.y < -0.5 || all {
                     *p = head.clear(*p, 0.03, vec3(p.x.signum() * across, 0.0, front).normalize());
@@ -122,12 +123,20 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     let mut bindings = serde_json::Map::new();
     for section in &hair.sections {
         let tie = section.name == "tie";
-        for (surface, shade) in [(&section.lit, false), (&section.shade, true)] {
+        for (surface, kind) in [(&section.lit, 0), (&section.shade, 1), (&section.light, 2)] {
             if surface.indices.is_empty() {
                 continue;
             }
-            let name = if shade { format!("{}_shade", section.name) } else { section.name.to_string() };
-            let color = spec.color(if tie { "tie_color" } else if shade { "shade" } else { "color" });
+            let name = match kind {
+                1 => format!("{}_shade", section.name),
+                2 => format!("{}_light", section.name),
+                _ => section.name.to_string(),
+            };
+            let mut color = spec.color(if tie { "tie_color" } else if kind == 1 { "shade" } else { "color" });
+            if kind == 2 {
+                // The highlight: the base colour lifted a third of the way to white.
+                color = color.map(|c| (c as f32 + (255.0 - c as f32) * 0.24 + 12.0).min(255.0) as u8);
+            }
             let bound: Vec<Value> = surface
                 .follow
                 .iter()

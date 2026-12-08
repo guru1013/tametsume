@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Issue, Piece};
-use glam::vec2;
+use glam::{vec2, vec3, Vec3};
 use tametsume_character::mesh::{Image, Material, Mesh, Model, Part as Surface, Primitive};
 use tametsume_character::render::{Renderer, View};
 
@@ -549,7 +549,7 @@ fn pictures() {
         sheet.blit(&rows[0], 0, 0);
         sheet.blit(&rows[1], 0, rows[0].height);
         std::fs::write(dir.join(format!("{name}.png")), sheet.png().unwrap()).unwrap();
-        println!("{name}: {} triangles, {:?} {} stand_off {} bangs {} hem {}", part.metrics["triangles"], codes(&part), part.metrics["outline_shapes"], part.metrics["stand_off"], part.metrics["bangs_teeth"], part.metrics["hem_teeth"]);
+        println!("{name}: {} triangles, {:?} {} stand_off {} shelf {} bangs {} hem {}", part.metrics["triangles"], codes(&part), part.metrics["outline_shapes"], part.metrics["stand_off"], part.metrics["shoulder_shelf"], part.metrics["bangs_teeth"], part.metrics["hem_teeth"]);
     }
 }
 
@@ -599,4 +599,40 @@ fn hugs_skull_fires_on_a_wig_and_the_presets_stand_off_the_head() {
         let [wide, deep, rise] = [0, 1, 2].map(|i| part.metrics["stand_off"][i].as_f64().unwrap());
         assert!(wide >= 1.2 && deep >= 1.15 && rise >= 0.04, "{name}: {wide} {deep} {rise}");
     }
+}
+
+#[test]
+fn shoulder_shelf_fires_on_a_flat_ledge_and_not_on_the_presets() {
+    let wearer = Wearer::new("standard").unwrap();
+    let head = geo::Head::new(&wearer);
+    let at = |x: f32, z: f32| head.world(vec3(x, -0.7, z));
+    let positions = vec![at(0.4, -0.3), at(0.9, -0.3), at(0.9, 0.3), at(0.4, 0.3)];
+    let normals = vec![Vec3::Y; 4];
+    let mut ledge = Part { pieces: vec![Piece { name: "back".into(), color: [90, 90, 90], positions, normals, indices: vec![0, 1, 2, 0, 2, 3], weights: Vec::new(), bone: 4 }], ..Part::default() };
+    check::run(&mut ledge, &wearer, 20000);
+    fires(&ledge, "shoulder_shelf");
+    for name in names() {
+        let part = built(&preset(name), "standard");
+        assert!(part.metrics["shoulder_shelf"].as_f64().unwrap() < 0.04, "{name}");
+    }
+}
+
+#[test]
+#[ignore = "debug"]
+fn widths() {
+    let name = std::env::var("PART_ONLY").unwrap();
+    let wearer = Wearer::new("standard").unwrap();
+    let head = geo::Head::new(&wearer);
+    let part = built(&preset(&name), "standard");
+    for y in [0.3f32, 0.2, 0.1, 0.0, -0.2, -0.4] {
+        let sk = head.skin(std::f32::consts::FRAC_PI_2, head.phi_at(std::f32::consts::FRAC_PI_2, y)).x.abs();
+        let mut line = format!("y {y:.1} skull {sk:.2}:");
+        for pc in &part.pieces {
+            let m = pc.positions.iter().map(|p| head.local(*p)).filter(|v| (v.y - y).abs() < 0.04).map(|v| v.x.abs()).fold(0.0f32, f32::max);
+            line += &format!(" {}={m:.2}", pc.name);
+        }
+        println!("{line}");
+    }
+    let pc = part.pieces.iter().find(|p| p.name == "back").unwrap();
+    for p in pc.positions.iter().map(|p| head.local(*p)).filter(|v| (v.y - 0.3).abs() < 0.04 && v.x.abs() > 0.5).take(6) { println!("V {p:?} dist {:.3} head.size {}", head.distance(head.world(p)), head.size); }
 }

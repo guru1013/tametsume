@@ -138,7 +138,7 @@ fn between(chains: &[(usize, Vec<Vec3>)], u: f32, at: Vec3) -> [Option<Follow>; 
 
 impl Hair<'_> {
     fn lift(&self) -> f32 {
-        0.045 + 0.04 * self.spec.num("volume")
+        0.035 + 0.02 * self.spec.num("volume")
     }
 
     fn chain(&mut self, name: String, joints: Vec<Vec3>, section: &str, radius: f32) -> (usize, Vec<Vec3>) {
@@ -301,7 +301,7 @@ impl Hair<'_> {
         let tip = Tip::of(s.text("sides.tip"));
         let end = 0.5 - length;
         let lift = self.lift() + 0.008;
-        let thick = 0.04 + 0.06 * volume;
+        let thick = 0.03 + 0.04 * volume;
         let mut section = Section { name: "sides", ..Default::default() };
         let rows = (10.0 + length * 7.0).clamp(12.0, 26.0) as usize;
         for side in [1.0f32, -1.0] {
@@ -314,8 +314,8 @@ impl Hair<'_> {
                 leave_y: -0.02,
                 lift: lift - 0.006 * from,
                 curl,
-                flare: 0.15,
-                swell: 0.2,
+                flare: 0.03,
+                swell: 0.08,
                 toward: Vec3::Z,
                 room: 0.4 * thick + 0.012,
                 lean: 0.3,
@@ -348,8 +348,8 @@ impl Hair<'_> {
         let short = 1.0 - smooth(0.75, 1.0, length);
         let leave_y = lerp(-0.02, -0.32, short);
         let rows = (11.0 + length * 7.0).clamp(14.0, 28.0) as usize;
-        let thick = 0.07 + 0.09 * volume;
-        let edge: f32 = 1.30;
+        let thick = 0.03 + 0.04 * volume;
+        let edge: f32 = lerp(1.30, 1.5, smooth(0.8, 1.6, length));
         let make = |layer: usize, u: f32, cut: f32| {
             let theta = lerp(edge, TAU - edge, u);
             let root = lerp(theta, PI, 0.25) + (1.0 - edge) * (1.0 - 2.0 * u);
@@ -385,8 +385,8 @@ impl Hair<'_> {
             let u = (i as f32 + 0.5) / clumps as f32;
             let cut = 0.16 * vary(i, 51.0) + if i % 2 == 1 { 0.14 } else { 0.0 };
             let mut fall = make(0, u, cut);
-            fall.lift += 0.05 * (i % 2) as f32;
-            let width = spacing * (0.46 + 0.4 * volume) * 2.3 * (0.92 + 0.16 * vary(i, 52.0).abs());
+            fall.lift += 0.03 * (i % 2) as f32;
+            let width = spacing * (0.46 + 0.4 * volume) * 0.95 * (0.92 + 0.16 * vary(i, 52.0).abs());
             let bind = |at: Vec3| between(&chains, u, at);
             self.strand(&mut section, &fall, rows, width, thick, tip, false, &bind);
         }

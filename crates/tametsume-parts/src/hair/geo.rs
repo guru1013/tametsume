@@ -151,6 +151,8 @@ pub struct Section {
     pub free: bool,
     pub lit: Surface,
     pub shade: Surface,
+    /// A lighter band along the crest of each lock.
+    pub light: Surface,
 }
 
 #[derive(Clone, Copy)]
@@ -387,19 +389,40 @@ fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], 
             vertices.push(Vertex { at: n.at + across * (a * n.width) + way * (o * n.thickness), follow: n.follow });
         }
     }
-    let mut faces: Vec<([usize; 3], bool)> = Vec::new();
-    for r in 0..nodes.len() - 1 {
+    // Class of each face: 0 lit, 1 shade, 2 highlight band along the crest, 3 dark line along the flow.
+    // The band and the line start and stop at a different place on each lock, so that they break
+    // across the locks the way the shine on hair does.
+    let rows = nodes.len() - 1;
+    let seed = (nodes[0].at.x * 91.7 + nodes[0].at.z * 53.3 + nodes[0].at.y * 17.1).sin() * 43758.5;
+    let h = |n: f32| ((seed * n).sin() * 0.5 + 0.5).fract();
+    let band = (h(1.3) * 0.18 + 0.08, 0.3 + 0.4 * h(2.1));
+    let line = (h(3.7) * 0.25 + 0.2, 0.35 + 0.35 * h(5.9));
+    let in_band = |r: usize, (from, len): (f32, f32)| {
+        let k = r as f32 / rows as f32;
+        k >= from && k <= from + len
+    };
+    let flowing = false;
+    let mut faces: Vec<([usize; 3], u8)> = Vec::new();
+    for r in 0..rows {
         for k in 0..sides {
             let (a, b) = (r * sides + k, r * sides + (k + 1) % sides);
-            let inner = k >= shade_from;
-            faces.push(([a, a + sides, b + sides], inner));
-            faces.push(([a, b + sides, b], inner));
+            let class = if k >= shade_from {
+                1
+            } else if flowing && k == 1 && in_band(r, band) {
+                2
+            } else if flowing && k == shade_from - 1 && in_band(r, line) {
+                3
+            } else {
+                0
+            };
+            faces.push(([a, a + sides, b + sides], class));
+            faces.push(([a, b + sides, b], class));
         }
     }
     let last = (nodes.len() - 1) * sides;
     for k in 1..sides - 1 {
-        faces.push(([0, k, k + 1], true));
-        faces.push(([last, last + k + 1, last + k], false));
+        faces.push(([0, k, k + 1], 1));
+        faces.push(([last, last + k + 1, last + k], 0));
     }
     let volume: f32 = faces.iter().map(|(t, _)| vertices[t[0]].at.dot(vertices[t[1]].at.cross(vertices[t[2]].at))).sum();
     if volume < 0.0 {
@@ -407,9 +430,59 @@ fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], 
             f.0.swap(1, 2);
         }
     }
-    let pick = |inner: bool| faces.iter().filter(|f| f.1 == inner).map(|f| f.0).collect::<Vec<_>>();
-    add(&mut out.lit, &vertices, &pick(false), soft);
-    add(&mut out.shade, &vertices, &pick(true), soft);
+    let pick = |classes: [u8; 2]| faces.iter().filter(|f| classes.contains(&f.1)).map(|f| f.0).collect::<Vec<_>>();
+    add(&mut out.lit, &vertices, &pick([0, 0]), soft);
+    add(&mut out.shade, &vertices, &pick([1, 3]), soft);
+    add(&mut out.light, &vertices, &pick([2, 2]), soft);
+    if shade_from < sides && rows >= 8 {
+        // The shine: a ribbon on the crest that is narrow at both ends, starting and stopping
+        // at a different place on each lock. And a fine dark line along the flow beside it.
+        strip(&mut out.light, nodes, band, 0.1 + 0.07 * h(7.3), -0.08 + 0.18 * (h(4.1) - 0.5), 0.006);
+        strip(&mut out.shade, nodes, line, 0.07, -0.34, 0.004);
+    }
+}
+
+/// A thin ribbon laid on the surface of a lock along the rows `(from, length)` (fractions of
+/// the lock), `across` its width from the middle, `half` as wide as the lock at fullest and
+/// pointed at both ends.
+fn strip(out: &mut Surface, nodes: &[Node], (from, length): (f32, f32), half: f32, across: f32, lift: f32) {
+    let rows = nodes.len() - 1;
+    let (first, last) = ((from * rows as f32) as usize, (((from + length) * rows as f32) as usize).min(rows));
+    if last < first + 3 {
+        return;
+    }
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    let mut side = Vec3::X;
+    for r in first..=last {
+        let n = &nodes[r];
+        let i = r;
+        let along = (nodes[(i + 1).min(rows)].at - nodes[i.saturating_sub(1)].at).normalize_or(-Vec3::Y);
+        let way = (n.out - along * n.out.dot(along)).normalize_or(side.cross(along).normalize_or(Vec3::Z));
+        side = way.cross(along).normalize_or(side);
+        let t = (r - first) as f32 / (last - first) as f32;
+        let w = half * n.width * (std::f32::consts::PI * t).sin().powf(0.7);
+        // The crest of the lens ring lies at (-0.08, 1.0) of (width, thickness); the lower flank at (-0.34, 0.65).
+        let o = if across < -0.2 { 0.68 } else { 1.0 };
+        let mid = n.at + side * (across * n.width) + way * (o * n.thickness + lift);
+        vertices.push(Vertex { at: mid - side * w, follow: n.follow });
+        vertices.push(Vertex { at: mid + side * w, follow: n.follow });
+    }
+    for r in 0..last - first {
+        let a = r * 2;
+        let (p, q, u, v) = (a, a + 1, a + 2, a + 3);
+        triangles.push([p, u, q]);
+        triangles.push([q, u, v]);
+    }
+    // Face the way the lock faces.
+    let out_dir = nodes[(first + last) / 2].out;
+    for t in &mut triangles {
+        let [a, b, c] = t.map(|k| vertices[k].at);
+        if (b - a).cross(c - a).dot(out_dir) < 0.0 {
+            t.swap(1, 2);
+        }
+    }
+    add(out, &vertices, &triangles, 0.35);
 }
 
 /// The width of a lock along itself, 1 at its fullest.

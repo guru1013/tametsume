@@ -21,6 +21,7 @@ const SCALP_LIMIT: f32 = 0.004;
 const SKIN_METRES: f32 = 0.003;
 const GAP_LIMIT: f32 = 0.03;
 pub const SHAPE_LEAST: usize = 8;
+const SHELF_LIMIT: f32 = 0.04;
 
 type Triangle = [Vec3; 3];
 
@@ -594,6 +595,25 @@ pub fn stand_off(head: &Head, mesh: &Mesh) -> (f32, f32, f32) {
     (wide, deep, rise)
 }
 
+/// Area (head heights squared) of hair surface that faces nearly straight up at shoulder
+/// height beside the neck in the back and side hair: a shelf, where hair should fall. Tails
+/// that rest on the shoulders are not counted.
+pub fn shelf(mesh: &Mesh, pieces: &[Piece]) -> f32 {
+    mesh.triangles
+        .iter()
+        .zip(&mesh.piece)
+        .filter(|(_, p)| pieces[**p].name.starts_with("back") || pieces[**p].name.starts_with("sides"))
+        .map(|(t, _)| t)
+        .filter(|t| t.iter().all(|v| v.y < -0.45 && v.y > -1.3 && v.x.abs() > 0.3))
+        .map(|t| {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            (n.length() / 2.0, n.normalize_or_zero().y.abs())
+        })
+        .filter(|&(_, up)| up > 0.8)
+        .map(|(area, _)| area)
+        .sum()
+}
+
 pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
     let head = Head::new(wearer);
     let mesh = Mesh::new(&head, &part.pieces);
@@ -650,6 +670,10 @@ pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
     if wide < 1.2 || deep < 1.15 || rise < 0.04 {
         fail("warning", "hugs_skull", format!("the hair hugs the skull like a wig: outline {wide:.2}x the skull's width (want 1.2), {deep:.2}x its depth behind (want 1.15), crown rise {rise:.3} (want 0.04): raise volume"));
     }
+    let ledge = shelf(&mesh, &part.pieces);
+    if ledge > SHELF_LIMIT {
+        fail("warning", "shoulder_shelf", format!("{ledge:.3} head heights squared of hair lies flat at shoulder height, like a shelf: less flare and swell on the long locks, or more length so they hang"));
+    }
     let springs = part.meta["springs"].clone();
     let (still, hanging) = rigid(&head, &part.pieces, &springs);
     if hanging > 0 && still * 20 > hanging {
@@ -671,6 +695,7 @@ pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
         "clumps_detached": loose,
         "back_slits": round(gap),
         "outline_shapes": outline,
+        "shoulder_shelf": round(ledge),
         "stand_off": [round(wide), round(deep), round(rise)],
         "bangs_teeth": [fringe.count, round(fringe.spacing_cv), round(fringe.depth_cv)],
         "hem_teeth": [hemline.count, round(hemline.spacing_cv), round(hemline.depth_cv)],
