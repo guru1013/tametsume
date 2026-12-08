@@ -52,7 +52,9 @@ pub struct Head<'a> {
 /// Where the skull stops widening and the dome starts.
 const DOME: f32 = 0.62;
 const APEX_Z: f32 = -0.045;
-const NOSE_H: f32 = 0.268;
+/// Nose tip height. Anime faces keep it close under the eyes, with a short philtrum: about a
+/// quarter of the head height on the VRoid samples (0.237..0.261).
+const NOSE_H: f32 = 0.245;
 const TEMPLATE_NOSE: f32 = 0.018;
 
 /// Shape parameters that do nothing to a templated face.
@@ -281,9 +283,9 @@ impl<'a> Head<'a> {
             // Lips the profile can read: the upper lip a little ahead of the lower, a crease
             // between them and a hollow under the lower lip.
             let (mouth, y) = (self.layout().mouth_y, self.y(h));
-            let lips = 0.0015 * bump(y, mouth + 0.014, 0.012) + 0.0010 * bump(y, mouth - 0.016, 0.012)
-                - 0.0050 * bump(y, mouth, 0.0045)
-                - 0.0025 * bump(y, mouth - 0.042, 0.016);
+            let lips = 0.0026 * bump(y, mouth + 0.012, 0.010) + 0.0024 * bump(y, mouth - 0.014, 0.010)
+                - 0.0055 * bump(y, mouth, 0.0045)
+                - 0.0045 * bump(y, mouth - 0.040, 0.014);
             z += lips * (-(x / 0.06).powi(2)).exp();
             return z;
         }
@@ -436,7 +438,10 @@ impl<'a> Head<'a> {
             // back in under the cheekbone: the eye stays in light.
             let eye = (-((p.y - layout.eye_y) / 0.075).powi(2)).exp();
             let cheek = (-((p.y - (layout.eye_y - 0.13)) / 0.07).powi(2)).exp();
-            let across = (across * (1.0 - 0.10 * eye + 0.03 * cheek)).min(1.0);
+            // Above the eye the forehead rounds back toward the temple, so the edge leaves the
+            // brow ridge and curves out to the hairline instead of running straight up.
+            let forehead = smooth(layout.eye_y + 0.02, layout.brow_y + 0.10, p.y);
+            let across = (across * (1.0 - 0.10 * eye + 0.03 * cheek - 0.16 * forehead)).min(1.0);
             let turn = PI / 2.0 * across.powf(3.0);
             let forward = vec3(turn.sin() * p.x.signum(), 0.12 * rise.clamp(-1.0, 1.0), turn.cos()).normalize_or(Vec3::Z);
             let proxy = behind.lerp(forward, smooth(-0.14, 0.04, p.z)).normalize_or(Vec3::Z);

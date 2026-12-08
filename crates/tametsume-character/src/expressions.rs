@@ -179,6 +179,7 @@ struct Face {
     line: Box<dyn Fn(f32) -> f32>,
     half: f32,
     cheek: Vec3,
+    brow_weight: f32,
 }
 
 /// Where the lids of one eye end up at `x`.
@@ -205,7 +206,18 @@ impl Face {
         });
         let line = Box::new(mouth_line(c, &layout));
         let cheek = sliders::anchor(head, "cheek").expect("cheek anchor").0;
-        Face { head_y: (layout.chin_y, head.y(1.0)), layout, eyes, lids, lash, brows, line, half: mouth_half(c), cheek }
+        Face {
+            head_y: (layout.chin_y, head.y(1.0)),
+            layout,
+            eyes,
+            lids,
+            lash,
+            brows,
+            line,
+            half: mouth_half(c),
+            cheek,
+            brow_weight: crate::paint::brow_weight(c),
+        }
     }
 
     fn opening(&self, i: usize, x: f32, s: &Side) -> Opening {
@@ -248,9 +260,14 @@ impl Face {
             q += from_rest * vec2(0.34, 0.24) * s.n("iris_size") * inside * (1.0 - smooth(1.0, 1.7, r));
         }
         let y = if p.y >= o.was_upper {
-            // The lash line and the lid above it come down with the lid.
-            let band = self.lash * 1.6 + 0.008;
-            q.y + (o.upper - o.was_upper) * (1.0 - smooth(band, band + 0.07, p.y - o.was_upper))
+            // The lash line and the lid above it come down with the lid; the skin stretches
+            // back up to rest before the brow, so the brow keeps its shape.
+            // A low brow (common on male faces) leaves little room: the stretch then ends
+            // under the brow rather than dragging it down into a smear.
+            let brow = (height_at(&self.brows[i].2, p.x) - self.brow_weight * 0.8 - o.was_upper).max(0.008);
+            let band = (self.lash * 1.6 + 0.008).min(brow * 0.6);
+            let reach = (brow - band).clamp(0.003, 0.07);
+            q.y + (o.upper - o.was_upper) * (1.0 - smooth(band, band + reach, p.y - o.was_upper))
         } else if p.y <= o.was_lower {
             q.y + (o.lower - o.was_lower) * (1.0 - smooth(0.012, 0.065, o.was_lower - p.y))
         } else if o.upper - o.lower >= o.was_upper - o.was_lower {
@@ -417,8 +434,10 @@ fn mouth_points(face: &Face, head: &Head, parts: &Parts) -> Vec<Vec3> {
 pub fn mouth_texture(c: &Character, shaded: bool) -> Image {
     let lip = crate::paint::rgb(c.color("mouth.lip_color"));
     let ink = crate::paint::mix(lip, [0.12, 0.02, 0.04], 0.82);
-    let dark = crate::paint::mix(lip, [0.30, 0.04, 0.08], 0.70);
-    let tongue = crate::paint::mix(lip, [0.86, 0.40, 0.42], 0.60);
+    // The inside of a mouth reads as dark at any size: a deep maroon, the tongue only at the
+    // bottom.
+    let dark = crate::paint::mix(lip, [0.16, 0.02, 0.05], 0.85);
+    let tongue = crate::paint::mix(lip, [0.80, 0.36, 0.40], 0.55);
     let tooth = [0.99, 0.97, 0.96];
     let dim = |color: [f32; 3]| if shaded { crate::paint::mix(color, [0.35, 0.18, 0.22], 0.22) } else { color };
     let mut image = Image::new(8, 64, [0; 3]);

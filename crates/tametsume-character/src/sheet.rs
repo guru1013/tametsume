@@ -1,7 +1,7 @@
 //! The review sheet: the face from four sides, under five lights, and small and large.
 
 use crate::head::Head;
-use crate::mesh::{Image, Model};
+use crate::mesh::{Image, Model, Primitive};
 use crate::registry::Character;
 use crate::render::{Renderer, View};
 use glam::vec3;
@@ -87,12 +87,58 @@ const WIDTH: usize = 1920;
 const TOP: usize = 620;
 const MIDDLE: usize = 440;
 const BOTTOM: usize = 440;
+/// Two rows of expressions: from the front and turned 30 degrees.
+const EXPRESSION: usize = 300;
+
+/// The expressions on the sheet, with their labels. `None` is the resting face.
+pub const EXPRESSIONS: [(Option<&str>, &str); 7] = [
+    (None, "NEUTRAL"),
+    (Some("happy"), "HAPPY"),
+    (Some("angry"), "ANGRY"),
+    (Some("sad"), "SAD"),
+    (Some("surprised"), "SURPRISED"),
+    (Some("aa"), "AA"),
+    (Some("blink"), "BLINK"),
+];
+
+/// A copy of `model` wearing expression `name` in full; the copy has no morph targets.
+pub fn wearing(model: &Model, name: &str) -> Option<Model> {
+    let e = model.expressions.iter().find(|e| e.name == name)?;
+    let mut primitives: Vec<Primitive> = model
+        .primitives
+        .iter()
+        .map(|p| Primitive { part: p.part, group: p.group, mesh: p.mesh.clone(), material: p.material })
+        .collect();
+    for (index, offsets) in &e.targets {
+        for (p, d) in primitives[*index].mesh.positions.iter_mut().zip(offsets) {
+            *p += *d;
+        }
+    }
+    Some(Model {
+        primitives,
+        expressions: Vec::new(),
+        materials: model.materials.clone(),
+        textures: model.textures.clone(),
+        toony: model.toony,
+        shift: model.shift,
+        scale: model.scale,
+    })
+}
+
+/// The face from the brows to the chin, for an expression cell.
+pub fn expression_view(c: &Character, yaw: f32, width: usize, height: usize) -> View {
+    let layout = Head::new(c).layout();
+    let middle = (layout.brow_y + 0.04 + layout.chin_y - 0.03) / 2.0;
+    View { target: vec3(0.0, middle, 0.0), half: 0.36, ..View::face(yaw, width, height) }
+}
 
 pub fn render(c: &Character, model: &Model) -> Image {
     let head = Head::new(c);
     let layout = head.layout();
     let renderer = Renderer::new(model);
-    let mut sheet = Image::new(WIDTH, TOP + MIDDLE + BOTTOM, [255; 3]);
+    let expressive = !model.expressions.is_empty();
+    let rows = if expressive { 2 * EXPRESSION } else { 0 };
+    let mut sheet = Image::new(WIDTH, TOP + MIDDLE + BOTTOM + rows, [255; 3]);
     let mut cells: Vec<(View, usize, usize, &str)> = Vec::new();
     let mut cell = |view: View, x: usize, y: usize, text: &'static str| cells.push((view, x, y, text));
 
@@ -142,5 +188,32 @@ pub fn render(c: &Character, model: &Model) -> Image {
     }
     label(&mut distant, 10, 10, "GAME DISTANCE");
     sheet.blit(&distant, 1536, y);
+    if expressive {
+        let worn: Vec<(Option<Model>, &str)> =
+            EXPRESSIONS.iter().map(|(name, text)| (name.and_then(|n| wearing(model, n)), *text)).collect();
+        let width = WIDTH / EXPRESSIONS.len();
+        std::thread::scope(|scope| {
+            let mut drawn = Vec::new();
+            for (i, (posed, text)) in worn.iter().enumerate() {
+                for (row, yaw) in [0.0f32, 30.0].into_iter().enumerate() {
+                    let view = expression_view(c, yaw, width - 2, EXPRESSION - 2);
+                    let (x, y) = (i * width, TOP + MIDDLE + BOTTOM + row * EXPRESSION);
+                    let renderer = &renderer;
+                    drawn.push(scope.spawn(move || {
+                        let mut picture = match posed {
+                            Some(m) => Renderer::new(m).picture(&view),
+                            None => renderer.picture(&view),
+                        };
+                        label(&mut picture, 10, 10, if row == 0 { text } else { "30" });
+                        (picture, x, y)
+                    }));
+                }
+            }
+            for handle in drawn {
+                let (picture, x, y) = handle.join().expect("drawing an expression cell");
+                sheet.blit(&picture, x, y);
+            }
+        });
+    }
     sheet
 }

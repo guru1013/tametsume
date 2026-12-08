@@ -31,7 +31,9 @@ const fn r(name: &'static str, doc: &'static str, female: (f32, f32, f32), male:
 }
 
 pub const REFERENCES: &[Reference] = &[
-    r("face_width", "face width at the eyes / E", (1.43, 1.35, 1.52), (1.31, 1.22, 1.42), "face.width"),
+    // Widened toward the VRoid samples: with the eyes as low as theirs (check::LANDMARK_RANGES)
+    // E is shorter than in the drawings, and their whole head is 2.3 E wide at the eyes.
+    r("face_width", "face width at the eyes / E", (1.55, 1.40, 1.68), (1.42, 1.25, 1.55), "face.width"),
     r("jaw_at_mouth", "face width at the mouth / at the eyes", (0.77, 0.73, 0.81), (0.82, 0.77, 0.87), "face.jaw_width"),
     r("lower_jaw", "face width midway mouth to chin / at the eyes", (0.51, 0.45, 0.57), (0.56, 0.50, 0.64), "face.chin_point"),
     r("eye_width", "eye width / E", (0.39, 0.36, 0.43), (0.33, 0.29, 0.36), "eyes.width"),
@@ -40,7 +42,7 @@ pub const REFERENCES: &[Reference] = &[
     r("iris_height", "visible iris height / eye height", (0.90, 0.80, 0.97), (0.84, 0.74, 0.97), "eyes.iris.size"),
     r("iris_width", "iris width / visible iris height", (0.78, 0.70, 0.88), (0.85, 0.74, 1.00), "eyes.iris.aspect"),
     r("brow_height", "brow above the eye centre / E", (0.35, 0.30, 0.41), (0.19, 0.13, 0.27), "brows.height"),
-    r("nose_drop", "nose tip below the eye centre / E", (0.36, 0.32, 0.41), (0.44, 0.38, 0.50), "eyes.line"),
+    r("nose_drop", "nose tip below the eye centre / E", (0.36, 0.32, 0.41), (0.40, 0.33, 0.50), "eyes.line"),
     r("mouth_drop", "mouth below the eye centre / E", (0.63, 0.59, 0.67), (0.65, 0.60, 0.70), "mouth.height"),
     r("mouth_width", "mouth width / E", (0.26, 0.22, 0.30), (0.36, 0.30, 0.42), "mouth.width"),
     r("neck_width", "neck width / face width", (0.46, 0.40, 0.51), (0.60, 0.52, 0.70), "face.neck_width"),

@@ -59,7 +59,7 @@ pub const PARAMS: &[Param] = &[
     shape("face.profile_depth", "Flat to sculpted profile (eye hollow, lips, bridge)."),
     shape("face.neck_width", "Slender to thick neck."),
 
-    num("eyes.line", 0.42, (0.36, 0.46), (0.33, 0.49), "Eye centre height, chin to eye over head height."),
+    num("eyes.line", 0.385,(0.36, 0.46), (0.33, 0.49), "Eye centre height, chin to eye over head height."),
     num("eyes.width", 0.265, (0.21, 0.30), (0.16, 0.36), "Eye width over face width."),
     num("eyes.aspect", 0.68, (0.36, 0.85), (0.32, 1.15), "Open height over eye width. Low is narrow and sharp."),
     num("eyes.spacing", 1.12, (0.9, 1.5), (0.55, 1.8), "Gap between inner corners over eye width."),
@@ -120,7 +120,7 @@ pub const PARAMS: &[Param] = &[
 
     choice("hair.front.preset", &["blunt", "parted", "swept"], "Fringe cut."),
     whole("hair.front.count", 8.0, (5.0, 13.0), (1.0, 24.0), "Number of fringe locks."),
-    num("hair.front.length", 0.46, (0.2, 0.55), (0.05, 0.9), "Fringe tips, head heights below the crown. About 0.46 is the brow."),
+    num("hair.front.length", 0.48, (0.2, 0.55), (0.05, 0.9), "Fringe tips, head heights below the crown. About 0.48 is the brow."),
     num("hair.front.width", 0.29, (0.14, 0.36), (0.05, 0.5), "Lock width over face width."),
     num("hair.front.thickness", 0.22, (0.1, 0.4), (0.02, 0.6), "Lock thickness over its width."),
     num("hair.front.taper", 0.8, (0.3, 1.0), (0.0, 1.0), "Blunt to pointed tips."),

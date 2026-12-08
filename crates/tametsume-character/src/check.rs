@@ -26,7 +26,10 @@ pub const CODES: &[&str] = &[
     "shadow_islands",
     "half_face_shadow",
     "floating_shadow",
+    "straight_terminator",
     "faint_at_distance",
+    "mouth_lost_at_distance",
+    "face_proportions",
     "eyes_washed_out",
     "hair_blends_with_skin",
     "strand_inside_head",
@@ -448,6 +451,10 @@ pub struct FaceShadow {
     pub from_front: f32,
     pub shaded: f32,
     pub floating: f32,
+    /// Above the eye: the shadow's width at the brow over its width at the top of the eye.
+    /// A drawn shadow narrows round the brow ridge and temple toward the outline; near 1 it
+    /// runs straight up to the hairline.
+    pub taper: Option<f32>,
 }
 
 /// The face under each light of the review sheet. Drawings keep a face's shadow small and
@@ -465,7 +472,15 @@ pub fn face_shadows(renderer: &Renderer, layout: &Layout) -> Vec<FaceShadow> {
             p.part == Some(Part::Face) && p.at.z > 0.12 && p.at.y > layout.chin_y + 0.07 && p.at.y < layout.eye_y + 0.10
         };
         let (mut all, mut shaded, mut floating) = (0usize, 0usize, 0usize);
+        let (low, high) = (layout.eye_y + layout.eye_h * 0.5, layout.brow_y + 0.05);
+        let mut band: Vec<(f32, usize)> = Vec::new();
         for row in frame.pixels.chunks(v.width) {
+            let upper: Vec<&Pixel> =
+                row.iter().filter(|p| p.part == Some(Part::Face) && p.at.z > 0.0 && p.at.y > low && p.at.y < high).collect();
+            if upper.len() > 10 {
+                let y = upper.iter().map(|p| p.at.y).sum::<f32>() / upper.len() as f32;
+                band.push((y, upper.iter().filter(|p| p.lit < 0.5).count()));
+            }
             let face: Vec<&Pixel> = row.iter().filter(|p| p.part == Some(Part::Face)).collect();
             // Lit skin that cuts a shadow off from the outline. The side of the skull behind
             // the face does not count.
@@ -483,7 +498,23 @@ pub fn face_shadows(renderer: &Renderer, layout: &Layout) -> Vec<FaceShadow> {
             }
         }
         let all = all.max(1) as f32;
-        out.push(FaceShadow { label, from_front: light_from_front(&v), shaded: shaded as f32 / all, floating: floating as f32 / all });
+        let mean = |from: f32, to: f32| {
+            let rows: Vec<f32> = band
+                .iter()
+                .filter(|(y, _)| (*y - low) / (high - low) >= from && (*y - low) / (high - low) < to)
+                .map(|(_, w)| *w as f32)
+                .collect();
+            rows.iter().sum::<f32>() / rows.len().max(1) as f32
+        };
+        let (bottom, top) = (mean(0.0, 0.3), mean(0.7, 1.0));
+        let taper = (bottom >= 3.0).then(|| top / bottom);
+        out.push(FaceShadow {
+            label,
+            from_front: light_from_front(&v),
+            shaded: shaded as f32 / all,
+            floating: floating as f32 / all,
+            taper,
+        });
     }
     out
 }
@@ -492,6 +523,9 @@ pub fn face_shadows(renderer: &Renderer, layout: &Layout) -> Vec<FaceShadow> {
 const HALF_FACE_LIGHT: f32 = 75.0;
 const HALF_FACE_SHARE: f32 = 0.3;
 const FLOATING_SHARE: f32 = 0.02;
+
+/// Shaded width at the top of the band above the eye over its width at the bottom.
+const STRAIGHT_TAPER: f32 = 1.0;
 
 fn designed_shadow(c: &Character, renderer: &Renderer, layout: &Layout, out: &mut Vec<Issue>) {
     let found = face_shadows(renderer, layout);
@@ -519,6 +553,19 @@ fn designed_shadow(c: &Character, renderer: &Renderer, layout: &Layout, out: &mu
         );
         let change = vec![set(c, "shading.face_smoothing", 1.0)];
         out.push(measured(issue("warning", "floating_shadow", message, change), s.floating, FLOATING_SHARE));
+    }
+    // Above the eye the shadow edge should curve out round the brow and temple: the shaded
+    // width there narrows going up. A shadow as wide or wider at the hairline is a straight
+    // vertical edge, which reads as a cylinder.
+    let straight = found.iter().filter_map(|s| s.taper.map(|t| (s, t))).max_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((s, taper)) = straight.filter(|(_, t)| *t > STRAIGHT_TAPER) {
+        let message = format!(
+            "under {} the shadow above the eye is {:.2} times as wide at the hairline as at the brow; it runs straight up              instead of curving round the temple",
+            s.label.to_lowercase(),
+            taper
+        );
+        let change = vec![set(c, "shading.face_smoothing", 1.0)];
+        out.push(measured(issue("warning", "straight_terminator", message, change), taper, STRAIGHT_TAPER));
     }
 }
 
@@ -650,6 +697,154 @@ fn distance_reading(c: &Character, renderer: &Renderer, layout: &Layout, out: &m
     out.push(measured(issue("warning", "faint_at_distance", message, Vec::new()), worst.1, worst.2));
 }
 
+/// An open mouth in the smallest game-distance thumbnail: how many pixels of it show, and how
+/// much darker than the skin (L*) it is on average.
+pub struct OpenMouth {
+    pub name: String,
+    pub open: f32,
+    pub pixels: f32,
+    pub contrast: f32,
+}
+
+pub fn open_mouths(c: &Character, model: &Model) -> Vec<OpenMouth> {
+    let layout = Head::new(c).layout();
+    let size = *sheet::DISTANT.last().expect("a thumbnail size");
+    let v = sheet::distant_view(size);
+    let big = View { width: v.width * 3, height: v.height * 3, ..v };
+    let mut out = Vec::new();
+    for (name, parts) in crate::expressions::of(c) {
+        let open = parts.get("mouth_open").copied().unwrap_or(0.0);
+        if open < 0.4 {
+            continue;
+        }
+        let Some(worn) = sheet::wearing(model, &name) else { continue };
+        let frame = Renderer::new(&worn).draw(&big, |_| true, true);
+        let (mut count, mut sum, mut skin) = (0usize, 0.0f32, Vec::new());
+        for (i, p) in frame.pixels.iter().enumerate() {
+            let light = || lab(frame.image.get(i % big.width, i / big.width))[0];
+            if p.part == Some(Part::Face) && p.group == "mouth" {
+                count += 1;
+                sum += light();
+            } else if p.part == Some(Part::Face)
+                && p.group == "head"
+                && p.at.z > 0.15
+                && (p.at.y - layout.nose_y).abs() < 0.02
+                && p.at.x.abs() > 0.05
+            {
+                skin.push(light());
+            }
+        }
+        skin.sort_by(f32::total_cmp);
+        let ground = skin.get(skin.len() / 2).copied().unwrap_or(0.0);
+        let contrast = if count == 0 { 0.0 } else { (ground - sum / count as f32).max(0.0) };
+        out.push(OpenMouth { name, open, pixels: count as f32 / 9.0, contrast });
+    }
+    out
+}
+
+/// An open mouth must still read as an opening in the smallest thumbnail: a few pixels, dark.
+const OPEN_MOUTH_PIXELS: f32 = 2.0;
+const OPEN_MOUTH_CONTRAST: f32 = 30.0;
+
+fn mouths_at_distance(c: &Character, model: &Model, out: &mut Vec<Issue>) {
+    let found = open_mouths(c, model);
+    let lost: Vec<&OpenMouth> =
+        found.iter().filter(|m| m.pixels < OPEN_MOUTH_PIXELS || m.contrast < OPEN_MOUTH_CONTRAST).collect();
+    let Some(worst) = lost.iter().min_by(|a, b| a.pixels.total_cmp(&b.pixels)) else { return };
+    let names: Vec<&str> = lost.iter().map(|m| m.name.as_str()).collect();
+    let message = format!(
+        "in the {}-pixel thumbnail the open mouth of {} shows as {:.1} pixels, {:.0} darker than the skin; it reads as \
+         shut. Open it further in `[expressions]` or widen `mouth.width`",
+        sheet::DISTANT.last().copied().unwrap_or(0),
+        names.join(", "),
+        worst.pixels,
+        worst.contrast
+    );
+    let change = vec![nudge(c, "mouth.width", 0.3)];
+    out.push(measured(issue("warning", "mouth_lost_at_distance", message, change), worst.pixels, OPEN_MOUTH_PIXELS));
+}
+
+/// Where the features sit up the front of the head, as fractions of its height from the chin to
+/// the crown of the skull, as measured on the VRoid sample avatars.
+pub struct Landmarks {
+    pub eye: f32,
+    pub nose: f32,
+    pub mouth: f32,
+    /// Nose tip to mouth line.
+    pub philtrum: f32,
+    /// Eye line to mouth over mouth to chin.
+    pub middle_over_lower: f32,
+}
+
+pub fn landmarks(c: &Character) -> Landmarks {
+    let head = Head::new(c);
+    let layout = head.layout();
+    let (chin, crown) = (head.posed(glam::vec3(0.0, head.y(0.0), 0.0)).y, head.posed(glam::vec3(0.0, head.y(1.0), 0.0)).y);
+    // The nose tip: the most forward point of the midline between the mouth and the eyes.
+    let tip = (0..=200)
+        .map(|i| head.posed(head.surface(0.0, 0.12 + 0.30 * i as f32 / 200.0)))
+        .max_by(|a, b| a.z.total_cmp(&b.z))
+        .expect("points on the midline");
+    let at = |y: f32| (y - chin) / (crown - chin);
+    let (eye, mouth) = (layout.eye_y, layout.mouth_y);
+    Landmarks {
+        eye: at(eye),
+        nose: at(tip.y),
+        mouth: at(mouth),
+        philtrum: (tip.y - mouth) / (crown - chin),
+        middle_over_lower: (eye - mouth) / (mouth - layout.chin_y).max(1e-4),
+    }
+}
+
+/// Accepted ranges: (name, meaning, female, male). Female from the seven VRoid sample avatars
+/// (eye 0.369..0.390, nose 0.237..0.261, mouth 0.141..0.146, philtrum 0.095..0.117, middle over
+/// lower 1.57..1.75) with a little room, the philtrum capped below the longest sample. No male
+/// sample was at hand: the male ranges allow the longer lower face of the male drawings.
+pub const LANDMARK_RANGES: [(&str, &str, (f32, f32), (f32, f32)); 5] = [
+    ("eye", "eye line above the chin / head height", (0.365, 0.395), (0.37, 0.41)),
+    ("nose", "nose tip above the chin / head height", (0.230, 0.262), (0.23, 0.275)),
+    ("mouth", "mouth line above the chin / head height", (0.135, 0.152), (0.13, 0.16)),
+    ("philtrum", "nose tip to mouth / head height", (0.088, 0.110), (0.088, 0.120)),
+    ("middle_over_lower", "eye line to mouth / mouth to chin", (1.55, 1.80), (1.50, 1.85)),
+];
+
+fn face_proportions(c: &Character, out: &mut Vec<Issue>) {
+    let m = landmarks(c);
+    let male = c.choice("style.reference") == "male";
+    for (name, meaning, female_range, male_range) in LANDMARK_RANGES {
+        let (low, high) = if male { male_range } else { female_range };
+        let value = match name {
+            "eye" => m.eye,
+            "nose" => m.nose,
+            "mouth" => m.mouth,
+            "philtrum" => m.philtrum,
+            _ => m.middle_over_lower,
+        };
+        if (low..=high).contains(&value) {
+            continue;
+        }
+        let target = (low + high) / 2.0;
+        // `mouth.height` puts the mouth at nose * (1 - 0.9 height) above the chin.
+        let per_mouth_height = 0.9 * m.nose.max(0.05);
+        let change = match name {
+            "eye" => vec![nudge(c, "eyes.line", target - value)],
+            "mouth" => vec![nudge(c, "mouth.height", (value - target) / per_mouth_height)],
+            "philtrum" => vec![nudge(c, "mouth.height", (target - value) / per_mouth_height)],
+            "middle_over_lower" => {
+                let slope = m.eye / (m.mouth * m.mouth).max(1e-4) * per_mouth_height;
+                vec![nudge(c, "mouth.height", (target - value) / slope)]
+            }
+            // The nose tip has no parameter of its own.
+            _ => Vec::new(),
+        };
+        let way = if value > high { "long" } else { "short" };
+        let message = format!(
+            "{meaning} is {value:.3}, {way} for an anime face ({low}..{high}); the middle of the face then reads realistic"
+        );
+        out.push(measured(issue("warning", "face_proportions", message, change), value, if value > high { high } else { low }));
+    }
+}
+
 fn budget(c: &Character, model: &Model, out: &mut Vec<Issue>) {
     let triangles = model.triangles();
     if triangles > TRIANGLE_BUDGET {
@@ -688,6 +883,7 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     ignored_sliders(c, &mut issues);
     ignored_body(c, &mut issues);
     layout_checks(c, &layout, &mut issues);
+    face_proportions(c, &mut issues);
     color_checks(c, &mut issues);
     strand_checks(c, &head, &mut issues);
     budget(c, model, &mut issues);
@@ -698,6 +894,9 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     shadows(c, &renderer, &layout, &mut issues);
     designed_shadow(c, &renderer, &layout, &mut issues);
     distance_reading(c, &renderer, &layout, &mut issues);
+    if !model.expressions.is_empty() {
+        mouths_at_distance(c, model, &mut issues);
+    }
     let proportions = proportions::compare(c);
     reference(c, &proportions, &mut issues);
     Verdict { issues, proportions }

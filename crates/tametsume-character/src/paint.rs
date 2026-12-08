@@ -650,14 +650,15 @@ pub fn face(c: &Character, head: &Head, fringe: &[&Mesh], shaded: bool) -> Image
     }
     let cel = mix(shade, [0.55, 0.22, 0.18], 0.28);
     if !shaded {
-        // Down the side of the nose away from the key light, from between the brows to the tip.
+        // Down the side of the nose away from the key light, from the inner corner of the eye
+        // to the tip: narrow, so the nose stays short and small.
         let amount = c.num("shading.nose_shadow");
         if amount > 0.0 {
-            let (top, end) = (layout.eye_y + layout.eye_h * 0.30, layout.nose_y + 0.016);
+            let (top, end) = (layout.eye_y, layout.nose_y + 0.016);
             let wedge = [
-                vec2(0.014, top),
-                vec2(0.030, layout.eye_y - layout.eye_h * 0.1),
-                vec2(0.062, end + 0.022),
+                vec2(0.013, top),
+                vec2(0.024, lerp(top, end, 0.4)),
+                vec2(0.044, end + 0.018),
                 vec2(0.016, end - 0.004),
                 vec2(0.014, end + 0.045),
             ];

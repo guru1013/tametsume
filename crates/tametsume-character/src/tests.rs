@@ -71,7 +71,7 @@ fn metrics_point_back() {
         ("eyes.aspect", "0.45", "eye_height_over_width", -1),
         ("eyes.spacing", "1.45", "eye_gap_over_width", 1),
         ("eyes.tilt_deg", "13.0", "eye_tilt_deg", 1),
-        ("eyes.line", "0.38", "nose_below_eyes", -1),
+        ("eyes.line", "0.345", "nose_below_eyes", -1),
         ("mouth.height", "0.6", "mouth_below_eyes", 1),
         ("mouth.width", "0.9", "mouth_width", 1),
         ("brows.height", "0.9", "brow_above_eyes", 1),
@@ -124,8 +124,9 @@ fn scratch(name: &str) -> PathBuf {
     path
 }
 
+/// Judged as the command line judges: with the expressions, so the open mouths are checked too.
 fn judged(c: &Character) -> Verdict {
-    check::judge(c, &model::build(c))
+    check::judge(c, &model::build_expressive(c))
 }
 
 #[test]
@@ -223,7 +224,10 @@ fn every_check_catches_a_broken_file() {
         ("shadow_islands", &[("shading.face_smoothing", "0.0")]),
         ("half_face_shadow", &[("shading.shift", "-0.5")]),
         ("floating_shadow", &[("shading.face_smoothing", "0.0")]),
+        ("straight_terminator", &[("shading.face_smoothing", "0.0")]),
         ("faint_at_distance", &[("eyes.lash.color", "\"#f2d6c8\""), ("eyes.iris.top_color", "\"#efe4e4\""), ("eyes.iris.bottom_color", "\"#f7f2f2\"")]),
+        ("mouth_lost_at_distance", &[("mouth.width", "-1.0"), ("expressions.aa.mouth_open", "0.45")]),
+        ("face_proportions", &[("eyes.line", "0.42")]),
         ("eyes_washed_out", &[("eyes.iris.top_color", "\"#cfe8ff\"")]),
         ("hair_blends_with_skin", &[("hair.color", "\"#f8ddcc\"")]),
         ("strand_inside_head", &[("hair.strand", "[{ points = [[0.0, 0.5, 0.1, 0.05, 0.01], [0.0, 0.4, 0.1, 0.0, 0.0]] }]")]),
@@ -1171,4 +1175,24 @@ fn the_nose_is_one_mark_and_the_mouth_has_a_lip() {
         let lip = (0..12).map(|k| check::lab(texel(0.0, layout.mouth_y - 0.006 - k as f32 * 0.0015))[1]).fold(f32::MIN, f32::max);
         assert!(lip > skin[1] + 6.0, "{}: no lip tint under the mouth line ({lip} against {})", c.name, skin[1]);
     }
+}
+
+/// The middle of the face is as short as on the VRoid sample avatars: the eyes low on the head,
+/// the nose close under them and a short philtrum. The head before this check had the eye line
+/// at 0.42 and the mouth lower down, and is caught on both.
+#[test]
+fn the_middle_of_the_face_is_anime_short() {
+    let fired = |c: &Character| -> Vec<String> {
+        judged(c).issues.into_iter().filter(|i| i.code == "face_proportions").map(|i| i.message).collect()
+    };
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        assert!(fired(&c).is_empty(), "{}: {:?}", path.display(), fired(&c));
+    }
+    let old = fired(&with(BASE, &[("eyes.line", "0.42")]));
+    assert!(old.iter().any(|m| m.starts_with("eye line")), "{old:?}");
+    let long = fired(&with(BASE, &[("mouth.height", "0.55")]));
+    assert!(long.iter().any(|m| m.starts_with("nose tip to mouth")), "{long:?}");
+    let m = check::landmarks(&with(BASE, &[]));
+    assert!(m.philtrum < 0.105 && m.eye < 0.39, "philtrum {} eye {}", m.philtrum, m.eye);
 }
