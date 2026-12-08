@@ -413,7 +413,7 @@ fn place(anchors: &Anchors, reference: &Reference, yaw: f32, pitch: f32) -> Proj
 }
 
 /// The traced line of a reference and the part of the model's contour it should lie on.
-fn traced<'a>(reference: &'a Reference) -> Option<&'a [Vec2]> {
+fn traced(reference: &Reference) -> Option<&[Vec2]> {
     let name = if reference.view == Kindview::Side { "profile" } else { "outline" };
     reference.lines.get(name).map(Vec::as_slice)
 }
