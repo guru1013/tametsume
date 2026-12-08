@@ -11,6 +11,7 @@ const Clip := preload("tametsume_clip.gd")
 static func bake(skel: Skeleton3D, clip: Clip, skeleton_path := "Skeleton3D") -> Animation:
 	var anim := Animation.new()
 	anim.length = clip.length()
+	if clip.looping: anim.loop_mode = Animation.LOOP_LINEAR
 	var bones: Array[int] = []
 	var tracks: Array[int] = []
 	for name: String in clip.bones:

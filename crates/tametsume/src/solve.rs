@@ -530,6 +530,8 @@ pub fn solve(
     weapon: &Weapon,
     seed: Option<[ArmMemory; 2]>,
     hits: &[usize],
+    // A frame another motion takes over from, which must stay as the search chose it.
+    pinned: Option<usize>,
 ) -> Vec<Solved> {
     let mut frames: Vec<Frame> = poses.iter().map(|p| torso(skeleton, p)).collect();
     if frames.is_empty() {
@@ -548,12 +550,44 @@ pub fn solve(
         .zip(&right)
         .map(|((f, p), r)| left_options(skeleton, f, p, weapon, r))
         .collect();
-    let left = path(&options, seed.map(|s| s[0]));
+    let mut left = path(&options, seed.map(|s| s[0]));
+    let mut right = right;
+    for (arms, bone) in [(&mut left, Bone::LUpperArm), (&mut right, Bone::RUpperArm)] {
+        even_out(arms, pinned, |i| frames[i].position[bone as usize]);
+    }
     frames
         .into_iter()
         .enumerate()
         .map(|(i, f)| finish(skeleton, f, &poses[i], weapon, [left[i], right[i]]))
         .collect()
+}
+
+/// The elbow is chosen in steps of a few degrees, and a step taken in one frame of a slow
+/// motion shows as a twitch. Spread it over the frames around: the elbow turns about the line
+/// from shoulder to wrist, so the hand and the weapon stay exactly where they were.
+fn even_out(arms: &mut [Arm], pinned: Option<usize>, shoulder: impl Fn(usize) -> Vec3) {
+    const SPAN: usize = 6;
+    let swivel: Vec<f32> = arms.iter().map(|a| a.memory.swivel).collect();
+    for (i, arm) in arms.iter_mut().enumerate() {
+        // Narrowing toward the ends leaves the first and last frames as they were.
+        let mut reach = SPAN.min(i).min(swivel.len() - 1 - i);
+        if let Some(pin) = pinned {
+            reach = reach.min(pin.abs_diff(i));
+        }
+        let window = &swivel[i - reach..=i + reach];
+        // An elbow travelling further than a couple of steps is moving, or was moved on purpose.
+        let (low, high) = window.iter().fold((f32::MAX, f32::MIN), |(l, h), &s| (l.min(s), h.max(s)));
+        if high - low > 10.0 {
+            continue;
+        }
+        let by = (window.iter().sum::<f32>() / window.len() as f32 - swivel[i]).clamp(-5.0, 5.0);
+        let root = shoulder(i);
+        let Some(axis) = (arm.wrist - root).try_normalize() else { continue };
+        let turn = Quat::from_axis_angle(axis, by.to_radians());
+        arm.upper = turn * arm.upper;
+        arm.lower = turn * arm.lower;
+        arm.elbow = root + turn * (arm.elbow - root);
+    }
 }
 
 fn finish(

@@ -38,7 +38,8 @@ Judging (the weakest part today):
   examples froze with the blade still raised, 40 degrees or more short of the authored blow
 - Pops and the floor: `limb_pop` reports a joint jumping one frame among still ones (6 of 112
   professional clips have one at 30 fps; most motions made here do, often at a knee on the hit),
-  `weapon_in_floor` a weapon under the ground. Open: loops (no seam handling), props resting on
+  `weapon_in_floor` a weapon under the ground. `loop = true` closes cycles, and the elbow no
+  longer twitches when the arm search steps 5 degrees. Open: props resting on
   a point, real prop shapes
 - Timing: `blink_swing` reports a weapon turning over 70 degrees in a frame (reference sword
   attacks stay under 68). Measured but not judged: their swings run about 300 degrees over 6 to

@@ -406,6 +406,12 @@ pub fn sheet(clip: &Clip) -> Image {
         }
     }
     times.sort_by(f32::total_cmp);
+    // Densely keyed loops would make a sheet nobody can read: show moments across it instead.
+    if times.len() > 24 {
+        let end = (clip.frames.len() - 1) as f32 / FPS as f32;
+        times = (0..16).map(|i| end * i as f32 / 15.0).chain(clip.hits.iter().copied()).collect();
+        times.sort_by(f32::total_cmp);
+    }
     let (w, h) = (230, 300);
     let views = [GAME, THREE_QUARTER, SIDE, TOP];
     let (close_w, close_h) = (w / 2, 160);

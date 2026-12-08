@@ -24,6 +24,8 @@ pub struct Clip {
     pub poses: Vec<Pose>,
     pub frames: Vec<Solved>,
     pub hits: Vec<f32>,
+    /// The last frame is the first again.
+    pub looping: bool,
     pub key_times: Vec<f32>,
     /// The pose each of `key_times` names.
     pub key_poses: Vec<String>,
@@ -58,21 +60,59 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     crate::anime::drift(&mut keys, &spec.keys, spec.feel.drift);
     crate::anime::punch(&mut keys, &spec.keys, spec.feel.punch);
     let start = keys[0].t;
-    let end = keys[keys.len() - 1].t;
-    let count = ((end - start) * FPS as f32).round() as usize + 1;
+    let mut end = keys[keys.len() - 1].t;
+    let steps = ((end - start) * FPS as f32).round() as usize;
+    let count = steps + 1;
+    // A loop is computed over three turns and the middle one kept, so that leads, drags,
+    // springs and the choice of arm solution all carry across the seam.
+    let mut cycle = None;
+    if spec.looping {
+        let (first, last) = (&spec.keys[0].pose, &spec.keys[spec.keys.len() - 1].pose);
+        if first != last {
+            return Err(format!("a loop must end on the pose it starts on: `{first}` then `{last}`"));
+        }
+        if spec.after.is_some() || spec.cancel.is_some() {
+            return Err("a loop has no `after` or `cancel`".into());
+        }
+        let period = steps as f32 / FPS as f32;
+        end = start + period;
+        keys.last_mut().unwrap().t = end;
+        let mut turns = Vec::with_capacity(keys.len() * 3);
+        for turn in [-1.0, 0.0, 1.0] {
+            // The seam key belongs to the turn that starts on it.
+            let kept = if turn < 1.0 { keys.len() - 1 } else { keys.len() };
+            turns.extend(keys[..kept].iter().map(|k| Key { t: k.t + turn * period, pose: k.pose, ..*k }));
+        }
+        keys = turns;
+        cycle = Some(period);
+    }
+    let (from, total, lead) = match cycle {
+        Some(period) => (start - period, steps * 3 + 1, steps),
+        None => (start, count, 0),
+    };
     let mut poses = crate::weight::apply(
-        |t| sample(&keys, spec, t),
-        start,
-        count,
+        |t| sample(&keys, spec, t, cycle),
+        from,
+        total,
         FPS,
         spec.feel.weight,
     );
     crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
     // A combo's arms carry on from the frame it cancelled out of.
     let arms = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].arms));
-    let hits: Vec<f32> = keys.iter().filter(|k| k.hit).map(|k| k.t - start).collect();
-    let hit_frames: Vec<usize> = hits.iter().map(|t| (t * FPS as f32).round() as usize).collect();
-    let frames: Vec<Solved> = solve(skeleton, &poses, &spec.weapon, arms, &hit_frames);
+    let within = |t: f32| t >= start - 1e-3 && t <= end + 1e-3;
+    let hits: Vec<f32> = keys.iter().filter(|k| k.hit && within(k.t)).map(|k| k.t - start).collect();
+    let hit_frames: Vec<usize> =
+        keys.iter().filter(|k| k.hit && k.t >= from).map(|k| ((k.t - from) * FPS as f32).round() as usize).collect();
+    let mut frames: Vec<Solved> = {
+        let pinned = spec.cancel.map(|c| (c * FPS as f32).round() as usize);
+        solve(skeleton, &poses, &spec.weapon, arms, &hit_frames, pinned)
+    };
+    if cycle.is_some() {
+        frames = frames.drain(lead..lead + count).collect();
+        poses = poses[lead..lead + count].to_vec();
+        keys.retain(|k| within(k.t));
+    }
     let tail = ponytail(&frames);
     if let Some(c) = spec.cancel {
         if c <= hits.last().copied().unwrap_or(0.0) || c > end - start {
@@ -91,6 +131,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         tail,
         frames,
         hits,
+        looping: spec.looping,
         key_times: keys.iter().map(|k| k.t - start).collect(),
         key_poses: spec.keys.iter().map(|k| k.pose.clone()).collect(),
     })
@@ -130,6 +171,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         poses: Vec::new(),
         frames: Vec::new(),
         hits: Vec::new(),
+        looping: false,
         key_times: Vec::new(),
         key_poses: Vec::new(),
         tail: Vec::new(),
@@ -211,6 +253,7 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         "cancel": clip.cancel,
         "stops": clip.stops,
         "stepped": clip.stepped,
+        "loop": clip.looping,
         "bones": NAMES,
         // Right wrist and blade direction, so an importer can verify it reproduces the pose.
         "check": clip.frames.iter().map(|f| {

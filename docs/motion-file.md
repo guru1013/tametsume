@@ -128,7 +128,7 @@ zanshin → recover.
 ## The rest
 
 At the top: `name`; `cancel`, the time from which the next combo attack may take over (after the
-hit); `after`, the file of the attack this one follows; `authored_hips`, the hips height the
+hit); `loop = true` for a cycle such as an idle, whose last key names the same pose as its first (breath, leads and drags then carry across the seam); `after`, the file of the attack this one follows; `authored_hips`, the hips height the
 positions were written for, if not the built-in body's.
 
 `[weapon]`: `kind` (`sword`, `dual`, `hammer`, `staff`, `pistol`), `length` grip to tip, `handle`

@@ -41,6 +41,9 @@ it keeps creeping (`drift`).
   high or too close for that blade; lower it or reach further.
 - Heavier blows hold longer: `stop` about 0.05 light, 0.1 heavy, 0.2 finisher. Do not bake
   hit-stop into the poses if the game freezes at run time.
+- An idle or hover is a `loop = true` motion: start and end on one pose, two to four seconds,
+  a slow shift of the hips against the chest. Breath is added for you; a pose keyed once each
+  way is enough.
 - A guard reaches its pose in about 0.08 s and then barely moves. If the hands start far from it
   and `hand_jump` fires, ease with `out` or take a few frames more rather than `snap`.
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
@@ -66,6 +69,7 @@ it keeps creeping (`drift`).
 | `blade_hits_body` | move the hand away from the body part named, or tilt `blade` away |
 | `out_of_reach` | add the printed vector to that hand or foot, or move the hips |
 | `blade_off` | the blade is held a few degrees off what you wrote. Matters when the point must touch something; otherwise leave it |
+| `loop_seam` | the ends of a loop differ. Key the same pose at both ends |
 | `limb_pop` | one joint jumps for a single frame among still ones: the limb found another solution. Turn that elbow hint about 20 degrees or move the hand or foot. Very visible in a slow or held pose |
 | `weapon_in_floor` | the weapon goes under the ground. Raise the hand or turn `blade` up; weapons keep their size on a small body |
 | `blade_adjusted` | no arm can hold that `blade` there, so it was turned. Look at the direction printed: author it, or move the hand and elbow. A blade pointing below a level forearm is the usual cause |

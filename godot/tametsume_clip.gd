@@ -1,4 +1,5 @@
 class_name TametsumeClip
+## A headless `-s` script sees the class name only after one `--import` of the project.
 extends RefCounted
 ## Plays a tametsume `*.clip.json` on a VRoid (J_Bip) Skeleton3D.
 ## Each frame stores every bone's rotation away from the T-pose, in skeleton space.
@@ -11,6 +12,8 @@ var cancel := -1.0
 var stops: Array = []
 ## Limited animation: frames are shown as drawn, with no blending between them.
 var stepped := false
+## The last frame is the first again.
+var looping := false
 var bones: Array = []
 var rotations: Array = []
 var hips: Array = []
@@ -28,6 +31,7 @@ static func load_file(path: String) -> TametsumeClip:
 	clip.hits = json["hits"]
 	clip.stops = json.get("stops", [])
 	clip.stepped = json.get("stepped", false)
+	clip.looping = json.get("loop", false)
 	if json.get("cancel") != null:
 		clip.cancel = json["cancel"]
 	clip.bones = json["bones"]

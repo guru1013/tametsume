@@ -185,6 +185,10 @@ pub struct MotionSpec {
     pub after: Option<String>,
     /// Seconds from the start at which the next combo attack may take over.
     pub cancel: Option<f32>,
+    /// A cycle, such as an idle: the last key must name the same pose as the first, and the
+    /// motion is computed as if it had always been repeating.
+    #[serde(default, rename = "loop")]
+    pub looping: bool,
     #[serde(default)]
     pub feel: Feel,
     #[serde(default)]

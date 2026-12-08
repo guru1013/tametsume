@@ -60,7 +60,7 @@ fn no_blade_direction_can_break_a_wrist_or_forearm() {
             let mut pose = crate::pose::Pose::default();
             let (yaw, pitch) = ((yaw as f32).to_radians(), pitch.to_radians());
             pose.blade = glam::Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
-            let solved = crate::solve::solve(&skeleton, &[pose], &weapon, None, &[]).remove(0);
+            let solved = crate::solve::solve(&skeleton, &[pose], &weapon, None, &[], None).remove(0);
             gave_way += (solved.gave[1] > 1.0) as usize;
             let frames = [solved.rotation; 3];
             let broken: Vec<_> = crate::limits::scan(frames.iter().map(|f| &f[..]))
@@ -567,4 +567,37 @@ pose = "rest"
     let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
     let report = check(&clip, None);
     assert!(report.issues.iter().any(|i| i.code == "weapon_in_floor"));
+}
+
+#[test]
+fn a_loop_closes_without_a_seam_and_must_end_where_it_starts() {
+    let motion = |last: &str| format!(r#"
+name = "idle"
+loop = true
+[poses.stand]
+right_hand = [0.24, 0.84, 0.06]
+[poses.shift]
+from = "stand"
+hips = [-0.04, -0.03, 0.0]
+head_turn = [10, 0, 0]
+[[keys]]
+t = 0.0
+pose = "stand"
+[[keys]]
+t = 1.0
+pose = "shift"
+[[keys]]
+t = 2.0
+pose = "{last}"
+"#);
+    let spec: crate::spec::MotionSpec = toml::from_str(&motion("stand")).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    assert_eq!(clip.frames.len(), 121);
+    let (first, last) = (&clip.frames[0], &clip.frames[120]);
+    for bone in 0..first.rotation.len() {
+        assert!(first.rotation[bone].angle_between(last.rotation[bone]).to_degrees() < 0.5, "bone {bone}");
+    }
+    assert!(!check(&clip, None).issues.iter().any(|i| i.code == "loop_seam" || i.code == "limb_pop"));
+    let open: crate::spec::MotionSpec = toml::from_str(&motion("shift")).unwrap();
+    assert!(crate::compile::compile(&open, &Skeleton::default(), None).is_err());
 }

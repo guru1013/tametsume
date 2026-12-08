@@ -5,6 +5,7 @@ use crate::spec::{Ease, MotionSpec};
 use glam::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 
+#[derive(Clone, Copy)]
 pub struct Key {
     pub t: f32,
     pub pose: Pose,
@@ -89,7 +90,8 @@ fn overshoot<'a>(
 /// Shoulder height used as the pivot for hand arcs.
 const PIVOT: Vec3 = Vec3::new(0.0, 1.22, 0.0);
 
-pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32) -> Pose {
+/// `cycle` is the length of a loop in seconds, with `keys` repeated around it.
+pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Pose {
     let f = &spec.feel;
     let at = |t: f32| {
         let (i, x) = locate(keys, t);
@@ -172,10 +174,13 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32) -> Pose {
         out.head_turn += (b.head_turn - a.head_turn) * k * 0.7;
     }
 
-    // Breathing, faded in only while the keys are holding still.
+    // Breathing, faded in only while the keys are holding still. A loop breathes throughout, a
+    // whole number of times, so that it closes.
     let (a, b, _) = at(t);
-    if (a.right_hand - b.right_hand).length() < 0.05 && (a.hips - b.hips).length() < 0.03 {
-        let breath = (t * TAU * 0.55).sin() * f.breath;
+    let still = (a.right_hand - b.right_hand).length() < 0.05 && (a.hips - b.hips).length() < 0.03;
+    if still || cycle.is_some() {
+        let rate = cycle.map_or(0.55, |c| (c * 0.55).round().max(1.0) / c);
+        let breath = (t * TAU * rate).sin() * f.breath;
         out.hips.y += breath * 0.5;
         out.right_hand.y += breath;
         out.left_hand.y += breath;

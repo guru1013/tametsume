@@ -425,6 +425,18 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
+    // Whatever still differs between the ends of a loop shows once a turn.
+    if clip.looping {
+        let (a, b) = (&frames[0], &frames[frames.len() - 1]);
+        let turned = (0..a.rotation.len())
+            .map(|i| a.rotation[i].angle_between(b.rotation[i]).to_degrees())
+            .fold(0.0, f32::max);
+        if turned > 2.0 || jump(a, b) > 0.01 {
+            issue("warning", "loop_seam", 0.0, format!(
+                "the last frame is not the first: a joint differs by {turned:.0} degrees; key the same pose at both ends and give the motion into the last key as much time as the one out of the first"));
+        }
+    }
+
     let seam = previous.and_then(|p| Some(jump(&p.frames[p.cancel_frame()?], &frames[0]) * 100.0));
     if let Some(cm) = seam.filter(|&cm| cm > 3.0) {
         issue("warning", "seam_gap", 0.0,
