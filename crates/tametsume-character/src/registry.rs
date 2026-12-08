@@ -59,7 +59,7 @@ pub const PARAMS: &[Param] = &[
     shape("face.profile_depth", "Flat to sculpted profile (eye hollow, lips, bridge)."),
     shape("face.neck_width", "Slender to thick neck."),
 
-    num("eyes.line", 0.385,(0.36, 0.46), (0.33, 0.49), "Eye centre height, chin to eye over head height."),
+    num("eyes.line", 0.385, (0.36, 0.46), (0.33, 0.49), "Eye centre height, chin to eye over head height."),
     num("eyes.width", 0.265, (0.21, 0.30), (0.16, 0.36), "Eye width over face width."),
     num("eyes.aspect", 0.68, (0.36, 0.85), (0.32, 1.15), "Open height over eye width. Low is narrow and sharp."),
     num("eyes.spacing", 1.12, (0.9, 1.5), (0.55, 1.8), "Gap between inner corners over eye width."),
