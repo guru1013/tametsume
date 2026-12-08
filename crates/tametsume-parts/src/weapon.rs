@@ -29,7 +29,7 @@ origin, the blade or barrel runs along -Z, the edge faces down) and described fo
     [weapon.grip]         # length radius wrap wraps gap lean  (wrap: bands diamonds none)
     [weapon.pommel]       # style size                      (cap none ball gem ring spike)
     [weapon.haft]         # length butt radius wraps gap lean cap     (spear, scythe, staff, warhammer)
-    [weapon.hammer]       # width face back top_spike fill
+    [weapon.hammer]       # style width face back top_spike fill   (style: block mallet drum; back: beak flat spike)
     [weapon.head]         # style size prongs rings fill    (orb crystal crescent ring)
     [weapon.gun]          # barrel bore body_length body_height body_width grip_height grip_angle
                           # stock foregrip magazine scope gap fill
@@ -54,6 +54,8 @@ Issues (errors fail the build):
   has no haft behind it. Lengthen `grip.length`, `haft.butt` or `gun.grip_height`.
 - `second_hand_off`: the second hand's place (`gap`) is off the handle or on the first hand.
 - `implausible_mass`: lighter or heavier than a real one of its type. Thin it, shorten it or lower `fill`.
+- `face_off_swing`: a warhammer's striking face (the axis of its head) is more than 30 degrees
+  from the swing, which is across the haft along the edge (-Y). Turn the head across the haft.
 - `floor_contact`: too long to carry at the side (point 30 degrees down), or a pole too long to
   carry upright at the chest, or a scabbard that drags.
 - `thin_part` (warning): a visible part under one pixel wide or a third of a pixel thick at

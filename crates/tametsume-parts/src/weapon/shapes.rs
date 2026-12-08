@@ -412,31 +412,46 @@ fn warhammer(spec: &Spec, hand: f32, made: &mut Made) {
     let width = spec.num("hammer", "width") * k;
     let face = spec.num("hammer", "face") * k / 2.0;
     let fill = spec.num("hammer", "fill");
+    let style = spec.word("hammer", "style");
+    let back = spec.word("hammer", "back");
     let z = top - face * 0.4;
-    // A block lofted from the striking face (-Y) to the back.
-    let block = |stations: &[(f32, f32)]| {
-        let rings: Vec<Vec<Vec3>> = stations.iter().map(|&(y, s)| oval(face * s, face * s, 4.0, 16).iter().map(|q| vec3(q.x, y * width, z + q.y)).collect()).collect();
+    // The head lies across the haft: its axis is Y, the striking face at -Y, the swing's way.
+    // Stations: (fraction of the width along Y, scale across the swing, scale along the haft).
+    let block = |stations: &[(f32, f32, f32)], round: f32| {
+        let rings: Vec<Vec<Vec3>> = stations.iter().map(|&(y, sx, sz)| oval(face * 0.85 * sx, face * sz, round, 18).iter().map(|q| vec3(q.x, y * width, z + q.y)).collect()).collect();
         loft(&rings, None, None)
     };
-    let mut stations = vec![(-0.5, 0.92), (-0.47, 1.08), (-0.36, 1.08), (-0.33, 0.86), (-0.17, 0.8), (-0.13, 1.0), (0.13, 1.0), (0.17, 0.8)];
-    if spec.word("hammer", "back") == "spike" {
-        stations.extend([(0.24, 0.66), (0.34, 0.45), (0.5, 0.06), (0.66, 0.02)]);
-    } else {
-        stations.extend([(0.33, 0.86), (0.36, 1.08), (0.47, 1.08), (0.5, 0.92)]);
-    }
-    made.add(block(&stations).is("hammer", "head", STEEL * fill));
-    for y in [-0.415, -0.15, 0.15] {
-        let s = if y < -0.3 { 1.13 } else { 1.05 };
-        made.add(block(&[(y - 0.022, s), (y + 0.022, s)]).is("trim", "metal", 0.0).detail());
+    let (stations, round, bands): (Vec<(f32, f32, f32)>, f32, Vec<f32>) = match style {
+        "mallet" => (vec![(-0.5, 0.9, 0.9), (-0.47, 1.0, 1.0), (0.47, 1.0, 1.0), (0.5, 0.9, 0.9)], 2.6, vec![-0.4, 0.0, 0.4]),
+        "drum" => {
+            let mut v = vec![(-0.5, 0.92, 0.92), (-0.47, 1.08, 1.08), (-0.36, 1.08, 1.08), (-0.33, 0.86, 0.86), (-0.17, 0.8, 0.8), (-0.13, 1.0, 1.0), (0.13, 1.0, 1.0), (0.17, 0.8, 0.8)];
+            v.extend([(0.33, 0.86, 0.86), (0.36, 1.08, 1.08), (0.47, 1.08, 1.08), (0.5, 0.92, 0.92)]);
+            (v, 4.0, vec![-0.415, -0.15, 0.15])
+        }
+        _ => {
+            // A broad flat face, slightly proud at its rim, a waist where the haft passes, then the back.
+            let mut v = vec![(-0.5, 0.94, 0.94), (-0.47, 1.0, 1.0), (-0.36, 1.0, 1.0), (-0.3, 0.86, 0.9), (-0.08, 0.78, 0.82), (0.08, 0.78, 0.82)];
+            match back {
+                "flat" => v.extend([(0.3, 0.86, 0.9), (0.36, 1.0, 1.0), (0.47, 1.0, 1.0), (0.5, 0.94, 0.94)]),
+                "spike" => v.extend([(0.2, 0.6, 0.7), (0.36, 0.36, 0.42), (0.5, 0.2, 0.2), (0.8, 0.07, 0.07)]),
+                _ => v.extend([(0.16, 0.8, 0.9), (0.3, 0.6, 0.7), (0.42, 0.4, 0.45), (0.52, 0.2, 0.22)]),
+            }
+            (v, 4.0, vec![-0.4, -0.2])
+        }
+    };
+    made.add(block(&stations, round).is("hammer", "head", STEEL * fill));
+    for y in bands {
+        let s = if y < -0.3 { 1.1 } else { 1.04 };
+        made.add(block(&[(y - 0.022, s, s), (y + 0.022, s, s)], round).is("trim", "metal", 0.0).detail());
     }
     made.add(turned(&[(top + 0.07, 0.017 * k, 0.017 * k), (top + 0.05, 0.027 * k, 0.027 * k), (z + face * 0.5, 0.027 * k, 0.027 * k)], 2.0, 14).is("socket", "metal", BRASS * 0.12));
     let spike = spec.num("hammer", "top_spike") * k;
     if spike > 0.0 {
-        made.add(turned(&[(z - face - spike, 0.001, 0.001), (z - face - spike * 0.25, face * 0.26, face * 0.26), (z - face * 0.8, face * 0.42, face * 0.42)], 2.0, 12).is("spike", "metal", STEEL * 0.3));
+        made.add(turned(&[(z - face - spike, 0.001, 0.001), (z - face - spike * 0.25, face * 0.2, face * 0.2), (z - face * 0.8, face * 0.34, face * 0.34)], 2.0, 12).is("spike", "metal", STEEL * 0.3));
     }
     if spec.flag("ornament", "gems") {
         for side in [-1.0, 1.0] {
-            made.add(gem(vec3(side * face, 0.0, z), Vec3::X * side, face * 0.28, face * 0.5, 6).is("gem", "gem", CRYSTAL));
+            made.add(gem(vec3(side * face * 0.85, 0.0, z), Vec3::X * side, face * 0.28, face * 0.5, 6).is("gem", "gem", CRYSTAL));
         }
     }
     tassel(spec, vec3(0.0, 0.0, top + 0.06), made);

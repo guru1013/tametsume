@@ -30,6 +30,8 @@ pub struct Solid {
     pub soft: bool,
     /// Area of faces pressed against another solid of the same label.
     pub hidden: f32,
+    /// Points per ring when lofted, so the loft's axis can be read back from the points.
+    pub ring: usize,
     pub points: Vec<Vec3>,
     pub tris: Vec<[u32; 3]>,
 }
@@ -68,6 +70,17 @@ impl Solid {
             return (0.0, base);
         }
         ((six / 6.0) as f32, base + (moment / (4.0 * six)).as_vec3())
+    }
+
+    /// Direction from the first ring of a loft to the last, if it is one.
+    pub fn axis(&self) -> Option<Vec3> {
+        let n = self.ring;
+        let rings = self.points.len().saturating_sub(2) / n.max(1);
+        if n == 0 || rings < 2 {
+            return None;
+        }
+        let centre = |r: usize| self.points[r * n..(r + 1) * n].iter().copied().sum::<Vec3>() / n as f32;
+        (centre(rings - 1) - centre(0)).try_normalize()
     }
 
     pub fn area(&self) -> f32 {
@@ -155,7 +168,7 @@ impl Solid {
 /// own point if given, else flat.
 pub fn loft(rings: &[Vec<Vec3>], start: Option<Vec3>, end: Option<Vec3>) -> Solid {
     let n = rings[0].len() as u32;
-    let mut s = Solid { points: rings.iter().flatten().copied().collect(), ..Solid::default() };
+    let mut s = Solid { points: rings.iter().flatten().copied().collect(), ring: n as usize, ..Solid::default() };
     for i in 0..rings.len() as u32 - 1 {
         for j in 0..n {
             let (a, b) = (i * n + j, i * n + (j + 1) % n);

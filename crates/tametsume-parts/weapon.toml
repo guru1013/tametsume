@@ -183,11 +183,12 @@ gem = "#d94fd0"
 [warhammer]
 two_handed = true
 [warhammer.hammer]
-width = 0.3
-face = 0.125
-back = "spike"
-top_spike = 0.1
-fill = 0.17
+style = "block"
+width = 0.22
+face = 0.13
+back = "beak"
+top_spike = 0.04
+fill = 0.2
 [warhammer.haft]
 length = 1.02
 butt = 0.25

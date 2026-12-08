@@ -297,7 +297,7 @@ fn every_key_is_in_the_guide() {
     for kind in TYPES {
         assert!(GUIDE.contains(kind), "{kind}");
     }
-    for code in ["open_mesh", "floating", "handle_short", "second_hand_off", "implausible_mass", "floor_contact", "thin_part"] {
+    for code in ["face_off_swing", "open_mesh", "floating", "handle_short", "second_hand_off", "implausible_mass", "floor_contact", "thin_part"] {
         assert!(GUIDE.contains(code), "{code}");
     }
 }
@@ -370,7 +370,7 @@ fn every_shipped_example_builds_clean() {
         kinds.insert(a.spec.kind);
         count += 1;
     }
-    assert!(count >= 16);
+    assert!(count >= 18);
     assert_eq!(kinds.len(), TYPES.len(), "an example of every type");
     // One through the whole pipeline, picture and files included.
     let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/weapon/katana.toml")).unwrap();
@@ -434,5 +434,49 @@ fn side_on_at_game_size() {
             }
         }
         std::fs::write(out.join(format!("{kind}.png")), crate::output::sheet(&part, &w).png().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn a_hammer_head_turned_off_the_swing_is_found() {
+    let w = wearer();
+    for style in ["block", "mallet", "drum"] {
+        let a = assemble(&weapon("warhammer", &format!("[hammer]
+style = \"{style}\"")), &w).unwrap();
+        assert!(!a.issues(&w).0.iter().any(|i| i.code == "face_off_swing"), "{style}");
+        let axis = a.solids.iter().find(|s| s.label == "hammer").unwrap().axis().unwrap();
+        assert!(axis.dot(Vec3::Y).abs() > 0.99, "{style}: {axis}");
+    }
+    // The head standing up on the haft, its faces along it, or turned to hit with its flank.
+    for turn in [glam::Quat::from_rotation_x(90f32.to_radians()), glam::Quat::from_rotation_z(90f32.to_radians()), glam::Quat::from_rotation_x(50f32.to_radians())] {
+        let mut a = assemble(&weapon("warhammer", ""), &w).unwrap();
+        for s in a.solids.iter_mut().filter(|s| s.label == "hammer") {
+            let pivot = s.bounds();
+            let centre = (pivot.0 + pivot.1) / 2.0;
+            s.map(|p| centre + turn * (p - centre));
+        }
+        assert!(a.issues(&w).0.iter().any(|i| i.code == "face_off_swing"));
+    }
+    // Other weapons are not judged by it.
+    assert!(!codes("scythe", "").contains(&"face_off_swing"));
+}
+
+#[test]
+fn the_hammer_variants_are_hammers() {
+    let w = wearer();
+    let mallet = assemble(&weapon("warhammer", "[hammer]
+style = \"mallet\"
+width = 0.3
+face = 0.2
+top_spike = 0.0
+fill = 0.12"), &w).unwrap();
+    let pick = assemble(&weapon("warhammer", "[hammer]
+back = \"spike\"
+width = 0.36
+face = 0.06
+fill = 0.5"), &w).unwrap();
+    assert!(mallet.kg > pick.kg);
+    for a in [&mallet, &pick] {
+        assert!(a.issues(&w).0.iter().all(|i| i.code != "open_mesh" && i.code != "floating"));
     }
 }

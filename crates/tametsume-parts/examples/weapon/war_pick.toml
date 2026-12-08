@@ -1,0 +1,23 @@
+kind = "weapon"
+name = "war_pick"
+wearer = "athletic"
+
+# A slim war pick: a small face and a long curved-looking spike at the back.
+[weapon]
+type = "warhammer"
+anime = 1.0
+[weapon.hammer]
+back = "spike"
+width = 0.4
+face = 0.06
+top_spike = 0.08
+fill = 0.5
+[weapon.haft]
+length = 0.95
+butt = 0.22
+radius = 0.015
+gap = 0.18
+cap = "cap"
+[weapon.colors]
+head = "#9aa3b8"
+accent = "#3a7ad0"

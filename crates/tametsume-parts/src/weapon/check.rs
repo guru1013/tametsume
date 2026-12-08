@@ -234,6 +234,18 @@ pub fn judge(s: &Subject) -> (Vec<Issue>, Value) {
         }
     }
 
+    // A hammer's striking face must point the way the head travels: across the haft, along
+    // the edge (-Y), in the plane the weapon is mounted for.
+    if s.kind == "warhammer" {
+        if let Some(axis) = s.solids.iter().find(|o| o.label == "hammer" && o.group == Group::Main).and_then(|o| o.axis()) {
+            let off = axis.dot(Vec3::Y).abs().clamp(0.0, 1.0).acos().to_degrees();
+            if off > 30.0 {
+                found.push(problem("error", "face_off_swing", format!(
+                    "the hammer's striking face points {off:.0} degrees away from the swing (across the haft, along the edge, -Y): it would hit with its side; turn the head so its faces lie across the haft")));
+            }
+        }
+    }
+
     // Mass.
     let (low, high) = mass_range(s.kind);
     if s.mass < low || s.mass > high {
