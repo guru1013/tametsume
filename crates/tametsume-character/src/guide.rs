@@ -1,0 +1,70 @@
+//! The working guide given to an agent, followed by the parameter document.
+
+const WORK: &str = r##"# Making an anime-style head with tametsume-character
+
+Write a `character.toml`, build it, read the report, look at the sheet, edit, repeat.
+One round takes a few seconds.
+
+```
+tametsume-character hero.toml [--out dir]
+```
+
+Over MCP call `build` with `toml` (the text) or `path`; pass `views` to see chosen angles large.
+
+It writes `<name>.glb` (head, neck, collar and hair with the VRM 1.0 toon material; not a full
+VRM avatar: no body or skeleton), `<name>.sheet.png` and `<name>.report.json`.
+
+## Writing a character
+
+A file needs `name` and only what differs from the defaults. Start small:
+
+```toml
+name = "hero"
+[eyes]
+tilt_deg = 10.0
+[hair]
+color = "#2c2833"
+shade_color = "#17141f"
+[hair.front]
+preset = "swept"
+part = -0.5
+```
+
+- Give `hair.color` together with `hair.shade_color` and `hair.highlight_color`; a shadow
+  colour left at its default will not match.
+- What tells characters apart, most to least: hair shape and colour, eye aspect and tilt,
+  iris colour, brow angle, face outline. Nose and mouth matter least in this style.
+- Long narrow eyes (`aspect` 0.4..0.55), a wider jaw, thick low brows, thin lashes and a thicker
+  neck read as male; set `style.reference = "male"` so the report compares with male drawings.
+- Look at the 45 degree and side cells of the sheet as hard as the front.
+
+## Reading the report
+
+`issues` has `level` (`error`: do not ship; `warning`: usually looks wrong; `hint`: differs
+from the measured drawings, possibly on purpose), a `code`, and `change`, a list of
+`{param, now, try}`. `proportions` lists every landmark ratio of the model beside the value
+read from anime drawings.
+
+| code | meaning |
+|---|---|
+| `beyond_safe` | a value outside the reviewed range; the result has not been looked at |
+| `eyes_crowded` | the outer eye corners reach the edge of the face |
+| `feature_order` | brow, eye, nose, mouth and chin overlap or touch |
+| `bangs_cover_eyes` | hair hides more than a quarter of an eye from the front |
+| `fringe_gap` | a straight fringe lets the forehead show through like a comb |
+| `far_eye_lost` | at 45 degrees the far eye is hidden, by hair or by the face itself |
+| `shadow_islands` | the face breaks into shadow patches as the light moves |
+| `eyes_washed_out` | the iris is too pale to read at a distance |
+| `hair_blends_with_skin` | hair and skin are the same lightness |
+| `strand_inside_head` | a hand-placed lock goes into the skull |
+| `over_budget` | more than 30000 triangles |
+| `off_reference` | a landmark ratio is outside the range of the reference drawings |
+
+The checks find measurable faults only. No issues does not mean the character looks good or
+looks like anyone in particular: open the sheet.
+
+"##;
+
+pub fn text() -> String {
+    format!("{WORK}{}", crate::registry::document())
+}

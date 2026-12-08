@@ -1,0 +1,302 @@
+//! The head: a fixed grid of rings from chin to crown. Each ring is a cross-section drawn
+//! through six points, and each point's position is a curve over height, so the front outline,
+//! the profile and the three-quarter cheek line are controlled separately.
+
+use crate::curve::{bump, catmull, lerp, smooth, spline};
+use crate::mesh::Mesh;
+use crate::registry::Character;
+use glam::{Vec2, Vec3, vec2, vec3};
+use std::f32::consts::PI;
+
+/// The window of the face texture, in head heights.
+pub const FACE_MIN: Vec2 = vec2(-0.52, -0.08);
+pub const FACE_MAX: Vec2 = vec2(0.52, 0.82);
+
+pub fn face_uv(x: f32, y: f32) -> Vec2 {
+    vec2((x - FACE_MIN.x) / (FACE_MAX.x - FACE_MIN.x), (FACE_MAX.y - y) / (FACE_MAX.y - FACE_MIN.y))
+}
+
+/// Outline width over the face: none around the nose and mouth, a thin line elsewhere. The
+/// exported mask texture and the preview use this same function.
+pub fn outline_factor(x: f32, y: f32, layout: &Layout) -> f32 {
+    let middle = (-(x / 0.13).powi(2)).exp() * smooth(layout.chin_y + 0.035, layout.chin_y + 0.09, y);
+    0.85 * (1.0 - middle)
+}
+
+/// Where the features sit, in head heights.
+pub struct Layout {
+    pub eye_y: f32,
+    pub eye_x: f32,
+    pub eye_w: f32,
+    pub eye_h: f32,
+    pub brow_y: f32,
+    pub nose_y: f32,
+    pub mouth_y: f32,
+    pub chin_y: f32,
+    /// Face width at the eye line.
+    pub face_w: f32,
+}
+
+pub struct Head<'a> {
+    c: &'a Character,
+}
+
+/// Where the skull stops widening and the dome starts.
+const DOME: f32 = 0.62;
+const APEX_Z: f32 = -0.045;
+const NOSE_H: f32 = 0.268;
+
+impl<'a> Head<'a> {
+    pub fn new(c: &'a Character) -> Self {
+        Head { c }
+    }
+
+    fn n(&self, key: &str) -> f32 {
+        self.c.num(key)
+    }
+
+    /// Height in the model of ring `h` (0 chin, 1 crown); chin and forehead stretch.
+    pub fn y(&self, h: f32) -> f32 {
+        h - 0.036 * self.n("face.chin_length") * (1.0 - smooth(0.0, 0.24, h))
+            + 0.05 * self.n("face.forehead") * smooth(0.5, 1.0, h)
+    }
+
+    /// The ring at a model height.
+    pub fn ring_of(&self, y: f32) -> f32 {
+        let (mut low, mut high) = (0.0f32, 1.0);
+        for _ in 0..24 {
+            let mid = (low + high) / 2.0;
+            if self.y(mid) < y { low = mid } else { high = mid }
+        }
+        (low + high) / 2.0
+    }
+
+    /// Half width of the front outline.
+    pub fn width(&self, h: f32) -> f32 {
+        let base = spline(
+            &[
+                (0.0, 0.020),
+                (0.02, 0.060),
+                (0.06, 0.133),
+                (0.11, 0.208),
+                (0.16, 0.262),
+                (0.23, 0.298),
+                (0.31, 0.314),
+                (0.40, 0.318),
+                (0.50, 0.332),
+                (DOME, 0.345),
+            ],
+            h,
+        );
+        let scale = 1.0
+            + 0.09 * self.n("face.width")
+            + 0.09 * self.n("face.cheek") * bump(h, 0.22, 0.11)
+            + 0.28 * self.n("face.jaw_width") * bump(h, 0.10, 0.10);
+        let chin = 1.0 - 0.45 * self.n("face.chin_point") * (1.0 - smooth(0.0, 0.1, h));
+        base * scale * chin
+    }
+
+    fn front(&self, h: f32) -> f32 {
+        let base = spline(
+            &[
+                (0.0, 0.304),
+                (0.022, 0.346),
+                (0.055, 0.354),
+                (0.10, 0.355),
+                (0.17, 0.373),
+                (0.25, 0.382),
+                (0.33, 0.374),
+                (0.40, 0.372),
+                (0.48, 0.396),
+                (0.55, 0.408),
+                (DOME, 0.408),
+            ],
+            h,
+        );
+        base + 0.012 * self.n("face.chin_point") * (1.0 - smooth(0.0, 0.09, h))
+    }
+
+    fn back(&self, h: f32) -> f32 {
+        spline(
+            &[
+                (0.0, 0.20),
+                (0.02, 0.105),
+                (0.05, 0.025),
+                (0.09, -0.045),
+                (0.15, -0.115),
+                (0.22, -0.215),
+                (0.30, -0.325),
+                (0.40, -0.420),
+                (0.50, -0.465),
+                (DOME, -0.485),
+            ],
+            h,
+        )
+    }
+
+    fn side(&self, h: f32) -> f32 {
+        spline(&[(0.0, 0.245), (0.04, 0.19), (0.10, 0.115), (0.18, 0.045), (0.28, -0.005), (0.45, -0.045), (DOME, -0.06)], h)
+    }
+
+    /// The point of the smooth skull (no nose or lips) at angle `theta` (0 front, positive
+    /// toward +X) and ring `h`.
+    pub fn base(&self, theta: f32, h: f32) -> Vec3 {
+        let theta = theta - (theta / (2.0 * PI)).round() * 2.0 * PI;
+        let ring = h.min(DOME);
+        let mut w = self.width(ring);
+        let (mut zf, mut zb) = (self.front(ring), self.back(ring));
+        let mut zs = self.side(ring);
+        if h > DOME {
+            let t = ((h - DOME) / (1.0 - DOME)).clamp(0.0, 1.0);
+            let s = (1.0 - t * t).max(0.0).sqrt();
+            w *= s;
+            zf = APEX_Z + (zf - APEX_Z) * s;
+            zb = APEX_Z + (zb - APEX_Z) * s;
+            zs = APEX_Z + (zs - APEX_Z) * s;
+        }
+        let cheek = self.n("face.cheek");
+        // How far the section has fallen back from the front at about half and 5/6 width.
+        let flat = spline(&[(0.0, 0.10), (0.1, 0.10), (0.25, 0.072), (0.4, 0.056), (DOME, 0.12)], ring);
+        let corner = spline(&[(0.0, 0.50), (0.1, 0.55), (0.22, 0.74), (0.3, 0.77), (0.4, 0.745), (0.5, 0.72), (DOME, 0.62)], ring)
+            + 0.07 * cheek * bump(ring, 0.22, 0.1);
+        let points = [
+            vec2(0.0, zf),
+            vec2(0.52 * w, zf - flat * (zf - zs)),
+            vec2(0.87 * w, zs + corner * (zf - zs)),
+            vec2(w, zs),
+            vec2(0.76 * w, zs + 0.72 * (zb - zs)),
+            vec2(0.0, zb),
+        ];
+        const KNOTS: [f32; 6] = [0.0, 0.18, 0.34, 0.5, 0.75, 1.0];
+        let a = (theta.abs() / PI).min(1.0);
+        let i = KNOTS.iter().rposition(|k| *k <= a).unwrap_or(0).min(4);
+        let t = (a - KNOTS[i]) / (KNOTS[i + 1] - KNOTS[i]);
+        let at = |k: i32| -> Vec2 {
+            match k {
+                -1 => vec2(-points[1].x, points[1].y),
+                6 => vec2(-points[4].x, points[4].y),
+                _ => points[k as usize],
+            }
+        };
+        let i = i as i32;
+        let p = catmull(at(i - 1), at(i), at(i + 1), at(i + 2), t);
+        let x = p.x.max(0.0);
+        vec3(if theta < 0.0 { -x } else { x }, self.y(h), p.y)
+    }
+
+    /// How much the nose, lips and eye hollows push the surface forward at `(x, ring h)`.
+    fn relief(&self, x: f32, h: f32) -> f32 {
+        let depth = 1.0 + 0.8 * self.n("face.profile_depth");
+        let size = 1.0 + 0.45 * self.n("nose.size");
+        // Nose: a short steep underside and a long shallow bridge.
+        let tip = (0.050 + 0.026 * self.n("nose.height")).max(0.004);
+        let d = h - NOSE_H;
+        let shape = if d < 0.0 {
+            1.0 - smooth(0.0, 0.034, -d)
+        } else {
+            let bridge = 0.30 + 0.22 * self.n("nose.ridge");
+            lerp(1.0, bridge, smooth(0.0, 0.05, d)) * (1.0 - smooth(0.05, 0.17, d))
+        };
+        let narrow = lerp(0.022, 0.034, smooth(-0.01, 0.1, d)) * size;
+        let mut z = tip * shape * (-(x / narrow).powi(2)).exp();
+        // Lips: barely there, enough to break the line from nose to chin.
+        let mouth = self.layout().mouth_y;
+        let y = self.y(h);
+        let lips = 0.0032 * bump(y, mouth + 0.017, 0.013) - 0.0018 * bump(y, mouth, 0.008) + 0.0015 * bump(y, mouth - 0.017, 0.013);
+        z += lips * depth * (-(x / 0.07).powi(2)).exp();
+        z -= 0.004 * depth * bump(y, mouth - 0.05, 0.024) * (-(x / 0.09).powi(2)).exp();
+        let layout = self.layout();
+        z -= 0.012 * depth * bump(x.abs(), layout.eye_x, layout.eye_w * 0.62) * bump(y, layout.eye_y, layout.eye_h * 0.8);
+        z
+    }
+
+    pub fn surface(&self, theta: f32, h: f32) -> Vec3 {
+        let mut p = self.base(theta, h);
+        if theta.abs() < PI / 2.0 {
+            p.z += self.relief(p.x, h);
+        }
+        p
+    }
+
+    /// Outward direction of the smooth skull.
+    pub fn outward(&self, theta: f32, h: f32) -> Vec3 {
+        let h = h.clamp(0.02, 0.992);
+        let around = self.base(theta + 0.03, h) - self.base(theta - 0.03, h);
+        let up = self.base(theta, h + 0.006) - self.base(theta, h - 0.006);
+        let radial = vec3(theta.sin(), 0.0, theta.cos());
+        let mut n = around.cross(up).normalize_or(radial);
+        if h > 0.985 {
+            n = Vec3::Y;
+        }
+        n
+    }
+
+    pub fn layout(&self) -> Layout {
+        let eye_line = self.n("eyes.line");
+        let eye_y = self.y(eye_line);
+        let face_w = 2.0 * self.width(eye_line);
+        let eye_w = self.n("eyes.width") * face_w;
+        let eye_h = self.n("eyes.aspect") * eye_w;
+        let eye_x = eye_w * (self.n("eyes.spacing") + 1.0) / 2.0;
+        let nose_y = self.y(NOSE_H - 0.022);
+        let chin_y = self.y(0.0);
+        let mouth_y = lerp(nose_y, chin_y, self.n("mouth.height") * 0.9);
+        let brow_y = eye_y + eye_h * 0.5 + 0.082 + 0.045 * self.n("brows.height");
+        Layout { eye_y, eye_x, eye_w, eye_h, brow_y, nose_y, mouth_y, chin_y, face_w }
+    }
+
+    /// Rings from chin to crown, dense where the profile has detail.
+    fn rings() -> Vec<f32> {
+        let mut out = Vec::new();
+        for (from, to, steps) in [(0.0, 0.05, 7), (0.05, 0.30, 36), (0.30, 0.50, 14), (0.50, DOME, 5)] {
+            out.extend((0..steps).map(|i| lerp(from, to, i as f32 / steps as f32)));
+        }
+        // Evenly around the dome, so the crown stays round.
+        out.extend((0..=18).map(|i| DOME + (1.0 - DOME) * (i as f32 / 18.0 * PI / 2.0).sin()));
+        out
+    }
+
+    pub fn mesh(&self) -> Mesh {
+        const COLUMNS: usize = 81;
+        let mut mesh = Mesh::default();
+        let rings = Self::rings();
+        let layout = self.layout();
+        for &h in &rings {
+            for c in 0..COLUMNS {
+                let u = c as f32 / (COLUMNS - 1) as f32 * 2.0 - 1.0;
+                let theta = PI * (0.55 * u + 0.45 * u * u * u);
+                let p = self.surface(theta, h);
+                // Behind the sides, point the texture at plain skin.
+                let away = smooth(1.55, 2.1, theta.abs());
+                let x = lerp(p.x, FACE_MAX.x * theta.signum(), away);
+                mesh.push(p, face_uv(x, p.y), outline_factor(x, p.y, &layout));
+            }
+        }
+        mesh.grid(0, rings.len(), COLUMNS);
+        // Close the underside of the chin.
+        let centre = (0..COLUMNS).map(|c| mesh.positions[c]).sum::<Vec3>() / COLUMNS as f32;
+        let tip = mesh.push(centre - Vec3::Y * 0.004, face_uv(0.0, centre.y), 0.6);
+        for c in 0..COLUMNS as u32 - 1 {
+            mesh.tri(tip, c + 1, c);
+        }
+        mesh.smooth_normals();
+        self.face_normals(&mut mesh);
+        mesh
+    }
+
+    /// Anime faces are shaded as drawings: replace the geometric normals with those of a
+    /// smooth upright form, so light makes one clean shape instead of patches around the
+    /// eyes, nose and mouth.
+    fn face_normals(&self, mesh: &mut Mesh) {
+        let amount = self.n("shading.face_smoothing");
+        let layout = self.layout();
+        for (n, p) in mesh.normals.iter_mut().zip(&mesh.positions) {
+            // An upright egg-shaped proxy whose axis sits well behind the face.
+            let rise = (p.y - 0.42) * if p.y > 0.42 { 0.9 } else { 0.35 };
+            let proxy = vec3(p.x * 1.9, rise, p.z + 0.2).normalize_or(Vec3::Z);
+            // The underside of the jaw keeps its own normals and falls into shadow.
+            let under = smooth(0.35, 0.8, -n.y) * (1.0 - smooth(layout.chin_y + 0.1, layout.chin_y + 0.2, p.y));
+            *n = n.lerp(proxy, amount * (1.0 - under)).normalize_or(proxy);
+        }
+    }
+}

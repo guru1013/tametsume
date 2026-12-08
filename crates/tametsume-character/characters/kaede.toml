@@ -1,0 +1,79 @@
+# Sharp and composed: straight black hair with a blunt fringe, upturned crimson eyes and a
+# lock that will not lie down.
+name = "kaede"
+
+[face]
+width = -0.35
+chin_point = 0.4
+chin_length = 0.15
+
+[eyes]
+width = 0.265
+aspect = 0.60
+tilt_deg = 12.0
+upper_curve = -0.25
+
+[eyes.iris]
+top_color = "#4a0d1c"
+bottom_color = "#e2515c"
+aspect = 0.76
+size = 1.05
+
+[eyes.pupil]
+shape = "slit"
+size = 0.45
+
+[eyes.lash]
+thickness = 0.68
+flick = 0.8
+lower = 0.35
+color = "#1c1018"
+
+[brows]
+height = 0.4
+angle_deg = 12.0
+arch = 0.3
+thickness = 0.32
+color = "#2a1f2b"
+
+[mouth]
+width = -0.2
+corner = 0.2
+lip_color = "#c4505f"
+
+[skin]
+color = "#ffe9df"
+shade_color = "#e6b2b5"
+blush = 0.15
+
+[hair]
+color = "#2c2833"
+shade_color = "#17141f"
+highlight_color = "#746b8c"
+
+[hair.front]
+preset = "blunt"
+count = 11
+length = 0.47
+width = 0.24
+taper = 0.45
+
+[hair.side]
+count = 2
+length = 1.08
+width = 0.2
+taper = 0.4
+curl = 0.1
+
+[hair.back]
+count = 12
+length = 1.7
+width = 0.45
+taper = 0.6
+curl = 0.1
+
+[[hair.strand]]
+points = [[0.02, 1.02, 0.0, 0.05, 0.012], [0.03, 1.17, 0.05, 0.042, 0.011], [0.10, 1.215, 0.10, 0.025, 0.007], [0.17, 1.16, 0.14, 0.0, 0.0]]
+
+[outfit]
+color = "#7a2436"

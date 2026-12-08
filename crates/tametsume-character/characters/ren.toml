@@ -1,0 +1,101 @@
+# A cool, short-haired young man: long narrow eyes, straight brows, a firmer jaw.
+name = "ren"
+
+[style]
+reference = "male"
+
+[face]
+width = -0.5
+cheek = -0.6
+jaw_width = 0.4
+chin_length = 0.6
+chin_point = -0.35
+forehead = -0.1
+profile_depth = 0.4
+neck_width = 0.9
+
+[eyes]
+line = 0.445
+width = 0.248
+aspect = 0.42
+spacing = 1.2
+tilt_deg = 8.0
+upper_curve = -0.7
+lower_curve = -0.5
+double_lid = 0.25
+
+[eyes.iris]
+top_color = "#2b2a30"
+bottom_color = "#8f9bb0"
+size = 0.98
+aspect = 0.88
+
+[eyes.pupil]
+size = 0.36
+shape = "round"
+
+[eyes.highlight]
+size = 0.34
+count = 1
+
+[eyes.lash]
+thickness = 0.28
+flick = 0.15
+lower = 0.2
+color = "#26222a"
+
+[brows]
+height = -0.85
+angle_deg = 10.0
+arch = 0.15
+thickness = 0.72
+length = 0.4
+color = "#6b6a74"
+
+[nose]
+height = 0.35
+ridge = 0.6
+
+[mouth]
+width = 0.7
+corner = -0.15
+lip_color = "#c98884"
+
+[skin]
+color = "#fbdccb"
+shade_color = "#dfa89d"
+blush = 0.0
+
+[hair]
+color = "#3f4a5c"
+shade_color = "#1f2430"
+highlight_color = "#a9bccb"
+volume = 0.5
+
+[hair.front]
+preset = "swept"
+count = 8
+length = 0.52
+width = 0.3
+taper = 1.0
+curl = 0.1
+part = -0.5
+
+[hair.side]
+count = 2
+length = 0.72
+taper = 1.0
+curl = 0.2
+
+[hair.back]
+count = 13
+length = 0.74
+width = 0.34
+taper = 1.0
+curl = 0.3
+
+[outfit]
+color = "#2b2d36"
+
+[shading]
+outline_mm = 1.0
