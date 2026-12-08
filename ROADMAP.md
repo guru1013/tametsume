@@ -10,7 +10,7 @@ Toward one command from request to game asset:
 
 Judging (the weakest part today):
 
-- Joint limits: checked against a library of professional clips (81 of 112 pass; the rest are rolls and
+- Joint limits: checked against a library of professional clips (Quaternius' CC0 animation packs; 81 of 112 pass; the rest are rolls and
   dashes slightly past range). Forearm and wrist are now held in range by the solver; shoulder,
   hip and neck can still be authored out of it, and the report only says so
 - Joint speed: `wrist_snap`, `limb_snap` and `hand_jump` report motion further in a frame than any
