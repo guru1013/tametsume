@@ -135,8 +135,10 @@ pub struct Skin {
 
 impl Skin {
     pub fn new(wearer: &Wearer, rig: &Rig, up_to: f32) -> Skin {
-        let leg = tametsume_character::figure::Mannequin::leg(wearer.preset, &wearer.points);
-        let (faces, _) = leg.mesh(0.0065);
+        let faces = match &wearer.cage {
+            Some(skin) => skin.left_leg.clone(),
+            None => tametsume_character::figure::Mannequin::leg(wearer.preset, &wearer.points).mesh(0.0065).0,
+        };
         let mut out = Skin { centres: Vec::new(), normals: Vec::new(), faces: Vec::new() };
         for (p, n) in faces {
             let c = (p[0] + p[1] + p[2]) / 3.0;

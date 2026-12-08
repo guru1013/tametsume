@@ -492,7 +492,7 @@ fn model(part: &Part, wearer: &Wearer) -> Model {
         model.primitives.push(Primitive { part: Surface::Outfit, group: "part", mesh, material: model.materials.len() - 1 });
     };
     let mut mesh = Mesh::default();
-    for (positions, normals) in wearer.body.mesh(0.006).0 {
+    for (positions, normals) in wearer.faces() {
         for k in 0..3 {
             let v = mesh.push(turn(positions[k]) * SCALE, vec2(0.0, 0.0), 1.0);
             mesh.normals[v as usize] = turn(normals[k]);

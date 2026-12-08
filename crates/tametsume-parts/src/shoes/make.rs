@@ -503,7 +503,8 @@ fn footprint(last: &Last, d: &Design) -> Vec<(f32, f32, f32)> {
     if d.upper == Upper::Geta {
         // A plank with round corners.
         let (z0, z1) = (last.toe - mm(14.0), last.back + mm(12.0));
-        let wide = (last.skin.lofts[3].profile.radii[2].at(rig.ball.z.abs()) + last.skin.lofts[3].profile.radii[3].at(rig.ball.z.abs())).max(0.0);
+        let ball = last.foot(rig.ball.z);
+        let wide = (ball[2] + ball[3]).max(0.0);
         let half = wide + mm(14.0 + d.width);
         let round = mm(26.0);
         return (0..=60)
@@ -693,7 +694,7 @@ fn sole(last: &Last, d: &Design, pose: Pose) -> Vec<(&'static str, [u8; 3], Mesh
         let w = weights(0.0, 0.0);
         let (r_top, r_tip) = (mm(14.5), mm(6.0));
         // The post stands under the back of the counter: its back face is the counter's.
-        let rear_worn = [0.0f32, 0.02, 0.04, 0.06].iter().map(|&y| rig.posed(vec3(rig.ankle.x, y * k, last.rear_at(y * k)), &w, pose).z).fold(f32::MIN, f32::max);
+        let rear_worn = [0.0f32, 0.01, 0.02, 0.03].iter().map(|&y| rig.posed(vec3(rig.ankle.x, y * k, last.back_at(y * k)), &w, pose).z).fold(f32::MIN, f32::max);
         let z_centre = rear_worn - r_top * 1.1;
         let z0 = last.rear - (rear_worn - z_centre);
         let mut at = rig.posed(vec3(rig.ankle.x, 0.0, z0), &w, pose);

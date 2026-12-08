@@ -431,3 +431,35 @@ fn a_boxy_heel_and_a_flat_instep_are_caught() {
         assert!(!said(&part, "heel_hollow") && !said(&part, "flat_instep"), "{preset}");
     }
 }
+
+#[test]
+#[ignore]
+fn print_heels() {
+    for body in ["standard", "slender", "glamorous"] {
+        let (part, _) = made("heels", body);
+        println!("{body}: back {} rake {} {:?}", part.metrics["heel_post_back_mm"], part.metrics["heel_post_rake_mm"], codes(&part.issues));
+    }
+}
+
+/// The last's measures of a body's foot and leg, for comparing two bodies (TAMETSUME_BODY).
+#[test]
+#[ignore]
+fn print_last() {
+    for body in ["standard", "slender", "muscular_male"] {
+        let wearer = Wearer::new(body).unwrap();
+        let d = design::Design::new(&spec("loafer", "")).unwrap();
+        let last = last::Last::new(&wearer, &d);
+        let mm = |v: f32| (v * 1000.0).round();
+        println!("{body}: toe {} back {} front {} rear {} ankle {:?} ball {:?}", mm(last.toe), mm(last.back), mm(last.front), mm(last.rear), last.rig.ankle * 1000.0, last.rig.ball * 1000.0);
+        let mut z = last.toe;
+        while z < last.back {
+            let f = last.foot(z);
+            println!("  foot z {} : top {} sole {} inner {} outer {}", mm(z), mm(f[0]), mm(f[1]), mm(f[2]), mm(f[3]));
+            z += 0.02;
+        }
+        for y in [0.01f32, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.1, 0.12, 0.16] {
+            let (c, r) = last.shaft_section(y);
+            println!("  y {} rear {} shaft c {:?} r {:?}", mm(y), mm(last.rear_at(y)), (c * 1000.0).round(), r.map(mm));
+        }
+    }
+}
