@@ -110,11 +110,37 @@ fn spot(body: &Body, item: &Item) -> Spot {
 }
 
 /// Walk out along `toward` until the whole body, blends and all, is `gap` away.
-fn clear(body: &Body, mut p: Vec3, toward: Vec3, gap: f32, limit: f32) -> Vec3 {
+fn clear(body: &Body, start: Vec3, toward: Vec3, gap: f32, limit: f32) -> Vec3 {
+    let mut p = start;
     let mut walked = 0.0;
     while walked < limit && body.skin(p) < gap {
         p += toward * 0.001;
         walked += 0.001;
+    }
+    if body.skin(p) < gap * 0.9 {
+        // The ray ran on through a neighbour (an arm against the waist, the shoulder under a
+        // scarf): go round it instead.
+        return escape(body, start, gap);
+    }
+    p
+}
+
+/// Where something that is still inside the body after `clear` (the side of a band round a
+/// limb that hangs against the trunk) comes out: uphill on the skin's distance, a couple of
+/// millimetres at a time, to the nearest way out.
+fn escape(body: &Body, mut p: Vec3, gap: f32) -> Vec3 {
+    let h = 0.002;
+    for _ in 0..80 {
+        if body.skin(p) >= gap {
+            break;
+        }
+        let grad = Vec3::from_array(std::array::from_fn(|k| {
+            let mut e = Vec3::ZERO;
+            e[k] = h;
+            body.skin(p + e) - body.skin(p - e)
+        }));
+        let Some(dir) = grad.try_normalize() else { break };
+        p += dir * 0.001;
     }
     p
 }
@@ -681,7 +707,7 @@ fn shoulder_armour(body: &Body, item: &Item, made: &mut Made) {
     let shade = |k: usize| item.color.map(|v| (v as f32 * (0.92 - 0.06 * k as f32)) as u8);
     for k in 0..3usize {
         let centre = shoulder + down * ((0.040 + 0.030 * k as f32) * body.k);
-        let ring = Ring { centre, axis: -down, front: -Vec3::Z, bone, loft: 1 };
+        let ring = Ring { centre, axis: -down, front: -Vec3::Z, bone, loft: 1, slope: false };
         let reach = [58.0f32, 50.0, 42.0][k];
         let height = 0.040 * size * body.k;
         let stand = [0.010, 0.0065, 0.0035][k] * size;
@@ -793,7 +819,7 @@ fn scabbard(body: &Body, item: &Item, made: &mut Made) {
     let mut outer = Vec::new();
     for r in 0..3 {
         let from = origin + normal * (width * (r as f32 / 2.0 - 0.5));
-        let ring = Ring { centre: from, axis: normal, front: -Vec3::Z, bone: CHEST, loft: 0 };
+        let ring = Ring { centre: from, axis: normal, front: -Vec3::Z, bone: CHEST, loft: 0, slope: false };
         let row: Vec<(Vec3, Vec3)> = (0..AROUND)
             .map(|i| {
                 let (s, c) = (i as f32 / AROUND as f32 * TAU).sin_cos();

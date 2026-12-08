@@ -216,7 +216,7 @@ fn owner(body: &Body, q: Vec3) -> Option<usize> {
     if head <= arm.min(trunk) {
         return Some(HEAD);
     }
-    if arm <= trunk {
+    if arm <= trunk + 0.012 {
         let (a, b) = if left { (body.joint("leftUpperArm"), body.joint("leftLowerArm")) } else { (body.joint("rightUpperArm"), body.joint("rightLowerArm")) };
         let t = (q - a).dot(b - a) / (b - a).length_squared();
         return Some(match (left, t < 1.0) {
@@ -226,7 +226,7 @@ fn owner(body: &Body, q: Vec3) -> Option<usize> {
             (false, false) => R_LOWER_ARM,
         });
     }
-    (q.y > body.joint("neck").y && trunk < 0.0).then_some(NECK)
+    (q.y > body.joint("neck").y && trunk < 0.0 && vec3(q.x, 0.0, q.z).length() < body.neck_reach).then_some(NECK)
 }
 
 /// Whether a rest point is near enough to what `bone` carries to be worth asking.
@@ -239,7 +239,7 @@ fn near(body: &Body, bone: usize, q: Vec3) -> bool {
     let j = |n: &str| body.joint(n);
     match bone {
         HEAD => q.distance(body.skull) < 0.62 * body.head,
-        NECK => q.y > j("neck").y - 0.01 && q.y < body.chin + 0.05 && vec3(q.x, 0.0, q.z).length() < 0.13 * k,
+        NECK => q.y > j("neck").y - 0.01 && q.y < body.chin + 0.05 && vec3(q.x, 0.0, q.z).length() < body.neck_reach,
         L_UPPER_ARM => segment(j("leftUpperArm"), j("leftLowerArm"), 0.13 * k),
         L_LOWER_ARM => segment(j("leftLowerArm"), j("leftHand"), 0.14 * k),
         R_UPPER_ARM => segment(j("rightUpperArm"), j("rightLowerArm"), 0.13 * k),
@@ -679,7 +679,7 @@ pub fn debug_pose(body: &Body, made: &Made, name: &str) {
                 let d = body.skin(piece.positions[v]);
                 let foot = piece.positions[v] - body.wearer.normal(piece.positions[v]) * d;
                 let under = depth_in(body, &posed, posed.forward(piece.bone, foot));
-                if depth - under.max(0.0) > 10.0 {
+                if depth - (-d * 1000.0).max(0.0).max(under) > 10.0 {
                     println!("{} v{v} rest {:?} stands {:.1} mm, posed depth {depth:.1}, foot depth {under:.1}", piece.name, piece.positions[v], d * 1000.0);
                 }
             }

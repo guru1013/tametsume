@@ -422,8 +422,8 @@ fn patch_off_fires_when_the_patch_misses_its_eye() {
 
 #[test]
 fn pose_clip_fires_when_a_turn_or_a_raised_arm_drives_an_item_into_the_body() {
-    // A pauldron that sits 25 mm too high dives into the neck when the arm goes up.
-    let high = "[[accessory.item]]\ntype = \"shoulder_armour\"\noffset = [0, 25, 0]";
+    // A pauldron 40 mm too high and a little in dives into the neck when the arm goes up (it takes more than on the first mannequin: its shoulders slope less).
+    let high = "[[accessory.item]]\ntype = \"shoulder_armour\"\noffset = [-10, 40, 0]";
     fires(high, "pose_clip");
     let right = one("type = \"shoulder_armour\"");
     assert!(!codes(&right).contains(&"pose_clip"));
@@ -440,7 +440,8 @@ fn pose_clip_fires_when_a_turn_or_a_raised_arm_drives_an_item_into_the_body() {
 
 #[test]
 fn dangle_clip_and_pose_clash_are_warnings() {
-    let part = items("standard", "", "[[accessory.item]]\ntype = \"ribbon\"\nanchor = \"head_side\"\nside = \"left\"\nlength = 2.5\nsize = 2");
+    // A big hoop swings into the raised arm (a ribbon tail hung beside the neck no longer reaches the shoulder on the new mannequin, whose neck is thicker).
+    let part = items("standard", "", "[[accessory.item]]\ntype = \"earrings\"\nside = \"left\"\nstyle = \"hoop\"\nsize = 2");
     let found: Vec<_> = part.issues.iter().filter(|i| i.code == "dangle_clip").collect();
     assert!(!found.is_empty(), "{:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
     assert!(found.iter().all(|i| i.level == "warning"));
@@ -721,7 +722,7 @@ fn probe() {
     let list = std::env::var("PROBE").unwrap();
     for item in list.split(';') {
         let part = items("standard", "", &format!("[[accessory.item]]\n{}", item.replace('|', "\n")));
-        println!("{item}: {:?}", part.issues.iter().map(|i| format!("{} {}", i.code, i.message.chars().take(150).collect::<String>())).collect::<Vec<_>>());
+        println!("{item}: {:?}", part.issues.iter().map(|i| format!("{} {}", i.code, i.message.chars().take(if std::env::var("SHORT").is_ok() { 60 } else { 150 }).collect::<String>())).collect::<Vec<_>>());
     }
 }
 
@@ -730,8 +731,8 @@ fn probe() {
 fn debug_pauldron() {
     let wearer = Wearer::new(&std::env::var("BODY").unwrap_or("standard".into())).unwrap();
     let body = anchor::Body::new(&wearer, 0.012);
-    let item = Item { id: "p".into(), kind: "shoulder_armour", anchor: "shoulder", side: 1.0, size: 1.0, length: 1.0, offset: [0.0; 3], color: [0; 3], accent: [0; 3], style: "", pouches: 0, allow_cover: false };
+    let item = Item { id: "p".into(), kind: "shoulder_armour", anchor: "shoulder", side: std::env::var("SIDE").map(|s| s.parse().unwrap()).unwrap_or(1.0), size: 1.0, length: 1.0, offset: [0.0; 3], color: [0; 3], accent: [0; 3], style: "", pouches: 0, allow_cover: false };
     let made = make::make(&body, &item);
     println!("shoulder {:?}", body.joint("rightUpperArm"));
-    check::debug_pose(&body, &made, "arms overhead");
+    check::debug_pose(&body, &made, &std::env::var("POSE").unwrap_or("arms overhead".into()));
 }
