@@ -1,0 +1,99 @@
+# Accessory presets: sets of items to start from. A part file names one with
+# `[accessory] preset = "..."` and may change any item by giving one of the same `name`
+# (its keys replace the preset's), add items, or drop one with `remove = true`.
+# Every item takes the keys in `tametsume-parts guide`.
+
+[[preset]]
+name = "scholar"
+[[preset.item]]
+type = "glasses"
+[[preset.item]]
+type = "ribbon"
+anchor = "head_side"
+side = "left"
+size = 1.15
+[[preset.item]]
+type = "choker"
+[[preset.item]]
+type = "bracelet"
+side = "right"
+[[preset.item]]
+type = "earrings"
+side = "both"
+
+[[preset]]
+name = "beast"
+[[preset.item]]
+type = "animal_ears"
+style = "fox"
+[[preset.item]]
+type = "scarf"
+[[preset.item]]
+type = "belt"
+pouches = 2
+[[preset.item]]
+type = "bracelet"
+side = "both"
+anchor = "wrist"
+
+[[preset]]
+name = "knight"
+[[preset.item]]
+type = "shoulder_armour"
+side = "both"
+[[preset.item]]
+type = "cape_clasp"
+[[preset.item]]
+type = "belt"
+pouches = 2
+[[preset.item]]
+type = "bracelet"
+side = "both"
+
+[[preset]]
+name = "ranger"
+[[preset.item]]
+type = "scabbard"
+side = "right"
+[[preset.item]]
+type = "belt"
+pouches = 2
+[[preset.item]]
+type = "ribbon"
+anchor = "head_back"
+side = "middle"
+[[preset.item]]
+type = "earrings"
+side = "both"
+style = "hoop"
+
+[[preset]]
+name = "pirate"
+[[preset.item]]
+type = "eyepatch"
+side = "right"
+[[preset.item]]
+type = "earrings"
+side = "left"
+style = "hoop"
+[[preset.item]]
+type = "scarf"
+style = "back"
+[[preset.item]]
+type = "belt"
+pouches = 3
+
+[[preset]]
+name = "oni"
+[[preset.item]]
+type = "horns"
+style = "curved"
+[[preset.item]]
+type = "choker"
+[[preset.item]]
+type = "bracelet"
+side = "both"
+anchor = "wrist"
+[[preset.item]]
+type = "earrings"
+side = "both"

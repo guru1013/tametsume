@@ -1,0 +1,43 @@
+# Seven accessories on a glamorous figure, each from a few values.
+kind = "accessory"
+name = "everyday"
+wearer = "glamorous"
+
+[accessory]
+hair = 14          # mm of hair on the skull; the hair harness fills it
+
+[[accessory.item]]
+type = "glasses"
+style = "round"
+color = "#7a3b2e"
+
+[[accessory.item]]
+type = "ribbon"
+anchor = "head_top"
+side = "middle"
+size = 1.2
+color = "#3f7fd8"
+accent = "#2a5aa8"
+
+[[accessory.item]]
+type = "choker"
+color = "#2a2a35"
+accent = "#d94f70"
+
+[[accessory.item]]
+type = "belt"
+anchor = "waist"
+pouches = 1
+color = "#8a5a3a"
+
+[[accessory.item]]
+name = "wrist_band"
+type = "bracelet"
+side = "both"
+color = "#f0f0f0"
+accent = "#d94f70"
+
+[[accessory.item]]
+type = "earrings"
+style = "hoop"
+size = 1.2
