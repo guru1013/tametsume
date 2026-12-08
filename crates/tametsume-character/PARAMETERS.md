@@ -46,6 +46,9 @@ the character's own.
 |---|---|---|---|---|
 | `top_color` | #1f2f6b | #rrggbb |  | Iris colour under the upper lid. |
 | `bottom_color` | #5fb7e8 | #rrggbb |  | Iris colour at the bottom. |
+| `rim_color` | #1f2f6b | #rrggbb |  | On a `[base]` avatar: the usual colour of the iris's top band, the dark rim under the lid. Its own painting is kept. |
+| `mid_color` | #3f73aa | #rrggbb |  | On a `[base]` avatar: the usual colour of the iris's middle band. |
+| `highlight_color` | #5fb7e8 | #rrggbb |  | On a `[base]` avatar: the usual colour of the iris's lit lower band (painted into the iris; not the catch lights). |
 | `size` | 0.96 | 0.8..1.08 | 0.55..1.2 | Iris size over eye opening. The upper lid cuts off its top. |
 | `aspect` | 0.78 | 0.7..0.92 | 0.55..1.1 | Iris width over iris height. |
 
@@ -135,7 +138,7 @@ the character's own.
 | `height` | 0.4 | 0.35..0.65 | 0.25..0.75 | Mouth position, 0 at the nose and 1 at the chin. |
 | `width` | 0 | -1..1 | -1.5..1.5 | Small to wide. |
 | `corner` | 0 | -1..1 | -1.5..1.5 | Turned down to turned up. |
-| `lip_color` | #d9777a | #rrggbb |  | Lip accent colour. |
+| `lip_color` | #d9777a | #rrggbb |  | Lip accent colour. On a `[base]` avatar, a tint over its own painted mouth line (white leaves it as it is). |
 
 ## [skin]
 

@@ -146,7 +146,10 @@ fn reverse(args: &[String]) -> Result<bool, String> {
     if let Some(why) = &reversed.refused {
         eprintln!("no editable character file written: {why}");
     }
-    Ok(reversed.refused.is_none())
+    for why in &reversed.failed {
+        eprintln!("error: {why}");
+    }
+    Ok(reversed.refused.is_none() && reversed.failed.is_empty())
 }
 
 fn run() -> Result<bool, String> {

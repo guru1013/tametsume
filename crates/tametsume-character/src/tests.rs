@@ -1343,10 +1343,40 @@ fn reverse_scratch(test: &str) -> PathBuf {
     dir
 }
 
-/// A VRM with no meshes: nodes placed where `bones` say, flat under the scene, and the
+/// The bone a figure's bone hangs from.
+fn figure_parent(bone: &str) -> Option<&'static str> {
+    match bone {
+        "hips" => None,
+        "spine" | "leftUpperLeg" | "rightUpperLeg" => Some("hips"),
+        "chest" => Some("spine"),
+        "neck" | "leftUpperArm" | "rightUpperArm" => Some("chest"),
+        "head" => Some("neck"),
+        "leftLowerArm" => Some("leftUpperArm"),
+        "leftHand" => Some("leftLowerArm"),
+        "rightLowerArm" => Some("rightUpperArm"),
+        "rightHand" => Some("rightLowerArm"),
+        "leftLowerLeg" => Some("leftUpperLeg"),
+        "leftFoot" => Some("leftLowerLeg"),
+        "rightLowerLeg" => Some("rightUpperLeg"),
+        "rightFoot" => Some("rightLowerLeg"),
+        _ => None,
+    }
+}
+
+/// A VRM with no meshes: one node per bone, named after it (not VRoid's `J_Bip` names), each
+/// under the bone it hangs from where that is in `bones`, placed where `bones` say, and the
 /// humanoid written the way `version` writes it.
 fn synthetic_vrm(dir: &Path, file: &str, version: crate::reverse::Version, meta: Value, bones: &[(&str, [f32; 3])]) -> PathBuf {
-    let nodes: Vec<Value> = bones.iter().map(|(name, p)| json!({ "name": name, "translation": p })).collect();
+    let index = |bone: &str| bones.iter().position(|(n, _)| *n == bone);
+    let nodes: Vec<Value> = bones
+        .iter()
+        .map(|(name, p)| {
+            let from = figure_parent(name).and_then(index).map_or([0.0; 3], |q| bones[q].1);
+            let children: Vec<usize> = bones.iter().enumerate().filter(|(_, (c, _))| figure_parent(c).and_then(index) == index(name)).map(|(i, _)| i).collect();
+            json!({ "name": name, "translation": [p[0] - from[0], p[1] - from[1], p[2] - from[2]], "children": children })
+        })
+        .collect();
+    let roots: Vec<usize> = bones.iter().enumerate().filter(|(_, (n, _))| figure_parent(n).and_then(index).is_none()).map(|(i, _)| i).collect();
     let extensions = match version {
         crate::reverse::Version::Zero => {
             let human: Vec<Value> = bones.iter().enumerate().map(|(i, (name, _))| json!({ "bone": name, "node": i })).collect();
@@ -1357,7 +1387,7 @@ fn synthetic_vrm(dir: &Path, file: &str, version: crate::reverse::Version, meta:
             json!({ "VRMC_vrm": { "specVersion": "1.0", "meta": meta, "humanoid": { "humanBones": human } } })
         }
     };
-    let json = json!({ "asset": { "version": "2.0" }, "nodes": nodes, "bufferViews": [], "extensions": extensions });
+    let json = json!({ "asset": { "version": "2.0" }, "scenes": [{ "nodes": roots }], "nodes": nodes, "bufferViews": [], "extensions": extensions });
     let path = dir.join(file);
     std::fs::write(&path, crate::glb::Glb { json, views: Vec::new() }.write().unwrap()).unwrap();
     path
@@ -1414,7 +1444,10 @@ fn reverse_writes_no_editable_file_when_the_licence_forbids_changes() {
         ("zero_ok.vrm", Version::Zero, open_meta()),
     ] {
         let out = dir.join(file.replace(".vrm", ""));
-        let reversed = run(&synthetic_vrm(&dir, file, version, meta, FIGURE), &out, None).unwrap();
+        // VRM 1.0 faces +Z: the figure turned half round, or it reads as mirrored.
+        let turned: Vec<(&str, [f32; 3])> = FIGURE.iter().map(|(n, p)| (*n, [-p[0], p[1], -p[2]])).collect();
+        let bones = if version == Version::One { &turned[..] } else { FIGURE };
+        let reversed = run(&synthetic_vrm(&dir, file, version, meta, bones), &out, None).unwrap();
         assert!(reversed.refused.is_none(), "{file}");
         assert!(out.join(format!("{}.skel.json", file.replace(".vrm", ""))).exists(), "{file}");
     }
@@ -1650,6 +1683,14 @@ fn reverse_rebuilds_in_the_inputs_clothes_and_reverses_to_the_same_character() {
         assert!(view["overlap_percent"].as_f64().unwrap() > 99.0, "{view}");
     }
     assert!(first["roundtrip"]["landmarks"]["mean_mm"].as_f64().unwrap() < 2.0);
+    // The iris band by band, where the two-stop colours were far off, and the mouth line.
+    let iris = &first["roundtrip"]["iris"];
+    assert!(iris["worst_band_delta_e"].as_f64().unwrap() < 1.0 && iris["texel_mean_delta_e"].as_f64().unwrap() < 2.0, "{iris}");
+    let bands = &first["estimated"]["colours"]["eyes.iris"]["bands"];
+    assert!(bands.as_object().unwrap().values().any(|b| b["two_stop_delta_e"].as_f64().unwrap() > 5.0), "{bands}");
+    for part in first["roundtrip"]["mouth_line"]["difference"]["parts"].as_array().unwrap() {
+        assert!(part["thickness_mm"].as_f64().unwrap().abs() <= 0.1 && part["colour_delta_e"].as_f64().unwrap() < 1.0, "{part}");
+    }
 
     // The rebuild, reversed: the same character within the fit's own tolerance.
     let second = crate::reverse::run(&built, &dir.join("two"), Some(&base)).unwrap().report;
@@ -1665,7 +1706,7 @@ fn reverse_rebuilds_in_the_inputs_clothes_and_reverses_to_the_same_character() {
         assert!((x - y).abs() < 0.01, "proportions.{key}: {x} then {y}");
     }
     let rgb = |s: &str| (0..3).map(|i| i64::from_str_radix(&s[1 + 2 * i..3 + 2 * i], 16).unwrap()).collect::<Vec<_>>();
-    for (table, key) in [("skin", "color"), ("brows", "color"), ("eyes.iris", "top_color"), ("eyes.iris", "bottom_color")] {
+    for (table, key) in [("skin", "color"), ("brows", "color"), ("eyes.iris", "rim_color"), ("eyes.iris", "mid_color"), ("eyes.iris", "highlight_color")] {
         let get = |t: &toml::Table| {
             let mut v = toml::Value::Table(t.clone());
             for k in table.split('.') {
@@ -1707,4 +1748,211 @@ fn reverse_rebuilds_in_the_inputs_clothes_and_reverses_to_the_same_character() {
     assert_eq!(report["body_paint_carried"], false, "{report}");
     assert_eq!(report["foot_triangles_hidden"], 0, "{report}");
     std::fs::remove_dir_all(dir).ok();
+}
+// ---- reverse, round 3: iris bands, the mouth line, skeletons from other tools ----------------
+
+/// An iris texture like VRoid's: opaque ellipse, dark top band, lighter bottom, a dark pupil.
+fn iris_texture(top: [u8; 3], bottom: [u8; 3]) -> Image {
+    let (w, h) = (96usize, 96usize);
+    let mut image = Image::new(w, h, [0, 0, 0]);
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = ((x as f32 - 48.0) / 40.0, (y as f32 - 48.0) / 44.0);
+            let at = (y * w + x) * 4;
+            if dx * dx + dy * dy > 1.0 {
+                image.pixels[at + 3] = 0;
+                continue;
+            }
+            let t = (dy + 1.0) / 2.0;
+            let pupil = dx * dx * 6.0 + (dy + 0.1) * (dy + 0.1) * 4.0 < 0.25;
+            for c in 0..3 {
+                let v = top[c] as f32 * (1.0 - t) + bottom[c] as f32 * t;
+                image.pixels[at + c] = if pupil { (v * 0.25) as u8 } else { v as u8 };
+            }
+            image.pixels[at + 3] = 255;
+        }
+    }
+    image
+}
+
+#[test]
+fn iris_bands_move_to_the_colours_asked_and_keep_the_painting() {
+    use crate::iris::{bands, fit, paint};
+    let base = iris_texture([40, 30, 60], [230, 110, 40]);
+    // Asked for what it already shows: nothing changes.
+    let own = bands(&base).unwrap();
+    let same = paint(&base, own);
+    assert!(base.pixels.iter().zip(&same.pixels).all(|(a, b)| a.abs_diff(*b) <= 1));
+    // Another iris's colours, band by band, close enough that no one could tell.
+    let want = [[46, 62, 116], [64, 93, 135], [122, 189, 213]];
+    let (written, shown) = fit(&base, want).unwrap();
+    for k in 0..3 {
+        assert!(crate::metrics::difference(shown[k], want[k]) < 1.0, "band {k}: {:?} for {:?} (wrote {:?})", shown[k], want[k], written[k]);
+    }
+    assert_eq!(bands(&paint(&base, written)).unwrap(), shown);
+    // The pupil stays darker than the band round it.
+    let painted = paint(&base, written);
+    let light = |i: &Image, x: usize, y: usize| i.pixels[(y * i.width + x) * 4..(y * i.width + x) * 4 + 3].iter().map(|&v| v as u32).sum::<u32>();
+    assert!(light(&painted, 48, 43) * 2 < light(&painted, 20, 43), "pupil {} band {}", light(&painted, 48, 43), light(&painted, 20, 43));
+    // Broken input: a band painted black cannot be lit by a gain or a swap, and the fit says
+    // so in what it shows, which is what the report's iris check reads.
+    let mut black = iris_texture([0, 0, 0], [230, 110, 40]);
+    for p in black.pixels[..black.width * 4 * black.height / 2].chunks_mut(4) {
+        p[..3].copy_from_slice(&[0, 0, 0]);
+    }
+    let (_, shown) = fit(&black, want).unwrap();
+    assert!(crate::metrics::difference(shown[0], want[0]) > 3.0, "{:?}", shown[0]);
+}
+
+#[test]
+fn the_mouth_line_is_compared_part_by_part_and_tinted_only_darker() {
+    use crate::reverse::{MouthLine, mouth_report, mouth_tint};
+    let line = |thick: f32, colour: [u8; 3]| MouthLine {
+        length_mm: 20.0,
+        parts: vec![("left", thick, 0.4, colour), ("centre", thick, 0.3, colour), ("right", thick, 0.4, colour)],
+    };
+    let base = line(0.8, [200, 110, 100]);
+    // The same line: no tint, no difference.
+    let (tint, lighter) = mouth_tint(&base, &base);
+    assert!(tint.iter().all(|&v| v >= 254) && !lighter, "{tint:?}");
+    let same = mouth_report(Some(&base), Some(&base));
+    assert!(same["difference"]["parts"].as_array().unwrap().iter().all(|p| p["thickness_mm"] == 0.0 && p["colour_delta_e"] == 0.0), "{same}");
+    // A darker line asks for a tint below white; a lighter one cannot be had and says so.
+    let (tint, lighter) = mouth_tint(&line(0.8, [150, 60, 55]), &base);
+    assert!(tint.iter().all(|&v| v < 250) && !lighter, "{tint:?}");
+    let (tint, lighter) = mouth_tint(&line(0.8, [240, 160, 150]), &base);
+    assert!(tint == [255; 3] && lighter, "{tint:?}");
+    // Broken input: a thicker line shows in the difference by part.
+    let thick = mouth_report(Some(&line(1.4, [200, 110, 100])), Some(&base));
+    assert!(thick["difference"]["parts"].as_array().unwrap().iter().all(|p| p["thickness_mm"].as_f64().unwrap() < -0.5), "{thick}");
+    assert!(mouth_report(None, Some(&base))["why"].is_string());
+}
+
+/// `bones` as a file from another tool: node names that are not VRoid's, under an `Armature`
+/// root turned a quarter round (Z up inside it), as Blender exports.
+fn other_tool_vrm(dir: &Path, file: &str, meta: Value, edit: impl Fn(&mut Value)) -> PathBuf {
+    use crate::reverse::Version;
+    let path = synthetic_vrm(dir, file, Version::Zero, meta, FIGURE);
+    let mut glb = crate::glb::Glb::read(&path).unwrap();
+    let turn = glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    let back = turn.inverse();
+    let count = glb.list("nodes").len();
+    for i in 0..count {
+        let node = &mut glb.json["nodes"][i];
+        let t = glam::Vec3::from(std::array::from_fn::<f32, 3, _>(|k| node["translation"][k].as_f64().unwrap() as f32));
+        node["translation"] = json!((back * t).to_array());
+        let name = node["name"].as_str().unwrap().to_string();
+        node["name"] = format!("Bone.{name}").into();
+    }
+    let roots = glb.json["scenes"][0]["nodes"].clone();
+    let armature = glb.push("nodes", json!({ "name": "Armature", "rotation": turn.to_array(), "children": roots }));
+    glb.json["scenes"][0]["nodes"] = json!([armature]);
+    edit(&mut glb.json);
+    std::fs::write(&path, glb.write().unwrap()).unwrap();
+    path
+}
+
+#[test]
+fn reverse_maps_a_skeleton_from_another_tool_and_fails_clearly_on_one_it_cannot() {
+    use crate::reverse::run;
+    let dir = reverse_scratch("other_tool");
+    // Another tool's names and a turned root: the joints land where the body is.
+    let good = other_tool_vrm(&dir, "other.vrm", open_meta(), |_| {});
+    let reversed = run(&good, &dir.join("other"), None).unwrap();
+    assert!(reversed.failed.is_empty(), "{:?}", reversed.failed);
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("other").join("other.skel.json")).unwrap()).unwrap();
+    for (bone, joint) in [("leftHand", "J_Bip_L_Hand"), ("rightFoot", "J_Bip_R_Foot"), ("head", "J_Bip_C_Head")] {
+        let want = FIGURE.iter().find(|(n, _)| *n == bone).unwrap().1;
+        let got: Vec<f64> = file[joint].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+        assert!((0..3).all(|k| (got[k] - want[k] as f64).abs() < 1e-4), "{joint}: {got:?} for {want:?}");
+    }
+    // Asked for an estimate it cannot make (no VRoid face): it fails, and says why.
+    let asked = run(&good, &dir.join("asked"), Some(&good)).unwrap();
+    assert!(asked.failed.iter().any(|f| f.contains("no character file was estimated") && f.contains("face")), "{:?}", asked.failed);
+    assert_eq!(asked.report["failed"].as_array().unwrap().len(), asked.failed.len());
+
+    // Skeletons that do not map: each caught by name, no .skel.json, nothing estimated.
+    let bone_node = |json: &Value, bone: &str| json["extensions"]["VRM"]["humanoid"]["humanBones"].as_array().unwrap().iter().position(|b| b["bone"] == bone).unwrap();
+    let cases: Vec<(&str, Box<dyn Fn(&mut Value)>, &str)> = vec![
+        ("mirrored", Box::new(|j: &mut Value| {
+            for b in j["extensions"]["VRM"]["humanoid"]["humanBones"].as_array_mut().unwrap() {
+                let name = b["bone"].as_str().unwrap().to_string();
+                let swapped = if let Some(rest) = name.strip_prefix("left") { format!("right{rest}") } else if let Some(rest) = name.strip_prefix("right") { format!("left{rest}") } else { name };
+                b["bone"] = swapped.into();
+            }
+        }), "left hand is on the figure's right"),
+        ("centimetres", Box::new(|j: &mut Value| {
+            let armature = j["nodes"].as_array().unwrap().len() - 1;
+            j["nodes"][armature]["scale"] = json!([100.0, 100.0, 100.0]);
+        }), "units are not metres"),
+        ("shared", Box::new(move |j: &mut Value| {
+            let (hand, lower) = (bone_node(j, "leftHand"), bone_node(j, "leftLowerArm"));
+            let node = j["extensions"]["VRM"]["humanoid"]["humanBones"][lower]["node"].clone();
+            j["extensions"]["VRM"]["humanoid"]["humanBones"][hand]["node"] = node;
+        }), "are all on one node"),
+        ("dangling", Box::new(move |j: &mut Value| {
+            let hand = bone_node(j, "rightHand");
+            j["extensions"]["VRM"]["humanoid"]["humanBones"][hand]["node"] = json!(999);
+        }), "points at node 999"),
+        ("detached", Box::new(|j: &mut Value| {
+            // The left arm cut from the chest and hung from the scene instead.
+            let nodes = j["nodes"].as_array_mut().unwrap();
+            let arm = nodes.iter().position(|n| n["name"] == "Bone.leftUpperArm").unwrap();
+            for n in nodes.iter_mut() {
+                if let Some(children) = n["children"].as_array_mut() {
+                    children.retain(|c| c.as_u64() != Some(arm as u64));
+                }
+            }
+            j["scenes"][0]["nodes"].as_array_mut().unwrap().push(json!(arm));
+        }), "`leftUpperArm` does not hang below `spine`"),
+        ("upside_down", Box::new(|j: &mut Value| {
+            let armature = j["nodes"].as_array().unwrap().len() - 1;
+            j["nodes"][armature]["rotation"] = json!(glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2).to_array());
+        }), "not upright"),
+    ];
+    for (name, edit, says) in cases {
+        let path = other_tool_vrm(&dir, &format!("{name}.vrm"), open_meta(), edit);
+        let reversed = run(&path, &dir.join(name), Some(&path)).unwrap();
+        let skeleton = &reversed.report["exact"]["skeleton"];
+        assert_eq!(skeleton["code"], "skeleton_unmappable", "{name}: {skeleton}");
+        assert!(skeleton["problems"].as_array().unwrap().iter().any(|p| p.as_str().unwrap().contains(says)), "{name}: {skeleton}");
+        assert!(reversed.failed.iter().any(|f| f.contains("cannot be mapped")), "{name}: {:?}", reversed.failed);
+        assert!(!dir.join(name).join(format!("{name}.skel.json")).exists(), "{name}");
+        assert!(reversed.report["estimated"]["toml"].is_null(), "{name}");
+    }
+
+    // VRM 1.0 from another tool: mapped the same way, and an estimate it cannot make fails.
+    let turned: Vec<(&str, [f32; 3])> = FIGURE.iter().map(|(n, p)| (*n, [-p[0], p[1], -p[2]])).collect();
+    let one = synthetic_vrm(&dir, "one.vrm", crate::reverse::Version::One, json!({ "modification": "allowModificationRedistribution" }), &turned);
+    let reversed = run(&one, &dir.join("one"), Some(&one)).unwrap();
+    assert!(reversed.report["exact"]["skeleton"]["file"].is_string(), "{}", reversed.report["exact"]["skeleton"]);
+    assert!(reversed.failed.iter().any(|f| f.contains("VRM 0.x only")), "{:?}", reversed.failed);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Needs `TAMETSUME_BASE_DIR`. The forward path: iris bands and a mouth tint land on the base.
+#[test]
+fn iris_bands_and_the_mouth_tint_reach_a_base_avatar() {
+    let Ok(directory) = std::env::var("TAMETSUME_BASE_DIR") else { return };
+    let file = Path::new(&directory).join("Base_Female.vrm").display().to_string().replace('\\', "/");
+    let plain = crate::base::assemble(&Character::parse(&format!("name = \"t\"\n[base]\nmodel = \"{file}\"\n")).unwrap()).unwrap();
+    let text = format!(
+        "name = \"t\"\n[base]\nmodel = \"{file}\"\n[eyes.iris]\nrim_color = \"#2e3e74\"\nmid_color = \"#405d87\"\nhighlight_color = \"#7abdd5\"\n[mouth]\nlip_color = \"#a06060\"\n"
+    );
+    let glb = crate::base::assemble(&Character::parse(&text).unwrap()).unwrap();
+    let material = |g: &crate::glb::Glb, part: &str| g.list("materials").iter().position(|m| m["name"].as_str().unwrap().contains(part)).unwrap();
+    let iris = |g: &crate::glb::Glb| {
+        let m = material(g, "EyeIris");
+        let t = g.json["materials"][m]["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64().unwrap() as usize;
+        crate::iris::bands(&crate::matching::decode_png(g.image(g.json["textures"][t]["source"].as_u64().unwrap() as usize)).unwrap()).unwrap()
+    };
+    let shown = iris(&glb);
+    for (k, want) in [[0x2e, 0x3e, 0x74], [0x40, 0x5d, 0x87], [0x7a, 0xbd, 0xd5]].iter().enumerate() {
+        assert!(crate::metrics::difference(shown[k], *want) < 3.0, "band {k}: {:?}", shown[k]);
+    }
+    assert!(crate::metrics::difference(iris(&plain)[2], [0x7a, 0xbd, 0xd5]) > 10.0, "the plain base's iris is another colour");
+    let colour = |g: &crate::glb::Glb| g.json["extensions"]["VRM"]["materialProperties"][material(g, "FaceMouth")]["vectorProperties"]["_Color"].clone();
+    assert_eq!(colour(&plain), json!([1, 1, 1, 1]));
+    let tinted = colour(&glb);
+    assert!((tinted[0].as_f64().unwrap() - 0xa0 as f64 / 255.0).abs() < 0.01 && tinted[1].as_f64().unwrap() < 0.4, "{tinted}");
 }

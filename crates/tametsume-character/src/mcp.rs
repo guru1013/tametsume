@@ -117,6 +117,9 @@ fn reverse(args: &Value) -> Result<Vec<Value>, String> {
     let out = std::path::absolute(args["out"].as_str().unwrap_or("out")).map_err(|e| e.to_string())?;
     let base = args["base"].as_str().map(Path::new);
     let reversed = crate::reverse::run(Path::new(model), &out, base)?;
+    if !reversed.failed.is_empty() {
+        return Err(format!("{}\n{}", reversed.failed.join("\n"), reversed.report));
+    }
     let mut content = vec![text(reversed.report.to_string())];
     if let Some(sheet) = reversed.report["roundtrip"]["sheet"].as_str() {
         let image = crate::matching::read_png(Path::new(sheet))?;

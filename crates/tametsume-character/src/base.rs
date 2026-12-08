@@ -1007,6 +1007,15 @@ fn recolour(glb: &mut Glb, c: &Character) -> Result<(), String> {
             }
             continue;
         }
+        if prim.name.contains("FaceMouth") {
+            // A tint over the avatar's own painted mouth line.
+            if let Some(color) = given("mouth.lip_color") {
+                let own = &glb.json["extensions"]["VRM"]["materialProperties"][m]["vectorProperties"]["_ShadeColor"];
+                let shade: [u8; 3] = std::array::from_fn(|i| (own[i].as_f64().unwrap_or(1.0) as f32 * color[i] as f32).round().clamp(0.0, 255.0) as u8);
+                flat(glb, color, shade);
+            }
+            continue;
+        }
         if prim.name.contains("FaceEyeline") || prim.name.contains("FaceEyelash") {
             if let Some(color) = given("eyes.lash.color") {
                 flat(glb, color, color);
@@ -1015,7 +1024,14 @@ fn recolour(glb: &mut Glb, c: &Character) -> Result<(), String> {
         }
         let Some(texture) = main_texture(glb, m) else { continue };
         let source = image_of(glb, texture);
-        let repaint: Option<Repaint> = if prim.name.contains("EyeIris") {
+        let bands: Vec<Option<[u8; 3]>> = crate::iris::KEYS.iter().map(|k| given(k)).collect();
+        let repaint: Option<Repaint> = if prim.name.contains("EyeIris") && bands.iter().any(Option::is_some) {
+            // Bands not given keep the iris's own colour there.
+            Some(Box::new(move |i: &Image| {
+                let own = crate::iris::bands(i).unwrap_or([[0; 3]; 3]);
+                crate::iris::paint(i, std::array::from_fn(|k| bands[k].unwrap_or(own[k])))
+            }) as Repaint)
+        } else if prim.name.contains("EyeIris") {
             let (top, bottom) = (given("eyes.iris.top_color"), given("eyes.iris.bottom_color"));
             (top.is_some() || bottom.is_some()).then(|| {
                 let top = top.unwrap_or_else(|| c.color("eyes.iris.top_color"));
@@ -1237,7 +1253,10 @@ pub fn model(c: &Character, glb: &Glb) -> Result<Model, String> {
 }
 
 pub fn build(c: &Character) -> Result<Model, String> {
-    model(c, &assemble(c)?)
+    // Proportions and a carried outfit too, so every view shows what `build` writes.
+    let mut glb = assemble(c)?;
+    crate::refit::apply(&mut glb, c)?;
+    model(c, &glb)
 }
 
 /// What the written file still carries.

@@ -68,6 +68,9 @@ pub const PARAMS: &[Param] = &[
     shape("eyes.lower_curve", "Flat to round lower lid."),
     color("eyes.iris.top_color", "#1f2f6b", "Iris colour under the upper lid."),
     color("eyes.iris.bottom_color", "#5fb7e8", "Iris colour at the bottom."),
+    color("eyes.iris.rim_color", "#1f2f6b", "On a `[base]` avatar: the usual colour of the iris's top band, the dark rim under the lid. Its own painting is kept."),
+    color("eyes.iris.mid_color", "#3f73aa", "On a `[base]` avatar: the usual colour of the iris's middle band."),
+    color("eyes.iris.highlight_color", "#5fb7e8", "On a `[base]` avatar: the usual colour of the iris's lit lower band (painted into the iris; not the catch lights)."),
     num("eyes.iris.size", 0.96, (0.80, 1.08), (0.55, 1.20), "Iris size over eye opening. The upper lid cuts off its top."),
     num("eyes.iris.aspect", 0.78, (0.70, 0.92), (0.55, 1.1), "Iris width over iris height."),
     num("eyes.pupil.size", 0.42, (0.2, 0.6), (0.1, 0.75), "Pupil over iris."),
@@ -112,7 +115,7 @@ pub const PARAMS: &[Param] = &[
     num("mouth.height", 0.40, (0.35, 0.65), (0.25, 0.75), "Mouth position, 0 at the nose and 1 at the chin."),
     shape("mouth.width", "Small to wide."),
     shape("mouth.corner", "Turned down to turned up."),
-    color("mouth.lip_color", "#d9777a", "Lip accent colour."),
+    color("mouth.lip_color", "#d9777a", "Lip accent colour. On a `[base]` avatar, a tint over its own painted mouth line (white leaves it as it is)."),
 
     color("skin.color", "#fde6d6", "Skin in light."),
     color("skin.shade_color", "#db9c8e", "Skin in shadow."),

@@ -270,6 +270,92 @@ pub struct Skeleton {
     pub missing: Vec<String>,
     /// Joints put in by rule, and how.
     pub filled: Vec<String>,
+    /// Why the humanoid cannot be read as a body the motion tool can move: bones on nodes the
+    /// file lacks or shares, limbs not hanging from their parents, mirrored or upside-down
+    /// figures, sizes no person has.
+    pub problems: Vec<String>,
+}
+
+/// Each bone the motion tool needs and the bone it must hang below.
+const CHAIN: &[(&str, &str)] = &[
+    ("spine", "hips"),
+    ("neck", "spine"),
+    ("head", "neck"),
+    ("leftUpperArm", "spine"),
+    ("leftLowerArm", "leftUpperArm"),
+    ("leftHand", "leftLowerArm"),
+    ("rightUpperArm", "spine"),
+    ("rightLowerArm", "rightUpperArm"),
+    ("rightHand", "rightLowerArm"),
+    ("leftUpperLeg", "hips"),
+    ("leftLowerLeg", "leftUpperLeg"),
+    ("leftFoot", "leftLowerLeg"),
+    ("rightUpperLeg", "hips"),
+    ("rightLowerLeg", "rightUpperLeg"),
+    ("rightFoot", "rightLowerLeg"),
+];
+
+/// What keeps the humanoid of `glb` from mapping onto a body; empty when it maps.
+fn skeleton_problems(glb: &Glb, bones: &BTreeMap<String, usize>, place: &dyn Fn(&str) -> Option<Vec3>) -> Vec<String> {
+    let nodes = glb.list("nodes").len();
+    let mut out = Vec::new();
+    for (bone, &node) in bones {
+        if node >= nodes {
+            out.push(format!("bone `{bone}` points at node {node}, but the file has {nodes} nodes"));
+        }
+    }
+    let mut by_node: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+    for (bone, &node) in bones {
+        by_node.entry(node).or_default().push(bone);
+    }
+    for list in by_node.values().filter(|l| l.len() > 1) {
+        out.push(format!("bones {} are all on one node", list.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", ")));
+    }
+    if !out.is_empty() {
+        return out;
+    }
+    let parents = parents(glb);
+    let below = |mut node: usize, above: usize| {
+        let mut guard = 0;
+        while let Some(p) = parents[node] {
+            if p == above {
+                return true;
+            }
+            node = p;
+            guard += 1;
+            if guard > nodes {
+                break;
+            }
+        }
+        false
+    };
+    for (bone, parent) in CHAIN {
+        let (Some(&a), Some(&b)) = (bones.get(*bone), bones.get(*parent)) else { continue };
+        if !below(a, b) {
+            out.push(format!("`{bone}` does not hang below `{parent}` in the node tree"));
+        } else if let (Some(p), Some(q)) = (place(bone), place(parent))
+            && p.distance(q) < 0.005
+        {
+            out.push(format!("`{bone}` sits on `{parent}`: a bone of no length"));
+        }
+    }
+    let (Some(head), Some(hips), Some(lf), Some(rf), Some(lh), Some(rh)) =
+        (place("head"), place("hips"), place("leftFoot"), place("rightFoot"), place("leftHand"), place("rightHand"))
+    else {
+        return out;
+    };
+    let feet = lf.y.min(rf.y);
+    if !(head.y > hips.y && hips.y > feet) {
+        out.push(format!("the figure is not upright: head {:.2} m, hips {:.2} m, feet {:.2} m high", head.y, hips.y, feet));
+    }
+    let tall = head.y - feet;
+    if !(0.3..=3.5).contains(&tall.abs()) {
+        out.push(format!("head to foot is {tall:.2} m, no body's size: the file's units are not metres, or a scale is left on a node"));
+    }
+    if lh.x > rh.x {
+        out.push(format!("the left hand is on the figure's right (x {:.2} against {:.2}): left and right are swapped, or the file faces the other way from its VRM version", lh.x, rh.x));
+    }
+    out
 }
 
 pub fn skeleton(glb: &Glb, version: Version) -> Skeleton {
@@ -288,9 +374,10 @@ pub fn skeleton(glb: &Glb, version: Version) -> Skeleton {
             joints.insert(joint.clone(), p);
         }
     }
-    let missing: Vec<String> = REQUIRED.iter().filter(|b| place(b).is_none()).map(|b| b.to_string()).collect();
+    let missing: Vec<String> = REQUIRED.iter().filter(|b| bones.get(**b).is_none()).map(|b| b.to_string()).collect();
+    let problems = skeleton_problems(glb, &bones, &place);
     let mut filled = Vec::new();
-    if missing.is_empty() {
+    if missing.is_empty() && problems.is_empty() {
         let get = |j: &BTreeMap<String, Vec3>, n: &str| j[n];
         if !joints.contains_key("J_Bip_C_Chest") {
             let p = get(&joints, "J_Bip_C_Spine").lerp(get(&joints, "J_Bip_C_Neck"), 0.33);
@@ -318,7 +405,7 @@ pub fn skeleton(glb: &Glb, version: Version) -> Skeleton {
             }
         }
     }
-    Skeleton { joints, missing, filled }
+    Skeleton { joints, missing, filled, problems }
 }
 
 impl Skeleton {
@@ -1107,14 +1194,35 @@ fn colours(input: &Glb, iv: Version, base_glb: &Glb, hair_grafted: bool, dressed
             }
         }
     }
-    if let Some(i) = find(&ours, &|n| n.contains("EyeIris")) {
+    let mut extra = Map::new();
+    // The iris as three bands, each written so that the base's painted iris shows the input's
+    // colour there; the two-stop colours are what the base path had before, kept for comparison.
+    let iris_of = |glb: &Glb, m: &Mat| m.texture.and_then(|t| texture_image(glb, t)).and_then(|i| crate::iris::bands(&i).map(|b| (i, b.map(|c| times(c, m.color)))));
+    if let (Some(i), Some(j)) = (find(&ours, &|n| n.contains("EyeIris")), find(&theirs, &|n| n.contains("EyeIris")))
+        && let (Some((_, want)), Some((base_iris, _))) = (iris_of(input, &ours[i]), iris_of(base_glb, &theirs[j]))
+        && let Some((written, shown)) = crate::iris::fit(&base_iris, want)
+    {
         let s = seen(input, &ours[i]);
-        if let Some(c) = s.top {
-            note("eyes.iris.top_color", c, &ours[i].name, &mut out);
+        let two_stop = match (s.top, s.bottom) {
+            (Some(top), Some(bottom)) => crate::iris::bands(&base::iris_painted(&base_iris, top, bottom)),
+            _ => None,
+        };
+        let mut bands = Map::new();
+        for (k, (band, _)) in crate::iris::BANDS.iter().enumerate() {
+            out.push((crate::iris::KEYS[k], hex(written[k])));
+            bands.insert(band.to_string(), json!({
+                "input": hex(want[k]),
+                "written": hex(written[k]),
+                "predicted": hex(shown[k]),
+                "predicted_delta_e": round(crate::metrics::difference(shown[k], want[k])),
+                "two_stop_delta_e": two_stop.map(|t| round(crate::metrics::difference(t[k], want[k]))),
+            }));
         }
-        if let Some(c) = s.bottom {
-            note("eyes.iris.bottom_color", c, &ours[i].name, &mut out);
-        }
+        extra.insert("eyes.iris".into(), json!({
+            "from": ours[i].name,
+            "method": "three bands of the iris texture (rim, mid, highlight), each moved to the input's colour on the base's own painting; colours are refined until the painted base shows them",
+            "bands": bands,
+        }));
     }
     // Brows and lines are set as a flat colour over the base's own texture.
     for (key, part) in [("brows.color", "FaceBrow"), ("eyes.lash.color", "FaceEyeline")] {
@@ -1127,6 +1235,7 @@ fn colours(input: &Glb, iv: Version, base_glb: &Glb, hair_grafted: bool, dressed
         note(key, c, &ours[i].name, &mut out);
     }
     if dressed {
+        how.extend(extra);
         return (out, Value::Object(how));
     }
     if let Some(i) = find(&ours, &|n| n.contains("Tops") || n.contains("Onepice") || n.contains("Onepiece"))
@@ -1135,6 +1244,7 @@ fn colours(input: &Glb, iv: Version, base_glb: &Glb, hair_grafted: bool, dressed
     {
         note("outfit.color", c, &ours[i].name, &mut out);
     }
+    how.extend(extra);
     (out, Value::Object(how))
 }
 
@@ -1376,6 +1486,146 @@ fn landmark_report(target: &Face, model: &Face) -> Value {
     })
 }
 
+/// The iris bands of two files, side by side, with the colour error of each.
+fn iris_report(input: &Glb, iv: Version, rebuilt: &Glb) -> Value {
+    let bands = |glb: &Glb, v: Version| {
+        let m = materials(glb, v).into_iter().find(|m| m.name.contains("EyeIris"))?;
+        let image = m.texture.and_then(|t| texture_image(glb, t))?;
+        Some((crate::iris::bands(&image)?.map(|c| times(c, m.color)), image))
+    };
+    let (Some((a, ia)), Some((b, ib))) = (bands(input, iv), bands(rebuilt, Version::Zero)) else {
+        return json!({ "why": "one of the files has no VRoid iris texture to compare" });
+    };
+    let mut per = Map::new();
+    let mut errors = Vec::new();
+    for (k, (band, _)) in crate::iris::BANDS.iter().enumerate() {
+        let e = crate::metrics::difference(a[k], b[k]);
+        errors.push(e);
+        per.insert(band.to_string(), json!({ "input": hex(a[k]), "rebuilt": hex(b[k]), "delta_e": round(e) }));
+    }
+    // Texel by texel where both files paint the iris on one layout.
+    let texels = (ia.width == ib.width && ia.height == ib.height).then(|| {
+        let (mut sum, mut n) = (0.0f32, 0usize);
+        for i in (0..ia.width * ia.height).step_by(7) {
+            let (p, q) = (&ia.pixels[i * 4..i * 4 + 4], &ib.pixels[i * 4..i * 4 + 4]);
+            if p[3] > 128 && q[3] > 128 {
+                sum += crate::metrics::difference([p[0], p[1], p[2]], [q[0], q[1], q[2]]);
+                n += 1;
+            }
+        }
+        round(sum / n.max(1) as f32)
+    });
+    json!({
+        "measured_on": "the iris textures, in OKLab delta E (x100); bands are fractions of the iris's height: rim 0.05-0.35, mid 0.35-0.65, highlight 0.65-0.95",
+        "bands": per,
+        "worst_band_delta_e": round(errors.iter().cloned().fold(0.0, f32::max)),
+        "texel_mean_delta_e": texels,
+    })
+}
+
+/// The painted mouth line of a model, seen straight on from close: its length, and at the left
+/// corner, the centre and the right corner its thickness, how much darker than the skin it is
+/// and its colour.
+pub(crate) struct MouthLine {
+    pub(crate) length_mm: f32,
+    pub(crate) parts: Vec<(&'static str, f32, f32, [u8; 3])>,
+}
+
+fn mouth_line(model: &Model, mouth: Vec3, head_mm: f32) -> Option<MouthLine> {
+    const HALF: f32 = 0.06;
+    let mut v = View::face(0.0, 480, 240);
+    v.target = mouth;
+    v.half = HALF;
+    let picture = Renderer::new(model).picture(&v);
+    let mm_per_px = 2.0 * HALF * head_mm / v.height as f32;
+    let light = |x: usize, y: usize| {
+        let p = picture.get(x, y);
+        0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32
+    };
+    let mut all: Vec<f32> = (0..v.height).flat_map(|y| (0..v.width).map(move |x| (x, y))).map(|(x, y)| light(x, y)).collect();
+    all.sort_by(f32::total_cmp);
+    let skin = all[all.len() * 3 / 4];
+    // Line pixels in the band round the mouth point; columns from the centre out to where the line stops.
+    let (cx, cy) = (v.width / 2, v.height / 2);
+    let rows = cy.saturating_sub(40)..(cy + 40).min(v.height);
+    let column = |x: usize| rows.clone().filter(|&y| light(x, y) < skin - 20.0).collect::<Vec<_>>();
+    let mut ends = [cx, cx];
+    for (k, step) in [(0usize, -1isize), (1, 1)] {
+        let mut x = cx as isize;
+        let mut gap = 0;
+        while x > 0 && (x as usize) < v.width - 1 && gap < 6 {
+            x += step;
+            if column(x as usize).is_empty() { gap += 1 } else { gap = 0; ends[k] = x as usize; }
+        }
+    }
+    if ends[1] <= ends[0] + 4 {
+        return None;
+    }
+    let width = (ends[1] - ends[0]) as f32;
+    let span = |a: f32, b: f32| ((ends[0] as f32 + a * width) as usize)..((ends[0] as f32 + b * width) as usize).max((ends[0] as f32 + a * width) as usize + 1);
+    let parts = [("left", span(0.0, 0.2)), ("centre", span(0.35, 0.65)), ("right", span(0.8, 1.0))]
+        .into_iter()
+        .map(|(name, xs)| {
+            let (mut thick, mut dark, mut cols) = (0.0, 0.0, 0usize);
+            let mut channels: [Vec<u8>; 3] = Default::default();
+            for x in xs {
+                let ys = column(x);
+                if ys.is_empty() {
+                    continue;
+                }
+                thick += ys.len() as f32;
+                cols += 1;
+                for &y in &ys {
+                    dark += (skin - light(x, y)) / skin.max(1.0);
+                    let p = picture.get(x, y);
+                    for c in 0..3 {
+                        channels[c].push(p[c]);
+                    }
+                }
+            }
+            let n = channels[0].len().max(1);
+            let colour: [u8; 3] = std::array::from_fn(|c| {
+                let list = &mut channels[c];
+                list.sort_unstable();
+                list.get(list.len() / 2).copied().unwrap_or(0)
+            });
+            (name, thick / cols.max(1) as f32 * mm_per_px, dark / n as f32, colour)
+        })
+        .collect();
+    Some(MouthLine { length_mm: width * mm_per_px, parts })
+}
+
+/// The tint that brings the base's mouth line, as rendered, to the input's colour: the ratio of
+/// the two lines' colours, averaged over the corners and centre. A tint only darkens, so a
+/// channel the input shows lighter stays as the base paints it.
+pub(crate) fn mouth_tint(input: &MouthLine, base: &MouthLine) -> ([u8; 3], bool) {
+    let lin = |v: u8| linear(v as f32 / 255.0);
+    let ratio: [f32; 3] = std::array::from_fn(|c| input.parts.iter().zip(&base.parts).map(|(a, b)| lin(a.3[c]) / lin(b.3[c]).max(0.005)).sum::<f32>() / input.parts.len().max(1) as f32);
+    (ratio.map(|r| (srgb(r.min(1.0)) * 255.0 + 0.5) as u8), ratio.iter().any(|r| *r > 1.05))
+}
+
+pub(crate) fn mouth_report(a: Option<&MouthLine>, b: Option<&MouthLine>) -> Value {
+    let (Some(a), Some(b)) = (a, b) else { return json!({ "why": "no painted mouth line was found in one of the faces" }) };
+    let side = |m: &MouthLine| -> Value {
+        json!({
+            "length_mm": mm(m.length_mm / 1000.0),
+            "parts": m.parts.iter().map(|(n, t, d, c)| json!({ "part": n, "thickness_mm": mm(t / 1000.0), "darkness": round(*d), "colour": hex(*c) })).collect::<Vec<_>>(),
+        })
+    };
+    let parts: Vec<Value> = a
+        .parts
+        .iter()
+        .zip(&b.parts)
+        .map(|(p, q)| json!({ "part": p.0, "thickness_mm": mm((q.1 - p.1) / 1000.0), "darkness": round(q.2 - p.2), "colour_delta_e": round(crate::metrics::difference(p.3, q.3)) }))
+        .collect();
+    json!({
+        "measured_on": "a close render of each face straight on, centred on its own mouth; darkness is the share of the skin's brightness the line takes away",
+        "input": side(a),
+        "rebuilt": side(b),
+        "difference": { "length_mm": mm((b.length_mm - a.length_mm) / 1000.0), "parts": parts },
+    })
+}
+
 fn bone_report(input: &Skeleton, rebuilt: &Skeleton) -> Value {
     let (a, b) = (input.lengths(), rebuilt.lengths());
     let mut rows = Vec::new();
@@ -1403,6 +1653,9 @@ pub struct Reversed {
     pub report: Value,
     /// Why no editable file was written, when the licence forbids one.
     pub refused: Option<String>,
+    /// What was asked and could not be done (a skeleton that does not map, an estimate that
+    /// could not be made). The report says the same under `failed`.
+    pub failed: Vec<String>,
     pub written: Vec<PathBuf>,
 }
 
@@ -1440,7 +1693,7 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
     if let Some(why) = &refused {
         report["refused"] = format!("no editable file was written: {why}").into();
         write(&report_path, serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?.as_bytes(), &mut written)?;
-        return Ok(Reversed { report, refused, written });
+        return Ok(Reversed { report, refused, written, failed: Vec::new() });
     }
 
     // ---- Exact.
@@ -1454,7 +1707,14 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
         "springs": springs(&glb, version),
         "materials": materials_report(&glb, &materials(&glb, version)),
     });
-    if skeleton.missing.is_empty() {
+    if !skeleton.problems.is_empty() {
+        exact["skeleton"] = json!({
+            "file": null,
+            "code": "skeleton_unmappable",
+            "problems": skeleton.problems,
+            "message": "the humanoid cannot be read as a body; no .skel.json was written and nothing is estimated",
+        });
+    } else if skeleton.missing.is_empty() {
         let path = out.join(format!("{name}.skel.json"));
         write(&path, serde_json::to_string_pretty(&skeleton.file()).map_err(|e| e.to_string())?.as_bytes(), &mut written)?;
         exact["skeleton"] = json!({ "file": path.display().to_string(), "joints": skeleton.joints.len(), "filled": skeleton.filled });
@@ -1468,7 +1728,7 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
             "message": "the humanoid lacks bones the motion tool needs; no .skel.json was written",
         });
     }
-    if version == Version::Zero && skeleton.missing.is_empty() {
+    if version == Version::Zero && skeleton.missing.is_empty() && skeleton.problems.is_empty() {
         let sidecar = std::panic::catch_unwind(|| crate::body::sidecar(&glb, &crate::body::Body::default()));
         match sidecar {
             Ok(v) if v["volumes"].as_array().is_some_and(|l| !l.is_empty()) => {
@@ -1485,18 +1745,30 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
 
     // ---- Estimated.
     let mut not_recovered: Vec<Value> = Vec::new();
+    // What the run could not do that was asked of it: the command fails on these.
+    let mut failed: Vec<String> = Vec::new();
+    if !skeleton.problems.is_empty() {
+        failed.push(format!("the skeleton cannot be mapped: {}", skeleton.problems.join("; ")));
+    } else if !skeleton.missing.is_empty() {
+        failed.push(format!("the humanoid lacks {}; no .skel.json was written", skeleton.missing.join(", ")));
+    }
     let why_not = match (base_vrm, &face_source) {
+        (_, _) if !skeleton.problems.is_empty() => Some("the skeleton cannot be mapped, so no body could be rebuilt from it".to_string()),
         (None, _) => Some("no base avatar: give `--base <a VRoid VRM 0.x>` to estimate a character file".to_string()),
         (_, Err(e)) => Some(format!("the face cannot be read, so it cannot be fitted: {e}")),
         _ => None,
     };
     if let Some(why) = why_not {
+        if base_vrm.is_some() && skeleton.problems.is_empty() {
+            failed.push(format!("no character file was estimated: {why}"));
+        }
         report["estimated"] = json!({ "toml": null, "why": why });
+        report["failed"] = json!(failed);
         not_recovered.push(json!({ "what": "everything estimated", "why": why }));
         report["not_recovered"] = not_recovered.into();
         report["ms"] = (start.elapsed().as_millis() as u64).into();
         write(&report_path, serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?.as_bytes(), &mut written)?;
-        return Ok(Reversed { report, refused: None, written });
+        return Ok(Reversed { report, refused: None, written, failed });
     }
     let base_vrm = base_vrm.expect("checked");
     let input_frame = face_source.expect("checked");
@@ -1533,7 +1805,33 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
     let head_scale = fitted_proportions.iter().find(|p| p.0 == "proportions.head").map_or(1.0, |p| p.2);
     let target = face(&input_character, 1.0);
     let (knobs, values, before, after) = fit(&start_character, &target, head_scale);
-    let (colour_list, colour_report) = colours(&glb, version, &base_glb, hair, outfit);
+    let (mut colour_list, mut colour_report) = colours(&glb, version, &base_glb, hair, outfit);
+    // The mouth line as each face renders it; the base's, tinted, should show the input's colour.
+    let mouth_of = |c: &Character| base::anchors(c, Kindview::Front, 0.0).point("mouth");
+    let input_mouth = {
+        let model = base::model(&input_character, &glb)?;
+        mouth_of(&input_character).and_then(|p| mouth_line(&model, p, input_frame.height * 1000.0))
+    };
+    let base_mouth = {
+        let model = base::model(&start_character, &base::assemble(&start_character)?)?;
+        mouth_of(&start_character).and_then(|p| mouth_line(&model, p, base_frame.height * 1000.0))
+    };
+    if let (Some(a), Some(b)) = (&input_mouth, &base_mouth) {
+        let (tint, lighter) = mouth_tint(a, b);
+        let changes = crate::metrics::difference(tint, [255; 3]) > 1.0;
+        if changes {
+            colour_list.push(("mouth.lip_color", hex(tint)));
+        }
+        colour_report["mouth.lip_color"] = json!({
+            "value": changes.then(|| hex(tint)),
+            "from": "the mouth line as rendered, input against the base, corners and centre",
+            "why": match (changes, lighter) {
+                (_, true) => Some("the input's line is lighter than the base's in some channel; a tint only darkens, so that channel stays"),
+                (false, false) => Some("the base's painted mouth already shows the input's colour"),
+                _ => None,
+            },
+        });
+    }
     let estimate = Estimate {
         hair,
         outfit,
@@ -1572,7 +1870,9 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
     let built_frame = base::source(&built_character)?.frame;
     let height_m = extent.map_or(1.6, |e| e.1.y - e.0.y.min(0.0));
     let input_shots = shots(&Drawn { model: base::model(&input_character, &glb)?, frame: input_frame }, input_frame.height, height_m);
-    let after_shots = shots(&Drawn { model: base::model(&built_character, &built_glb)?, frame: built_frame }, input_frame.height, height_m);
+    let built_model = base::model(&built_character, &built_glb)?;
+    let built_mouth = mouth_of(&built_character).and_then(|p| mouth_line(&built_model, p, built_frame.height * 1000.0));
+    let after_shots = shots(&Drawn { model: built_model, frame: built_frame }, input_frame.height, height_m);
     let compared = compare_views(&input_shots, &after_shots, &input_character, input_frame.height);
     drop(after_shots);
     // The same file without `[proportions]`, to show what they bring.
@@ -1602,7 +1902,28 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
             "order": "without [proportions], with them",
         },
         "rebuilt_proportions": proportions(&rebuilt_skeleton, mesh_extent(&built_glb), Some((built_frame.chin_y, built_frame.chin_y + built_frame.height))),
+        "iris": iris_report(&glb, version, &built_glb),
+        "mouth_line": mouth_report(input_mouth.as_ref(), built_mouth.as_ref()),
     });
+    // Painted features measured, not only listed.
+    let mouth = &report["roundtrip"]["mouth_line"]["difference"];
+    let off: Vec<String> = mouth["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let (t, e) = (p["thickness_mm"].as_f64().unwrap_or(0.0), p["colour_delta_e"].as_f64().unwrap_or(0.0));
+            (t.abs() > 0.3 || e > 3.0).then(|| format!("{} {t:+} mm thick, colour {e} delta E", p["part"].as_str().unwrap_or("?")))
+        })
+        .chain(mouth["length_mm"].as_f64().filter(|l| l.abs() > 1.0).map(|l| format!("length {l:+} mm")))
+        .collect();
+    if !off.is_empty() {
+        not_recovered.push(json!({ "what": "mouth line", "why": format!("the base's painted mouth is drawn differently ({}); only its colour can be set", off.join("; ")) }));
+    }
+    let worst_iris = report["roundtrip"]["iris"]["worst_band_delta_e"].as_f64().unwrap_or(0.0);
+    if worst_iris > 3.0 {
+        not_recovered.push(json!({ "what": "iris colour", "why": format!("an iris band is still {worst_iris} delta E off: the base's iris painting cannot show the input's colour there") }));
+    }
 
     // ---- What the file cannot say.
     let bone_mm = report["roundtrip"]["skeleton"]["mean_abs_mm"].as_f64().unwrap_or(0.0);
@@ -1621,7 +1942,7 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
         }
     }
     for what in [
-        ("painted features", "eye, iris, brow, eyeline, mouth and cheek textures stay the base's; only their colours are carried over"),
+        ("painted features", "eye, iris, brow, eyeline, mouth and cheek textures stay the base's; their colours are carried over (the iris band by band, the mouth line as a tint), not their drawing"),
         ("expressions", "the rebuilt file keeps the base's expressions and morph targets; the input's are listed under `exact`"),
         ("spring bones", "the base's own are kept, except those that come with grafted hair and clothes"),
         ("shading", "MToon shade, rim and outline settings are not written by the forward path; the input's are listed under `exact.materials`"),
@@ -1630,7 +1951,8 @@ pub fn run(input: &Path, out: &Path, base_vrm: Option<&Path>) -> Result<Reversed
         not_recovered.push(json!({ "what": what.0, "why": what.1 }));
     }
     report["not_recovered"] = not_recovered.into();
+    report["failed"] = json!(failed);
     report["ms"] = (start.elapsed().as_millis() as u64).into();
     write(&report_path, serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?.as_bytes(), &mut written)?;
-    Ok(Reversed { report, refused: None, written })
+    Ok(Reversed { report, refused: None, written, failed })
 }

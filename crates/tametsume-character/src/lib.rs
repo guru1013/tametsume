@@ -18,6 +18,7 @@ pub mod gltf;
 pub mod guide;
 pub mod hair;
 pub mod head;
+pub mod iris;
 pub mod matching;
 pub mod mcp;
 pub mod mesh;
