@@ -79,6 +79,7 @@ style = "hoop"
 [[preset.item]]
 type = "scarf"
 style = "back"
+length = 0.85
 [[preset.item]]
 type = "belt"
 pouches = 3

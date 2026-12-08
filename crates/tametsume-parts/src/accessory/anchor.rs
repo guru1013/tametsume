@@ -66,6 +66,9 @@ pub struct Ring {
     pub bone: usize,
     /// Which loft the ring wraps: 0 trunk, 1 arm, 2 leg.
     pub loft: usize,
+    /// A ring that lies where the neck meets the slope of the shoulders: its skin is found by
+    /// going down beside the neck, since a level ray there runs out along the top of the shoulder.
+    pub slope: bool,
 }
 
 /// The measures of a wearer that the anchors and the items are made from.
@@ -78,13 +81,19 @@ pub struct Body<'a> {
     /// Times the 1.6 m figure.
     pub k: f32,
     pub hair: f32,
+    /// How far from the middle line the skin still turns with the neck: the widest radius of
+    /// the ring at the foot of the neck, a little over.
+    pub neck_reach: f32,
 }
 
 impl<'a> Body<'a> {
     pub fn new(wearer: &'a Wearer, hair: f32) -> Body<'a> {
         let height = wearer.preset.height;
         let head = height / wearer.preset.heads;
-        Body { wearer, head, chin: height - head, skull: vec3(0.0, height - head * 0.5, -0.004), k: height / 1.6, hair }
+        let mut body = Body { wearer, head, chin: height - head, skull: vec3(0.0, height - head * 0.5, -0.004), k: height / 1.6, hair, neck_reach: 0.13 * height / 1.6 };
+        let ring = body.ring("neck_base", -1.0).expect("neck ring");
+        body.neck_reach = [-1.0, 1.0].iter().map(|s| body.around(&ring, s * std::f32::consts::FRAC_PI_2, 0.0).0.x.abs()).fold(0.0, f32::max) + 0.012;
+        body
     }
 
     pub fn joint(&self, name: &str) -> Vec3 {
@@ -212,7 +221,7 @@ impl<'a> Body<'a> {
             "shoulder" => {
                 let from = self.arm(side).0;
                 let toward = vec3(side * 0.7, 0.72, 0.0).normalize();
-                surface(from + toward * Self::exit(|p| self.loft(1, p), from, toward), if side < 0.0 { L_UPPER_ARM } else { R_UPPER_ARM })
+                surface(from + toward * Self::exit(|p| self.wearer.distance(p), from, toward), if side < 0.0 { L_UPPER_ARM } else { R_UPPER_ARM })
             }
             _ => return None,
         })
@@ -220,13 +229,13 @@ impl<'a> Body<'a> {
 
     pub fn ring(&self, name: &str, side: f32) -> Option<Ring> {
         let (shoulder, elbow, wrist) = self.arm(if side == 0.0 { -1.0 } else { side });
-        let trunk = |y: f32, bone: usize| Ring { centre: vec3(0.0, y, 0.0), axis: Vec3::Y, front: -Vec3::Z, bone, loft: 0 };
-        let limb = |a: Vec3, b: Vec3, at: f32, bone: usize, loft: usize| Ring { centre: a.lerp(b, at), axis: (a - b).normalize(), front: -Vec3::Z, bone, loft };
+        let trunk = |y: f32, bone: usize| Ring { centre: vec3(0.0, y, 0.0), axis: Vec3::Y, front: -Vec3::Z, bone, loft: 0, slope: false };
+        let limb = |a: Vec3, b: Vec3, at: f32, bone: usize, loft: usize| Ring { centre: a.lerp(b, at), axis: (a - b).normalize(), front: -Vec3::Z, bone, loft, slope: false };
         let left = side < 0.0;
         let neck = self.joint("neck").y;
         Some(match name {
             "neck" => trunk(neck + (self.chin - neck) * 0.58, NECK),
-            "neck_base" => trunk(neck + (self.chin - neck) * 0.30, CHEST),
+            "neck_base" => Ring { slope: true, ..trunk(neck + (self.chin - neck) * 0.30, CHEST) },
             "waist" => trunk(self.joint("spine").y.lerp_to(self.joint("chest").y, 0.4), SPINE),
             "hips" => trunk(self.joint("hips").y.lerp_to(self.joint("spine").y, 0.35), HIPS),
             "wrist" => limb(elbow, wrist, 0.84, if left { L_LOWER_ARM } else { R_LOWER_ARM }, 1),
@@ -249,6 +258,25 @@ impl<'a> Body<'a> {
         }
         let out = front * angle.cos() + right * angle.sin();
         let from = ring.centre + ring.axis * along;
+        if ring.slope {
+            // The neck's own radius there, then down beside it to the first skin.
+            let neck = Self::exit(|p| self.trunk(p), from + ring.axis * 0.03, out);
+            let top = from + out * (neck + 0.004) + ring.axis * 0.08;
+            let mut t = 0.0;
+            while t < 0.2 && self.trunk(top - ring.axis * t) > 0.0 {
+                t += 0.002;
+            }
+            let (mut low, mut high) = ((t - 0.002).max(0.0), t);
+            for _ in 0..12 {
+                let mid = (low + high) / 2.0;
+                if self.trunk(top - ring.axis * mid) > 0.0 { low = mid } else { high = mid }
+            }
+            let at = top - ring.axis * high;
+            // Moved up the neck, it rides there: the neck is straight, the slope is not.
+            let nominal = self.joint("neck").y + (self.chin - self.joint("neck").y) * 0.30;
+            let lift = (ring.centre.y - nominal).max(0.0);
+            return (at + ring.axis * lift, self.wearer.normal(at));
+        }
         // Round the trunk the ray stops at the trunk or the chest, never at an arm hanging by it.
         let t = Self::exit(|p| if ring.loft == 0 { self.trunk(p) } else { self.loft(ring.loft, p) }, from, out);
         (from + out * t, out)

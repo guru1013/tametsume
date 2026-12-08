@@ -22,6 +22,7 @@ type = "scarf"
 style = "front"
 length = 0.8
 color = "#2f8f6a"
+offset = [0, 20, 0]   # up the neck, clear of the big pauldrons
 
 [[accessory.item]]
 type = "horns"
