@@ -31,6 +31,8 @@ const LEGS: f32 = 8.0;
 /// A motor that loses is still held by the body: how far from the pose a hand (m), the hips
 /// (m) and the chest (radians) can be dragged before bone and ligament stop them.
 const SLACK: [f32; 3] = [0.45, 0.2, 0.9];
+/// Frames after a hit in which a late weapon still counts as landing on what it strikes.
+const LATE: usize = 6;
 /// Demand is averaged over this many frames: a single frame's spike is the keys stopping
 /// dead, not effort.
 const WINDOW: usize = 4;
@@ -87,7 +89,10 @@ impl Body {
         let target_acceleration = (after - now * 2.0 + before) / (h * h);
         let wanted = target_acceleration + (target_velocity - self.velocity) * 2.0 * w + (now - self.value) * w * w;
         let motor = wanted - gravity;
-        let demand = motor.length() / limit.max(1e-3);
+        // What the written motion asks: its own acceleration against gravity. The catch-up
+        // after falling behind is the consequence, not the request, and counting it made a
+        // lagging weapon read as asking for a hundred times its strength.
+        let demand = (target_acceleration - gravity).length() / limit.max(1e-3);
         let motor = motor.clamp_length_max(limit);
         self.velocity += (motor + gravity) * h;
         self.value += self.velocity * h;
@@ -166,6 +171,10 @@ pub fn apply(
     let mut bodies = [start(&hips), start(&chest), start(&right), start(&left), start(&blade), start(&off)];
 
     let mut asked: Vec<[f32; 4]> = Vec::with_capacity(target.len());
+    // Frames, from a landed hit on, whose braking the struck thing does; and how many frames
+    // a weapon running late still has to reach what it strikes.
+    let mut contact = 0usize;
+    let mut late = 0usize;
     for i in 1..target.len() {
         let mut sum = [0.0f32; 4];
         let two = target[i].two_handed;
@@ -206,17 +215,30 @@ pub fn apply(
             }
         }
         // The blow lands: what is struck stops the weapon and the hands driving it, not the
-        // wrists. They leave the hit at the pace the keys go on at. A weapon still far behind
-        // its pose has not reached what it was meant to strike, and swings on.
-        let landed = bodies[4].value.angle_between(target[i].blade).to_degrees() < 2.0 * SHORT_DEG
-            && bodies[2].value.distance(target[i].right_hand) * 100.0 < SHORT_CM;
-        if hits.contains(&i) && landed {
+        // wrists. They leave the hit at the pace the keys go on at. A weapon running a little
+        // late lands a few frames later; one still far behind has met nothing and swings on.
+        if hits.contains(&i) {
+            late = LATE;
+            // Stopping on what is struck is not asked of the muscles, landed in time or not.
+            contact = 3;
+        }
+        let hit_pose = hits.iter().rev().find(|&&h| h <= i).map_or(i, |&h| h);
+        let landed = bodies[4].value.angle_between(target[hit_pose].blade).to_degrees() < SHORT_DEG
+            && bodies[2].value.distance(target[hit_pose].right_hand) * 100.0 < SHORT_CM;
+        if late > 0 && landed {
+            late = 0;
             let next = |get: &dyn Fn(&Pose) -> Vec3| (get(frame(i as isize + 1)) - get(frame(i as isize))) / dt;
             for (body, get) in [(2, &right as &dyn Fn(&Pose) -> Vec3), (3, &left), (4, &blade), (5, &off)] {
                 let u = bodies[body].value;
                 let v = next(get);
                 bodies[body].velocity = if body >= 4 { v - u * v.dot(u.normalize_or(Vec3::NEG_Z)) } else { v };
             }
+        }
+        late = late.saturating_sub(1);
+        if contact > 0 {
+            contact -= 1;
+            sum[0] = 0.0;
+            sum[1] = 0.0;
         }
         asked.push(sum);
         let amount = physics.amount.clamp(0.0, 1.0);

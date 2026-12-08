@@ -1261,15 +1261,49 @@ pose='aim'
 
 #[test]
 fn what_a_hammer_strikes_stops_it_not_the_wrists() {
-    // The same slam with and without its hit: landing on something takes the weapon's
-    // momentum, so the wrists are not asked to brake it in the air.
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../motions/hammer/smash.toml")).unwrap();
-    let skeleton = Skeleton::default();
-    let wrist = |text: &str| {
-        let spec: crate::spec::MotionSpec = toml::from_str(text).unwrap();
-        crate::compile::compile(&spec, &skeleton, None).unwrap().load.unwrap().wrist
+    // A slam that stops dead on the floor, with and without its hit: landing on something
+    // takes the weapon's momentum, so the wrists are not charged with braking it in the air.
+    let motion = |hit: bool| {
+        format!(
+            "name='slam'
+[weapon]
+kind='hammer'
+length=1.0
+mass=6.0
+[physics]
+strength=3.0
+[poses.up]
+right_hand=[0.1, 1.5, 0.2]
+right_elbow=[0.8, -0.3, 0.3]
+blade=[0.2, 0.95, 0.1]
+two_handed=true
+[poses.down]
+from='up'
+hips=[0.0, -0.2, 0.15]
+right_hand=[0.05, 0.75, 0.5]
+right_elbow=[0.6, -0.8, 0.0]
+blade=[0.05, -0.5, 0.85]
+[[keys]]
+t=0.0
+pose='up'
+[[keys]]
+t=0.3
+pose='up'
+[[keys]]
+t=0.42
+pose='down'
+ease='in'
+hit={hit}
+[[keys]]
+t=0.8
+pose='down'
+"
+        )
     };
-    let landed = wrist(&text);
-    let missed = wrist(&text.replacen("hit = true", "hit = false", 1));
-    assert!(landed < missed * 0.8, "{landed} vs {missed}");
+    let wrist = |hit: bool| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&motion(hit)).unwrap();
+        crate::compile::compile(&spec, &Skeleton::default(), None).unwrap().load.unwrap().wrist
+    };
+    let (landed, missed) = (wrist(true), wrist(false));
+    assert!(landed < missed * 0.7, "{landed} vs {missed}");
 }
