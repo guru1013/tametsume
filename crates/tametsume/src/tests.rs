@@ -601,3 +601,22 @@ pose = "{last}"
     let open: crate::spec::MotionSpec = toml::from_str(&motion("shift")).unwrap();
     assert!(crate::compile::compile(&open, &Skeleton::default(), None).is_err());
 }
+
+#[test]
+fn an_arm_rolling_over_is_a_pop_but_a_hand_going_somewhere_is_not() {
+    use glam::{Quat, Vec3};
+    // The whole right arm turned together, between frames that hold still.
+    let jumped = |axis: Vec3| {
+        let frames = [0.0f32, 0.0, 0.0, 8.0, 8.0, 8.0].map(|degrees| {
+            let mut frame = vec![Quat::IDENTITY; crate::skeleton::BODY];
+            for bone in [Bone::RUpperArm, Bone::RLowerArm, Bone::RHand] {
+                frame[bone as usize] = Quat::from_axis_angle(axis, degrees.to_radians());
+            }
+            frame
+        });
+        crate::limits::pops(frames.iter().map(Vec::as_slice)).iter().any(|v| v.joint == "right shoulder")
+    };
+    // About its own length the hand stays put; swung, it travels.
+    assert!(jumped(Vec3::X));
+    assert!(!jumped(Vec3::Y));
+}

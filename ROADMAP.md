@@ -39,7 +39,9 @@ Judging (the weakest part today):
 - Pops and the floor: `limb_pop` reports a joint jumping one frame among still ones (6 of 112
   professional clips have one at 30 fps; most motions made here do, often at a knee on the hit),
   `weapon_in_floor` a weapon under the ground. `loop = true` closes cycles, and the elbow no
-  longer twitches when the arm search steps 5 degrees. Open: props resting on
+  longer twitches when the arm search steps 5 degrees. A foot stamping down is not counted.
+  Open: a combo takes over on the previous arm solution and may roll to a better one a frame
+  later (the shipped finisher's left shoulder, 28 degrees), props resting on
   a point, real prop shapes
 - Timing: `blink_swing` reports a weapon turning over 70 degrees in a frame (reference sword
   attacks stay under 68). Measured but not judged: their swings run about 300 degrees over 6 to

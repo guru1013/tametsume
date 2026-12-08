@@ -184,8 +184,9 @@ pub fn scan<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
 /// no body moves like that, and the eye sees a teleport instead of a motion. Each limit is
 /// just above the fastest frame found in a library of 112 professional clips, sword attacks
 /// and rolls included: wrist 19, head 24, elbow 34, hip 39, shoulder 48, knee 53 degrees.
-/// A joint that jumps for one frame while hardly moving before and after: the arm or leg was
-/// solved another way, which the eye catches even when the jump is small. `angle` is the jump,
+/// A joint that jumps for one frame while hardly moving before and after, and not because the
+/// hand or foot did: the arm or leg was solved another way, which the eye catches even when the
+/// jump is small. A foot stamping down and stopping is not one. `angle` is the jump,
 /// `limit` the faster of the two steps beside it.
 pub fn pops<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
     use Bone::*;
@@ -201,10 +202,22 @@ pub fn pops<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
         ("left knee", LUpperLeg, LLowerLeg),
         ("right knee", RUpperLeg, RLowerLeg),
     ];
-    let local: Vec<[Quat; 10]> = frames
-        .filter(|r| r.len() >= BODY)
-        .map(|r| joints.map(|(_, parent, child)| r[parent as usize].inverse() * r[child as usize]))
-        .collect();
+    // The hand or foot each limb joint serves, seen from the body: where it moves, the joint must.
+    let limbs = [
+        (LUpperArm, LHand, UpperChest),
+        (RUpperArm, RHand, UpperChest),
+        (LUpperLeg, LFoot, Hips),
+        (RUpperLeg, RFoot, Hips),
+    ];
+    let limb_of = [None, None, Some(0), Some(1), Some(0), Some(1), Some(2), Some(3), Some(2), Some(3)];
+    let body = Skeleton::default();
+    let mut local: Vec<[Quat; 10]> = Vec::new();
+    let mut ends: Vec<[Vec3; 4]> = Vec::new();
+    for r in frames.filter(|r| r.len() >= BODY) {
+        local.push(joints.map(|(_, parent, child)| r[parent as usize].inverse() * r[child as usize]));
+        let at = pose(&body, r);
+        ends.push(limbs.map(|(root, end, frame)| r[frame as usize].inverse() * (at[end as usize] - at[root as usize])));
+    }
     let mut found: Vec<Violation> = Vec::new();
     for (i, &(joint, ..)) in joints.iter().enumerate() {
         let steps: Vec<f32> = local
@@ -214,6 +227,11 @@ pub fn pops<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
         for (at, w) in steps.windows(3).enumerate() {
             let beside = w[0].max(w[2]);
             if w[1] <= 4.0 || w[1] <= beside * 4.0 + 1.0 {
+                continue;
+            }
+            // More than 4 mm of travel per degree of jump is the limb going somewhere.
+            let travelled = limb_of[i].map_or(0.0, |l: usize| ends[at + 1][l].distance(ends[at + 2][l]));
+            if travelled > w[1] * 0.004 {
                 continue;
             }
             // `windows` starts one step early and a step ends on the next frame.
