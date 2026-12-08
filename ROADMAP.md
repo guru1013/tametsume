@@ -21,8 +21,8 @@ Judging (the weakest part today):
   for joint-limit and blade-clipping cases and was left out. Open: re-time
   the shipped examples and compare them in motion, which still frames cannot do
 - Weapon handling: the edge now leads most cuts and `flat_cut` reports the rest (professional
-  sword clips are 6 to 13 degrees off; two-handed backhands here are still 80 or more, the
-  shipped `slash_b` among them). The second
+  sword clips are 6 to 13 degrees off; two-handed backhands are still 80 or more, so the
+  shipped `slash_b` was redesigned as a rising cut instead). The second
   palm now stays on the haft (`hand_off_haft` reports where it cannot), though its fingers
   may lie at an angle across it. The grip point now follows the size of the hand.
   Open: games that mount a staff or pistol elsewhere in the hand than a fist does
