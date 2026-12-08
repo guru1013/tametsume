@@ -13,6 +13,7 @@ use crate::matching::{Anchors, Kindview, decode_png};
 use crate::mesh::{Alpha, Image, Material, Mesh, Model, Part, Primitive, Surface};
 use crate::registry::Character;
 use crate::curve::lerp;
+use crate::hair::Sections;
 use crate::sliders::Warp;
 use std::cell::OnceCell;
 use glam::{Vec2, Vec3, Vec4, vec2, vec3};
@@ -744,7 +745,9 @@ impl Source {
         if out.y < pivot {
             out.y = pivot + (out.y - pivot) * s.hair_length;
         }
-        out + s.warp.get_or_init(|| self.warp(&s.sliders)).point_of("hair", p) - p
+        out += s.warp.get_or_init(|| self.warp(&s.sliders)).point_of("hair", p) - p;
+        // An avatar's hair has no groups here and its skull is taken to be a usual one.
+        out + Sections::of(&s.sliders).apply(p, "", 0.34, 0.07) - p
     }
 
     /// Every face and hair vertex as this character shapes them.

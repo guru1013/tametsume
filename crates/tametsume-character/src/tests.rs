@@ -683,6 +683,7 @@ fn every_slider_moves_what_it_names() {
                 "forehead" => y > l.brow_y - 0.06,
                 "face" => y < l.brow_y,
                 "neck" => parts.iter().any(|p| matches!(p, Part::Neck | Part::Outfit)),
+                "hair" => parts.iter().all(|p| *p == Part::Hair),
                 _ => parts.contains(&Part::Face),
             };
             if !ok {
@@ -736,4 +737,20 @@ fn sliders_move_the_way_they_are_named() {
     assert!(moved("sliders.headWide").x > 0.0);
     assert!(moved("sliders.mouthForward").z > 0.0);
     assert!(moved("sliders.mandibleSize").x > 0.0);
+}
+
+/// Each hair section changes the outline of the head, seen from where that section shows.
+#[test]
+fn hair_volume_changes_the_silhouette_by_section() {
+    use crate::render::{Renderer, View};
+    // Pixels covered by anything.
+    let area = |changes: &[(&str, &str)], yaw: f32| {
+        let model = model::build(&with(BASE, changes));
+        let frame = Renderer::new(&model).draw(&View::face(yaw, 400, 400), |_| true, false);
+        frame.pixels.iter().filter(|p| p.part.is_some()).count() as f32
+    };
+    for (key, yaw) in [("sliders.hairSideVolume", 0.0), ("sliders.hairBackVolume", 90.0), ("sliders.hairCrownVolume", 0.0), ("sliders.hairFrontVolume", 90.0)] {
+        let [less, rest, more] = ["-1.0", "0.0", "1.0"].map(|v| area(&[(key, v)], yaw));
+        assert!(less < rest - 40.0 && more > rest + 40.0, "{key} at {yaw}: {less} {rest} {more}");
+    }
 }

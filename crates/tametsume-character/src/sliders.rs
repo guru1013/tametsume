@@ -43,10 +43,14 @@ pub const CHANNELS: &[&str] = &[
     "mouth.corner",       // head heights, corners up
     "mouth.lip",          // fraction more lip colour
     "body.scale",         // fraction larger, in metres
+    "hair.front",         // 1 = as full as that section gets, -1 as flat
+    "hair.side",
+    "hair.back",
+    "hair.crown",
 ];
 
 /// Which part of the picture or model a slider is allowed to change.
-pub const REGIONS: &[&str] = &["head", "face", "eyes", "brows", "nose", "mouth", "ears", "jaw", "forehead", "neck", "size"];
+pub const REGIONS: &[&str] = &["head", "face", "eyes", "brows", "nose", "mouth", "ears", "jaw", "forehead", "neck", "size", "hair"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,6 +94,7 @@ impl Slider {
     /// of the face and hair can be moved there.
     pub fn works_on_base(&self) -> bool {
         self.deform.iter().any(|d| d.on.iter().any(|p| p == "face" || p == "hair"))
+            || self.set.keys().any(|channel| channel.starts_with("hair."))
     }
 }
 
@@ -280,7 +285,7 @@ pub fn document() -> String {
     let all = catalogue();
     let working = all.iter().filter(|s| s.todo.is_none()).count();
     let mut out = format!(
-        "## [sliders]\n\nNamed as VRoid Studio's, each -1..1 with 0 leaving the character as written. Either name of a pair may be \
+        "## [sliders]\n\nNamed as VRoid Studio's (the Hair group is this tool's own), each -1..1 with 0 leaving the character as written. Either name of a pair may be \
          used; the second counts the other way. {working} of {} work on a generated character. \"base\" marks those that \
          also move a `[base]` avatar (geometry only).\n\n| slider (+1) | other way (-1) | group | meaning | 뜻 | base |\n|---|---|---|---|---|---|\n",
         all.len()

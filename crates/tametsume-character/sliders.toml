@@ -1,5 +1,6 @@
 # Sliders named as VRoid Studio names them, acting through this crate's own deformations.
-# Only the names and their meaning are VRoid's; nothing of its shapes is used.
+# Only the names and their meaning are VRoid's; nothing of its shapes is used. The Hair group
+# at the end is not VRoid's.
 #
 # id      the +1 direction; `minus` the -1 direction (either name may be written in a file)
 # where   the region the change must stay around (the tests check it)
@@ -742,3 +743,41 @@ group = "Body"
 en = "Slenderness, male build"
 ko = "슬림함 (남성)"
 todo = "no full body to proportion"
+
+# ---- hair volume by section, on top of `hair.volume`
+
+[[slider]]
+id = "hairFrontVolume"
+minus = "hairFrontFlat"
+group = "Hair"
+en = "Fringe standing off the forehead / lying flat"
+ko = "앞머리 볼륨"
+where = "hair"
+set = { "hair.front" = 1.0 }
+
+[[slider]]
+id = "hairSideVolume"
+minus = "hairSideFlat"
+group = "Hair"
+en = "Fuller / flatter sides"
+ko = "옆머리 볼륨"
+where = "hair"
+set = { "hair.side" = 1.0 }
+
+[[slider]]
+id = "hairBackVolume"
+minus = "hairBackFlat"
+group = "Hair"
+en = "Fuller / flatter back"
+ko = "뒷머리 볼륨"
+where = "hair"
+set = { "hair.back" = 1.0 }
+
+[[slider]]
+id = "hairCrownVolume"
+minus = "hairCrownFlat"
+group = "Hair"
+en = "Higher / flatter crown"
+ko = "정수리 볼륨"
+where = "hair"
+set = { "hair.crown" = 1.0 }

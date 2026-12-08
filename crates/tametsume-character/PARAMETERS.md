@@ -200,7 +200,7 @@ the character's own.
 
 ## [sliders]
 
-Named as VRoid Studio's, each -1..1 with 0 leaving the character as written. Either name of a pair may be used; the second counts the other way. 65 of 81 work on a generated character. "base" marks those that also move a `[base]` avatar (geometry only).
+Named as VRoid Studio's (the Hair group is this tool's own), each -1..1 with 0 leaving the character as written. Either name of a pair may be used; the second counts the other way. 69 of 85 work on a generated character. "base" marks those that also move a `[base]` avatar (geometry only).
 
 | slider (+1) | other way (-1) | group | meaning | 뜻 | base |
 |---|---|---|---|---|---|
@@ -285,6 +285,10 @@ Named as VRoid Studio's, each -1..1 with 0 leaving the character as written. Eit
 | `figureSlenderNeutral` |  | Body | Slenderness, neutral build (**not implemented**: no full body to proportion) | 슬림함 (중성) |  |
 | `figureSlenderFemale` |  | Body | Slenderness, female build (**not implemented**: no full body to proportion) | 슬림함 (여성) |  |
 | `figureSlenderMale` |  | Body | Slenderness, male build (**not implemented**: no full body to proportion) | 슬림함 (남성) |  |
+| `hairFrontVolume` | `hairFrontFlat` | Hair | Fringe standing off the forehead / lying flat | 앞머리 볼륨 | yes |
+| `hairSideVolume` | `hairSideFlat` | Hair | Fuller / flatter sides | 옆머리 볼륨 | yes |
+| `hairBackVolume` | `hairBackFlat` | Hair | Fuller / flatter back | 뒷머리 볼륨 | yes |
+| `hairCrownVolume` | `hairCrownFlat` | Hair | Higher / flatter crown | 정수리 볼륨 | yes |
 
 ## [base]: correcting a finished VRM
 

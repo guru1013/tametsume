@@ -589,6 +589,62 @@ fn custom(strand: &Strand) -> Mesh {
     mesh
 }
 
+/// How much fuller (+) or flatter (-) each section of the hair is, from the `[sliders]`.
+#[derive(Clone, Copy, Default)]
+pub struct Sections {
+    pub front: f32,
+    pub side: f32,
+    pub back: f32,
+    pub crown: f32,
+}
+
+impl Sections {
+    pub fn of(c: &Character) -> Sections {
+        let n = |name| c.channel(name);
+        Sections { front: n("hair.front"), side: n("hair.side"), back: n("hair.back"), crown: n("hair.crown") }
+    }
+
+    /// Move a hair vertex of `group` (empty for hair whose groups are unknown). `skin` is the
+    /// head's horizontal radius under it and `lift` how far the cap stands off the scalp.
+    /// Distances off the head are stretched rather than added to, so layers keep their order
+    /// and flatter hair never goes into the head.
+    pub fn apply(&self, p: Vec3, group: &str, skin: f32, lift: f32) -> Vec3 {
+        let flat = vec2(p.x, p.z - centre().z);
+        let radius = flat.length();
+        if radius < 1e-4 {
+            return p + Vec3::Y * self.crown_rise(p.y, lift);
+        }
+        let (across, ahead) = (flat.x.abs() / radius, flat.y / radius);
+        let fringe = group == "front" || (group.is_empty() && ahead > 0.6 && p.y > 0.35);
+        let mut out = p;
+        if fringe {
+            // Off the forehead, leaving the roots on the crown.
+            let weight = smooth(1.05, 0.82, p.y);
+            let reach = if self.front > 0.0 { 0.052 } else { 0.6 * lift };
+            out += (p - centre()).normalize_or(Vec3::Z) * (self.front * reach * weight);
+        } else if group != "strand" {
+            let beside = match group {
+                "side" => 1.0,
+                _ => smooth(0.45, 0.95, across),
+            };
+            let behind = smooth(0.1, 0.75, -ahead);
+            let gain = |v: f32| v * if v > 0.0 { 0.75 } else { 0.7 };
+            let weight = smooth(0.98, 0.72, p.y);
+            let off = (radius - skin).max(0.0);
+            let more = off * (gain(self.side) * beside + gain(self.back) * behind).max(-0.85) * weight;
+            let push = flat / radius * more;
+            out += vec3(push.x, 0.0, push.y);
+        }
+        out.y += self.crown_rise(p.y, lift);
+        out
+    }
+
+    fn crown_rise(&self, y: f32, lift: f32) -> f32 {
+        let reach = if self.crown > 0.0 { 0.10 } else { 0.62 * lift };
+        self.crown * reach * smooth(0.66, 1.02, y)
+    }
+}
+
 pub fn build(c: &Character, head: &Head) -> Vec<Group> {
     let face_w = head.layout().face_w;
     let volume = c.num("hair.volume");
@@ -608,6 +664,17 @@ pub fn build(c: &Character, head: &Head) -> Vec<Group> {
         extra.append(&custom(strand));
     }
     groups.push(Group { name: "strand", mesh: extra });
+    let sections = Sections::of(c);
+    for group in &mut groups {
+        for p in &mut group.mesh.positions {
+            // The head's radius under the vertex; below the chin and over the dome, that of
+            // the nearest level where the head is wide.
+            let theta = p.x.atan2(p.z - centre().z);
+            let skin = head.base(theta, head.ring_of(p.y.clamp(0.08, 0.62)));
+            let skin = vec2(skin.x, skin.z - centre().z).length();
+            *p = sections.apply(*p, group.name, skin, lift);
+        }
+    }
     groups.retain(|g| !g.mesh.indices.is_empty());
     groups
 }
