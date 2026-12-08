@@ -48,6 +48,11 @@ it keeps creeping (`drift`).
   and `hand_jump` fires, ease with `out` or take a few frames more rather than `snap`.
 - Combos: the next attack uses `after`; its wind-up should start where the last one ended.
 - Spins use `spin`, counting past 360. Lift the feet while turning.
+- Off the ground (jumps, dives) set `air = true` on those poses. The game moves the body, so keep
+  the hips at standing height and tuck or trail the feet; the floor checks and foot planting are
+  off there. Drop it again on the landing pose.
+- When replacing a clip, compare `stance` (feet and knee spread on the first frame and at each
+  hit) with what you replace: it says in numbers whether the new one stands wider.
 - Judge from the game's camera, not eye level (top row of the sheet). From above and far
   away only the outline reads: at the hit and follow-through keep the weapon arm long and the
   blade across the screen, and the legs apart. Two hands bunched at the chest look small however

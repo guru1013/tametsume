@@ -145,6 +145,8 @@ pub fn apply(poses: &mut [Pose], physics: &Physics, weapon: &Weapon, hits: &[usi
     for i in 1..target.len() {
         let mut sum = [0.0f32; 4];
         let two = target[i].two_handed;
+        // In free fall nothing hangs from anything: the weight is not felt.
+        let gravity = gravity * (1.0 - target[i].air);
         // Two hands on a weapon share it.
         let right_mass = arm + held / (1.0 + two) + physics.right_hand;
         let left_mass = arm + physics.left_hand + if dual { held } else { held * two / (1.0 + two) };

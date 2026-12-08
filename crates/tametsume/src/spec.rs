@@ -46,6 +46,9 @@ pub struct PoseSpec {
     pub left_elbow: Option<V3>,
     /// The left hand holds the grip below the right hand.
     pub two_handed: Option<bool>,
+    /// Off the ground (a jump, a dive): the floor is not there for the feet or the weapon.
+    /// The game moves the body; the pose stays at standing height.
+    pub air: Option<bool>,
     /// Hand shapes, see `hand.rs`. Default: the weapon hand grips, a free hand relaxes.
     pub left_fingers: Option<HandSpec>,
     pub right_fingers: Option<HandSpec>,

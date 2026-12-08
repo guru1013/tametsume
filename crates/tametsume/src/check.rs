@@ -16,6 +16,13 @@ pub struct Issue {
 }
 
 #[derive(Serialize)]
+pub struct Stance {
+    pub t: f32,
+    pub feet_cm: f32,
+    pub knees_cm: f32,
+}
+
+#[derive(Serialize)]
 pub struct Report {
     pub name: String,
     pub seconds: f32,
@@ -36,6 +43,9 @@ pub struct Report {
     pub swing_turn_deg: Option<[f32; 2]>,
     /// Percent of the body's weight over the left foot at each hit, the rest over the right:
     /// where the centre of mass falls between the two. Reported, not judged.
+    /// How far apart the ankles and the knees are, seen from above: on the first frame, then
+    /// at each hit.
+    pub stance: Vec<Stance>,
     pub weight_on_left_at_hit: Vec<u8>,
     /// With `[physics]`: what the motors were asked, as multiples of what they have.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -308,7 +318,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             // A foot is planted while its toes are down, whether or not its heel is.
             for (side, (foot, toe)) in [(LFoot, LToe), (RFoot, RToe)].into_iter().enumerate() {
                 let floor = clip.skeleton.rest[toe as usize].y + 0.007;
-                if last.position[toe as usize].y < floor && p(toe).y < floor {
+                if f.air < 0.5 && last.position[toe as usize].y < floor && p(toe).y < floor {
                     // Pivoting on the heel or the toes is not sliding: both ends must travel.
                     let travel = |b: Bone| ((p(b) - last.position[b as usize]) * Vec3::new(1.0, 0.0, 1.0)).length();
                     let moved = travel(foot).min(travel(toe));
@@ -398,7 +408,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         let second = f.off.map_or(f32::MAX, |[_, tip]| tip.y);
         end.min(f.pommel.y).min(second)
     };
-    if let Some((depth, i)) = frames.iter().enumerate().map(|(i, f)| (-low(f), i)).max_by(|a, b| a.0.total_cmp(&b.0)) {
+    if let Some((depth, i)) = frames.iter().enumerate().filter(|(_, f)| f.air < 0.5).map(|(i, f)| (-low(f), i)).max_by(|a, b| a.0.total_cmp(&b.0)) {
         if depth > 0.01 {
             issue("warning", "weapon_in_floor", i as f32 * dt, format!(
                 "the weapon goes {:.0} cm below the floor; raise `right_hand` or turn `blade` up (props do not shrink with a small body)", depth * 100.0));
@@ -563,7 +573,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         let at = &frames[((hit * FPS as f32).round() as usize).min(frames.len() - 1)];
         let spread = |f: &Solved| f.position[LFoot as usize].distance(f.position[RFoot as usize]);
         let drop = frames[0].position[Hips as usize].y - at.position[Hips as usize].y;
-        if drop < 0.04 && spread(at) - spread(&frames[0]) < 0.08 && frames[0].kind != Kind::Pistol {
+        if at.air < 0.5 && drop < 0.04 && spread(at) - spread(&frames[0]) < 0.08 && frames[0].kind != Kind::Pistol {
             issue("hint", "stiff_hit", hit,
                 "the hit stands like the first pose; drop the hips, widen the stance or step into it".into());
         }
@@ -589,7 +599,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             code: "too_heavy",
             t: at,
             message: format!(
-                "at the hit the hand is {:.0} cm and the weapon {:.0} degrees short of the pose: the {} motor is asked                  for {:.1} times what it has. Raise `strength`, lighten the load, or give the swing more time and a wider                  wind-up; leave it if the blow is meant to labour",
+                "at the hit the hand is {:.0} cm and the weapon {:.0} degrees short of the pose: the {} motor is asked for {:.1} times what it has. Raise `strength`, lighten the load, or give the swing more time and a wider wind-up; leave it if the blow is meant to labour",
                 load.hand_short_cm, load.weapon_short_deg, part.0, part.1
             ),
         });
@@ -608,6 +618,17 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         silhouette_m2: largest,
         body_silhouette_m2: frames.iter().map(|f| silhouette(f, false)).fold(0.0, f32::max),
         swing_turn_deg: swing_turn(clip, Bone::UpperChest).zip(swing_turn(clip, Bone::Hips)).map(|(c, h)| [c.round(), h.round()]),
+        stance: std::iter::once(0.0)
+            .chain(clip.hits.iter().copied())
+            .map(|t| {
+                let at = &frames[((t * FPS as f32).round() as usize).min(frames.len() - 1)];
+                let gap = |a: Bone, b: Bone| {
+                    let d = at.position[a as usize] - at.position[b as usize];
+                    (d.x.hypot(d.z) * 100.0).round()
+                };
+                Stance { t, feet_cm: gap(LFoot, RFoot), knees_cm: gap(LLowerLeg, RLowerLeg) }
+            })
+            .collect(),
         weight_on_left_at_hit: clip
             .hits
             .iter()

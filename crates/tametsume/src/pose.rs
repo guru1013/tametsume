@@ -27,6 +27,8 @@ pub struct Pose {
     pub left_elbow: Vec3,
     /// 0..1, so grabbing and releasing the grip blends.
     pub two_handed: f32,
+    /// 0 standing on the floor, 1 off it.
+    pub air: f32,
     /// Hand shapes, left then right.
     pub fingers: [Hand; 2],
     pub feet: [Vec3; 2],
@@ -49,6 +51,7 @@ impl Default for Pose {
             left_elbow: model([-0.5, -0.2, -1.0]).normalize(),
             left_blade: model([-0.1, -0.5, 1.0]).normalize(),
             two_handed: 0.0,
+            air: 0.0,
             fingers: [Hand::RELAX, Hand::GRIP],
             feet: [model([-0.09, 0.101, 0.0]), model([0.09, 0.101, 0.0])],
             foot_turn: [Vec2::ZERO; 2],
@@ -70,6 +73,7 @@ fn apply(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
     if let Some(v) = s.left_blade { pose.left_blade = direction(v) }
     if let Some(v) = s.left_elbow { pose.left_elbow = direction(v) }
     if let Some(v) = s.two_handed { pose.two_handed = if v { 1.0 } else { 0.0 } }
+    if let Some(v) = s.air { pose.air = if v { 1.0 } else { 0.0 } }
     if let Some(v) = s.left_foot { pose.feet[0] = model(v) }
     if let Some(v) = s.right_foot { pose.feet[1] = model(v) }
     if let Some(v) = s.left_foot_turn { pose.foot_turn[0] = v.into() }

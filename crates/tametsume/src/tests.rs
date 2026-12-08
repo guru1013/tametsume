@@ -817,3 +817,30 @@ fn strength_carries_the_weapon_as_written_and_a_load_too_heavy_falls_short() {
     assert!(heavy(&weak) && short(&weak) > short(&strong) + 10.0, "{} cm short", short(&weak));
     assert!(check(&weak, None).peak_tip_speed_mps < check(&strong, None).peak_tip_speed_mps);
 }
+
+#[test]
+fn off_the_ground_the_floor_is_not_there() {
+    let codes = |air: bool| {
+        let text = format!(
+            "name = \"dive\"
+[weapon]
+length = 1.5
+[poses.dive]
+air = {air}
+right_hand = [0.2, 0.8, 0.3]
+blade = [0.0, -1.0, 0.3]
+[[keys]]
+t = 0.0
+pose = \"dive\"
+[[keys]]
+t = 0.5
+pose = \"dive\"
+"
+        );
+        let spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        check(&clip, None).issues.iter().map(|i| i.code).collect::<Vec<_>>()
+    };
+    assert!(codes(false).contains(&"weapon_in_floor"));
+    assert!(!codes(true).contains(&"weapon_in_floor"));
+}

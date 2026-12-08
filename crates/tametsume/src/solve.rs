@@ -9,6 +9,8 @@ use glam::{Mat3, Quat, Vec3};
 
 #[derive(Clone)]
 pub struct Solved {
+    /// 0 on the floor, 1 off it.
+    pub air: f32,
     /// Each bone's rotation away from the T-pose, in model space.
     pub rotation: [Quat; COUNT],
     pub position: [Vec3; COUNT],
@@ -67,10 +69,13 @@ fn two_bone(limb: Limb, target: Vec3, pole: Vec3) -> (Quat, Quat, Vec3, Vec3, f3
     let along = to.normalize_or(Vec3::NEG_Y);
     let bend = (pole - along * pole.dot(along)).normalize_or(along.any_orthonormal_vector());
     let cos = ((a * a + reach * reach - b * b) / (2.0 * a * reach)).clamp(-1.0, 1.0);
-    let middle = limb.root + along * (a * cos) + bend * (a * (1.0 - cos * cos).sqrt());
+    let sin = (1.0 - cos * cos).sqrt();
+    let middle = limb.root + along * (a * cos) + bend * (a * sin);
     let end = limb.root + along * reach;
-    let upper = aim(limb.rest[0], limb.rest_pole, middle - limb.root, bend);
-    let lower = aim(limb.rest[1], limb.rest_pole, end - middle, bend);
+    // Each bone's own front, square to it in the plane of the bend. `bend` itself will not do:
+    // in a tightly folded limb a bone swings past it and its roll would jump half a turn.
+    let upper = aim(limb.rest[0], limb.rest_pole, middle - limb.root, bend * cos - along * sin);
+    let lower = aim(limb.rest[1], limb.rest_pole, end - middle, bend * (reach - a * cos) + along * (a * sin));
     (upper, lower, middle, end, (distance - (a + b)).max(0.0))
 }
 
@@ -649,7 +654,7 @@ fn finish(
         let offset = skeleton.offset(toe as usize);
         let tiptoe = 0.12 * pose.foot_turn[s].y.max(0.0).to_radians().sin();
         let height = pose.feet[s].y - skeleton.rest[foot as usize].y - tiptoe;
-        let airborne = ((height - 0.04) / 0.1).clamp(0.0, 1.0);
+        let airborne = ((height - 0.04) / 0.1).clamp(0.0, 1.0).max(pose.air);
         let step = Step { at: pose.feet[s], yaw, ankle: skeleton.rest[foot as usize].y, toe: offset, airborne };
         let mut pitch = pose.foot_turn[s].y;
         // A planted foot a stretched leg cannot keep flat comes up onto its ball.
@@ -707,7 +712,32 @@ fn finish(
     Solved {
         rotation, position, grip, tip, pommel, kind: weapon.kind, off, overreach, miss, wrist_bend,
         arms, gave, blade_used, haft_gap,
+        air: pose.air,
         blade_off: pose.blade.angle_between(blade).to_degrees(),
         head: weapon.head,
+    }
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::*;
+
+    #[test]
+    fn folding_a_limb_tightly_never_rolls_its_bones_over() {
+        // A shin longer than the thigh: near the end the thigh points back past the bend.
+        let limb = || Limb {
+            root: Vec3::ZERO,
+            lengths: [0.40, 0.41],
+            rest: [Vec3::NEG_Y * 0.40, Vec3::NEG_Y * 0.41],
+            rest_pole: Vec3::NEG_Z,
+        };
+        let at = |reach: f32| two_bone(limb(), Vec3::NEG_Y * reach, Vec3::NEG_Z);
+        let mut last = at(0.5);
+        for step in 1..=84 {
+            let next = at(0.5 - step as f32 * 0.005);
+            assert!(last.0.angle_between(next.0) < 0.2, "thigh jumps at reach {}", 0.5 - step as f32 * 0.005);
+            assert!(last.1.angle_between(next.1) < 0.2, "shin jumps at reach {}", 0.5 - step as f32 * 0.005);
+            last = next;
+        }
     }
 }

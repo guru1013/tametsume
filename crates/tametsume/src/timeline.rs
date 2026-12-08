@@ -123,6 +123,7 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     out.right_elbow = dir(a.right_elbow, b.right_elbow, x);
     out.left_elbow = dir(a.left_elbow, b.left_elbow, x);
     out.two_handed = a.two_handed + (b.two_handed - a.two_handed) * x;
+    out.air = a.air + (b.air - a.air) * x;
     for s in 0..2 {
         // A moving foot lifts off the floor; a foot that stays put stays exactly put.
         let travel = Vec3::new(b.feet[s].x - a.feet[s].x, 0.0, b.feet[s].z - a.feet[s].z);

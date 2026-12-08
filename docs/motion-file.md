@@ -110,6 +110,7 @@ the default: standing straight, arms down, sword in the right hand.
 | `left_foot`, `right_foot` | ankle position |
 | `left_foot_turn`, `right_foot_turn` | `[yaw, pitch]` degrees. Positive yaw turns the toes right; positive pitch raises the heel, negative raises the toes |
 | `left_fingers`, `right_fingers` | `relax`, `grip`, `trigger`, `open`, `spread`, `blade`, `fist`, `claw`, `point`, `seal`, `victory`, `gun`, `thumbs_up`, or five curls 0..1, thumb first |
+| `air` | `true` while off the ground: no floor for the feet or the weapon, no foot planting. The hips stay at standing height; the game moves the body |
 
 ## Keys
 
