@@ -6,7 +6,9 @@
 //! deliberately perturbed (`tests.rs`, `metrics_point_back`). Left out for want of that:
 //! shadow shape overlap and face shadow amount (they depend on the art's unknown light),
 //! hair shadow colour and amount (the crown that can be sampled is mostly lit),
-//! line darkness (no parameter sets it) and iris size from pixels.
+//! line darkness (no parameter sets it), face outline thickness (read 1.5 to 4.8% of E for one
+//! width on real drawings) and iris size from pixels. The tests are front views (and a side view
+//! for the profile line); quarter views are not separately proven.
 
 use crate::mesh::Image;
 use serde::Serialize;
@@ -326,27 +328,6 @@ fn brow_weight(shot: &Shot, f: &Frame) -> Option<f32> {
     median(found).map(|v| v / f.e * 100.0)
 }
 
-/// Thickness of the line round the lower face.
-fn jaw_line(shot: &Shot, f: &Frame) -> Option<f32> {
-    let ground = oklab(skin(shot, f)?)[0];
-    let mouth = *shot.points.get("mouth")?;
-    let mut found = Vec::new();
-    for w in shot.line.windows(2) {
-        let steps = (w[0].distance(w[1]) / (0.05 * f.e)).ceil().clamp(1.0, 50.0) as usize;
-        for i in 0..steps {
-            let p = w[0].lerp(w[1], (i as f32 + 0.5) / steps as f32);
-            // Below the mouth, where little hair crosses.
-            if (p - mouth).dot(f.up) > -0.03 * f.e {
-                continue;
-            }
-            let along = (w[1] - w[0]).normalize_or(Vec2::X);
-            let normal = vec2(-along.y, along.x);
-            found.extend(stroke_on(shot.image, p - normal * 0.05 * f.e, p + normal * 0.05 * f.e, ground, 0.38));
-        }
-    }
-    (found.len() > 4).then(|| median(found).unwrap_or(0.0) / f.e * 100.0)
-}
-
 // ---- Silhouette -----------------------------------------------------------------------------
 
 fn boundary(mask: &[bool], width: usize, rows: usize) -> Vec<Vec2> {
@@ -466,12 +447,32 @@ fn colour_metric(
 pub fn from_pictures(p: &dyn Params, art: &Shot, model: &Shot, side_view: bool, no_mask: Option<&str>) -> Vec<Metric> {
     let mut out = Vec::new();
     let (Some(a), Some(m)) = (frame(art), frame(model)) else { return out };
-    let missing = "the marks needed to find it are missing";
 
     out.push(colour_metric(p, "skin", "skin_colour_oklab", "skin.color", skin(art, &a), skin(model, &m), "medium"));
-    out.push(colour_metric(p, "iris", "iris_top_colour_oklab", "eyes.iris.top_color", iris(art, &a, 0.17), iris(model, &m, 0.17), "low"));
-    out.push(colour_metric(p, "iris", "iris_bottom_colour_oklab", "eyes.iris.bottom_color", iris(art, &a, -0.22), iris(model, &m, -0.22), "low"));
-    match (highlights(art, &a), highlights(model, &m)) {
+    if side_view {
+        let why = "in profile the eye and brow are slivers; use a front view";
+        for (region, name, kind) in [
+            ("iris", "iris_top_colour_oklab", "colour"),
+            ("iris", "iris_bottom_colour_oklab", "colour"),
+            ("iris", "highlight_area_percent", "shading"),
+            ("eyes", "lash_thickness_pct_e", "line"),
+            ("brows", "brow_thickness_pct_e", "line"),
+            ("bangs", "forehead_covered_percent", "shape"),
+        ] {
+            out.push(unmeasured(region, name, kind, why));
+        }
+    } else {
+        front_features(p, art, &a, model, &m, &mut out);
+    }
+    hair_metrics(p, art, &a, model, &m, no_mask, &mut out);
+    out
+}
+
+fn front_features(p: &dyn Params, art: &Shot, a: &Frame, model: &Shot, m: &Frame, out: &mut Vec<Metric>) {
+    let missing = "the marks needed to find it are missing";
+    out.push(colour_metric(p, "iris", "iris_top_colour_oklab", "eyes.iris.top_color", iris(art, a, 0.17), iris(model, m, 0.17), "low"));
+    out.push(colour_metric(p, "iris", "iris_bottom_colour_oklab", "eyes.iris.bottom_color", iris(art, a, -0.22), iris(model, m, -0.22), "low"));
+    match (highlights(art, a), highlights(model, m)) {
         (Some(x), Some(y)) => {
             let mut metric = judged("iris", "highlight_area_percent", "shading", (x, y), y - x, 4.0, "low");
             if metric.status != "ok" {
@@ -482,27 +483,22 @@ pub fn from_pictures(p: &dyn Params, art: &Shot, model: &Shot, side_view: bool, 
         _ => out.push(unmeasured("iris", "highlight_area_percent", "shading", "mark the iris centres")),
     }
 
-    if side_view {
-        out.push(unmeasured("bangs", "forehead_covered_percent", "shape", "needs a front or quarter view"));
-    } else {
-        match (bangs(art, &a), bangs(model, &m)) {
-            (Some(x), Some(y)) => {
-                let mut metric = judged("bangs", "forehead_covered_percent", "shape", (x, y), y - x, 8.0, "medium");
-                if metric.status != "ok" {
-                    metric.change = nudge(p, "hair.front.length", ((x - y) * 0.003).clamp(-0.12, 0.12));
-                    metric.note = Some("the fringe cut (`hair.front.preset`, `part`) also decides this".into());
-                }
-                out.push(metric);
+    match (bangs(art, a), bangs(model, m)) {
+        (Some(x), Some(y)) => {
+            let mut metric = judged("bangs", "forehead_covered_percent", "shape", (x, y), y - x, 8.0, "medium");
+            if metric.status != "ok" {
+                metric.change = nudge(p, "hair.front.length", ((x - y) * 0.003).clamp(-0.12, 0.12));
+                metric.note = Some("the fringe cut (`hair.front.preset`, `part`) also decides this".into());
             }
-            _ => out.push(unmeasured("bangs", "forehead_covered_percent", "shape", missing)),
+            out.push(metric);
         }
+        _ => out.push(unmeasured("bangs", "forehead_covered_percent", "shape", missing)),
     }
 
     // Lines.
     for (region, name, key, per, tolerance, values) in [
-        ("eyes", "lash_thickness_pct_e", "eyes.lash.thickness", 0.11, 1.2, (lash(art, &a), lash(model, &m))),
-        ("brows", "brow_thickness_pct_e", "brows.thickness", 0.22, 0.7, (brow_weight(art, &a), brow_weight(model, &m))),
-        ("face_outline", "jaw_line_thickness_pct_e", "shading.outline_mm", 0.9, 0.45, (jaw_line(art, &a), jaw_line(model, &m))),
+        ("eyes", "lash_thickness_pct_e", "eyes.lash.thickness", 0.11, 1.2, (lash(art, a), lash(model, m))),
+        ("brows", "brow_thickness_pct_e", "brows.thickness", 0.22, 0.7, (brow_weight(art, a), brow_weight(model, m))),
     ] {
         match values {
             (Some(x), Some(y)) => {
@@ -516,17 +512,20 @@ pub fn from_pictures(p: &dyn Params, art: &Shot, model: &Shot, side_view: bool, 
         }
     }
 
-    // Hair colour and silhouette need to know which pixels are the character.
+}
+
+/// Hair colour and silhouette need to know which pixels are the character.
+fn hair_metrics(p: &dyn Params, art: &Shot, a: &Frame, model: &Shot, m: &Frame, no_mask: Option<&str>, out: &mut Vec<Metric>) {
     if let Some(why) = no_mask {
         out.push(unmeasured("hair_side_back", "hair_colour_oklab", "colour", why));
         out.push(unmeasured("hair_side_back", "silhouette_overlap_percent", "shape", why));
-        return out;
+        return;
     }
-    let (ac, mc) = (crown(art, &a), crown(model, &m));
+    let (ac, mc) = (crown(art, a), crown(model, m));
     let lit = (ranked(ac, 0.55), ranked(mc, 0.55));
     out.push(colour_metric(p, "hair_side_back", "hair_colour_oklab", "hair.color", lit.0, lit.1, "medium"));
 
-    let (Some(am), Some(mm)) = (art.mask, model.mask) else { return out };
+    let (Some(am), Some(mm)) = (art.mask, model.mask) else { return };
     let width = art.image.width;
     let rows = |y: f32| (y.max(0.0) as usize).min(art.image.height);
     let eye_row = rows(a.eye.y);
@@ -534,7 +533,7 @@ pub fn from_pictures(p: &dyn Params, art: &Shot, model: &Shot, side_view: bool, 
         ("crown_overlap_percent", "crown_edge_distance_pct_e", 0, eye_row),
         ("side_overlap_percent", "side_edge_distance_pct_e", eye_row, rows(a.chin.y)),
     ] {
-        let Some(s) = silhouette(am, mm, width, from, to, &a) else { continue };
+        let Some(s) = silhouette(am, mm, width, from, to, a) else { continue };
         let grow = s.art_only - s.model_only;
         let mut overlap = judged("hair_side_back", name_overlap, "shape", (100.0, s.overlap), 100.0 - s.overlap, 8.0, "high");
         let mut edge = judged("hair_side_back", name_edge, "shape", (0.0, s.mean), s.mean, 3.0, "high");
@@ -550,7 +549,6 @@ pub fn from_pictures(p: &dyn Params, art: &Shot, model: &Shot, side_view: bool, 
         out.push(overlap);
         out.push(edge);
     }
-    out
 }
 
 /// The traced edge of the face against the model's, with where the worst gap is.

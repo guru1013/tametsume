@@ -72,7 +72,6 @@ const REGIONS: [&str; 5] = ["outline", "eyes", "brows", "nose_mouth", "hair"];
 /// sample) is the caller's choice.
 const FITTED: &[&str] = &[
     "face.width",
-    "face.cheek",
     "face.jaw_width",
     "face.chin_length",
     "face.chin_point",
@@ -445,8 +444,8 @@ pub fn solve(anchors: &Anchors, reference: &Reference) -> Projected {
         Kindview::Front => (0.0, -18.0, 18.0),
         Kindview::Quarter if f > 0.0 => (40.0, 15.0, 70.0),
         Kindview::Quarter => (-40.0, -70.0, -15.0),
-        Kindview::Side if f > 0.0 => (90.0, 72.0, 100.0),
-        Kindview::Side => (-90.0, -100.0, -72.0),
+        Kindview::Side if f > 0.0 => (90.0, 75.0, 100.0),
+        Kindview::Side => (-90.0, -100.0, -75.0),
     };
     // The camera is steered by the face; leaving the hair out makes this search quick.
     let bare = Anchors { hair: Vec::new(), points: anchors.points.clone(), rings: anchors.rings.clone(), ring_h: anchors.ring_h.clone(), ..*anchors };
@@ -1074,7 +1073,7 @@ fn total(c: &Character, start: &Character, references: &[Reference]) -> f32 {
     // Stay near where the author put things unless the marks say otherwise.
     for key in FITTED {
         let (low, high) = safe_of(key);
-        sum += 0.004 * ((c.num(key) - start.num(key)) / (high - low).max(1e-3)).powi(2);
+        sum += 0.02 * ((c.num(key) - start.num(key)) / (high - low).max(1e-3)).powi(2);
     }
     sum
 }
@@ -1095,7 +1094,10 @@ pub fn fit(start: &Character, references: &[Reference]) -> Character {
                 let (low, high) = safe_of(key);
                 for direction in [1.0, -1.0] {
                     let now = best.num(key);
-                    let value = (now + direction * fraction * (high - low)).clamp(low.min(now), high.max(now));
+                    // Stay within a quarter of the safe range of where the author put it.
+                    let (from, reach) = (start.num(key), (high - low) * 0.25);
+                    let value = (now + direction * fraction * (high - low))
+                        .clamp((from - reach).max(low).min(from), (from + reach).min(high).max(from));
                     if (value - now).abs() < 1e-4 {
                         continue;
                     }
