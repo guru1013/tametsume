@@ -26,6 +26,8 @@ pub struct Made {
     pub second_span: Option<(f32, f32)>,
     pub second: Option<Vec3>,
     pub muzzle: Option<Vec3>,
+    /// Named places on the weapon, in the grip frame.
+    pub sockets: Vec<(&'static str, Vec3)>,
 }
 
 impl Made {
@@ -69,6 +71,13 @@ struct Station {
 }
 
 impl Blade {
+    /// A point on the blade half way along it.
+    fn middle(&self, spec: &Spec) -> Vec3 {
+        let (stations, _) = self.stations(spec);
+        let s = stations.iter().min_by(|a, b| (a.s - 0.5).abs().total_cmp(&(b.s - 0.5).abs())).unwrap();
+        s.at + Vec3::X.cross(self.forward) * (s.low + s.high) / 2.0
+    }
+
     fn stations(&self, spec: &Spec) -> (Vec<Station>, Option<Vec3>) {
         let up = Vec3::X.cross(self.forward);
         let tip = spec.word("blade", "tip");
@@ -186,6 +195,7 @@ fn guard(spec: &Spec, z: f32, collar: (f32, f32), made: &mut Made) -> f32 {
     let span = spec.num("guard", "span") * wider(spec, 0.2);
     let thick = spec.num("guard", "thickness") * wider(spec, 0.4);
     let centre = vec3(0.0, 0.0, z - thick / 2.0);
+    made.sockets.push(("guard", centre));
     // Half the guard's depth across the flats, where gems sit.
     let face;
     match style {
@@ -378,6 +388,7 @@ fn spear(spec: &Spec, hand: f32, made: &mut Made) {
         curve: spec.num("blade", "curve"),
     };
     blade.make(spec, made);
+    made.sockets.push(("head", blade.middle(spec)));
     tassel(spec, vec3(0.0, 0.0, top + 0.06), made);
 }
 
@@ -394,6 +405,7 @@ fn scythe(spec: &Spec, hand: f32, made: &mut Made) {
         curve: -spec.num("blade", "curve"),
     };
     blade.make(spec, made);
+    made.sockets.push(("head", blade.middle(spec)));
     let k = wider(spec, 0.25);
     let spike = bezier(vec3(0.0, 0.0, top + 0.02), vec3(0.0, 0.08 * k, top + 0.02), vec3(0.0, 0.15 * k, top + 0.09), 10);
     made.add(tube(&spike, |s| 0.016 * k * (1.0 - 0.93 * s), 10).is("spike", "metal", STEEL * 0.35));
@@ -415,6 +427,7 @@ fn warhammer(spec: &Spec, hand: f32, made: &mut Made) {
     let style = spec.word("hammer", "style");
     let back = spec.word("hammer", "back");
     let z = top - face * 0.4;
+    made.sockets.push(("head", vec3(0.0, 0.0, z)));
     // The head lies across the haft: its axis is Y, the striking face at -Y, the swing's way.
     // Stations: (fraction of the width along Y, scale across the swing, scale along the haft).
     let block = |stations: &[(f32, f32, f32)], round: f32| {
@@ -477,17 +490,20 @@ fn staff(spec: &Spec, hand: f32, made: &mut Made) {
     match spec.word("head", "style") {
         "orb" => {
             let centre = base - Vec3::Z * size * 0.9;
+            made.sockets.push(("head", centre));
             made.add(ball(centre, Vec3::splat(size)).is("orb", "gem", CRYSTAL * fill));
             claws(made, centre, size, size * 0.65);
         }
         "crystal" => {
             let centre = base - Vec3::Z * size * 1.7;
+            made.sockets.push(("head", centre));
             made.add(gem(centre, Vec3::Z, size * 1.9, size * 0.75, 6).is("orb", "gem", CRYSTAL * fill));
             claws(made, centre, size, 0.0);
         }
         style => {
             let radius = size * 1.5;
             let centre = base - Vec3::Z * radius;
+            made.sockets.push(("head", centre));
             if style == "crescent" {
                 let path: Vec<Vec3> = (0..=40)
                     .map(|i| {

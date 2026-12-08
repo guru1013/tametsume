@@ -4,6 +4,7 @@ use super::solid::{Group, Solid};
 use crate::Issue;
 use glam::Vec3;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// Everything a check looks at.
 pub struct Subject<'a> {
@@ -26,6 +27,25 @@ pub struct Subject<'a> {
     pub behind: f32,
     pub pole: bool,
     pub gun: bool,
+    pub frame: &'a Frame,
+}
+
+/// Where a weapon points and strikes, and its named places, in the grip frame.
+#[derive(Clone, Debug)]
+pub struct Frame {
+    /// Grip toward the tip.
+    pub point: Vec3,
+    /// The side that strikes: a cutting edge, a hammer's face, the side a blade's edge is on.
+    pub edge: Vec3,
+    /// `point x edge`: the side the flat of the blade faces.
+    pub flat: Vec3,
+    /// The way a blow travels: the edge for cutters and hammers, the point for thrusts and guns.
+    pub strike: Vec3,
+    /// A hammer's back: the spike, beak or second face.
+    pub back: Option<Vec3>,
+    /// Blades: whether both sides are edges.
+    pub double_edge: Option<bool>,
+    pub sockets: BTreeMap<String, Vec3>,
 }
 
 /// `(low, high)` kilograms believable for a type.
@@ -246,6 +266,8 @@ pub fn judge(s: &Subject) -> (Vec<Issue>, Value) {
         }
     }
 
+    found.extend(frame_issues(s));
+
     // Mass.
     let (low, high) = mass_range(s.kind);
     if s.mass < low || s.mass > high {
@@ -300,4 +322,135 @@ pub fn judge(s: &Subject) -> (Vec<Issue>, Value) {
         "parts_px": thin.iter().map(|t| json!({ "label": t.0, "width": t.1, "thickness": t.2 })).collect::<Vec<_>>(),
     });
     (found, metrics)
+}
+
+fn near_mesh(p: Vec3, solids: &[&Solid], room: f32) -> bool {
+    solids.iter().any(|o| {
+        let (l, h) = o.bounds();
+        if (l - Vec3::splat(room)).cmpgt(p).any() || p.cmpgt(h + Vec3::splat(room)).any() {
+            return false;
+        }
+        (0..o.tris.len()).any(|i| near(p, triangle(o, i)) <= room) || inside(o, p)
+    })
+}
+
+/// A weapon's frame: unit, orthogonal, right-handed, and true to the shape it describes.
+fn frame_issues(s: &Subject) -> Vec<Issue> {
+    let f = s.frame;
+    let mut found = Vec::new();
+    let mut vectors = vec![("point", f.point), ("edge", f.edge), ("flat", f.flat), ("strike", f.strike)];
+    if let Some(b) = f.back {
+        vectors.push(("back", b));
+    }
+    for (name, v) in &vectors {
+        if !v.is_finite() || (v.length() - 1.0).abs() > 1e-3 {
+            found.push(problem("error", "frame_not_unit", format!("`{name}` = {v:?} has length {:.3}, not 1", v.length())));
+        }
+    }
+    if !found.is_empty() {
+        return found;
+    }
+    for (a, b, x, y) in [("point", "edge", f.point, f.edge), ("point", "flat", f.point, f.flat), ("edge", "flat", f.edge, f.flat)] {
+        if x.dot(y).abs() > 0.02 {
+            found.push(problem("error", "frame_not_orthogonal", format!("`{a}` and `{b}` are {:.1} degrees apart, not 90", x.dot(y).clamp(-1.0, 1.0).acos().to_degrees())));
+        }
+    }
+    if f.point.cross(f.edge).dot(f.flat) < 0.99 && found.is_empty() {
+        found.push(problem("error", "frame_left_handed", "`flat` must be `point x edge` (the three form a right-handed frame); it points the other way".into()));
+    }
+    if f.strike.dot(f.edge) < 0.99 && f.strike.dot(f.point) < 0.99 {
+        found.push(problem("error", "frame_off_geometry", "`strike` must be the edge or the point".into()));
+    }
+    let socket = |name: &str| f.sockets.get(name).copied();
+    let main: Vec<&Solid> = s.solids.iter().filter(|o| o.group == Group::Main).collect();
+
+    // The point runs from the butt to the tip.
+    if let (Some(tip), Some(butt)) = (socket("tip"), socket("butt")) {
+        if tip.normalize_or_zero().dot(f.point) < 0.9 || (tip - butt).dot(f.point) <= 0.0 {
+            found.push(problem("error", "frame_off_geometry", format!(
+                "`point` {:?} does not run from the butt to the tip: the tip lies {:.0} degrees off it",
+                f.point.to_array(), tip.normalize_or_zero().dot(f.point).clamp(-1.0, 1.0).acos().to_degrees())));
+        }
+    }
+
+    let blades: Vec<&Solid> = main.iter().copied().filter(|o| o.label == "blade").collect();
+    if !blades.is_empty() {
+        let (low, high) = blades.iter().map(|o| o.bounds()).fold((Vec3::MAX, Vec3::MIN), |(l, h), b| (l.min(b.0), h.max(b.1)));
+        let size = high - low;
+        let thin = if size.x <= size.y && size.x <= size.z { Vec3::X } else if size.y <= size.z { Vec3::Y } else { Vec3::Z };
+        if f.flat.dot(thin).abs() < 0.9 {
+            found.push(problem("error", "frame_off_geometry", format!("the blade is thinnest along {thin:?} but `flat` is {:?}: the flat must face across the blade's thin way", f.flat.to_array())));
+        }
+        let edges = blades.iter().filter(|o| o.color == "edge").count();
+        if let Some(double) = f.double_edge {
+            if double != (edges >= 2) {
+                found.push(problem("error", "frame_off_geometry", format!("`double_edge` is {double} but the blade has {} edge bevel(s)", edges)));
+            }
+        }
+        // A one-edged blade is thinnest on its edge side, half way along.
+        if f.double_edge == Some(false) && s.kind != "scythe" {
+            let mid = (low.z + high.z) / 2.0;
+            let slab: Vec<Vec3> = blades.iter().flat_map(|o| o.points.iter().copied()).filter(|p| (p.z - mid).abs() < 0.01).collect();
+            let across: Vec<f32> = slab.iter().map(|p| p.dot(f.edge)).collect();
+            let (lo, hi) = across.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+            let band = (hi - lo) * 0.12;
+            let thickness = |near_edge: bool| {
+                let part: Vec<f32> = slab.iter().zip(&across).filter(|(_, a)| if near_edge { **a >= hi - band } else { **a <= lo + band }).map(|(p, _)| p.dot(f.flat).abs()).collect();
+                part.iter().sum::<f32>() / part.len().max(1) as f32
+            };
+            if hi > lo && thickness(true) >= thickness(false) {
+                found.push(problem("error", "frame_off_geometry", "`edge` points to the thick (spine) side of the blade: it must face the thin, cutting side".into()));
+            }
+        }
+    }
+
+    if s.kind == "warhammer" {
+        if let Some(head) = main.iter().find(|o| o.label == "hammer") {
+            if let Some(axis) = head.axis() {
+                let n = head.ring;
+                let rings = (head.points.len() - 2) / n;
+                let radius = |r: usize| {
+                    let ring = &head.points[r * n..(r + 1) * n];
+                    let c = ring.iter().copied().sum::<Vec3>() / n as f32;
+                    ring.iter().map(|p| p.distance(c)).sum::<f32>() / n as f32
+                };
+                let (first, last) = (radius(0), radius(rings - 1));
+                let toward_face = if first > last * 1.15 { -axis } else if last > first * 1.15 { axis } else { f.edge };
+                if axis.dot(f.edge).abs() < 0.95 || f.edge.dot(toward_face) < 0.95 {
+                    found.push(problem("error", "frame_off_geometry", format!("`edge` {:?} is not the hammer's face normal: the face is at {:?}", f.edge.to_array(), toward_face.to_array())));
+                }
+            }
+        }
+    }
+    if s.gun {
+        if let Some(barrel) = main.iter().find(|o| o.label == "barrel") {
+            let axis = barrel.axis().unwrap_or(Vec3::Z);
+            let end = barrel.points.iter().map(|p| p.z).fold(f32::MAX, f32::min);
+            if axis.dot(f.point).abs() < 0.99 || socket("muzzle").is_none_or(|m| (m.z - end).abs() > 0.002) {
+                found.push(problem("error", "frame_off_geometry", "`point` is not along the barrel, or `muzzle` is not at its end".into()));
+            }
+        }
+    }
+
+    // Named places lie on the mesh or inside it. A hand's place may be a hand's reach off.
+    let worn: Vec<&Solid> = s.solids.iter().filter(|o| o.group == Group::Worn && o.unit == 0).collect();
+    for (name, &p) in &f.sockets {
+        let (set, room): (&[&Solid], f32) = match name.as_str() {
+            "sheath_mouth" => (&worn, 0.003),
+            "second_grip" => (&main, 0.025),
+            "mass_centre" => {
+                let (low, high) = main.iter().map(|o| o.bounds()).fold((Vec3::MAX, Vec3::MIN), |(l, h), b| (l.min(b.0), h.max(b.1)));
+                if (low - Vec3::splat(0.02)).cmpgt(p).any() || p.cmpgt(high + Vec3::splat(0.02)).any() {
+                    found.push(problem("error", "socket_off_mesh", format!("`mass_centre` {:?} is outside the weapon", p.to_array())));
+                }
+                continue;
+            }
+            _ => (&main, 0.003),
+        };
+        let p = if name == "sheath_mouth" { p + s.palm } else { p };
+        if !near_mesh(p, set, room) {
+            found.push(problem("error", "socket_off_mesh", format!("socket `{name}` at {:?} is not on the weapon (more than {:.0} mm from it)", (p - if name == "sheath_mouth" { s.palm } else { Vec3::ZERO }).to_array(), room * 1000.0)));
+        }
+    }
+    found
 }

@@ -116,6 +116,9 @@ fn the_motion_block_names_what_the_motion_tool_reads() {
         assert!(motion.contains_key(key), "{key}");
     }
     assert!((motion["length"].as_float().unwrap() - part.meta["length"].as_f64().unwrap()).abs() < 1e-3);
+    assert!(motion.contains_key("edge"));
+    let current: toml::Table = part.meta["motion"]["weapon_toml_current"].as_str().unwrap().parse().unwrap();
+    assert!(current["weapon"].as_table().unwrap().contains_key("mass") && !current["weapon"].as_table().unwrap().contains_key("edge"));
     let basic: toml::Table = part.meta["motion"]["weapon_toml_basic"].as_str().unwrap().parse().unwrap();
     assert!(!basic["weapon"].as_table().unwrap().contains_key("mass"));
     let hammer = build(&weapon("warhammer", ""), &w).unwrap();
@@ -297,7 +300,7 @@ fn every_key_is_in_the_guide() {
     for kind in TYPES {
         assert!(GUIDE.contains(kind), "{kind}");
     }
-    for code in ["face_off_swing", "open_mesh", "floating", "handle_short", "second_hand_off", "implausible_mass", "floor_contact", "thin_part"] {
+    for code in ["face_off_swing", "open_mesh", "floating", "handle_short", "second_hand_off", "implausible_mass", "floor_contact", "thin_part", "frame_not_unit", "frame_not_orthogonal", "frame_left_handed", "frame_off_geometry", "socket_off_mesh"] {
         assert!(GUIDE.contains(code), "{code}");
     }
 }
@@ -479,4 +482,89 @@ fill = 0.5"), &w).unwrap();
     for a in [&mallet, &pick] {
         assert!(a.issues(&w).0.iter().all(|i| i.code != "open_mesh" && i.code != "floating"));
     }
+}
+
+fn frame_codes(a: &Assembly, w: &Wearer) -> Vec<&'static str> {
+    a.issues(w).0.iter().map(|i| i.code).collect()
+}
+
+#[test]
+fn every_type_has_a_right_handed_unit_frame_with_sockets() {
+    let w = wearer();
+    for kind in TYPES {
+        let part = build(&weapon(kind, ""), &w).unwrap();
+        let f = &part.meta["frame"];
+        let v = |k: &str| {
+            let a = f[k].as_array().unwrap_or_else(|| panic!("{kind}: no {k}"));
+            Vec3::new(a[0].as_f64().unwrap() as f32, a[1].as_f64().unwrap() as f32, a[2].as_f64().unwrap() as f32)
+        };
+        let (p, e, fl) = (v("point"), v("edge"), v("flat"));
+        for x in [p, e, fl] {
+            assert!((x.length() - 1.0).abs() < 1e-3, "{kind}");
+        }
+        assert!(p.dot(e).abs() < 0.02 && p.dot(fl).abs() < 0.02 && e.dot(fl).abs() < 0.02, "{kind}");
+        assert!(p.cross(e).dot(fl) > 0.99, "{kind}");
+        for socket in ["tip", "butt", "guard", "head", "mass_centre"] {
+            if socket == "guard" || socket == "head" {
+                continue;
+            }
+            assert!(f["sockets"][socket].is_array(), "{kind}: {socket}");
+        }
+        assert!(part.pieces.iter().any(|p| p.name == "frame_point"), "{kind}");
+    }
+    let gun = build(&weapon("pistol", ""), &w).unwrap();
+    assert!(gun.meta["frame"]["sockets"]["muzzle"].is_array());
+    let katana = build(&weapon("katana", ""), &w).unwrap();
+    assert!(katana.meta["frame"]["sockets"]["sheath_mouth"].is_array());
+    assert_eq!(katana.meta["frame"]["double_edge"], false);
+    assert_eq!(build(&weapon("greatsword", ""), &w).unwrap().meta["frame"]["double_edge"], true);
+    assert!(build(&weapon("warhammer", "show_frame = false"), &w).unwrap().pieces.iter().all(|p| !p.name.starts_with("frame_")));
+}
+
+#[test]
+fn a_broken_frame_is_found() {
+    let w = wearer();
+    let mut a = assemble(&weapon("katana", ""), &w).unwrap();
+    assert!(frame_codes(&a, &w).is_empty());
+    let good = a.frame.clone();
+    // The edge on the spine side.
+    a.frame.edge = -good.edge;
+    a.frame.flat = a.frame.point.cross(a.frame.edge);
+    assert!(frame_codes(&a, &w).contains(&"frame_off_geometry"), "swapped edge");
+    // The edge turned onto the flat.
+    a.frame = good.clone();
+    a.frame.edge = good.flat;
+    a.frame.flat = a.frame.point.cross(a.frame.edge);
+    assert!(frame_codes(&a, &w).contains(&"frame_off_geometry"), "edge on the flat");
+    // The point flipped, flat left alone: the tip is not where the point goes.
+    a.frame = good.clone();
+    a.frame.point = -good.point;
+    let c = frame_codes(&a, &w);
+    assert!(c.contains(&"frame_off_geometry") || c.contains(&"frame_left_handed"), "flipped point {c:?}");
+    // Not unit, not square, not right-handed.
+    a.frame = good.clone();
+    a.frame.edge *= 1.3;
+    assert!(frame_codes(&a, &w).contains(&"frame_not_unit"));
+    a.frame = good.clone();
+    a.frame.edge = (good.edge + good.point * 0.4).normalize();
+    assert!(frame_codes(&a, &w).contains(&"frame_not_orthogonal"));
+    a.frame = good.clone();
+    a.frame.flat = -good.flat;
+    assert!(frame_codes(&a, &w).contains(&"frame_left_handed"));
+    // A socket off the mesh.
+    a.frame = good.clone();
+    a.frame.sockets.insert("guard".into(), Vec3::new(0.0, 0.4, -0.3));
+    assert!(frame_codes(&a, &w).contains(&"socket_off_mesh"));
+    a.frame = good.clone();
+    a.frame.sockets.insert("tip".into(), Vec3::new(0.0, 0.0, -2.0));
+    assert!(frame_codes(&a, &w).contains(&"socket_off_mesh"));
+    // A hammer whose edge points at its back, and a gun whose point is off the barrel.
+    let mut h = assemble(&weapon("warhammer", ""), &w).unwrap();
+    assert!(frame_codes(&h, &w).is_empty());
+    h.frame.edge = -h.frame.edge;
+    h.frame.flat = h.frame.point.cross(h.frame.edge);
+    assert!(frame_codes(&h, &w).contains(&"frame_off_geometry"), "hammer edge swapped");
+    let mut g = assemble(&weapon("rifle", ""), &w).unwrap();
+    g.frame.point = Vec3::new(0.0, 0.3, -1.0).normalize();
+    assert!(frame_codes(&g, &w).iter().any(|c| c.starts_with("frame_")), "gun point off the barrel");
 }

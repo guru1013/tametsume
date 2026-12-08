@@ -21,6 +21,7 @@ pub const KEYS: &[(&str, &str, Rule)] = &[
     ("", "anime", Num(0.0, 2.0, 1.0)),
     ("", "game_height", Num(60.0, 1000.0, 150.0)),
     ("", "two_handed", Flag(false)),
+    ("", "show_frame", Flag(true)),
     ("blade", "length", Num(0.08, 2.0, 0.7)),
     ("blade", "width", Num(0.005, 0.3, 0.04)),
     ("blade", "thickness", Num(0.001, 0.04, 0.005)),

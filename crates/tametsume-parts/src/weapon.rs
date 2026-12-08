@@ -24,6 +24,7 @@ origin, the blade or barrel runs along -Z, the edge faces down) and described fo
     anime = 1.0           # 0 real proportions .. 2: widens and thickens for the eye (mass ignores it)
     game_height = 150     # pixels the character is tall in the game, for `thin_part`
     two_handed = true     # a second hand on the grip at `gap`; not for daggers
+    show_frame = true     # draw the point (red), edge (green) and flat (blue) arrows at the grip
     [weapon.blade]        # length width thickness curve taper profile edges tip tip_length fuller
     [weapon.guard]        # style span thickness            (none disc square cross wing crescent)
     [weapon.grip]         # length radius wrap wraps gap lean  (wrap: bands diamonds none)
@@ -47,7 +48,19 @@ holds `motion.weapon_toml`, a ready `[weapon]` block for the motion tool, `motio
 for a motion tool that predates `mass` and `head`, the second hand, the muzzle and the colours
 with their shade tones.
 
+Every part.json has `frame`: unit vectors `point` (grip to tip, what the motion file's `blade`
+names), `edge` (the side that strikes: the cutting edge, a hammer's face normal, the knuckle side
+of a gun), `flat` (= point x edge), `strike` (the way a blow travels: the edge for cutters and
+hammers, the point for thrusts and guns), `back` (a hammer's spike or beak), `double_edge`, and
+`sockets` named `tip butt guard head muzzle second_grip sheath_mouth mass_centre`, all in the grip
+frame with the grip centre as origin.
+
 Issues (errors fail the build):
+- `frame_not_unit`, `frame_not_orthogonal`, `frame_left_handed`: the frame is not a unit,
+  orthogonal, right-handed set of directions.
+- `frame_off_geometry`: the frame disagrees with the shape (edge on the thick side of a blade or
+  off a hammer's face, flat not across the thin way, point not butt-to-tip, point off the barrel).
+- `socket_off_mesh`: a named socket is not on the weapon (3 mm; 25 mm for the second hand).
 - `open_mesh`: a part is not a closed solid. A bug in the harness, not in the file.
 - `floating`: a part is more than 1.5 mm from the rest. Move it onto the grip.
 - `handle_short`: the grip is shorter than one hand, or two when `two_handed`, or the hand
@@ -89,7 +102,7 @@ fn mirrored(solids: &[Solid], group: Group, unit: u8) -> Vec<Solid> {
 }
 
 /// A scabbard on the hip, mouth forward, tip down and back. `side` is -1 for the left hip.
-fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> Vec<Solid> {
+fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> (Vec<Solid>, Vec3) {
     let mut solids = shapes::scabbard(spec);
     let edge_up = spec.kind == "katana";
     let hips = wearer.joint("hips").unwrap_or_default();
@@ -120,7 +133,7 @@ fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> Vec<Solid
         s.unit = unit;
         s.map(|p| place(mouth, p));
     }
-    solids
+    (solids, mouth)
 }
 
 fn kind_of(kind: &str) -> &'static str {
@@ -171,7 +184,7 @@ fn hex(c: [u8; 3]) -> String {
 }
 
 /// The motion tool's `[weapon]` block, and the same for one that predates `mass` and `head`.
-fn motion_block(spec: &Spec, length: f32, handle: f32, mass: f32, head: f32, second: Option<f32>) -> (String, String) {
+fn motion_block(spec: &Spec, length: f32, handle: f32, mass: f32, head: f32, second: Option<f32>, edge: Vec3) -> (String, String, String) {
     let kind = kind_of(spec.kind);
     let lean = if spec.has("grip") { spec.num("grip", "lean") } else if spec.has("haft") { spec.num("haft", "lean") } else { 0.0 };
     let mut basic = format!("[weapon]\nkind = \"{kind}\"\nlength = {length:.3}\nhandle = {handle:.3}\n");
@@ -186,7 +199,10 @@ fn motion_block(spec: &Spec, length: f32, handle: f32, mass: f32, head: f32, sec
         full += &format!("head = {head:.3}\n");
     }
     full += &format!("mass = {mass:.2}\n");
-    (full, basic)
+    // What the motion tool reads today, and then the same with the edge, as [right, up, forward].
+    let current = full.clone();
+    full += &format!("edge = [{:.3}, {:.3}, {:.3}]\n", edge.x, edge.y, -edge.z);
+    (full, current, basic)
 }
 
 /// A weapon built and measured, before it is judged.
@@ -207,6 +223,7 @@ pub struct Assembly {
     head: f32,
     /// Mass of each label, at real proportions.
     shares: Vec<(&'static str, f32)>,
+    frame: check::Frame,
 }
 
 pub fn assemble(table: &toml::Table, wearer: &Wearer) -> Result<Assembly, String> {
@@ -253,13 +270,21 @@ pub fn assemble(table: &toml::Table, wearer: &Wearer) -> Result<Assembly, String
     let (length, handle) = reach(&made.solids);
 
     let mut solids = made.solids.clone();
+    let reach_points: Vec<Vec3> = made.solids.iter().filter(|s| !s.soft).flat_map(|s| s.points.iter().copied()).collect();
+    let tip = reach_points.iter().copied().min_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(Vec3::NEG_Z);
+    let butt = reach_points.iter().copied().max_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(Vec3::Z);
     if spec.kind == "daggers" {
         solids.extend(mirrored(&made.solids, Group::Off, 0));
     }
+    let mut mouth_in_grip = None;
     if spec.has("scabbard") && spec.flag("scabbard", "show") {
         let sides: &[f32] = if spec.kind == "daggers" { &[-1.0, 1.0] } else { &[-1.0] };
         for (unit, &side) in sides.iter().enumerate() {
-            solids.extend(worn_scabbard(&spec, wearer, side, unit as u8));
+            let (worn, mouth) = worn_scabbard(&spec, wearer, side, unit as u8);
+            solids.extend(worn);
+            if unit == 0 {
+                mouth_in_grip = Some(mouth - palm(wearer, "right"));
+            }
         }
     }
     let scabbard_kg: f32 = solids.iter().filter(|s| s.group == Group::Worn && s.unit == 0).map(|s| s.volume().0.max(0.0) * s.density).sum();
@@ -269,7 +294,33 @@ pub fn assemble(table: &toml::Table, wearer: &Wearer) -> Result<Assembly, String
     let head = made.solids.iter().filter(|s| !s.soft && s.group == Group::Main).filter(near_end).flat_map(|s| s.points.iter()).map(|p| p.x.abs().max(p.y.abs())).fold(0.0f32, f32::max).clamp(0.02, 0.25);
     let two_handed = spec.flag("", "two_handed");
     let second = made.second.filter(|_| two_handed);
-    Ok(Assembly { spec, solids, hold: made.hold, behind: made.behind, second, second_span: made.second_span, muzzle: made.muzzle, kg, centre, drawn_kg, scabbard_kg, length, handle, head, shares })
+    let point = Vec3::NEG_Z;
+    let edge = Vec3::NEG_Y;
+    let thrust = matches!(spec.kind, "spear" | "staff" | "pistol" | "rifle");
+    let blade_type = spec.has("blade");
+    let mut sockets: std::collections::BTreeMap<String, Vec3> = made.sockets.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+    sockets.insert("tip".into(), tip);
+    sockets.insert("butt".into(), butt);
+    sockets.insert("mass_centre".into(), centre);
+    if let Some(m) = made.muzzle {
+        sockets.insert("muzzle".into(), m);
+    }
+    if let Some(p) = second {
+        sockets.insert("second_grip".into(), p);
+    }
+    if let Some(m) = mouth_in_grip {
+        sockets.insert("sheath_mouth".into(), m);
+    }
+    let frame = check::Frame {
+        point,
+        edge,
+        flat: point.cross(edge),
+        strike: if thrust { point } else { edge },
+        back: (spec.kind == "warhammer").then_some(Vec3::Y),
+        double_edge: blade_type.then(|| spec.int("blade", "edges") == 2),
+        sockets,
+    };
+    Ok(Assembly { frame, spec, solids, hold: made.hold, behind: made.behind, second, second_span: made.second_span, muzzle: made.muzzle, kg, centre, drawn_kg, scabbard_kg, length, handle, head, shares })
 }
 
 impl Assembly {
@@ -285,6 +336,7 @@ impl Assembly {
             chest_y: wearer.joint("chest").map_or(1.1, |c| c.y),
             two_handed: spec.flag("", "two_handed"),
             gun: spec.has("gun"),
+            frame: &self.frame,
             game_height: spec.num("", "game_height"),
             hold: self.hold,
             second: self.second.map(|p| p.z),
@@ -310,7 +362,7 @@ impl Assembly {
         let spec = &self.spec;
         let right = palm(wearer, "right");
         let second = self.second;
-        let (weapon_toml, weapon_toml_basic) = motion_block(spec, self.length, self.handle, self.kg, self.head, second.map(|p| p.z));
+        let (weapon_toml, weapon_toml_current, weapon_toml_basic) = motion_block(spec, self.length, self.handle, self.kg, self.head, second.map(|p| p.z), self.frame.edge);
         let colors: serde_json::Map<String, Value> = spec::KEYS
             .iter()
             .filter(|k| k.0 == "colors")
@@ -324,7 +376,18 @@ impl Assembly {
         let meta = json!({
             "part": "weapon",
             "type": spec.kind,
-            "frame": "grip frame: origin at the right palm, blade or barrel along -Z, edge toward -Y, flats toward +-X, metres",
+            "frame_space": "grip frame: origin at the right palm, blade or barrel along -Z, edge toward -Y, flats toward +-X, metres",
+            "frame": {
+                "space": "grip frame, metres, grip centre at the origin",
+                "point": self.frame.point.to_array(),
+                "edge": self.frame.edge.to_array(),
+                "flat": self.frame.flat.to_array(),
+                "strike": self.frame.strike.to_array(),
+                "back": self.frame.back.map(|b| b.to_array()),
+                "double_edge": self.frame.double_edge,
+                "handedness": "right: point x edge = flat",
+                "sockets": self.frame.sockets.iter().map(|(k, v)| (k.clone(), json!(v.to_array()))).collect::<serde_json::Map<_, _>>(),
+            },
             "grip_in_world": right.to_array(),
             "bone": "rightHand",
             "length": self.length,
@@ -341,7 +404,8 @@ impl Assembly {
             "muzzle_in_world": self.muzzle.map(world),
             "head_radius": self.head,
             "scabbard_kg": self.scabbard_kg,
-            "off_hand": (spec.kind == "daggers").then(|| json!({ "bone": "leftHand", "mirrored": true })),
+            "off_hand": (spec.kind == "daggers").then(|| json!({ "bone": "leftHand", "mirrored": true, "frame": "the same axes, about the left palm" })),
+            "frame_arrows": if spec.flag("", "show_frame") { json!(["frame_point", "frame_edge", "frame_flat"]) } else { json!([]) },
             "motion": {
                 "kind": kind_of(spec.kind),
                 "length": self.length, "handle": self.handle,
@@ -350,12 +414,35 @@ impl Assembly {
                 "mass": self.kg,
                 "head": self.head,
                 "weapon_toml": weapon_toml,
+                "weapon_toml_current": weapon_toml_current,
                 "weapon_toml_basic": weapon_toml_basic,
             },
             "colors": colors,
         });
-        Part { pieces: pieces(&self.solids, wearer, spec), issues, metrics, meta }
+        let mut pieces = pieces(&self.solids, wearer, spec);
+        if spec.flag("", "show_frame") {
+            pieces.extend(frame_arrows(&self.frame, right, wearer));
+        }
+        Part { pieces, issues, metrics, meta }
     }
+}
+
+/// Red, green and blue arrows at the grip for the point, the edge and the flat.
+fn frame_arrows(frame: &check::Frame, at: Vec3, wearer: &Wearer) -> Vec<Piece> {
+    let bone = BONES.iter().position(|b| b.0 == "rightHand").unwrap_or(0);
+    let scale = wearer.height() / 1.62;
+    let r = 0.0035 * scale;
+    [("frame_point", frame.point, [225, 55, 55]), ("frame_edge", frame.edge, [50, 190, 90]), ("frame_flat", frame.flat, [60, 110, 235])]
+        .into_iter()
+        .map(|(name, dir, color)| {
+            let long = 0.14 * scale;
+            let mut solid = solid::turned(&[(0.0, r, r), (long * 0.72, r, r), (long * 0.72, r * 2.6, r * 2.6), (long, 0.0004, 0.0004)], 2.0, 10);
+            let turn = glam::Quat::from_rotation_arc(Vec3::Z, dir);
+            solid.map(|p| turn * p);
+            let (positions, normals, indices) = solid.shaded();
+            Piece { name: name.into(), color, positions: positions.iter().map(|p| *p + at).collect(), normals, indices, weights: Vec::new(), bone }
+        })
+        .collect()
 }
 
 pub fn build(table: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
