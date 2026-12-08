@@ -345,26 +345,27 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 
 `[body] preset` picks a body type, and `[body.point.<name>]` sets any volume point over it (`front`, `back`, `inner`, `outer` in mm on a 1.6 m figure, `at` along the bone, `arch`; a new name with `on`, `at` and all four adds a point). On an avatar the radii, chest and material apply; the skeleton is not moved.
 
-`[[body.band]]` presses a strap or stocking top into a limb, solved as incompressible flesh under skin: what the band pushes in comes up beside it. It takes `region`, `at` (0..1 along the bone), `width_mm`, and optionally `depth_mm` (5), `open` (`"start"` or `"end"`: which side is bare), `firmness` (stiffness, 0..1; soft material 0.7, firm 0.85), `fabric` (3, times stiffer under the fabric), `uneven` (0.2) and `exaggerate` (1: the physics as it is).
+`[[body.band]]` presses a strap or stocking top into a limb, solved as incompressible flesh under skin: what the band pushes in comes up beside it. It takes `region`, `at` (0..1 along the bone), `width_mm`, and optionally `depth_mm` (5), `open` (`"start"` or `"end"`: which side is bare), `firmness` (stiffness, 0..1; soft material 0.7, firm 0.85), `fabric` (3, how hard the covering holds: stiffer, and pressed in beside the band), `uneven` (0.2) and `exaggerate` (1: the physics as it is).
 
 | preset | height | heads |
 |---|---|---|
-| `standard` | 1.62 | 7.2 |
-| `slender` | 1.63 | 7.5 |
-| `glamorous` | 1.66 | 7.4 |
-| `athletic` | 1.69 | 7.5 |
-| `soft` | 1.6 | 7 |
-| `muscular_male` | 1.83 | 7.9 |
+| `standard` | 1.62 | 6.9 |
+| `slender` | 1.57 | 7.2 |
+| `glamorous` | 1.66 | 7 |
+| `athletic` | 1.69 | 6.9 |
+| `soft` | 1.6 | 6.6 |
+| `muscular_male` | 1.83 | 8 |
 | `slim_male` | 1.77 | 7.7 |
-| `tall_model` | 1.78 | 8 |
+| `tall_model` | 1.8 | 7.8 |
 | `robot` | 1.72 | 7.6 |
 
 | volume point | on | at | front | back | inner | outer |
 |---|---|---|---|---|---|---|
-| `buttock_crease` | pelvis | -1.2 | 66 | 78 | 128 | 128 |
-| `buttock_apex` | pelvis | -0.55 | 76 | 116 | 158 | 158 |
-| `hip_widest` | pelvis | -0.2 | 80 | 108 | 168 | 168 |
-| `waistline` | pelvis | 0.95 | 74 | 70 | 124 | 124 |
+| `buttock_crease` | pelvis | -1.2 | 40 | 50 | 92 | 92 |
+| `buttock_under` | pelvis | -1 | 78 | 90 | 138 | 138 |
+| `buttock_apex` | pelvis | -0.55 | 80 | 100 | 155 | 155 |
+| `hip_widest` | pelvis | 0.05 | 79 | 97 | 146 | 146 |
+| `waistline` | pelvis | 0.9 | 74 | 70 | 124 | 124 |
 | `waist_narrow` | waist | 0.45 | 66 | 60 | 104 | 104 |
 | `waist_upper` | waist | 0.85 | 70 | 66 | 108 | 108 |
 | `rib_lower` | ribcage | 0.12 | 78 | 74 | 116 | 116 |
@@ -384,19 +385,19 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 | `wrist` | forearm | 0.99 | 24 | 24 | 16 | 16 |
 | `palm` | hand | 0.45 | 36 | 33 | 15 | 16 |
 | `fingers` | hand | 1.5 | 24 | 22 | 9 | 10 |
-| `thigh_root` | thigh | 0 | 72 | 82 | 66 | 82 |
-| `thigh_fullest` | thigh | 0.27 | 82 | 84 | 78 | 88 |
+| `thigh_root` | thigh | 0 | 76 | 88 | 60 | 72 |
+| `thigh_fullest` | thigh | 0.27 | 82 | 85 | 70 | 74 |
 | `thigh_middle` | thigh | 0.55 | 70 | 65 | 62 | 70 |
 | `above_knee` | thigh | 0.86 | 50 | 45 | 49 | 46 |
-| `knee` | calf | 0 | 54 | 40 | 48 | 44 |
-| `calf_upper` | calf | 0.16 | 41 | 53 | 47 | 45 |
+| `knee` | calf | 0 | 50 | 41 | 48 | 45 |
+| `calf_upper` | calf | 0.16 | 43 | 53 | 47 | 45 |
 | `calf_belly` | calf | 0.31 | 39 | 66 | 52 | 50 |
 | `above_achilles` | calf | 0.74 | 28 | 31 | 29 | 28 |
-| `ankle` | calf | 0.96 | 29 | 28 | 36 | 34 |
-| `ankle_base` | calf | 1.09 | 30 | 30 | 28 | 27 |
-| `heel` | foot | -0.34 | 38 | 27 | 28 | 28 |
+| `ankle` | calf | 0.96 | 29 | 22 | 36 | 34 |
+| `ankle_base` | calf | 1.09 | 30 | 26 | 28 | 27 |
+| `heel` | foot | -0.31 | 22 | 26 | 27 | 27 |
 | `foot_arch` | foot | 0.1 | 48 | 25 | 33 | 36 |
-| `instep` | foot | 0.52 | 32 | 20 | 37 | 40 |
+| `instep` | foot | 0.5 | 37 | 20 | 37 | 40 |
 | `ball` | foot | 1.02 | 17 | 15 | 46 | 45 |
 | `big_toe` | foot | 1.34 | 13 | 12 | 42 | 34 |
 | `toe_tip` | foot | 1.6 | 9 | 8 | 28 | 14 |

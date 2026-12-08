@@ -17,12 +17,24 @@
 # `at` is along the bone named by `on` (0 start, 1 end; outside at the end of a chain).
 # More points can be added here, or per character in `[body.point.<name>]`.
 
+# Muscle and fat as swells of the mannequin's surface (not of an avatar's): each moves the
+# surface out by `out` mm at its middle and nothing at its edge. `at` is along the bone `on`,
+# `toward` [front, outer] picks the side of the section, `size` the reach [along, round, into] mm.
+# Presets add their own in presets.toml. The buttocks are two of these, one behind each thigh
+# root, so that the trunk ends high between the legs.
+form = [
+  { name = "gluteal", on = "thigh", at = 0.02, toward = [-1.0, 0.3], size = [125, 90, 75], out = 10 },
+  { name = "inner ankle bone", on = "calf", at = 0.92, toward = [0.15, -1.0], size = [24, 22, 22], out = 6 },
+  { name = "outer ankle bone", on = "calf", at = 1.0, toward = [-0.2, 1.0], size = [22, 20, 20], out = 4.5 },
+]
+
 point = [
   # Trunk: pelvis and buttock 4, waist 2, ribcage 3, shoulder line, neck 2.
-  { name = "buttock_crease", on = "pelvis", group = "pelvis", at = -1.2, radii = [66, 78, 128, 128] },
-  { name = "buttock_apex", on = "pelvis", group = "pelvis", at = -0.55, radii = [76, 116, 158, 158] },
-  { name = "hip_widest", on = "pelvis", group = "pelvis", at = -0.2, radii = [80, 108, 168, 168] },
-  { name = "waistline", on = "pelvis", group = "pelvis", at = 0.95, radii = [74, 70, 124, 124] },
+  { name = "buttock_crease", on = "pelvis", group = "pelvis", at = -1.2, radii = [40, 50, 92, 92] },
+  { name = "buttock_under", on = "pelvis", group = "pelvis", at = -1.0, radii = [78, 90, 138, 138] },
+  { name = "buttock_apex", on = "pelvis", group = "pelvis", at = -0.55, radii = [80, 100, 155, 155] },
+  { name = "hip_widest", on = "pelvis", group = "pelvis", at = 0.05, radii = [79, 97, 146, 146] },
+  { name = "waistline", on = "pelvis", group = "pelvis", at = 0.9, radii = [74, 70, 124, 124] },
   { name = "waist_narrow", on = "waist", group = "waist", at = 0.45, radii = [66, 60, 104, 104] },
   { name = "waist_upper", on = "waist", group = "waist", at = 0.85, radii = [70, 66, 108, 108] },
   { name = "rib_lower", on = "ribcage", group = "ribcage", at = 0.12, radii = [78, 74, 116, 116] },
@@ -47,21 +59,21 @@ point = [
 
   # Leg: thigh 4, knee 1, calf 3, ankle 1. The thigh is a spindle, fullest a quarter to a third
   # of the way down; the calf's belly is high on the back; the inner ankle bone sits higher.
-  { name = "thigh_root", on = "thigh", group = "thigh", at = 0.0, radii = [72, 82, 66, 82] },
-  { name = "thigh_fullest", on = "thigh", group = "thigh", at = 0.27, radii = [82, 84, 78, 88] },
+  { name = "thigh_root", on = "thigh", group = "thigh", at = 0.0, radii = [76, 88, 60, 72] },
+  { name = "thigh_fullest", on = "thigh", group = "thigh", at = 0.27, radii = [82, 85, 70, 74] },
   { name = "thigh_middle", on = "thigh", group = "thigh", at = 0.55, radii = [70, 65, 62, 70] },
   { name = "above_knee", on = "thigh", group = "thigh", at = 0.86, radii = [50, 45, 49, 46] },
-  { name = "knee", on = "calf", group = "knee", at = 0.0, radii = [54, 40, 48, 44] },
-  { name = "calf_upper", on = "calf", group = "calf", at = 0.16, radii = [41, 53, 47, 45] },
+  { name = "knee", on = "calf", group = "knee", at = 0.0, radii = [50, 41, 48, 45] },
+  { name = "calf_upper", on = "calf", group = "calf", at = 0.16, radii = [43, 53, 47, 45] },
   { name = "calf_belly", on = "calf", group = "calf", at = 0.31, radii = [39, 66, 52, 50] },
   { name = "above_achilles", on = "calf", group = "calf", at = 0.74, radii = [28, 31, 29, 28] },
-  { name = "ankle", on = "calf", group = "ankle", at = 0.96, radii = [29, 28, 36, 34], inner_at = 0.945, outer_at = 0.99 },
-  { name = "ankle_base", on = "calf", group = "ankle", at = 1.09, radii = [30, 30, 28, 27] },
+  { name = "ankle", on = "calf", group = "ankle", at = 0.96, radii = [29, 22, 36, 34], inner_at = 0.945, outer_at = 0.99 },
+  { name = "ankle_base", on = "calf", group = "ankle", at = 1.09, radii = [30, 26, 28, 27] },
 
   # Foot: heel, arch, instep, ball, big toe side, toe tip.
-  { name = "heel", on = "foot", group = "foot", at = -0.34, radii = [38, 27, 28, 28] },
+  { name = "heel", on = "foot", group = "foot", at = -0.31, radii = [22, 26, 27, 27] },
   { name = "foot_arch", on = "foot", group = "foot", at = 0.1, radii = [48, 25, 33, 36], arch = 13 },
-  { name = "instep", on = "foot", group = "foot", at = 0.52, radii = [32, 20, 37, 40], arch = 11 },
+  { name = "instep", on = "foot", group = "foot", at = 0.5, radii = [37, 20, 37, 40], arch = 13 },
   { name = "ball", on = "foot", group = "foot", at = 1.02, radii = [17, 15, 46, 45] },
   { name = "big_toe", on = "foot", group = "foot", at = 1.34, radii = [13, 12, 42, 34] },
   { name = "toe_tip", on = "foot", group = "foot", at = 1.6, radii = [9, 8, 28, 14] },
