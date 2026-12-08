@@ -534,7 +534,19 @@ impl Source {
             Some(hair) => graft(&mut glb, &Glb::read(hair)?, &files.drop_hair)?,
             None if !files.drop_hair.is_empty() => {
                 // Leaving strands out of the base's own hair.
-                let mesh = primitives(&glb).iter().find(|p| p.hair()).map(|p| p.mesh).ok_or("no hair to drop from")?;
+                // The body mesh carries hair-coloured pieces too; the hair is the mesh that
+                // holds nothing else.
+                let prims = primitives(&glb);
+                let count = |m: usize| prims.iter().filter(|p| p.mesh == m).count();
+                let mesh = prims
+                    .iter()
+                    .map(|p| p.mesh)
+                    .filter(|&m| prims.iter().all(|p| p.mesh != m || p.hair()))
+                    .max_by_key(|&m| count(m))
+                    .ok_or("no hair mesh to drop from")?;
+                if let Some(&k) = files.drop_hair.iter().find(|&&k| k >= count(mesh)) {
+                    return Err(format!("`base.drop_hair`: no strand {k}; the hair has {}", count(mesh)));
+                }
                 if let Some(list) = glb.json["meshes"][mesh]["primitives"].as_array_mut() {
                     let mut k = 0;
                     list.retain(|_| {
