@@ -1,5 +1,5 @@
-//! Whether the hanging hair reads as a mass: how thick it is, at rest and while it swings, and
-//! whether the locks' ends fan out into one flat plane.
+//! Whether the hanging hair reads as a mass: how thick it is round the head and behind it, at
+//! rest and while it swings, and whether the locks open out into a fan.
 //!
 //! Both are measured in the head's own frame (`geo::Head::local`: one unit a head height), so a
 //! head turn by itself changes nothing; only what the hair does relative to the head counts.
@@ -36,10 +36,11 @@ fn rays() -> Vec<(Vec3, Vec3)> {
     out
 }
 
-/// Distances along a ray at which it passes through a triangle.
-fn hits(origin: Vec3, dir: Vec3, tris: &[[Vec3; 3]], out: &mut Vec<f32>) {
-    out.clear();
-    for t in tris {
+/// Where a ray passes through the triangles: distance along it, triangle, and the point's
+/// barycentric coordinates in it.
+fn crossings(origin: Vec3, dir: Vec3, tris: &[[Vec3; 3]]) -> Vec<(f32, usize, f32, f32)> {
+    let mut out = Vec::new();
+    for (k, t) in tris.iter().enumerate() {
         let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
         let p = dir.cross(e2);
         let det = e1.dot(p);
@@ -59,21 +60,22 @@ fn hits(origin: Vec3, dir: Vec3, tris: &[[Vec3; 3]], out: &mut Vec<f32>) {
         }
         let d = e2.dot(q) * inv;
         if d > 0.0 && d < REACH {
-            out.push(d);
+            out.push((d, k, u, v));
         }
     }
+    out
+}
+
+/// Distances along a ray at which it passes through a triangle.
+fn hits(origin: Vec3, dir: Vec3, tris: &[[Vec3; 3]], out: &mut Vec<f32>) {
+    out.clear();
+    out.extend(crossings(origin, dir, tris).into_iter().map(|c| c.0));
 }
 
 /// The depth of hair on each ray: from where it first enters the hair to where it last leaves,
 /// within `REACH` of the axis, head units; 0 where the ray meets no hair there.
 fn depths(part: &Part, head: &Head, to_local: impl Fn(Vec3) -> Vec3) -> Vec<f32> {
-    let mut tris: Vec<[Vec3; 3]> = Vec::new();
-    for piece in part.pieces.iter().filter(|p| hanging(&p.name)) {
-        let local: Vec<Vec3> = piece.positions.iter().map(|&p| head.local(to_local(p))).collect();
-        for t in piece.indices.chunks_exact(3) {
-            tris.push([local[t[0] as usize], local[t[1] as usize], local[t[2] as usize]]);
-        }
-    }
+    let tris = hanging_tris(part, head, to_local);
     let mut found = Vec::new();
     rays()
         .iter()
@@ -109,46 +111,87 @@ pub fn volume(part: &Part, rig: &Rig, wearer: &Wearer, poses: &[Poses], run: &Ru
     Some((at_rest, least))
 }
 
-/// How flat the ends of the hanging locks (back and sides) lie, seen from above in the head's
-/// frame: the narrow spread of their tips against the wide one, in the frame where it is least.
-/// At rest the tips stand round the back in a U; a fan lines them up in one plane. `None` with
-/// fewer than five hanging locks.
-pub fn fan(rig: &Rig, poses: &[Poses], run: &Run, head: &Head) -> Option<f32> {
-    let members: Vec<usize> = (0..rig.chains.len())
-        .filter(|&k| matches!(rig.chains[k].group.as_str(), "back" | "sides") && rig.chains[k].joints.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 0.12)
-        .collect();
-    if members.len() < 5 {
-        return None;
+/// The triangles of the hanging hair in the head's frame.
+fn hanging_tris(part: &Part, head: &Head, to_local: impl Fn(Vec3) -> Vec3) -> Vec<[Vec3; 3]> {
+    let mut tris: Vec<[Vec3; 3]> = Vec::new();
+    for piece in part.pieces.iter().filter(|p| hanging(&p.name)) {
+        let local: Vec<Vec3> = piece.positions.iter().map(|&p| head.local(to_local(p))).collect();
+        for t in piece.indices.chunks_exact(3) {
+            tris.push([local[t[0] as usize], local[t[1] as usize], local[t[2] as usize]]);
+        }
     }
-    let mut least = f32::MAX;
-    for (f, frame) in run.frames.iter().enumerate() {
-        let hp = poses[f]["head"];
-        let tips: Vec<(f32, f32)> = members
-            .iter()
-            .map(|&k| {
-                let p = head.local(hp.unapply(*frame[k].last().unwrap()));
-                (p.x, p.z)
-            })
-            .collect();
-        least = least.min(flatness(&tips));
-    }
-    Some(least)
+    tris
 }
 
-/// The narrow spread of points in the plane against the wide one: the square root of the
-/// smaller eigenvalue of their covariance over the larger. 0 on a line, 1 on a ring.
-pub fn flatness(points: &[(f32, f32)]) -> f32 {
-    let n = points.len() as f32;
-    let (mx, mz) = points.iter().fold((0.0, 0.0), |(x, z), p| (x + p.0 / n, z + p.1 / n));
-    let (mut xx, mut zz, mut xz) = (0.0f32, 0.0f32, 0.0f32);
-    for &(x, z) in points {
-        let (dx, dz) = (x - mx, z - mz);
-        xx += dx * dx;
-        zz += dz * dz;
-        xz += dx * dz;
+/// Rays straight behind the head (within 50 degrees of the back), below the ears.
+fn back_rays() -> Vec<(Vec3, Vec3)> {
+    rays().into_iter().filter(|(_, d)| d.z < -(50.0f32.to_radians().cos())).collect()
+}
+
+/// How deep the hair stands behind the head from the chin down, from its inner surface to its
+/// outer one (head heights): on the rays within 50 degrees of straight back that meet hair at
+/// rest, the mean distance from where each first enters the hair to where it last leaves it.
+/// In a swing those same two points of the hair are followed wherever the hair goes, so a mass
+/// that sways aside keeps its depth and one whose layers fall onto each other loses it. One
+/// layer of locks side by side is about one lock thick (0.07); a mass of layers stands deeper.
+/// At rest and in the frame where it is least; `None` where no hair hangs behind the head below
+/// the chin (short hair, hair combed up into tails).
+pub fn back_depth(part: &Part, rig: &Rig, wearer: &Wearer, poses: &[Poses], run: &Run) -> Option<(f32, f32)> {
+    let frames = (0..run.frames.len()).step_by(6).map(|f| deform(part, rig, &poses[f], &run.frames[f]));
+    depth_through(part, &Head::new(wearer), frames)
+}
+
+/// `back_depth` over the given posed copies of `part`.
+pub fn depth_through(part: &Part, head: &Head, frames: impl Iterator<Item = Part>) -> Option<(f32, f32)> {
+    let tris = hanging_tris(part, head, |p| p);
+    // The inner and outer surface points of each ray: (triangle, u, v) twice.
+    let mut ends = Vec::new();
+    for (o, d) in back_rays().into_iter().filter(|(o, _)| o.y <= -0.5) {
+        let found = crossings(o, d, &tris);
+        if found.len() < 2 {
+            continue;
+        }
+        let near = found.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let far = found.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        ends.push(((near.1, near.2, near.3), (far.1, far.2, far.3)));
     }
-    let tr = xx + zz;
-    let disc = ((xx - zz).powi(2) + 4.0 * xz * xz).sqrt();
-    let (big, small) = ((tr + disc) / 2.0, ((tr - disc) / 2.0).max(0.0));
-    if big <= 1e-12 { 1.0 } else { (small / big).sqrt() }
+    if ends.len() < 6 {
+        return None;
+    }
+    let at = |tris: &[[Vec3; 3]], (k, u, v): (usize, f32, f32)| tris[k][0] * (1.0 - u - v) + tris[k][1] * u + tris[k][2] * v;
+    let mean = |tris: &[[Vec3; 3]]| ends.iter().map(|&(a, b)| at(tris, a).distance(at(tris, b))).sum::<f32>() / ends.len() as f32;
+    let at_rest = mean(&tris);
+    let least = frames.map(|posed| mean(&hanging_tris(&posed, head, |p| p))).fold(at_rest, f32::min);
+    Some((at_rest, least))
+}
+
+/// How far the hanging locks open out like a folding fan in the frame where it is most: the
+/// edges of the back and side locks' triangles below the chin, each against its rest length,
+/// and the 95th percentile of that stretch. A lock carried whole by its chain keeps its width
+/// (1.0); a lock whose two edges follow chains that drift apart opens into a wide blade.
+pub fn opening(part: &Part, rig: &Rig, wearer: &Wearer, poses: &[Poses], run: &Run) -> Option<f32> {
+    let head = Head::new(wearer);
+    let mut edges: Vec<(usize, u32, u32, f32)> = Vec::new();
+    for (n, piece) in part.pieces.iter().enumerate().filter(|(_, p)| p.name.starts_with("back") || p.name.starts_with("sides")) {
+        for t in piece.indices.chunks_exact(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (pa, pb) = (piece.positions[a as usize], piece.positions[b as usize]);
+                let rest = pa.distance(pb);
+                if head.local(pa).y < -0.6 && head.local(pb).y < -0.6 && rest > 1e-3 {
+                    edges.push((n, a, b, rest));
+                }
+            }
+        }
+    }
+    if edges.len() < 40 {
+        return None;
+    }
+    let mut most = 0.0f32;
+    for f in (0..run.frames.len()).step_by(3) {
+        let posed = deform(part, rig, &poses[f], &run.frames[f]);
+        let mut ratios: Vec<f32> = edges.iter().map(|&(n, a, b, rest)| posed.pieces[n].positions[a as usize].distance(posed.pieces[n].positions[b as usize]) / rest).collect();
+        ratios.sort_by(f32::total_cmp);
+        most = most.max(ratios[ratios.len() * 95 / 100]);
+    }
+    Some(most)
 }

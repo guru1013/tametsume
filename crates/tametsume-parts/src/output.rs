@@ -39,10 +39,10 @@ fn model(part: &Part, wearer: &Wearer, body: bool) -> Model {
     let mut model = Model { primitives: Vec::new(), expressions: Vec::new(), materials: Vec::new(), textures: Vec::new(), toony: 0.95, shift: -0.05, scale: 1.0 / SCALE };
     // The renderer's models face +Z.
     let turn = |v: Vec3| vec3(-v.x, v.y, -v.z);
-    let mut add = |color: [u8; 3], mesh: Mesh| {
+    let mut add = |color: [u8; 3], shade: [u8; 3], mesh: Mesh| {
         let at = model.textures.len();
         model.textures.push(("lit", Image::new(4, 4, color)));
-        model.textures.push(("shade", Image::new(4, 4, color.map(|v| (v as f32 * 0.68) as u8))));
+        model.textures.push(("shade", Image::new(4, 4, shade)));
         model.materials.push(Material { name: "part", lit: at, shade: at + 1, outline_color: color.map(|v| v / 4), outline_width: 0.005, double_sided: true, outline_mask: None, surface: Default::default() });
         model.primitives.push(Primitive { part: Surface::Outfit, group: "part", mesh, material: model.materials.len() - 1 });
     };
@@ -55,7 +55,7 @@ fn model(part: &Part, wearer: &Wearer, body: bool) -> Model {
                 mesh.indices.push(v);
             }
         }
-        add(BODY, mesh);
+        add(BODY, BODY.map(|v| (v as f32 * 0.68) as u8), mesh);
     }
     for p in &part.pieces {
         let mut mesh = Mesh::default();
@@ -64,7 +64,7 @@ fn model(part: &Part, wearer: &Wearer, body: bool) -> Model {
             mesh.normals[v as usize] = turn(n);
         }
         mesh.indices = p.indices.clone();
-        add(p.color, mesh);
+        add(p.color, p.shade_color(), mesh);
     }
     model
 }
@@ -198,7 +198,7 @@ mod tests {
         let positions: Vec<Vec3> = (0..8).map(|i| at + vec3((i & 1) as f32 - 0.5, (i >> 1 & 1) as f32 - 0.5, (i >> 2 & 1) as f32 - 0.5) * 0.1).collect();
         let normals = positions.iter().map(|p| (*p - at).normalize()).collect();
         let indices = vec![0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
-        let piece = Piece { name: "box".into(), color: [200, 60, 60], positions, normals, indices, weights: Vec::new(), bone: 4 };
+        let piece = Piece { name: "box".into(), color: [200, 60, 60], positions, normals, indices, weights: Vec::new(), bone: 4, shade: None };
         Part { pieces: vec![piece], ..Part::default() }
     }
 

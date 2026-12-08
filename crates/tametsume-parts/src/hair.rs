@@ -39,6 +39,8 @@ Lengths are head heights below the crown: 0.5 the top of the eyes, 1 the chin.
                   in two is parted by the arm); falloff 0..1
 [hair.back]       style hang|gathered (gathered needs tails); length 0.5..3.0; volume 0..1;
                   clumps 3..12; curl -1..1; tip; flare 0..1; stiffness; drag; swing (38 to 60); inertia;
+                  layers 1..2 (2: pointed locks over the seams of the large ones, standing further out,
+                  on hair longer than 0.85);
                   strands 1..6 (thin spring chains side by side in each large lock that hangs past the
                   shoulders, so the lock's tip can curl and turn; 1 by default, as split locks flare
                   into a jagged sheet in a fast head turn; more than 2 sit so close that their ties
@@ -81,8 +83,10 @@ Issues (all errors unless marked):
   plate_motion      (warning) the back or the sides move as one stiff plate: six chains or more whose tips
                     differ by under 15% of how far they move together. More `strands`, a softer tip
                     (`falloff`), a lower `stiffness`
-  hair_fan          (warning) the ends of the hanging locks (back and sides) line up in one plane seen from
-                    above, like a folding fan: across under 15% of along in the worst frame of a swing
+  hair_fan          (warning) the hanging locks (back and sides) open out like a folding fan: below the chin
+                    their edges stretch past 3 times their rest length in the worst frame of a swing
+  hair_depth        (warning) the hair behind the head below the chin is one sheet: under 0.09 head heights
+                    deep at rest, or falling to under 0.08 in a swing. `back.layers = 2`
   hair_volume       (warning) the hanging hair is not a mass: under 0.02 head heights deep round the back of
                     the head below the ears at rest (thin ribbons), or thinning to under 40% of that in a swing
   hair_stiff        (warning) hanging hair hardly moves in a head turn
@@ -241,7 +245,14 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             if !bound.is_empty() {
                 bindings.insert(name.clone(), Value::Array(bound));
             }
-            pieces.push(piece(&head, section, surface, name, color));
+            let mut made = piece(&head, section, surface, name, color);
+            // The shadowed side: on the outer surface the preset's own shade; the inner surface
+            // is that shade already, and turned away from the light it stays it (taken down
+            // again, the inside of a lock that swings up reads as a black wedge).
+            if !tie && kind != 2 {
+                made.shade = Some(spec.color("shade"));
+            }
+            pieces.push(made);
         }
     }
 
@@ -319,5 +330,5 @@ fn piece(head: &Head, section: &Section, surface: &Surface, name: String, color:
         })
         .collect();
     let normals = surface.normals.iter().map(|&v| vec3(-v.x, v.y, -v.z)).collect();
-    Piece { name, color, positions, normals, indices: surface.indices.clone(), weights, bone: h as usize }
+    Piece { name, color, positions, normals, indices: surface.indices.clone(), weights, bone: h as usize, shade: None }
 }

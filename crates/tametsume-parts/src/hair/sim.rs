@@ -210,7 +210,7 @@ pub const CONTACT_MARGIN: f32 = 0.004;
 pub const FRICTION: f32 = 0.25;
 
 /// The capsules as they stand in a pose: (a, b, radius, bone).
-fn posed<'a>(rig: &'a Rig, pose: &Poses) -> Vec<(Vec3, Vec3, f32, &'a str)> {
+pub fn posed<'a>(rig: &'a Rig, pose: &Poses) -> Vec<(Vec3, Vec3, f32, &'a str)> {
     rig.colliders
         .iter()
         .map(|c| match pose.get(c.bone.as_str()) {
@@ -498,12 +498,16 @@ pub struct Sway {
     /// at the busiest moment (as a share of how far they moved together). `None` when no group
     /// of six or more chains moved far enough to tell.
     pub plate: Option<(String, f32)>,
-    /// How flat the ends of the hanging locks lie seen from above, at worst (`mass::fan`): 0 all
-    /// in one plane, like a folding fan. `None` with fewer than five hanging locks.
+    /// How far the hanging locks open out, at worst (`mass::opening`): the stretch of the edges
+    /// of the back and side locks below the chin against their rest length. `None` with too
+    /// little hair below the chin.
     pub fan: Option<f32>,
     /// The depth of the hair mass round the back of the head (`mass::volume`), head heights: at
     /// rest and in the frame where it is least.
     pub volume: Option<(f32, f32)>,
+    /// How deep the hair stands straight behind the head below the chin (`mass::back_depth`),
+    /// head heights: at rest and in the frame where it is least. `None` where no hair hangs there.
+    pub depth: Option<(f32, f32)>,
 }
 
 /// How differently the chains of a group move: for each group of six or more hanging chains,
@@ -694,9 +698,18 @@ pub const PLATE_CHAINS: usize = 6;
 pub const PLATE_MOVE: f32 = 0.06;
 /// A moving group whose chains differ by less than this share of the move is one board.
 pub const PLATE_LIMIT: f32 = 0.15;
-/// Hanging locks whose tips, seen from above, spread less than this across against along are
-/// one flat fan. The shipped presets keep 0.25 or more at their worst frame; tips in a row, 0.
-pub const FAN_LIMIT: f32 = 0.15;
+/// Hanging locks whose edges below the chin stretch past this many times their rest length
+/// (95th percentile, worst frame) have opened into a fan. Hair between two chains stretches as
+/// they swing apart: the shipped presets and the hair before cd04e78 reach 2.0 to 2.2; cd04e78's
+/// split locks 3.4 to 4.9, the flare the eye sees as a folding fan.
+pub const FAN_LIMIT: f32 = 3.0;
+/// The least depth of hair straight behind the head below the chin, head heights, at rest. One
+/// layer of locks side by side (the hair before cd04e78, and cd04e78) stands 0.068 to 0.076;
+/// locks laid over the seams of an under layer, 0.093 to 0.11.
+pub const DEPTH_LEAST: f32 = 0.09;
+/// The least that depth may fall to in any frame of a swing, following the same points of the
+/// hair, head heights. One layer of locks keeps 0.065 to 0.076; the two layers 0.09 or more.
+pub const DEPTH_MOVING: f32 = 0.08;
 /// The least depth of hair round the back of the head at rest, head heights (a single layer of
 /// thin ribbons is under 0.01; the shipped presets 0.03 (back hair combed up into tails) to 0.083).
 pub const VOLUME_LEAST: f32 = 0.02;
@@ -731,9 +744,16 @@ pub fn issues(s: &Sway) -> Vec<Issue> {
         out.push(Issue { level: "warning", code: "plate_motion", message: format!("the `{group}` locks move as one stiff plate: at their busiest their tips differ by only {:.0}% of the way they move together (want {:.0}%): use more chains (`{group}.strands`), a softer tip (`{group}.falloff`), or a lower `{group}.stiffness`", share * 100.0, PLATE_LIMIT * 100.0) });
     }
     if let Some(f) = s.fan
-        && f < FAN_LIMIT
+        && f > FAN_LIMIT
     {
-        out.push(Issue { level: "warning", code: "hair_fan", message: format!("the ends of the hanging locks line up in one plane, seen from above, like a folding fan: their spread across is {:.0}% of their spread along (want {:.0}%): tie the locks closer (fewer `strands`), lower the swing, or layer the back so some locks hang further out", f * 100.0, FAN_LIMIT * 100.0) });
+        out.push(Issue { level: "warning", code: "hair_fan", message: format!("the hanging locks open out like a folding fan: below the chin their edges stretch to {f:.1} times their rest length (limit {FAN_LIMIT:.1}): tie the locks closer (fewer `strands`), lower the swing, or give neighbouring locks the same stiffness") });
+    }
+    if let Some((rest, least)) = s.depth {
+        if rest < DEPTH_LEAST {
+            out.push(Issue { level: "warning", code: "hair_depth", message: format!("the hair behind the head below the chin is {rest:.3} head heights deep (want {DEPTH_LEAST}): one sheet of locks, not a mass; use `back.layers = 2` or raise back.volume") });
+        } else if least < DEPTH_MOVING {
+            out.push(Issue { level: "warning", code: "hair_depth", message: format!("in a swing the hair behind the head thins to {least:.3} head heights (want {DEPTH_MOVING}): the layers fall onto each other into one sheet; raise back.stiffness or back.volume") });
+        }
     }
     if let Some((rest, least)) = s.volume {
         if rest < VOLUME_LEAST {
@@ -765,8 +785,9 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
         let mut sway = measure(&rig, wearer, &poses, &run);
         sway.scalp_bare = scalp_bare(part, &rig, wearer, &poses, &run);
         sway.eye_frames = eye_frames(&rig, wearer, &poses, &run);
-        sway.fan = super::mass::fan(&rig, &poses, &run, &super::geo::Head::new(wearer));
+        sway.fan = super::mass::opening(part, &rig, wearer, &poses, &run);
         sway.volume = super::mass::volume(part, &rig, wearer, &poses, &run);
+        sway.depth = super::mass::back_depth(part, &rig, wearer, &poses, &run);
         shown.insert(what.to_string(), serde_json::json!({
             "into_body_mm": (sway.into_body_mm * 10.0).round() / 10.0,
             "crossings": sway.crossings,
@@ -778,6 +799,7 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
             "plate_motion": sway.plate.as_ref().map(|p| (p.1 * 1000.0).round() / 1000.0),
             "hair_fan": sway.fan.map(|f| (f * 1000.0).round() / 1000.0),
             "hair_volume": sway.volume.map(|(rest, least)| [(rest * 1000.0).round() / 1000.0, (least * 1000.0).round() / 1000.0]),
+            "hair_depth": sway.depth.map(|(rest, least)| [(rest * 1000.0).round() / 1000.0, (least * 1000.0).round() / 1000.0]),
         }));
         if what == "turn" {
             worst.motion = sway.motion;
@@ -800,9 +822,14 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
             worst.plate = sway.plate.clone();
         }
         if let Some(f) = sway.fan
-            && worst.fan.is_none_or(|w| f < w)
+            && worst.fan.is_none_or(|w| f > w)
         {
             worst.fan = Some(f);
+        }
+        if let Some((rest, least)) = sway.depth
+            && worst.depth.is_none_or(|w| least < w.1)
+        {
+            worst.depth = Some((rest, least));
         }
         if let Some((rest, least)) = sway.volume
             && worst.volume.is_none_or(|w| least / rest < w.1 / w.0)

@@ -143,6 +143,13 @@ fn between(chains: &[(usize, Vec<Vec3>)], u: f32, at: Vec3) -> [Option<Follow>; 
     [tie(i, 1.0 - mix), if i + 1 < n { tie(i + 1, mix) } else { None }]
 }
 
+/// How much further off the scalp (head heights) the back's over layer of locks grows than the
+/// large locks.
+const OVER_LIFT: f32 = 0.07;
+/// The width of the back's large locks against their share of the round: under 1 with an over
+/// layer, so their points stand apart in the hem and the over layer covers the seams above.
+const UNDER_WIDTH: f32 = 0.8;
+
 /// A lock is split into thin chains side by side only if this much of it (head heights) hangs.
 const SPLIT_HANGING: f32 = 0.9;
 
@@ -476,13 +483,35 @@ impl Hair<'_> {
         let mut chains = Vec::new();
         // The large locks. Every other one stands further out, overlapping its neighbours.
         let spacing = (TAU - 2.0 * edge) / clumps as f32;
+        let layered = s.whole("back.layers") >= 2 && length >= 0.85;
+        let under = if layered { UNDER_WIDTH } else { 0.95 };
         for i in 0..clumps {
             let u = (i as f32 + 0.5) / clumps as f32;
             let cut = 0.16 * vary(i, 51.0) + if i % 2 == 1 { 0.14 } else { 0.0 };
             let mut fall = make(0, u, cut);
             fall.lift += 0.03 * (i % 2) as f32;
-            let width = spacing * (0.46 + 0.4 * volume) * 0.95 * (0.92 + 0.16 * vary(i, 52.0).abs());
+            let width = spacing * (0.46 + 0.4 * volume) * under * (0.92 + 0.16 * vary(i, 52.0).abs());
             chains.extend(self.strand(&mut section, &fall, rows, width, thick, tip, false, Some(("back", -0.15, 0.2))));
+        }
+        // The over layer: narrower pointed locks lying over the seams between the large locks,
+        // standing further off the scalp and the back and ending at their own heights, so the back
+        // is a mass two layers deep with separate points in the hem. They have no chains of their
+        // own: each follows the two large locks it lies on, so the mass sways as one.
+        if layered {
+            for j in 0..clumps.saturating_sub(1) {
+                let u = (j as f32 + 1.0) / clumps as f32;
+                let cut = 0.2 + 0.22 * vary(j, 53.0).abs() + if j % 2 == 0 { 0.12 } else { 0.0 };
+                let mut fall = make(0, u, cut);
+                fall.lift += OVER_LIFT;
+                let width = spacing * (0.5 + 0.2 * volume) * (0.9 + 0.2 * vary(j, 54.0).abs());
+                let from = [section.lit.positions.len(), section.shade.positions.len(), section.light.positions.len()];
+                self.strand(&mut section, &fall, rows, width, thick, Tip::Pointed, false, None);
+                for (surface, from) in [&mut section.lit, &mut section.shade, &mut section.light].into_iter().zip(from) {
+                    for v in from..surface.positions.len() {
+                        surface.follow[v] = between(&chains, u, surface.positions[v]);
+                    }
+                }
+            }
         }
         // A shorter layer behind in the hair colour, so that no gap between the large locks shows the head; it follows the nearest lock.
         let form = Sheet { clumps: 3, tip: Tip::Round, notch: 0.05, relief: 0.0, depth: 0.012, ring: false, soft: 0.5, under: false, toward: -Vec3::Z };
