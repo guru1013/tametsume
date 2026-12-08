@@ -37,6 +37,9 @@ const WINDOW: usize = 4;
 /// Short of a drawn pose by less than this, the correction makes it up; by twice this, none of it.
 pub const SHORT_CM: f32 = 10.0;
 pub const SHORT_DEG: f32 = 15.0;
+/// Short by less than this nobody sees it, and the simulation stands as it is.
+const VISIBLE_CM: f32 = 5.0;
+const VISIBLE_DEG: f32 = 8.0;
 /// How much the correction may change from one frame to the next.
 const EASE: f32 = 0.25;
 
@@ -51,6 +54,8 @@ pub struct Load {
     /// How far short of the written pose the weapon hand and weapon are at the worst hit.
     pub hand_short_cm: f32,
     pub weapon_short_deg: f32,
+    /// Plain physics missed the hit visibly, so `snap` made it up.
+    pub corrected: bool,
 }
 
 pub fn weapon_mass(weapon: &Weapon) -> f32 {
@@ -233,7 +238,10 @@ pub fn apply(
     // A body close to managing the blow is given it, as a drawing would; one far from it is not.
     let (cm, deg) = short(poses);
     let managed = (2.0 - (cm / SHORT_CM).max(deg / SHORT_DEG)).clamp(0.0, 1.0);
-    let keep = physics.snap.clamp(0.0, 1.0) * managed;
+    // And only where plain physics misses visibly: a result that already reads is left alone.
+    let visible = cm > VISIBLE_CM || deg > VISIBLE_DEG;
+    let keep = if visible { physics.snap.clamp(0.0, 1.0) * managed } else { 0.0 };
+    load.corrected = keep > 0.0;
     if keep > 0.0 {
         for ((pose, meant), drawn) in poses.iter_mut().zip(&target).zip(drawn(&target, hits)).skip(1) {
             let x = keep * drawn;

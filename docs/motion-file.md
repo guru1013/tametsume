@@ -152,15 +152,16 @@ strength = 1.0      # 1 is an action hero; 0.5 struggles with a quick full cut
 body_mass = 55      # kg; left out, the body file's, or 55
 gravity = 1.0       # 0.4 for a floating, low-gravity feel
 amount = 1.0        # blend between the drawn motion (0) and the simulated one (1)
-snap = 1.0          # hits and held poses arrive as drawn (0 = plain simulation)
+snap = 1.0          # makes up a visible miss at hits and held poses (0 = never)
 right_hand = 0.0    # extra kg hung on a hand (a gauntlet), likewise left_hand
 torso = 0.0         # extra kg on the trunk (armour, a pack)
 ```
 
-Anime shows weight on the way and lands on the drawing. With `snap`, the hit and any held pose are
-the ones you wrote, and the lag, sag and overshoot happen between them. A body more than a little
-short at the hit (10 cm or 15 degrees) loses the correction by degrees, and by twice that has none:
-a blow meant to labour still does.
+The simulation comes first and is left alone when it reads well: missing the hit by under 5 cm
+and 8 degrees, nothing is changed. Past that, `snap` puts the hit and any held pose back as
+written (`load.corrected` says so) and the lag, sag and overshoot stay between them. A body more
+than a little short (10 cm or 15 degrees) loses the correction by degrees, and by twice that has
+none: a blow meant to labour still does.
 
 If a `<name>.body.json` sits beside the `--skeleton` file (`character.vrm` and
 `character.body.json`), its volumes give the body's mass, the weight of an arm and how thick the

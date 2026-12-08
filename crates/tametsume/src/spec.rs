@@ -218,8 +218,9 @@ pub struct Physics {
     pub gravity: f32,
     /// 0 plays the poses as written and only reports the load; 1 plays what the body manages.
     pub amount: f32,
-    /// The anime correction: hits and held poses arrive as drawn, mass showing only on the
-    /// way. It lets go when the body is far too weak for the blow. 0 is plain simulation.
+    /// The anime correction, used only when plain physics misses the hit visibly: hits and held
+    /// poses then arrive as drawn, mass showing on the way. It lets go when the body is far too
+    /// weak for the blow. 0 is plain simulation.
     pub snap: f32,
     /// Extra kilograms carried: in each hand (a gauntlet), and on the trunk (armour, a pack).
     pub right_hand: f32,
