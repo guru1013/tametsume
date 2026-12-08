@@ -1,0 +1,6 @@
+kind = "hair"
+name = "long_straight"
+wearer = "standard"
+
+[hair]
+preset = "long_straight"

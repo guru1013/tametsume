@@ -1,0 +1,74 @@
+# Hair presets: tables laid over the defaults in src/hair/spec.rs. A part file names one with
+# `preset = "..."` in `[hair]` and may set anything over it. Lengths are head heights below
+# the crown (1 is the chin); tails are measured from the tie.
+
+[bob]
+color = "#b8926b"
+shade = "#80573f"
+volume = 0.6
+bangs = { style = "parted", length = 0.53, clumps = 5, part = 0.2, cover = 0.6 }
+sides = { length = 1.1, clumps = 2, curl = 0.6 }
+back = { length = 1.12, clumps = 5, curl = 0.7, volume = 0.5, flare = 0.1 }
+
+[long_straight]
+color = "#33406b"
+shade = "#1f2748"
+volume = 0.6
+bangs = { style = "blunt", tip = "round", length = 0.48, clumps = 9, curl = 0.25 }
+sides = { length = 1.75, clumps = 3, curl = 0.1 }
+back = { length = 2.45, clumps = 5, curl = 0.1, volume = 0.45, flare = 0.0 }
+
+[ponytail]
+color = "#8e3b32"
+shade = "#5c2029"
+tie_color = "#e8c34a"
+bangs = { style = "swept", length = 0.52, clumps = 6, part = 0.4, cover = 0.25 }
+sides = { length = 1.05, clumps = 1, curl = 0.2 }
+back = { style = "gathered", clumps = 11 }
+tails = { count = 1, height = 0.75, length = 1.9, volume = 0.6, clumps = 6, curl = 0.25 }
+ahoge = { length = 0.0 }
+
+[twin_tails]
+color = "#e6b85c"
+shade = "#b57a3c"
+tie_color = "#b62a48"
+bangs = { style = "blunt", length = 0.46, clumps = 6 }
+sides = { length = 1.15, clumps = 1, curl = 0.35 }
+back = { style = "gathered", clumps = 10 }
+tails = { count = 2, height = 0.72, angle = 82, length = 2.0, volume = 0.5, clumps = 5, curl = 0.3 }
+ahoge = { length = 0.28, curl = 0.7 }
+
+[short_male]
+color = "#3a3440"
+shade = "#221d28"
+volume = 0.6
+bangs = { style = "swept", length = 0.46, clumps = 8, part = 0.5, curl = 0.1, cover = 0.6 }
+sides = { length = 0.68, clumps = 2, tip = "pointed", curl = 0.0, volume = 0.25 }
+back = { length = 0.78, clumps = 6, curl = 0.1, volume = 0.5, flare = 0.0 }
+
+[hime_cut]
+color = "#241c2e"
+shade = "#140f1c"
+volume = 0.6
+bangs = { style = "blunt", length = 0.49, clumps = 7, tip = "blunt", curl = 0.3 }
+sides = { length = 1.95, clumps = 3, tip = "pointed", curl = -0.15, volume = 0.9 }
+back = { length = 2.2, clumps = 5, tip = "pointed", curl = -0.15, volume = 0.6, flare = 0.0 }
+
+[spiky]
+ring = 0.0
+color = "#d8dde8"
+shade = "#929bb4"
+volume = 0.7
+bangs = { style = "parted", tip = "sharp", length = 0.52, clumps = 6, curl = -0.5, part = -0.15, cover = 0.4 }
+sides = { length = 0.85, clumps = 2, curl = -0.6 }
+back = { length = 0.95, clumps = 6, curl = -0.8, volume = 0.6 }
+spikes = { count = 18, length = 0.4, droop = 0.35 }
+
+[braid]
+color = "#6d4a2f"
+shade = "#46291c"
+tie_color = "#3f8f6b"
+bangs = { style = "parted", length = 0.5, clumps = 6, part = -0.3, cover = 0.35 }
+sides = { length = 1.2, clumps = 1, curl = 0.35 }
+back = { style = "gathered", clumps = 10 }
+tails = { count = 1, braid = true, height = 0.16, length = 1.9, volume = 0.55, clumps = 5 }

@@ -1,0 +1,6 @@
+kind = "hair"
+name = "ponytail"
+wearer = "standard"
+
+[hair]
+preset = "ponytail"

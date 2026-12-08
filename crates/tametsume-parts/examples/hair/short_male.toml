@@ -1,0 +1,6 @@
+kind = "hair"
+name = "short_male"
+wearer = "standard"
+
+[hair]
+preset = "short_male"

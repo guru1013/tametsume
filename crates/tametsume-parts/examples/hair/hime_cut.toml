@@ -1,0 +1,6 @@
+kind = "hair"
+name = "hime_cut"
+wearer = "standard"
+
+[hair]
+preset = "hime_cut"
