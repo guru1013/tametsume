@@ -816,6 +816,12 @@ fn strength_carries_the_weapon_as_written_and_a_load_too_heavy_falls_short() {
     assert!(!heavy(&strong), "{} cm short", short(&strong));
     assert!(heavy(&weak) && short(&weak) > short(&strong) + 10.0, "{} cm short", short(&weak));
     assert!(check(&weak, None).peak_tip_speed_mps < check(&strong, None).peak_tip_speed_mps);
+    // The anime correction: a strong enough body arrives on the drawn pose at the hit, and the
+    // weight still shows on the way there.
+    let hit = (drawn.hits[0] * crate::compile::FPS as f32).round() as usize;
+    let off = |clip: &crate::compile::Clip, i: usize| clip.poses[i].right_hand.distance(drawn.poses[i].right_hand);
+    assert!(off(&strong, hit) < 0.005, "{} m at the hit", off(&strong, hit));
+    assert!((0..strong.poses.len()).any(|i| off(&strong, i) > 0.02));
 }
 
 #[test]

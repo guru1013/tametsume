@@ -218,6 +218,9 @@ pub struct Physics {
     pub gravity: f32,
     /// 0 plays the poses as written and only reports the load; 1 plays what the body manages.
     pub amount: f32,
+    /// The anime correction: hits and held poses arrive as drawn, mass showing only on the
+    /// way. It lets go when the body is far too weak for the blow. 0 is plain simulation.
+    pub snap: f32,
     /// Extra kilograms carried: in each hand (a gauntlet), and on the trunk (armour, a pack).
     pub right_hand: f32,
     pub left_hand: f32,
@@ -226,7 +229,7 @@ pub struct Physics {
 
 impl Default for Physics {
     fn default() -> Self {
-        Self { strength: 1.0, body_mass: 55.0, gravity: 1.0, amount: 1.0, right_hand: 0.0, left_hand: 0.0, torso: 0.0 }
+        Self { strength: 1.0, body_mass: 55.0, gravity: 1.0, amount: 1.0, snap: 1.0, right_hand: 0.0, left_hand: 0.0, torso: 0.0 }
     }
 }
 

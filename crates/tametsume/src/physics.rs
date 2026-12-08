@@ -33,6 +33,11 @@ const SLACK: [f32; 3] = [0.45, 0.2, 0.9];
 /// Demand is averaged over this many frames: a single frame's spike is the keys stopping
 /// dead, not effort.
 const WINDOW: usize = 4;
+/// Short of a drawn pose by less than this, the correction makes it up; by twice this, none of it.
+pub const SHORT_CM: f32 = 10.0;
+pub const SHORT_DEG: f32 = 15.0;
+/// How much the correction may change from one frame to the next.
+const EASE: f32 = 0.25;
 
 /// What the motors were asked for, over the worst few frames.
 #[derive(Serialize, Default, Clone)]
@@ -203,10 +208,58 @@ pub fn apply(poses: &mut [Pose], physics: &Physics, weapon: &Weapon, hits: &[usi
         load.waist = load.waist.max(mean(2));
         load.legs = load.legs.max(mean(3));
     }
-    for &hit in hits.iter().filter(|&&f| f < poses.len()) {
-        let (done, meant) = (&poses[hit], &target[hit]);
-        load.hand_short_cm = load.hand_short_cm.max(done.right_hand.distance(meant.right_hand) * 100.0);
-        load.weapon_short_deg = load.weapon_short_deg.max(done.blade.angle_between(meant.blade).to_degrees());
+    // Where it counts: the hits, or every frame of a motion that has none.
+    let counted: Vec<usize> = if hits.is_empty() {
+        (0..poses.len()).collect()
+    } else {
+        hits.iter().copied().filter(|&f| f < poses.len()).collect()
+    };
+    let short = |poses: &[Pose]| {
+        counted.iter().fold((0.0f32, 0.0f32), |(cm, deg), &i| {
+            let (done, meant) = (&poses[i], &target[i]);
+            (cm.max(done.right_hand.distance(meant.right_hand) * 100.0),
+             deg.max(done.blade.angle_between(meant.blade).to_degrees()))
+        })
+    };
+    // A body close to managing the blow is given it, as a drawing would; one far from it is not.
+    let (cm, deg) = short(poses);
+    let managed = (2.0 - (cm / SHORT_CM).max(deg / SHORT_DEG)).clamp(0.0, 1.0);
+    let keep = physics.snap.clamp(0.0, 1.0) * managed;
+    if keep > 0.0 {
+        for ((pose, meant), drawn) in poses.iter_mut().zip(&target).zip(drawn(&target, hits)).skip(1) {
+            let x = keep * drawn;
+            pose.hips = pose.hips.lerp(meant.hips, x);
+            pose.chest_turn = pose.chest_turn.lerp(meant.chest_turn, x);
+            pose.waist_turn = pose.waist_turn.lerp(meant.waist_turn, x);
+            pose.right_hand = pose.right_hand.lerp(meant.right_hand, x);
+            pose.left_hand = pose.left_hand.lerp(meant.left_hand, x);
+            pose.blade = pose.blade.lerp(meant.blade, x).normalize_or(meant.blade);
+            pose.left_blade = pose.left_blade.lerp(meant.left_blade, x).normalize_or(meant.left_blade);
+        }
     }
+    (load.hand_short_cm, load.weapon_short_deg) = short(poses);
     load
+}
+
+/// How much each frame is one the eye rests on: 1 at a hit and once a pose is held, easing off
+/// on both sides so that nothing jumps.
+fn drawn(target: &[Pose], hits: &[usize]) -> Vec<f32> {
+    let mut still = 0;
+    let mut weight: Vec<f32> = (0..target.len())
+        .map(|i| {
+            let (a, b) = (&target[i.saturating_sub(1)], &target[i]);
+            let resting = a.right_hand.distance(b.right_hand) < 0.006
+                && a.hips.distance(b.hips) < 0.006
+                && a.blade.angle_between(b.blade) < 0.03;
+            still = if resting { still + 1 } else { 0 };
+            if hits.contains(&i) { 1.0 } else { (still as f32 / 6.0).min(1.0) }
+        })
+        .collect();
+    for i in 1..weight.len() {
+        weight[i] = weight[i].max(weight[i - 1] - EASE);
+    }
+    for i in (1..weight.len()).rev() {
+        weight[i - 1] = weight[i - 1].max(weight[i] - EASE);
+    }
+    weight
 }

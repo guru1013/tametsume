@@ -152,9 +152,15 @@ strength = 1.0      # 1 is an action hero; 0.5 struggles with a quick full cut
 body_mass = 55      # kg
 gravity = 1.0       # 0.4 for a floating, low-gravity feel
 amount = 1.0        # blend between the drawn motion (0) and the simulated one (1)
+snap = 1.0          # hits and held poses arrive as drawn (0 = plain simulation)
 right_hand = 0.0    # extra kg hung on a hand (a gauntlet), likewise left_hand
 torso = 0.0         # extra kg on the trunk (armour, a pack)
 ```
+
+Anime shows weight on the way and lands on the drawing. With `snap`, the hit and any held pose are
+the ones you wrote, and the lag, sag and overshoot happen between them. A body more than a little
+short at the hit (10 cm or 15 degrees) loses the correction by degrees, and by twice that has none:
+a blow meant to labour still does.
 
 The report's `load` gives what the motion asked of the arms, wrists, waist and legs, as a multiple
 of what they have, and how far the hand and weapon fell short. Anime timing asks for more than a

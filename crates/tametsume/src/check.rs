@@ -587,7 +587,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     }
 
     if let Some(load) = &clip.load
-        && (load.hand_short_cm > 10.0 || load.weapon_short_deg > 15.0)
+        && (load.hand_short_cm > crate::physics::SHORT_CM || load.weapon_short_deg > crate::physics::SHORT_DEG)
     {
         let part = [("arm", load.arm), ("wrist", load.wrist), ("waist", load.waist), ("legs", load.legs)]
             .into_iter()
