@@ -133,7 +133,9 @@ Override from the command line: `--set punch=0.2 --set step_fps=12`, or `--weigh
 - Hands never leave a human range. If no arm can hold the `blade` you wrote, the weapon is
   turned as far as it must be and the report says so, with the direction it used.
 - One file fits characters of any size: positions are scaled to the target skeleton.
-  `python tools/extract_skeleton.py model.vrm skel.json`, then `--skeleton skel.json`.
+  `--skeleton model.vrm` reads a VRM 0.x or 1.0 file (or a VRoid `.glb`) directly.
+  Clips are written facing -Z, as VRM 0.x does; the Godot scripts do not yet turn them for a
+  VRM 1.0 model.
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.
 - `spin` turns the whole character, feet and weapons included.
 

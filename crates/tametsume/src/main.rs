@@ -1,4 +1,4 @@
-//! `tametsume <motion.toml>... [--out dir] [--skeleton skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]`
+//! `tametsume <motion.toml>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]`
 //! `tametsume mcp` serves the Model Context Protocol on stdin and stdout.
 
 use tametsume::compile::{Clip, FPS, join};
@@ -6,7 +6,7 @@ use tametsume::skeleton::Skeleton;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume <motion.toml>... [--out dir] [--skeleton skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]
+const USAGE: &str = "usage: tametsume <motion.toml>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]
        tametsume mcp";
 
 fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
@@ -51,8 +51,7 @@ fn run() -> Result<bool, String> {
             "--out" => out = args.next().ok_or(USAGE)?.into(),
             "--skeleton" => {
                 let path = args.next().ok_or(USAGE)?;
-                let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
-                skeleton = Skeleton::load(&text).map_err(|e| format!("{path}: {e}"))?;
+                skeleton = Skeleton::open(path.as_ref())?;
             }
             "--video" => video = true,
             // One more video: the given motions in order, each cut at its `cancel`.

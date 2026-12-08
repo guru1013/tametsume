@@ -1,6 +1,8 @@
-//! VRoid (`J_Bip_*`) humanoid in its T-pose: feet at y = 0, facing -Z, right hand toward +X.
+//! A humanoid in its T-pose: feet at y = 0, facing -Z, right hand toward +X. Joints carry
+//! VRoid's `J_Bip_*` names; a VRM file maps its own bones onto them.
 
-use glam::Vec3;
+use glam::{Mat4, Quat, Vec3};
+use serde_json::Value;
 
 macro_rules! bones {
     ($($id:ident = $name:literal, $parent:expr, $pos:expr;)*) => {
@@ -95,10 +97,34 @@ impl Default for Skeleton {
 }
 
 impl Skeleton {
-    /// `{"J_Bip_C_Hips": [x, y, z], ...}` as written by `tools/extract_skeleton.py`.
+    /// A character file: `.vrm` / `.glb`, or the joint positions as JSON.
+    pub fn open(path: &std::path::Path) -> Result<Self, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let loaded = if bytes.starts_with(b"glTF") {
+            joints_of(&bytes).and_then(Self::from_joints)
+        } else {
+            std::str::from_utf8(&bytes).map_err(|e| e.to_string()).and_then(Self::load)
+        };
+        loaded.map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// `{"J_Bip_C_Hips": [x, y, z], ...}`.
     pub fn load(text: &str) -> Result<Self, String> {
-        let map: std::collections::HashMap<String, [f32; 3]> =
-            serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let map: Joints = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        // Joint positions written down by hand or by another tool must face the same way:
+        // turned round, every pose still compiles and every one is wrong.
+        let (left, right) = (map.get(NAMES[Bone::LHand as usize]), map.get(NAMES[Bone::RHand as usize]));
+        if let (Some(l), Some(r)) = (left, right)
+            && r[0] < l[0]
+        {
+            return Err("the skeleton faces +Z (its right hand is toward -X); turn it half round, \
+                        negating x and z, or give the .vrm file itself"
+                .into());
+        }
+        Self::from_joints(map)
+    }
+
+    fn from_joints(map: Joints) -> Result<Self, String> {
         let mut skeleton = Self::default();
         let reference = Self::default();
         for (i, name) in NAMES.iter().enumerate() {
@@ -119,4 +145,126 @@ impl Skeleton {
     pub fn offset(&self, bone: usize) -> Vec3 {
         self.rest[bone] - self.rest[PARENTS[bone] as usize]
     }
+}
+
+type Joints = std::collections::HashMap<String, [f32; 3]>;
+
+/// The VRM humanoid name of a `J_Bip_*` joint. VRM 0 calls the three thumb joints
+/// proximal, intermediate and distal; VRM 1 calls them metacarpal, proximal and distal.
+pub(crate) fn vrm_name(joint: &str, vrm1: bool) -> String {
+    let rest = &joint["J_Bip_".len()..];
+    let (side, part) = rest.split_once('_').unwrap_or(("C", rest));
+    let side = match side {
+        "L" => "left",
+        "R" => "right",
+        _ => "",
+    };
+    let (part, number) = match part.chars().last() {
+        Some(c @ '1'..='3') => (&part[..part.len() - 1], Some(c)),
+        _ => (part, None),
+    };
+    let part = if part == "ToeBase" { "Toes" } else { part };
+    let segment = number.map_or("", |n| match (part == "Thumb" && vrm1, n) {
+        (true, '1') => "Metacarpal",
+        (true, '2') | (false, '1') => "Proximal",
+        (false, '2') => "Intermediate",
+        _ => "Distal",
+    });
+    let name = format!("{side}{part}{segment}");
+    // `hips`, `upperChest`: no side means the name starts small.
+    let mut chars = name.chars();
+    chars.next().map_or(String::new(), |c| c.to_ascii_lowercase().to_string() + chars.as_str())
+}
+
+/// T-pose joint positions of a binary glTF, turned to face -Z.
+fn joints_of(bytes: &[u8]) -> Result<Joints, String> {
+    let word = |at: usize| -> Option<usize> {
+        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
+    };
+    let json = word(12)
+        .and_then(|length| bytes.get(20..20 + length))
+        .ok_or("not a binary glTF file")?;
+    let gltf: Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    let nodes = gltf["nodes"].as_array().ok_or("the file has no nodes")?;
+
+    let mut parent = vec![None; nodes.len()];
+    for (i, node) in nodes.iter().enumerate() {
+        for child in node["children"].as_array().into_iter().flatten() {
+            if let Some(slot) = child.as_u64().and_then(|c| parent.get_mut(c as usize)) {
+                *slot = Some(i);
+            }
+        }
+    }
+    let local = |node: &Value| {
+        let list = |key: &str| -> Option<Vec<f32>> {
+            node[key].as_array().map(|a| a.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect())
+        };
+        if let Some(m) = list("matrix").filter(|m| m.len() == 16) {
+            return Mat4::from_cols_slice(&m);
+        }
+        let vec3 = |key: &str, or: Vec3| list(key).filter(|v| v.len() == 3).map_or(or, |v| Vec3::new(v[0], v[1], v[2]));
+        let turn = list("rotation")
+            .filter(|v| v.len() == 4)
+            .map_or(Quat::IDENTITY, |v| Quat::from_xyzw(v[0], v[1], v[2], v[3]));
+        Mat4::from_scale_rotation_translation(vec3("scale", Vec3::ONE), turn, vec3("translation", Vec3::ZERO))
+    };
+    let position = |mut at: usize| {
+        let mut m = local(&nodes[at]);
+        // A file whose nodes are their own ancestors stops here instead of never.
+        for _ in 0..nodes.len() {
+            let Some(up) = parent[at] else { break };
+            at = up;
+            m = local(&nodes[at]) * m;
+        }
+        m.w_axis.truncate()
+    };
+
+    // The VRM bone map where there is one, else VRoid's node names.
+    let vrm1 = &gltf["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"];
+    let vrm0 = &gltf["extensions"]["VRM"]["humanoid"]["humanBones"];
+    let node_of = |joint: &str| -> Option<usize> {
+        let at = if let Some(bones) = vrm1.as_object() {
+            bones.get(&vrm_name(joint, true))?["node"].as_u64()
+        } else if let Some(bones) = vrm0.as_array() {
+            let name = vrm_name(joint, false);
+            bones.iter().find(|b| b["bone"] == name.as_str())?["node"].as_u64()
+        } else {
+            nodes.iter().position(|n| n["name"] == joint).map(|i| i as u64)
+        };
+        at.map(|i| i as usize).filter(|&i| i < nodes.len())
+    };
+    let mut joints: Vec<Option<Vec3>> = NAMES.iter().map(|n| node_of(n).map(&position)).collect();
+    if joints.iter().all(Option::is_none) {
+        return Err("no humanoid found: expected a VRM file or VRoid's `J_Bip_*` bones".into());
+    }
+
+    // VRM lets a model leave these out. Put them where they would be.
+    use Bone::*;
+    let between = |joints: &mut Vec<Option<Vec3>>, at: Bone, a: Bone, b: Bone, t: f32| {
+        if let (None, Some(a), Some(b)) = (joints[at as usize], joints[a as usize], joints[b as usize]) {
+            joints[at as usize] = Some(a.lerp(b, t));
+        }
+    };
+    between(&mut joints, Chest, Spine, Neck, 0.35);
+    between(&mut joints, UpperChest, Chest, Neck, 0.45);
+    between(&mut joints, LShoulder, UpperChest, LUpperArm, 0.2);
+    between(&mut joints, RShoulder, UpperChest, RUpperArm, 0.2);
+
+    let (Some(left), Some(right)) = (joints[LHand as usize], joints[RHand as usize]) else {
+        return Err("the humanoid has no hands".into());
+    };
+    // VRM 1 faces +Z and VRM 0 faces -Z; which hand is on which side says which this is.
+    let turn = if right.x < left.x { Vec3::new(-1.0, 1.0, -1.0) } else { Vec3::ONE };
+    let forward = Vec3::NEG_Z;
+    for (toe, foot) in [(LToe, LFoot), (RToe, RFoot)] {
+        if let (None, Some(f)) = (joints[toe as usize], joints[foot as usize]) {
+            let ankle = (f * turn).y;
+            joints[toe as usize] = Some((f * turn + forward * ankle + Vec3::NEG_Y * ankle * 0.6) * turn);
+        }
+    }
+    Ok(NAMES
+        .iter()
+        .zip(joints)
+        .filter_map(|(name, p)| Some((name.to_string(), (p? * turn).to_array())))
+        .collect())
 }

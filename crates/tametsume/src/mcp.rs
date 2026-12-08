@@ -80,7 +80,7 @@ fn tools() -> Value {
                 "toml": { "type": "string", "description": "The motion file's text. Saved as <out>/<name>.toml, where a later motion's `after` can find it." },
                 "path": { "type": "string", "description": "A motion file on disk, instead of `toml`." },
                 "out": { "type": "string", "description": "Output directory, default `out`." },
-                "skeleton": { "type": "string", "description": "A character's .skel.json." },
+                "skeleton": { "type": "string", "description": "The character: its .vrm or .glb file, or joint positions as JSON." },
                 "set": { "type": "object", "additionalProperties": { "type": "number" }, "description": "Overrides of `[feel]` values." },
                 "moments": { "type": "array", "items": { "type": "number" }, "description": "Times in seconds to also show large, from two sides. Look at the hit." },
                 "sheet": { "type": "boolean", "description": "Return the contact sheet image, default true." }
@@ -114,10 +114,7 @@ fn compile(args: &Value) -> Result<Vec<Value>, String> {
     // The caller may not share the server's directory, so the paths reported are whole.
     let out = std::path::absolute(args["out"].as_str().unwrap_or("out")).map_err(|e| e.to_string())?;
     let skeleton = match args["skeleton"].as_str() {
-        Some(path) => {
-            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            Skeleton::load(&text).map_err(|e| format!("{path}: {e}"))?
-        }
+        Some(path) => Skeleton::open(path.as_ref())?,
         None => Skeleton::default(),
     };
     let set: Vec<(String, f32)> = args["set"]

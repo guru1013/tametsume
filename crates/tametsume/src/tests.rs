@@ -637,3 +637,71 @@ fn a_pop_just_after_a_cancel_is_blamed_on_the_motion_cancelled_out_of() {
     let early = report.issues.iter().find(|i| i.code == "limb_pop" && i.message.contains("`cancel`"));
     assert!(early.is_some(), "{:?}", report.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
 }
+
+/// A binary glTF whose nodes sit at the built-in joints, named as a VRM file might name them:
+/// anything at all, with the humanoid map saying which is which.
+fn vrm_file(vrm1: bool, left_out: &[&str]) -> std::path::PathBuf {
+    let body = Skeleton::default();
+    let turn = if vrm1 { [-1.0, 1.0, -1.0] } else { [1.0, 1.0, 1.0] };
+    let mut nodes = Vec::new();
+    let mut bones = Vec::new();
+    for (i, name) in crate::skeleton::NAMES.iter().enumerate() {
+        let p = body.rest[i];
+        let at = [p.x * turn[0], p.y, p.z * turn[2]];
+        nodes.push(serde_json::json!({ "name": format!("node{i}"), "translation": at }));
+        let bone = crate::skeleton::vrm_name(name, vrm1);
+        if !left_out.contains(&bone.as_str()) {
+            bones.push((bone, i));
+        }
+    }
+    let extensions = if vrm1 {
+        let map: serde_json::Map<_, _> =
+            bones.into_iter().map(|(b, i)| (b, serde_json::json!({ "node": i }))).collect();
+        serde_json::json!({ "VRMC_vrm": { "humanoid": { "humanBones": map } } })
+    } else {
+        let list: Vec<_> = bones.into_iter().map(|(b, i)| serde_json::json!({ "bone": b, "node": i })).collect();
+        serde_json::json!({ "VRM": { "humanoid": { "humanBones": list } } })
+    };
+    let mut json = serde_json::to_vec(&serde_json::json!({ "nodes": nodes, "extensions": extensions })).unwrap();
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let mut bytes = b"glTF".to_vec();
+    for word in [2, 20 + json.len() as u32, json.len() as u32, 0x4E4F_534A] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend(json);
+    let path = std::env::temp_dir()
+        .join(format!("tametsume-{}-{vrm1}-{}.vrm", std::process::id(), left_out.len()));
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn either_vrm_version_gives_the_same_skeleton_facing_the_same_way() {
+    let body = Skeleton::default();
+    for vrm1 in [false, true] {
+        let path = vrm_file(vrm1, &[]);
+        let read = Skeleton::open(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        for (i, (a, b)) in read.rest.iter().zip(body.rest).enumerate() {
+            assert!(a.distance(b) < 1e-5, "vrm1 {vrm1}, {}: {a} not {b}", crate::skeleton::NAMES[i]);
+        }
+    }
+    // A model may leave out the optional bones.
+    let path = vrm_file(true, &["upperChest", "leftShoulder", "rightShoulder", "leftToes", "rightToes"]);
+    let read = Skeleton::open(&path).unwrap();
+    std::fs::remove_file(&path).ok();
+    let toe = read.rest[Bone::LToe as usize];
+    assert!(toe.z < read.rest[Bone::LFoot as usize].z && toe.y < 0.06, "{toe}");
+}
+
+#[test]
+fn a_skeleton_facing_backwards_is_refused() {
+    let body = Skeleton::default();
+    let turned: std::collections::HashMap<_, _> = crate::skeleton::NAMES
+        .iter()
+        .zip(body.rest)
+        .map(|(n, p)| (*n, [-p.x, p.y, -p.z]))
+        .collect();
+    let error = Skeleton::load(&serde_json::to_string(&turned).unwrap()).err().unwrap();
+    assert!(error.contains("+Z"), "{error}");
+}
