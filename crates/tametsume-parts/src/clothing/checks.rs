@@ -1,0 +1,858 @@
+//! The checks. They pose the figure themselves: the skin and the cloth are each skinned with
+//! their own weights, and every test is a ray against the cloth the skin would have to cross.
+
+use super::form::{Form, Weights};
+use super::garments::{Outfit, Role, Sheet};
+use crate::{BONES, Issue, Wearer};
+use glam::{Mat4, Quat, Vec3, vec3};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+
+pub const MAX_TRIANGLES: usize = 14_000;
+pub const MAX_TOTAL_TRIANGLES: usize = 40_000;
+
+/// A pile of triangles with a grid to find them by.
+pub struct Tris {
+    tri: Vec<[Vec3; 3]>,
+    normal: Vec<Vec3>,
+    owner: Vec<u32>,
+    cells: HashMap<[i32; 3], Vec<u32>>,
+}
+
+const CELL: f32 = 0.04;
+
+fn cell(p: Vec3) -> [i32; 3] {
+    [(p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32, (p.z / CELL).floor() as i32]
+}
+
+/// Where along a ray a triangle is, if it is.
+fn hit(from: Vec3, d: Vec3, t: &[Vec3; 3]) -> Option<f32> {
+    let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+    let h = d.cross(e2);
+    let a = e1.dot(h);
+    if a.abs() < 1e-12 {
+        return None;
+    }
+    let f = 1.0 / a;
+    let s = from - t[0];
+    let u = f * s.dot(h);
+    if !(-1e-4..=1.0001).contains(&u) {
+        return None;
+    }
+    let q = s.cross(e1);
+    let v = f * d.dot(q);
+    if v < -1e-4 || u + v > 1.0002 {
+        return None;
+    }
+    Some(f * e2.dot(q))
+}
+
+impl Tris {
+    /// `facing` says which way the front of each triangle is, roughly.
+    pub fn new(items: impl Iterator<Item = ([Vec3; 3], Vec3, u32)>) -> Tris {
+        let mut out = Tris { tri: Vec::new(), normal: Vec::new(), owner: Vec::new(), cells: HashMap::new() };
+        for (t, facing, owner) in items {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            if n.length_squared() < 1e-14 {
+                continue;
+            }
+            let n = n.normalize();
+            let n = if n.dot(facing) < 0.0 { -n } else { n };
+            let id = out.tri.len() as u32;
+            let low = cell(t[0].min(t[1]).min(t[2]));
+            let high = cell(t[0].max(t[1]).max(t[2]));
+            for x in low[0]..=high[0] {
+                for y in low[1]..=high[1] {
+                    for z in low[2]..=high[2] {
+                        out.cells.entry([x, y, z]).or_default().push(id);
+                    }
+                }
+            }
+            out.tri.push([t[0], t[1], t[2]]);
+            out.normal.push(n);
+            out.owner.push(owner);
+        }
+        out
+    }
+
+    /// Every hit on the segment `from + d t`, `t` in `[t0, t1]`: `(t, owner, facing)`.
+    pub fn along(&self, from: Vec3, d: Vec3, t0: f32, t1: f32, mut each: impl FnMut(f32, u32, f32)) {
+        let (a, b) = (from + d * t0, from + d * t1);
+        let (low, high) = (cell(a.min(b)), cell(a.max(b)));
+        let mut seen: Vec<u32> = Vec::new();
+        for x in low[0]..=high[0] {
+            for y in low[1]..=high[1] {
+                for z in low[2]..=high[2] {
+                    let Some(list) = self.cells.get(&[x, y, z]) else { continue };
+                    for &id in list {
+                        if seen.contains(&id) {
+                            continue;
+                        }
+                        seen.push(id);
+                        if let Some(t) = hit(from, d, &self.tri[id as usize]) {
+                            if t >= t0 && t <= t1 {
+                                each(t, self.owner[id as usize], self.normal[id as usize].dot(d));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What lies over and under a bit of skin or cloth.
+#[derive(Default, Clone, Copy)]
+pub struct Probe {
+    /// The nearest cloth facing the same way at or above it: how far, whose.
+    pub above: Option<(f32, u32)>,
+    /// The nearest cloth below it facing the same way: how deep, whose.
+    pub below: Option<(f32, u32)>,
+}
+
+pub fn probe(cloth: &Tris, p: Vec3, n: Vec3, depth: f32, reach: f32) -> Probe {
+    let mut out = Probe::default();
+    cloth.along(p, n, -depth, reach, |t, owner, facing| {
+        if facing < 0.25 {
+            return;
+        }
+        if t >= -0.0012 {
+            if out.above.is_none_or(|a| t < a.0) {
+                out.above = Some((t, owner));
+            }
+        } else if out.below.is_none_or(|b| -t < b.0) {
+            out.below = Some((-t, owner));
+        }
+    });
+    out
+}
+
+// ---- Posing ---------------------------------------------------------------------------------------
+
+pub struct Pose {
+    pub name: &'static str,
+    /// Bone name, axis and degrees, turned about the bone's joint.
+    pub turns: Vec<(&'static str, char, f32)>,
+}
+
+pub fn poses() -> Vec<Pose> {
+    let both = |bone: &'static str, axis: char, d: f32| [(bone, axis, d)];
+    let _ = both;
+    vec![
+        Pose { name: "raise_arm", turns: vec![("leftUpperArm", 'z', -105.0), ("rightUpperArm", 'z', 105.0)] },
+        Pose { name: "arms_forward", turns: vec![("leftUpperArm", 'x', 80.0), ("rightUpperArm", 'x', 80.0), ("leftLowerArm", 'x', 75.0), ("rightLowerArm", 'x', 75.0)] },
+        Pose { name: "lift_knee", turns: vec![("leftUpperLeg", 'x', 88.0), ("leftLowerLeg", 'x', -100.0), ("leftFoot", 'x', 15.0)] },
+        Pose {
+            name: "crouch",
+            turns: vec![
+                ("leftUpperLeg", 'x', 95.0), ("rightUpperLeg", 'x', 95.0), ("leftLowerLeg", 'x', -125.0), ("rightLowerLeg", 'x', -125.0),
+                ("leftFoot", 'x', 30.0), ("rightFoot", 'x', 30.0), ("spine", 'x', -25.0), ("chest", 'x', -10.0),
+            ],
+        },
+        Pose {
+            name: "walk",
+            turns: vec![
+                ("leftUpperLeg", 'x', 33.0), ("rightUpperLeg", 'x', -24.0), ("rightLowerLeg", 'x', -22.0), ("leftLowerLeg", 'x', -6.0),
+                ("leftUpperArm", 'x', -22.0), ("rightUpperArm", 'x', 22.0), ("rightFoot", 'x', 10.0),
+            ],
+        },
+        Pose { name: "wide_step", turns: vec![("leftUpperLeg", 'z', -32.0), ("rightUpperLeg", 'z', 32.0), ("leftUpperArm", 'z', -25.0), ("rightUpperArm", 'z', 25.0)] },
+    ]
+}
+
+pub struct Rig {
+    rest: Vec<Vec3>,
+}
+
+impl Rig {
+    pub fn new(wearer: &Wearer) -> Result<Rig, String> {
+        let rest = BONES.iter().map(|b| wearer.joint(b.0).ok_or_else(|| format!("no joint `{}`", b.0))).collect::<Result<_, _>>()?;
+        Ok(Rig { rest })
+    }
+
+    /// The matrix each bone moves rest points by.
+    pub fn matrices(&self, pose: &Pose) -> Vec<Mat4> {
+        let mut all: Vec<Mat4> = Vec::with_capacity(BONES.len());
+        for (i, &(name, parent)) in BONES.iter().enumerate() {
+            let mut local = Mat4::IDENTITY;
+            for &(bone, axis, degrees) in &pose.turns {
+                if bone == name {
+                    let r = degrees.to_radians();
+                    let q = match axis {
+                        'x' => Quat::from_rotation_x(r),
+                        'y' => Quat::from_rotation_y(r),
+                        _ => Quat::from_rotation_z(r),
+                    };
+                    let j = self.rest[i];
+                    local = Mat4::from_translation(j) * Mat4::from_quat(q) * Mat4::from_translation(-j);
+                }
+            }
+            let up = BONES.iter().position(|b| b.0 == parent).map_or(Mat4::IDENTITY, |k| all[k]);
+            all.push(up * local);
+        }
+        all
+    }
+}
+
+pub fn skin(m: &[Mat4], w: &Weights, p: Vec3, n: Vec3) -> (Vec3, Vec3) {
+    let (mut q, mut r) = (Vec3::ZERO, Vec3::ZERO);
+    for &(b, k) in w {
+        if k > 0.0 {
+            q += m[b as usize].transform_point3(p) * k;
+            r += m[b as usize].transform_vector3(n) * k;
+        }
+    }
+    (q, r.normalize_or(n))
+}
+
+// ---- The skin to be tested --------------------------------------------------------------------
+
+pub struct Sample {
+    pub p: Vec3,
+    pub n: Vec3,
+    pub w: Weights,
+    pub area: Option<(&'static str, f32)>,
+}
+
+pub struct Body {
+    pub samples: Vec<Sample>,
+    /// For each face of the mesh: is it on an arm?
+    face_arm: Vec<bool>,
+    /// Every distinct corner of the body mesh, with weights, and the triangles on them.
+    corners: Vec<(Vec3, Vec3, Weights)>,
+    faces: Vec<[u32; 3]>,
+}
+
+impl Body {
+    pub fn new(wearer: &Wearer, form: &Form) -> Body {
+        let (faces, _) = wearer.body.mesh(0.009);
+        let mut found: HashMap<[i64; 3], u32> = HashMap::new();
+        let mut corners: Vec<(Vec3, Vec3, Weights)> = Vec::new();
+        let mut out = Vec::new();
+        for (positions, normals) in faces {
+            let mut ids = [0u32; 3];
+            for k in 0..3 {
+                let p = positions[k];
+                let key = [p.x, p.y, p.z].map(|v| (v * 2e4).round() as i64);
+                ids[k] = *found.entry(key).or_insert_with(|| {
+                    corners.push((p, normals[k], form.skin_weights(p)));
+                    corners.len() as u32 - 1
+                });
+            }
+            out.push(ids);
+        }
+        let mut cells: HashMap<[i32; 3], ()> = HashMap::new();
+        let mut samples = Vec::new();
+        for &(p, n, w) in &corners {
+            let c = [(p.x / 0.0075).floor() as i32, (p.y / 0.0075).floor() as i32, (p.z / 0.0075).floor() as i32];
+            if cells.insert(c, ()).is_some() {
+                continue;
+            }
+            samples.push(Sample { p, n, w, area: form.area(p) });
+        }
+        let face_arm = out.iter().map(|f| {
+            let c = (corners[f[0] as usize].0 + corners[f[1] as usize].0 + corners[f[2] as usize].0) / 3.0;
+            form.arm(c) < form.body(c)
+        }).collect();
+        Body { samples, face_arm, corners, faces: out }
+    }
+
+    /// Edges of the bare body that a pose pulls to over twice their length: the rig's own limit.
+    fn stretched(&self, m: &[Mat4]) -> usize {
+        let moved: Vec<Vec3> = self.corners.iter().map(|c| skin(m, &c.2, c.0, c.1).0).collect();
+        let mut count = 0;
+        for f in &self.faces {
+            for k in 0..3 {
+                let (a, b) = (f[k] as usize, f[(k + 1) % 3] as usize);
+                let (before, after) = (self.corners[a].0.distance(self.corners[b].0), moved[a].distance(moved[b]));
+                if before > 0.001 && after > before * 3.0 && after - before > 0.05 {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    fn posed(&self, m: &[Mat4]) -> Tris {
+        let moved: Vec<(Vec3, Vec3)> = self.corners.iter().map(|c| skin(m, &c.2, c.0, c.1)).collect();
+        Tris::new(self.faces.iter().zip(&self.face_arm).map(|(f, &arm)| ([moved[f[0] as usize].0, moved[f[1] as usize].0, moved[f[2] as usize].0], moved[f[0] as usize].1 + moved[f[1] as usize].1 + moved[f[2] as usize].1, arm as u32)))
+    }
+}
+
+/// Cloth, moved by `m`, as triangles: the pieces that stand for the garment (not drawn creases).
+fn cloth_tris(outfit: &Outfit, m: Option<&[Mat4]>, keep: impl Fn(&Sheet) -> bool) -> Tris {
+    let mut items = Vec::new();
+    for s in outfit.sheets.iter().filter(|s| s.role != Role::Fold && keep(s)) {
+        let moved: Vec<(Vec3, Vec3)> = match m {
+            Some(m) => s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights).map(|((&p, &n), w)| skin(m, w, p, n)).collect(),
+            None => s.mesh.positions.iter().copied().zip(s.mesh.normals.iter().copied()).collect(),
+        };
+        for t in s.mesh.indices.chunks(3) {
+            let corner = |k: usize| moved[t[k] as usize];
+            items.push(([corner(0).0, corner(1).0, corner(2).0], corner(0).1 + corner(1).1 + corner(2).1, s.garment as u32 | (s.drape as u32) << 16));
+        }
+    }
+    Tris::new(items.into_iter())
+}
+
+fn label(outfit: &Outfit, g: u32) -> String {
+    let g = g & 0xffff;
+    format!("garment {} ({})", g + 1, outfit.garments[g as usize].kind.name())
+}
+
+pub struct Verdict {
+    pub issues: Vec<Issue>,
+    pub metrics: Value,
+    pub covers: Vec<Value>,
+}
+
+fn issue(level: &'static str, code: &'static str, message: String) -> Issue {
+    Issue { level, code, message }
+}
+
+/// Skin that comes through the cloth: bare skin samples whose cloth lies below them.
+fn pokes(outfit: &Outfit, body: &Body, covered: &[bool], m: Option<&[Mat4]>, creased: Option<&Tris>) -> (BTreeMap<u32, (usize, f32)>, Vec<Option<(usize, f32)>>) {
+    let cloth = cloth_tris(outfit, m, |_| true);
+    let mut per: BTreeMap<u32, (usize, f32)> = BTreeMap::new();
+    let mut at = vec![None; body.samples.len()];
+    for (i, s) in body.samples.iter().enumerate() {
+        if s.area.is_none() || !covered[i] {
+            continue;
+        }
+        let (p, n) = match m {
+            Some(m) => skin(m, &s.w, s.p, s.n),
+            None => (s.p, s.n),
+        };
+        // In a crease the skin is inside the other limb, whatever the cloth does.
+        if let Some(b) = creased {
+            let mut inside = false;
+            b.along(p, n, 0.003, 0.03, |_, _, facing| inside |= facing < -0.2);
+            if inside {
+                continue;
+            }
+        }
+        let r = probe(&cloth, p, n, 0.03, 0.15);
+        if r.above.is_none() {
+            if let Some((depth, owner)) = r.below {
+                // A hanging hem that an arm rests in is `arm_in_cloth`, not skin through cloth.
+                if owner >> 16 != 0 && s.area.is_some_and(|a| a.0.contains("Arm") || a.0.contains("Hand")) {
+                    continue;
+                }
+                // Posed, skin in the fold of a hip or knee is counted apart (bit 8).
+                let fold = if m.is_some() && outfit.form.in_fold(s.p) { 0x100 } else { 0 };
+                let owner = owner & 0xff;
+                let e = per.entry(owner | fold).or_insert((0, 0.0));
+                e.0 += 1;
+                e.1 = e.1.max(depth);
+                at[i] = Some((owner as usize, depth));
+            }
+        }
+    }
+    (per, at)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    Plain,
+    /// Where a bent joint folds the body onto itself.
+    Fold,
+}
+
+/// Cloth that lies inside the skin it is fitted to: per garment, places, deepest, first area.
+fn cloth_in_skin(outfit: &Outfit, body: &Body, m: Option<&[Mat4]>, kind: Option<Fault>) -> BTreeMap<u32, (usize, f32, &'static str, Vec3)> {
+    let form = &outfit.form;
+    let wherever = |p: Vec3, arm: bool| {
+        let q = form.skin_point(p, arm);
+        let f = |v: Vec3| if arm { form.arm(v) } else { form.body(v) };
+        let h = 0.002;
+        let g = vec3(f(q + Vec3::X * h) - f(q - Vec3::X * h), f(q + Vec3::Y * h) - f(q - Vec3::Y * h), f(q + Vec3::Z * h) - f(q - Vec3::Z * h));
+        (q, g.normalize_or(Vec3::Y), form.skin_weights(q))
+    };
+    let skin_tris = m.map(|m| body.posed(m));
+    let mut out: BTreeMap<u32, (usize, f32, &'static str, Vec3)> = BTreeMap::new();
+    for s in outfit.sheets.iter().filter(|s| s.role != Role::Fold && !s.drape) {
+        let moved: Vec<(Vec3, Vec3)> = match m {
+            Some(m) => s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights).map(|((&p, &n), w)| skin(m, w, p, n)).collect(),
+            None => s.mesh.positions.iter().copied().zip(s.mesh.normals.iter().copied()).collect(),
+        };
+        let mut points: Vec<(usize, Vec3, Vec3, Vec3)> = (0..moved.len()).map(|i| (i, moved[i].0, moved[i].1, s.mesh.positions[i])).collect();
+        // At rest the cloth is built on the field, so its corners say it all; a triangle's
+        // middle only matters when it has been moved by the skinning.
+        for t in s.mesh.indices.chunks(3).filter(|_| m.is_some()) {
+            let c = (moved[t[0] as usize].0 + moved[t[1] as usize].0 + moved[t[2] as usize].0) / 3.0;
+            let n = (moved[t[0] as usize].1 + moved[t[1] as usize].1 + moved[t[2] as usize].1).normalize_or(Vec3::Y);
+            let rest = (s.mesh.positions[t[0] as usize] + s.mesh.positions[t[1] as usize] + s.mesh.positions[t[2] as usize]) / 3.0;
+            points.push((t[0] as usize, c, n, rest));
+        }
+        for (_, q, n, at) in points {
+            // Cloth that starts inside another part of the body (a sleeve's cap in the chest)
+            // is not seen, and is not skin through cloth.
+            if (s.arm && form.body(at) < 0.003) || (!s.arm && form.arm(at) < 0.003) {
+                continue;
+            }
+            let here = if !s.arm && form.in_fold(at) { Fault::Fold } else { Fault::Plain };
+            if kind.is_some_and(|k| k != here) {
+                continue;
+            }
+            // Where the skin beneath is itself pressed into another part of the body (the calf
+            // against the thigh), the cloth goes in with it.
+            if let Some(tris) = &skin_tris {
+                let (q0, n0, w0) = wherever(at, s.arm);
+                let (sq, sn) = skin(m.unwrap(), &w0, q0, n0);
+                let mut buried = false;
+                tris.along(sq, sn, 0.004, 0.03, |_, _, facing| buried |= facing > 0.25 || facing < -0.2);
+                if buried {
+                    continue;
+                }
+            }
+            let depth = match &skin_tris {
+                None => {
+                    let d = if s.arm { form.arm(q) } else { form.body(q) };
+                    // The rest skin is exactly the field; a mesh of it is not.
+                    if d < -0.0012 { Some(-d) } else { None }
+                }
+                Some(tris) => {
+                    let (mut found, mut meets): (Option<f32>, Vec<f32>) = (None, Vec::new());
+                    tris.along(q, n, 0.0, 0.03, |t, owner, facing| {
+                        if (owner == 1) == s.arm && facing > 0.25 && t > 0.0025 && found.is_none_or(|f| t < f) {
+                            found = Some(t);
+                        }
+                        if facing < -0.2 {
+                            meets.push(t);
+                        }
+                    });
+                    // Where the body folds on itself the cloth is squeezed with it; that is a
+                    // crease, not a fault.
+                    found.filter(|&f| !meets.iter().any(|&t| t > f))
+                }
+            };
+            if let Some(d) = depth {
+                let e = out.entry(s.garment as u32).or_insert((0, 0.0, form.area(at).map_or("?", |a| a.0), at));
+                e.0 += 1;
+                e.1 = e.1.max(d);
+            }
+        }
+    }
+    out
+}
+
+pub fn judge(outfit: &Outfit, wearer: &Wearer) -> Result<Verdict, String> {
+    judge_poses(outfit, wearer, None)
+}
+
+/// `judge`, trying only the named poses (none, for the rest checks alone) when `only` is given.
+pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> Result<Verdict, String> {
+    let form = &outfit.form;
+    let body = Body::new(wearer, form);
+    let rig = Rig::new(wearer)?;
+    let mut issues: Vec<Issue> = Vec::new();
+    let mut metrics = serde_json::Map::new();
+
+    // Triangles.
+    let mut per_garment = vec![0usize; outfit.garments.len()];
+    for s in &outfit.sheets {
+        per_garment[s.garment] += s.mesh.indices.len() / 3;
+    }
+    let total: usize = per_garment.iter().sum();
+    for (g, &n) in per_garment.iter().enumerate() {
+        if n > MAX_TRIANGLES {
+            issues.push(issue("error", "too_many_triangles", format!("{} has {n} triangles, over {MAX_TRIANGLES}; lower `detail` or leave out folds", label(outfit, g as u32))));
+        }
+    }
+    if total > MAX_TOTAL_TRIANGLES {
+        issues.push(issue("error", "too_many_triangles", format!("the outfit has {total} triangles, over {MAX_TOTAL_TRIANGLES}; lower `detail` or drop a garment")));
+    }
+    metrics.insert("triangles_per_garment".into(), json!(per_garment));
+
+    // At rest: which skin is covered, and which comes through.
+    let all = cloth_tris(outfit, None, |_| true);
+    let covered: Vec<bool> = body
+        .samples
+        .iter()
+        .map(|s| s.area.is_some() && probe(&all, s.p, s.n, 0.03, 0.15).above.is_some())
+        .collect();
+    // Skin inside a covering's own volume that has no cloth over it: a hole in what should be covered.
+    let mut bare: BTreeMap<usize, (usize, &'static str, Vec3)> = BTreeMap::new();
+    for (i, s) in body.samples.iter().enumerate() {
+        let Some((area, _)) = s.area else { continue };
+        if covered[i] {
+            continue;
+        }
+        let limb = area.contains("Arm") || area.contains("Hand");
+        if let Some(l) = outfit.layers.iter().find(|l| !l.hangs && l.arm == limb && (l.field)(s.p) < -0.0008 && (l.cover)(s.p) > 0.004) {
+            bare.entry(l.garment).or_insert((0, area, s.p)).0 += 1;
+        }
+    }
+    for (&g, &(n, area, at)) in &bare {
+        if n > 3 {
+            issues.push(issue("error", "bare_skin", format!("skin shows in {n} places where {} should cover it, first at the {area} (x {:.3} y {:.3} z {:.3}): a hole in the cloth, or a surface built too thin for the grid; raise `detail`", label(outfit, g as u32), at.x, at.y, at.z)));
+        }
+    }
+    metrics.insert("bare_skin".into(), json!(bare.iter().map(|(g, v)| json!({ "garment": g + 1, "samples": v.0 })).collect::<Vec<_>>()));
+    let (rest, rest_at) = pokes(outfit, &body, &vec![true; body.samples.len()], None, None);
+    // Skin at rest that has cloth under it and none over it. Cloth that is deeper in the
+    // body is never seen, which `hidden` reports.
+    for (&g, &(n, depth)) in &rest {
+        if n > 1 {
+            let first = rest_at.iter().position(|x| x.is_some_and(|x| x.0 == g as usize)).and_then(|i| body.samples[i].area).map_or("?", |a| a.0);
+            issues.push(issue(
+                "error",
+                "skin_through",
+                format!("skin comes through {} at rest in {n} places, up to {:.1} mm, first at the {first}; make it looser or thicker there", label(outfit, g), depth * 1000.0),
+            ));
+        }
+    }
+    let inside = cloth_in_skin(outfit, &body, None, None);
+    for (&g, &(n, depth, area, _)) in &inside {
+        if n > 3 && !rest.contains_key(&g) {
+            issues.push(issue("error", "skin_through", format!("{} lies inside the skin in {n} places at rest, up to {:.1} mm, first at the {area}; make it looser or thicker there", label(outfit, g), depth * 1000.0)));
+        }
+    }
+    metrics.insert("rest_cloth_inside_skin".into(), json!(inside.iter().map(|(g, v)| json!({ "garment": g + 1, "points": v.0, "max_mm": v.1 * 1000.0 })).collect::<Vec<_>>()));
+    metrics.insert("rest_skin_through".into(), json!(rest.iter().map(|(g, v)| json!({ "garment": g + 1, "samples": v.0, "max_mm": v.1 * 1000.0 })).collect::<Vec<_>>()));
+
+    // Cloth that is nearly all inside the body, or under everything else.
+    for g in 0..outfit.garments.len() {
+        let (mut outside, mut count, mut buried) = (0, 0, 0);
+        let outer = cloth_tris(outfit, None, |s| s.garment > g);
+        for s in outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth && !s.drape) {
+            for (&p, &n) in s.mesh.positions.iter().zip(&s.mesh.normals) {
+                count += 1;
+                if wearer.distance(p) > 0.0 {
+                    outside += 1;
+                    if probe(&outer, p, n, 0.0, 0.12).above.is_some() {
+                        buried += 1;
+                    }
+                }
+            }
+        }
+        if count > 0 && (outside as f32) < 0.4 * count as f32 {
+            issues.push(issue("error", "hidden", format!("{} is mostly inside the body ({outside} of {count} points out): it never shows; check `rise`, `length` and `looseness`", label(outfit, g as u32))));
+        } else if count > 0 && g + 1 < outfit.garments.len() && buried == outside {
+            issues.push(issue("warning", "covered_up", format!("{} lies entirely under the garments worn over it and never shows", label(outfit, g as u32))));
+        }
+    }
+
+    // Layers: the cloth of each garment against the garments over it.
+    let mut layer_report = Vec::new();
+    let mut check_layers = |m: Option<&[Mat4]>, pose: &str, issues: &mut Vec<Issue>| {
+        let mut crossings = 0;
+        for outer in 1..outfit.garments.len() {
+            let hangs = outfit.sheets.iter().any(|s| s.garment == outer && s.drape && s.role == Role::Cloth);
+            // A hanging hem is not carried by the legs: it is judged walking, below.
+            if m.is_some() && hangs && pose != "walk" {
+                continue;
+            }
+            let over = cloth_tris(outfit, m, |s| s.garment == outer);
+            for inner in 0..outer {
+                let (mut count, mut deep) = (0, 0.0f32);
+                // An arm in a hanging hem, or a hand over one, is `arm_in_cloth`'s to say.
+                let only = |g: usize, f: fn(&Sheet) -> bool| outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth).all(f);
+                let (inner_hangs, inner_arm) = (only(inner, |s| s.drape), only(inner, |s| s.arm));
+                let (outer_hangs, outer_arm) = (only(outer, |s| s.drape), only(outer, |s| s.arm));
+                if (inner_hangs && outer_arm) || (inner_arm && outer_hangs) {
+                    continue;
+                }
+                for s in outfit.sheets.iter().filter(|s| s.garment == inner && s.role == Role::Cloth) {
+                    for ((&p, &n), w) in s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights) {
+                        if wearer.distance(p) < -0.002 && m.is_none() {
+                            continue;
+                        }
+                        let (q, nq) = match m {
+                            Some(m) => skin(m, w, p, n),
+                            None => (p, n),
+                        };
+                        let r = probe(&over, q, nq, 0.03, 0.15);
+                        if r.above.is_none() {
+                            if let Some((d, _)) = r.below {
+                                count += 1;
+                                deep = deep.max(d);
+                            }
+                        }
+                    }
+                }
+                if count > if m.is_some() { 12 } else { 2 } && deep > if m.is_none() { 0.003 } else { 0.006 } {
+                    crossings += 1;
+                    let code = if m.is_some() && hangs { "hem_in_legs" } else if m.is_some() { "layers_cross_posed" } else { "layers_cross" };
+                    issues.push(issue(
+                        if m.is_some() && !hangs { "warning" } else { "error" },
+                        code,
+                        format!(
+                            "{}: {} comes out through {} in {count} places, up to {:.1} mm; loosen the outer one or put them in the other order",
+                            if m.is_some() { format!("in `{pose}`") } else { "at rest".into() },
+                            label(outfit, inner as u32),
+                            label(outfit, outer as u32),
+                            deep * 1000.0
+                        ),
+                    ));
+                }
+                if count > 0 {
+                    layer_report.push(json!({ "pose": pose, "inner": inner + 1, "outer": outer + 1, "points": count, "max_mm": deep * 1000.0 }));
+                }
+            }
+        }
+        crossings
+    };
+    check_layers(None, "rest", &mut issues);
+
+    // Poses.
+    let mut pose_report = serde_json::Map::new();
+    for pose in poses().into_iter().filter(|p| only.is_none_or(|o| o.contains(&p.name))) {
+        let m = rig.matrices(&pose);
+        let posed_body = body.posed(&m);
+        let (found, at) = pokes(outfit, &body, &covered, Some(&m), Some(&posed_body));
+        let mut entry = serde_json::Map::new();
+        let hem = pose.name == "walk";
+        for (&g, &(n, depth, _, at)) in &cloth_in_skin(outfit, &body, Some(&m), Some(Fault::Fold)) {
+            entry.insert(format!("fold_pinch_{}", g + 1), json!({ "points": n, "max_mm": depth * 1000.0 }));
+            if n > 60 {
+                issues.push(issue("warning", "fold_pinch", format!("in `{}` {} is pinched by the fold of the hip or knee in {n} places, up to {:.1} mm (rest x {:.2} y {:.2} z {:.2}): the skin of the two body parts overlap there whatever is worn", pose.name, label(outfit, g), depth * 1000.0, at.x, at.y, at.z)));
+            }
+        }
+        for (&g, &(n, depth, area, at)) in &cloth_in_skin(outfit, &body, Some(&m), Some(Fault::Plain)) {
+            entry.insert(format!("cloth_in_skin_{}", g + 1), json!({ "points": n, "max_mm": depth * 1000.0 }));
+            if n > 25 {
+                issues.push(issue("error", "skin_posed", format!("in `{}` {} lies inside the skin in {n} places, up to {:.1} mm, first at the {area} (rest x {:.2} y {:.2} z {:.2}); raise looseness there or fix its weights", pose.name, label(outfit, g), depth * 1000.0, at.x, at.y, at.z)));
+            }
+        }
+        for (&key, &(n, depth)) in &found {
+            let (g, fold) = (key & 0xff, key & 0x100 != 0);
+            if fold {
+                entry.insert(format!("skin_fold_{}", g + 1), json!({ "samples": n, "max_mm": depth * 1000.0 }));
+                if n > 60 {
+                    issues.push(issue("warning", "fold_pinch", format!("in `{}` skin comes through {} in {n} places in the fold of the hip or knee, up to {:.1} mm: the skin of the two body parts overlap there whatever is worn", pose.name, label(outfit, g), depth * 1000.0)));
+                }
+                continue;
+            }
+            // A hanging skirt is judged by `hem_in_legs`, not here.
+            if outfit.sheets.iter().any(|s| s.garment == g as usize && s.drape && s.role == Role::Cloth) && outfit.sheets.iter().all(|s| s.garment != g as usize || s.drape || s.role != Role::Cloth) {
+                continue;
+            }
+            entry.insert(format!("skin_through_{}", g + 1), json!({ "samples": n, "max_mm": depth * 1000.0 }));
+            if n > 25 {
+                let first = at.iter().position(|x| x.is_some_and(|x| x.0 == g as usize)).and_then(|i| body.samples[i].area).map_or("?", |a| a.0);
+                issues.push(issue(
+                    "error",
+                    "skin_posed",
+                    format!("in `{}` skin comes through {} in {n} places, up to {:.1} mm, first at the {first}; raise looseness there or fix its weights", pose.name, label(outfit, g), depth * 1000.0),
+                ));
+            }
+        }
+        check_layers(Some(&m), pose.name, &mut issues);
+
+        // Cloth pulled out of shape.
+        let mut stretched = 0;
+        let mut worst = (1.0f32, "");
+        for s in outfit.sheets.iter().filter(|s| s.role != Role::Fold) {
+            let moved: Vec<Vec3> = s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights).map(|((&p, &n), w)| skin(&m, w, p, n).0).collect();
+            for t in s.mesh.indices.chunks(3) {
+                for k in 0..3 {
+                    let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                    let (before, after) = (s.mesh.positions[a].distance(s.mesh.positions[b]), moved[a].distance(moved[b]));
+                    if before > 0.001 && after > before * 3.0 && after - before > 0.05 {
+                        stretched += 1;
+                                if after / before > worst.0 {
+                            worst = (after / before, s.name.as_str());
+                        }
+                    }
+                }
+            }
+        }
+        entry.insert("stretched_edges".into(), json!(stretched));
+        entry.insert("skin_stretched_edges".into(), json!(body.stretched(&m)));
+        // The body's own skin stretches at a raised shoulder; only cloth that tears well beyond it is a fault.
+        let own = body.stretched(&m);
+        if stretched > 6 {
+            issues.push(issue(if stretched > 20 + own / 4 && worst.0 >= 4.0 { "error" } else { "warning" }, "tears", format!("in `{}` {stretched} edges of cloth stretch to over three times their length (worst x{:.1} in `{}`): its skin weights pull it apart", pose.name, worst.0, worst.1)));
+        }
+
+        // A hanging hem against the legs.
+        let hanging = cloth_tris(outfit, Some(&m), |s| s.drape);
+        let rest_hanging = cloth_tris(outfit, None, |s| s.drape);
+        if !hanging.tri.is_empty() {
+            let mut through: BTreeMap<u32, (usize, f32)> = BTreeMap::new();
+            for s in body.samples.iter().filter(|s| s.area.is_some_and(|a| a.0.contains("Leg") || a.0 == "hips")) {
+                let (p, _) = skin(&m, &s.w, s.p, s.n);
+                let axis = vec3(0.0, s.p.y, 0.0);
+                let crossed = |tris: &Tris, from: Vec3, to: Vec3| {
+                    let d = to - from;
+                    let length = d.length();
+                    let mut who = None;
+                    tris.along(from, d / length.max(1e-6), 0.0, (length - 0.004).max(0.0), |t, owner, facing| {
+                        if facing > 0.0 {
+                            who = Some((owner, length - t));
+                        }
+                    });
+                    who
+                };
+                if crossed(&rest_hanging, axis, s.p).is_some() {
+                    continue;
+                }
+                // A hip that moved sideways takes the axis with it.
+                let (centre, _) = skin(&m, &form_hip_weights(), axis, Vec3::Y);
+                if let Some((g, d)) = crossed(&hanging, vec3(centre.x, p.y, centre.z), p) {
+                    let e = through.entry(g).or_insert((0, 0.0));
+                    e.0 += 1;
+                    e.1 = e.1.max(d);
+                }
+            }
+            for (&g, &(n, depth)) in &through {
+                entry.insert(format!("hem_in_legs_{}", g + 1), json!({ "samples": n, "max_mm": depth * 1000.0 }));
+                if hem && n > 14 {
+                    issues.push(issue(
+                        "error",
+                        "hem_in_legs",
+                        format!("walking, the legs go through {} in {n} places, up to {:.0} mm; make it wider (`flare`, `looseness`) or open at the front", label(outfit, g), depth * 1000.0),
+                    ));
+                }
+            }
+        }
+        pose_report.insert(pose.name.into(), Value::Object(entry));
+    }
+
+    // Open edges.
+    let mut seams = Vec::new();
+    for (g, _) in outfit.garments.iter().enumerate() {
+        let (open, loose, stray, first) = open_edges(outfit, g);
+        seams.push(json!({ "garment": g + 1, "open_edges": open, "non_manifold": loose, "degenerate": stray }));
+        if open > 0 || loose > 4 || stray > 0 {
+            issues.push(issue(
+                "error",
+                "open_seam",
+                format!(
+                    "{} has {open} open edges outside its hems, necks and fronts{}, {loose} edges shared by three triangles and {stray} collapsed triangles; a hole or open seam",
+                    label(outfit, g as u32),
+                    first.map_or(String::new(), |p| format!(" (first at x {:.2} y {:.2} z {:.2})", p.x, p.y, p.z))
+                ),
+            ));
+        }
+    }
+
+    // An arm in a hanging hem.
+    for g in 0..outfit.garments.len() {
+        let hanging = cloth_tris(outfit, None, |s| s.drape && s.garment == g);
+        if hanging.tri.is_empty() {
+            continue;
+        }
+        let top = hanging.tri.iter().flatten().fold(f32::MIN, |m, p| m.max(p.y));
+        let bottom = hanging.tri.iter().flatten().fold(f32::MAX, |m, p| m.min(p.y));
+        let mut inside = 0;
+        for s in body.samples.iter().filter(|s| s.area.is_some_and(|a| a.0.contains("Arm") || a.0.contains("Hand"))) {
+            if s.p.y < top - 0.02 && s.p.y > bottom + 0.02 {
+                let axis = vec3(0.0, s.p.y, 0.0);
+                let d = s.p - axis;
+                let mut out = false;
+                hanging.along(axis, d.normalize_or(Vec3::X), 0.0, d.length(), |_, _, facing| out |= facing > 0.0);
+                if !out {
+                    inside += 1;
+                }
+            }
+        }
+        if inside > 8 {
+            issues.push(issue("warning", "arm_in_cloth", format!("{} reaches the arms at rest ({inside} points); less `flare`, or the arms are meant to be in it", label(outfit, g as u32))));
+        }
+    }
+
+    metrics.insert("poses".into(), Value::Object(pose_report));
+    metrics.insert("layers".into(), json!(layer_report));
+    metrics.insert("seams".into(), json!(seams));
+    metrics.insert("triangles".into(), json!(total));
+    let covers = coverage(outfit, &body, &all);
+    Ok(Verdict { issues, metrics: Value::Object(metrics), covers })
+}
+
+fn form_hip_weights() -> Weights {
+    [(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]
+}
+
+/// Open and unusual edges of a garment's cloth, welded by position.
+pub fn open_edges(outfit: &Outfit, g: usize) -> (usize, usize, usize, Option<Vec3>) {
+    let sheets: Vec<&Sheet> = outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth).collect();
+    let mut edges: HashMap<(u32, u32), Vec<(usize, Vec3, Vec3)>> = HashMap::new();
+    let mut stray = 0;
+    let every: Vec<Vec3> = sheets.iter().flat_map(|s| s.mesh.positions.iter().copied()).collect();
+    let joined = super::shell::weld_map(&every, super::garments::WELD);
+    let mut offset = 0usize;
+    for (si, s) in sheets.iter().enumerate() {
+        for t in s.mesh.indices.chunks(3) {
+            let w: Vec<u32> = (0..3).map(|k| joined[offset + t[k] as usize]).collect();
+            if w[0] == w[1] || w[1] == w[2] || w[0] == w[2] {
+                stray += 1;
+                continue;
+            }
+            for k in 0..3 {
+                let (a, b) = (w[k], w[(k + 1) % 3]);
+                let (pa, pb) = (s.mesh.positions[t[k] as usize], s.mesh.positions[t[(k + 1) % 3] as usize]);
+                edges.entry((a.min(b), a.max(b))).or_default().push((si, (pa + pb) / 2.0, s.mesh.normals[t[k] as usize]));
+            }
+        }
+        offset += s.mesh.positions.len();
+    }
+    // A belt or band laid over a seam hides it, as it does on a real coat.
+    let all = cloth_tris(outfit, None, |s| s.garment == g && s.role != Role::Fold);
+    let (mut open, mut loose, mut first) = (0, 0, None);
+    for list in edges.values() {
+        if list.len() > 2 {
+            loose += 1;
+        }
+        if list.len() != 1 {
+            continue;
+        }
+        let (si, mid, n) = list[0];
+        if sheets[si].openings.iter().any(|f| f(mid).abs() < 0.005) {
+            continue;
+        }
+        // Buried in the same garment: a join that is meant to be hidden.
+        let r = probe(&all, mid + n * 0.0004, n, 0.0, 0.12);
+        if r.above.is_none() {
+            open += 1;
+            first.get_or_insert(mid);
+        }
+    }
+    (open, loose, stray, first)
+}
+
+/// Which skin each garment covers, by area and along each limb.
+fn coverage(outfit: &Outfit, body: &Body, _all: &Tris) -> Vec<Value> {
+    (0..outfit.garments.len())
+        .map(|g| {
+            let own = cloth_tris(outfit, None, |s| s.garment == g && !s.drape);
+            let mut areas: BTreeMap<&'static str, (usize, usize, [(usize, usize); 10])> = BTreeMap::new();
+            for s in &body.samples {
+                let Some((name, along)) = s.area else { continue };
+                let e = areas.entry(name).or_insert((0, 0, [(0, 0); 10]));
+                let yes = probe(&own, s.p, s.n, 0.0, 0.08).above.is_some();
+                let bin = ((along.clamp(0.0, 0.999)) * 10.0) as usize;
+                e.0 += 1;
+                e.2[bin].0 += 1;
+                if yes {
+                    e.1 += 1;
+                    e.2[bin].1 += 1;
+                }
+            }
+            let (mut hide, mut partial, mut bands) = (Vec::new(), serde_json::Map::new(), serde_json::Map::new());
+            for (name, (n, c, bins)) in &areas {
+                let share = *c as f32 / (*n).max(1) as f32;
+                if *n >= 12 && share >= 0.97 {
+                    hide.push(json!(name));
+                } else if *c > 0 {
+                    partial.insert((*name).into(), json!((share * 100.0).round() / 100.0));
+                    // Runs of tenths of the bone that are covered whole.
+                    let mut runs: Vec<[f32; 2]> = Vec::new();
+                    for (i, &(total, got)) in bins.iter().enumerate() {
+                        if total >= 3 && got as f32 >= 0.97 * total as f32 {
+                            match runs.last_mut() {
+                                Some(r) if (r[1] - i as f32 / 10.0).abs() < 1e-4 => r[1] = (i + 1) as f32 / 10.0,
+                                _ => runs.push([i as f32 / 10.0, (i + 1) as f32 / 10.0]),
+                            }
+                        }
+                    }
+                    if !runs.is_empty() {
+                        bands.insert((*name).into(), json!(runs));
+                    }
+                }
+            }
+            json!({ "hide": hide, "partial": partial, "hide_bands": bands })
+        })
+        .collect()
+}
