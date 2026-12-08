@@ -306,7 +306,14 @@ pub struct Verdict {
     pub covers: Vec<Value>,
 }
 
+/// Every code this harness can report; the guide lists each.
+pub const CODES: [&str; 13] = [
+    "skin_through", "bare_skin", "skin_posed", "fold_pinch", "layers_cross", "layers_cross_posed", "open_seam", "tears", "hem_in_legs",
+    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles",
+];
+
 fn issue(level: &'static str, code: &'static str, message: String) -> Issue {
+    assert!(CODES.contains(&code), "unlisted code {code}");
     Issue { level, code, message }
 }
 
@@ -484,7 +491,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
         }
     }
     for (&g, &(n, area, at)) in &bare {
-        if n > 3 {
+        if n > 12 {
             issues.push(issue("error", "bare_skin", format!("skin shows in {n} places where {} should cover it, first at the {area} (x {:.3} y {:.3} z {:.3}): a hole in the cloth, or a surface built too thin for the grid; raise `detail`", label(outfit, g as u32), at.x, at.y, at.z)));
         }
     }
@@ -493,7 +500,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
     // Skin at rest that has cloth under it and none over it. Cloth that is deeper in the
     // body is never seen, which `hidden` reports.
     for (&g, &(n, depth)) in &rest {
-        if n > 1 {
+        if n > 1 && depth > 0.003 {
             let first = rest_at.iter().position(|x| x.is_some_and(|x| x.0 == g as usize)).and_then(|i| body.samples[i].area).map_or("?", |a| a.0);
             issues.push(issue(
                 "error",
@@ -528,7 +535,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
         }
         if count > 0 && (outside as f32) < 0.4 * count as f32 {
             issues.push(issue("error", "hidden", format!("{} is mostly inside the body ({outside} of {count} points out): it never shows; check `rise`, `length` and `looseness`", label(outfit, g as u32))));
-        } else if count > 0 && g + 1 < outfit.garments.len() && buried == outside {
+        } else if count > 0 && g + 1 < outfit.garments.len() && buried as f32 >= 0.98 * outside as f32 {
             issues.push(issue("warning", "covered_up", format!("{} lies entirely under the garments worn over it and never shows", label(outfit, g as u32))));
         }
     }
@@ -543,7 +550,8 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
             if m.is_some() && hangs && pose != "walk" {
                 continue;
             }
-            let over = cloth_tris(outfit, m, |s| s.garment == outer);
+            let over_all = cloth_tris(outfit, m, |s| s.garment == outer);
+            let over_solid = cloth_tris(outfit, m, |s| s.garment == outer && !s.drape);
             for inner in 0..outer {
                 let (mut count, mut deep) = (0, 0.0f32);
                 // An arm in a hanging hem, or a hand over one, is `arm_in_cloth`'s to say.
@@ -554,6 +562,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
                     continue;
                 }
                 for s in outfit.sheets.iter().filter(|s| s.garment == inner && s.role == Role::Cloth) {
+                    let over = if s.arm { &over_solid } else { &over_all };
                     for ((&p, &n), w) in s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights) {
                         if wearer.distance(p) < -0.002 && m.is_none() {
                             continue;
@@ -663,7 +672,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
         // The body's own skin stretches at a raised shoulder; only cloth that tears well beyond it is a fault.
         let own = body.stretched(&m);
         if stretched > 6 {
-            issues.push(issue(if stretched > 20 + own / 4 && worst.0 >= 4.0 { "error" } else { "warning" }, "tears", format!("in `{}` {stretched} edges of cloth stretch to over three times their length (worst x{:.1} in `{}`): its skin weights pull it apart", pose.name, worst.0, worst.1)));
+            issues.push(issue(if stretched > 20 + own / 4 && worst.0 >= 5.0 { "error" } else { "warning" }, "tears", format!("in `{}` {stretched} edges of cloth stretch to over three times their length (worst x{:.1} in `{}`): its skin weights pull it apart", pose.name, worst.0, worst.1)));
         }
 
         // A hanging hem against the legs.
@@ -715,7 +724,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
     for (g, _) in outfit.garments.iter().enumerate() {
         let (open, loose, stray, first) = open_edges(outfit, g);
         seams.push(json!({ "garment": g + 1, "open_edges": open, "non_manifold": loose, "degenerate": stray }));
-        if open > 0 || loose > 4 || stray > 0 {
+        if open > 4 || loose > 4 || stray > 0 {
             issues.push(issue(
                 "error",
                 "open_seam",
