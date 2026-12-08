@@ -22,7 +22,9 @@ Judging (the weakest part today):
   the shipped examples and compare them in motion, which still frames cannot do
 - Arms through the body: `arm_in_body` reports a forearm or hand deep inside the head or trunk
   (no professional clip tried breaks it). Only the core of each part counts, so shallow
-  overlaps pass; arm through arm and arm through leg are not checked
+  overlaps pass. `arms_cross` reports forearms through each other; the two diagonal katana examples
+  still do, because the poses that cleared it looked worse to blind reviewers. Arm through leg is
+  not checked (professional landings overlap them by 6 cm)
 - Weapon handling: the edge now leads most cuts and `flat_cut` reports the rest (professional
   sword clips are 6 to 13 degrees off; two-handed backhands are still 80 or more, so the
   shipped `slash_b` was redesigned as a rising cut instead). The second

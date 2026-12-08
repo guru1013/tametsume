@@ -290,7 +290,23 @@ pub fn pose(skeleton: &Skeleton, rotations: &[Quat]) -> Vec<Vec3> {
     at
 }
 
-/// Forearms and hands passing through the head or the trunk. Each frame gives joint
+/// Counts a depth past its limit, keeping the deepest frame.
+fn note(found: &mut Vec<Violation>, joint: String, depth: f32, limit: f32, frame: usize) {
+    if depth <= limit {
+        return;
+    }
+    match found.iter_mut().find(|v| v.joint == joint) {
+        Some(v) => {
+            v.frames += 1;
+            if depth > v.angle {
+                (v.angle, v.frame) = (depth, frame);
+            }
+        }
+        None => found.push(Violation { joint, angle: depth, limit, frame, frames: 1 }),
+    }
+}
+
+/// Forearms and hands passing through the head, the trunk or each other. Each frame gives joint
 /// positions and rotations; `angle` and `limit` of a violation are depths in centimetres.
 pub fn buried<'a>(skeleton: &Skeleton, frames: impl Iterator<Item = (&'a [Vec3], &'a [Quat])>) -> Vec<Violation> {
     use Bone::*;
@@ -300,6 +316,12 @@ pub fn buried<'a>(skeleton: &Skeleton, frames: impl Iterator<Item = (&'a [Vec3],
     for (frame, (p, r)) in frames.enumerate() {
         let at = |b: Bone| p[b as usize];
         let head = at(Head) + r[Head as usize] * Vec3::new(0.0, 0.08 * size, 0.0);
+        // The forearms short of the wrists, which two hands on one grip bring together.
+        let forearm = |elbow: Bone, hand: Bone| (at(elbow), at(elbow).lerp(at(hand), 0.7));
+        let (left, right) = (forearm(LLowerArm, LHand), forearm(RLowerArm, RHand));
+        let depth = (0.05 * size - segment_distance(left.0, left.1, right.0, right.1)) * 100.0;
+        // The closest a professional clip comes is 1.3 cm into that.
+        note(&mut found, "forearms cross".into(), depth, 2.0 * size, frame);
         for (side, name, elbow, hand) in [(0, "left", LLowerArm, LHand), (1, "right", RLowerArm, RHand)] {
             let knuckle = at(hand) + r[hand as usize] * (rest[finger(side, 2, 0)] - rest[hand as usize]);
             let arm = [(at(elbow), at(hand)), (at(hand), knuckle)];
@@ -314,19 +336,7 @@ pub fn buried<'a>(skeleton: &Skeleton, frames: impl Iterator<Item = (&'a [Vec3],
                     .flat_map(|&(a, b)| core.iter().map(move |&(c, d)| segment_distance(a, b, c, d)))
                     .fold(f32::MAX, f32::min);
                 let (depth, limit) = ((radius * size - near) * 100.0, allowed * size * 100.0);
-                if depth <= limit {
-                    continue;
-                }
-                let joint = format!("{name} arm in {part}");
-                match found.iter_mut().find(|v| v.joint == joint) {
-                    Some(v) => {
-                        v.frames += 1;
-                        if depth > v.angle {
-                            (v.angle, v.frame) = (depth, frame);
-                        }
-                    }
-                    None => found.push(Violation { joint, angle: depth, limit, frame, frames: 1 }),
-                }
+                note(&mut found, format!("{name} arm in {part}"), depth, limit, frame);
             }
         }
     }

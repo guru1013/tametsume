@@ -385,3 +385,25 @@ pose='cut'",
     let off = at.blade.angle_between(glam::Vec3::new(0.0, 0.1, -1.0).normalize()).to_degrees();
     assert!(off < 3.0, "{off} {}", at.blade);
 }
+
+#[test]
+fn forearms_through_each_other_are_reported() {
+    let skeleton = Skeleton::default();
+    // An X in front of the chest, the right forearm `apart` metres in front of the left.
+    let crossed = |apart: f32| {
+        let mut at = skeleton.rest.to_vec();
+        for (bone, x, y, z) in [
+            (Bone::LLowerArm, -0.15, 1.0, -0.25),
+            (Bone::LHand, 0.05, 1.2, -0.25),
+            (Bone::RLowerArm, 0.15, 1.0, -0.25 - apart),
+            (Bone::RHand, -0.05, 1.2, -0.25 - apart),
+        ] {
+            at[bone as usize] = glam::Vec3::new(x, y, z);
+        }
+        let still = [glam::Quat::IDENTITY; crate::skeleton::COUNT];
+        let frames = [(&at[..], &still[..]); 3];
+        crate::limits::buried(&skeleton, frames.into_iter()).iter().any(|v| v.joint == "forearms cross")
+    };
+    assert!(crossed(0.0));
+    assert!(!crossed(0.07));
+}

@@ -380,9 +380,14 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
 
     let body = frames.iter().map(|f| (&f.position[..], &f.rotation[..]));
     for v in crate::limits::buried(&clip.skeleton, body) {
-        issue("warning", "arm_in_body", v.frame as f32 * dt, format!(
-            "the {}, {:.0} cm deep, for {} frames; move that elbow hint outward or the hand away from the body",
-            v.joint.replace(" in ", " passes into the "), v.angle, v.frames));
+        let (code, what, remedy) = if v.joint == "forearms cross" {
+            ("arms_cross", "the forearms pass through each other".to_string(), "turn the elbow hints apart, or bring the hands less far across the body")
+        } else {
+            let what = format!("the {}", v.joint.replace(" in ", " passes into the "));
+            ("arm_in_body", what, "move that elbow hint outward or the hand away from the body")
+        };
+        issue("warning", code, v.frame as f32 * dt,
+            format!("{what}, {:.0} cm deep, for {} frames; {remedy}", v.angle, v.frames));
     }
 
     // A sword cuts with its edge, which faces the way the knuckles do.

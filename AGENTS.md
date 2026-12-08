@@ -62,6 +62,7 @@ it keeps creeping (`drift`).
 | `left_hand_adjusted` | the second hand cannot wrap the haft; bring the hands to the body's midline or let go |
 | `flat_cut` | the blade slaps with its side or back. The edge faces where the knuckles do: let the elbow trail the swing, or change the path the hand and `blade` take through the hit. Backhand cuts with both hands are the hardest |
 | `arm_in_body` | a forearm or hand passes through the head or trunk, usually while the hands cross the body. Aim that elbow hint outward, or move the hand further in front |
+| `arms_cross` | the forearms pass through each other, usually with both hands carried across the body. Point the elbow hints apart, or carry the hands less far to that side |
 | `raised_elbow` | an elbow above the shoulder over a low hand. Aim the elbow hint more downward, or raise the hand |
 | `blink_swing` | the weapon jumps round between two frames and the arc is lost. Start the swing earlier so it takes more frames; keep the hit time |
 | `hand_off_haft` | the second hand is not touching the weapon. Keep the right hand near the middle of the body and close enough for the left arm, or set `two_handed = 0` there |
