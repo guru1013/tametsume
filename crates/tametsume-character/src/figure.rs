@@ -686,7 +686,10 @@ impl Mannequin {
     /// Distance to the figure (or the leg or foot it was made for), with its swells; what the
     /// harnesses fit parts to.
     pub fn distance(&self, p: Vec3) -> f32 {
-        self.field(p, self.part)
+        // The toes are meshed apart from the field (see `mesh`), so they are added here: a part
+        // fitted to the surface must not run through them.
+        let q = if self.part == 1 || self.part == 2 { p } else { vec3(-p.x.abs(), p.y, p.z) };
+        self.field(p, self.part).min(self.toes().distance(q))
     }
 
     fn hand(&self) -> &Hand {

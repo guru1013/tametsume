@@ -435,7 +435,9 @@ fn sandal_straps(last: &Last, d: &Design) -> Vec<(&'static str, [u8; 3], Mesh)> 
         straps.append(&across(z, mm(14.0), mm(24.0)));
         if d.buckles {
             let (p, n) = last.on_skin(vec3(ax, mm(24.0), z), vec3(-0.96, 0.28, 0.0), gap);
-            buckles.append(&buckle(p + n * mm(3.4), n, Vec3::Z, Vec3::Y, (mm(7.0), mm(8.5)), mm(1.15)));
+            // Lying flat on the skin where it slopes: the buckle's up is across the slope.
+            let across = n.cross(Vec3::Z).normalize_or(Vec3::Y);
+            buckles.append(&buckle(p + n * mm(3.4), n, Vec3::Z, across, (mm(7.0), mm(8.5)), mm(1.15)));
         }
     }
     if d.ankle_strap {
