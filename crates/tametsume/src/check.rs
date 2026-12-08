@@ -50,6 +50,8 @@ pub struct Report {
     /// at each hit.
     pub stance: Vec<Stance>,
     pub weight_on_left_at_hit: Vec<u8>,
+    /// Per hit: the order the body's parts reach top speed and the posture at the blow.
+    pub chain: Vec<Chain>,
     /// With `[physics]`: what the motors were asked, as multiples of what they have.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub load: Option<crate::physics::Load>,
@@ -164,6 +166,17 @@ fn shown(f: &Solved, heading: f32) -> f32 {
 /// the fastest part of the swing, with the time it is fastest. Professional sword clips
 /// measure 6 to 13.
 pub(crate) fn edge_off(frames: &[Solved], hit: f32) -> Option<(f32, f32)> {
+    edge_off_with(frames, hit, |f| f.edge)
+}
+
+/// The edge as it would face with the wrist straight: the hand turned back onto the forearm.
+/// Whatever the edge still leads by then, the arm and the body did, not the wrist.
+fn neutral_edge(f: &Solved) -> Vec3 {
+    use Bone::*;
+    f.rotation[RLowerArm as usize] * f.rotation[RHand as usize].inverse() * f.edge
+}
+
+fn edge_off_with(frames: &[Solved], hit: f32, edge_of: impl Fn(&Solved) -> Vec3) -> Option<(f32, f32)> {
     let at = (hit * FPS as f32).round() as usize;
     let swing: Vec<(f32, f32, usize)> = (at.saturating_sub(6).max(1)..=(at + 3).min(frames.len() - 1))
         .filter_map(|i| {
@@ -175,7 +188,8 @@ pub(crate) fn edge_off(frames: &[Solved], hit: f32) -> Option<(f32, f32)> {
             if across.length() < 0.6 * travel.length() || travel.length() * (FPS as f32) < 8.0 {
                 return None;
             }
-            let edge = f.edge - blade * f.edge.dot(blade);
+            let edge = edge_of(f);
+            let edge = edge - blade * edge.dot(blade);
             Some((travel.length(), edge.angle_between(across).to_degrees(), i))
         })
         .collect();
@@ -245,6 +259,166 @@ fn swing_turn(clip: &Clip, bone: Bone) -> Option<f32> {
                 .fold(0.0, f32::max)
         })
         .reduce(f32::max)
+}
+
+/// How the whole body delivers one blow: the order in which the parts reach their top speed,
+/// and whether the posture at the hit can push along the swing.
+#[derive(Serialize, Clone)]
+pub struct Chain {
+    pub t: f32,
+    /// Milliseconds from the hit to the hand's fastest moment, which the peaks are timed from.
+    pub fastest_ms: i32,
+    /// Milliseconds from the hand's fastest moment at which the hips, chest, upper arm, forearm
+    /// and weapon turn fastest, over the downswing (from where the weapon turns round, at most
+    /// 0.3 s before the hit, to 0.1 s after the hand's fastest moment). A blow thrown by the whole body
+    /// peaks in that order, each a little later: pelvis, thorax, arm, then club, bat or racket
+    /// (Putnam 1993; Cheetham et al. 2008, Tinmark et al. 2010 in golf; Fleisig et al. 1999 in
+    /// pitching). A captured real punch here: hips and chest 67-167 ms before the hand's
+    /// fastest moment, upper arm at it, forearm and hand 0-33 ms after.
+    pub peak_ms: [i32; 5],
+    /// Those top speeds, degrees per second.
+    pub peak_deg_s: [f32; 5],
+    /// Of the four neighbouring pairs, how many peak in order (a frame's tie counts).
+    pub in_order: u8,
+    /// Share of the hand's speed into the hit that the trunk carries: the hand's motion if the
+    /// arm were frozen to the chest, along the real one. Captured real punches and pushes 0.23
+    /// to 0.43; a bench hammering, arms only, 0. Negative: the trunk turns against the blow.
+    pub trunk_share: f32,
+    /// Elbow's inner angle at the hit (180 straight). Captured strikes at top hand speed
+    /// 85 to 130.
+    pub elbow_deg: f32,
+    /// How far the hand is bent off the line of the forearm at the hit. Captured strikes 15
+    /// to 45.
+    pub wrist_off_deg: f32,
+    /// Percent of the weight on the front foot 0.2 s before the hit, and at the hit.
+    pub front_weight_pct: [u8; 2],
+    /// Swords: degrees the edge is off the travel as held, and as it would be with the wrist
+    /// straight. A small second number means the arm and trunk turned the edge, not the wrist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_deg: Option<[f32; 2]>,
+}
+
+/// Degrees per second each segment turns at each frame, in world space.
+fn spin_speed(frames: &[Solved], turn: impl Fn(&Solved) -> Quat) -> Vec<f32> {
+    std::iter::once(0.0)
+        .chain(frames.windows(2).map(|w| turn(&w[0]).angle_between(turn(&w[1])).to_degrees() * FPS as f32))
+        .collect()
+}
+
+/// Weight share on whichever foot is further forward along the hips' facing.
+fn front_share(f: &Solved) -> f32 {
+    use Bone::*;
+    let ahead = f.rotation[Hips as usize] * Vec3::NEG_Z;
+    let left_ahead = (f.position[LFoot as usize] - f.position[RFoot as usize]).dot(ahead) > 0.0;
+    let left = left_share(f);
+    if left_ahead { left } else { 1.0 - left }
+}
+
+pub fn chain(clip: &Clip) -> Vec<Chain> {
+    use Bone::*;
+    let frames = &clip.frames;
+    if frames.len() < 3 || matches!(frames[0].kind, Kind::Pistol) {
+        return Vec::new();
+    }
+    let weapon = |f: &Solved| Quat::from_rotation_arc(Vec3::NEG_Z, (f.tip - f.grip).normalize_or(Vec3::NEG_Z));
+    let speeds = [
+        spin_speed(frames, |f| f.rotation[Hips as usize]),
+        spin_speed(frames, |f| f.rotation[UpperChest as usize]),
+        spin_speed(frames, |f| f.rotation[RUpperArm as usize]),
+        spin_speed(frames, |f| f.rotation[RLowerArm as usize]),
+        if frames[0].kind == Kind::Empty { spin_speed(frames, |f| f.rotation[RHand as usize]) } else { spin_speed(frames, weapon) },
+    ];
+    let last = frames.len() - 1;
+    clip.hits
+        .iter()
+        .map(|&hit| {
+            let at = ((hit * FPS as f32).round() as usize).min(last);
+            let before = (at.saturating_sub(FPS as usize * 3 / 10)).max(1);
+            let after = (at + FPS as usize / 10).min(last);
+            // As in the captured references: timed from the hand's fastest moment, over the
+            // downswing only, from where the weapon turns round at the top.
+            let hand = |i: usize| frames[i].grip.distance(frames[i - 1].grip);
+            let fastest = (before..=after).max_by(|&a, &b| hand(a).total_cmp(&hand(b))).unwrap_or(at);
+            let top = (before..=fastest).min_by(|&a, &b| speeds[4][a].total_cmp(&speeds[4][b])).unwrap_or(before);
+            let hi = (fastest + FPS as usize / 10).min(last);
+            let mut peak_ms = [0; 5];
+            let mut peak_deg_s = [0.0; 5];
+            for (k, s) in speeds.iter().enumerate() {
+                let (i, v) = (top..=hi).map(|i| (i, s[i])).fold((fastest, -1.0), |m, x| if x.1 > m.1 { x } else { m });
+                peak_ms[k] = ((i as f32 - fastest as f32) * 1000.0 / FPS as f32).round() as i32;
+                peak_deg_s[k] = v.round();
+            }
+            let frame = (1000.0 / FPS as f32).ceil() as i32;
+            let in_order = peak_ms.windows(2).filter(|w| w[0] <= w[1] + frame).count() as u8;
+            // The trunk's share: move the hand rigidly with the chest from one frame to the next.
+            let shares: Vec<f32> = (at.saturating_sub(2).max(1)..=at)
+                .filter_map(|i| {
+                    let (a, b) = (&frames[i - 1], &frames[i]);
+                    let v = b.grip - a.grip;
+                    if v.length() < 1e-4 {
+                        return None;
+                    }
+                    let chest = |f: &Solved| (f.position[UpperChest as usize], f.rotation[UpperChest as usize]);
+                    let ((pa, qa), (pb, qb)) = (chest(a), chest(b));
+                    let carried = pb + qb * qa.inverse() * (a.grip - pa) - a.grip;
+                    Some(carried.dot(v) / v.length_squared())
+                })
+                .collect();
+            let trunk_share = if shares.is_empty() { 0.0 } else { shares.iter().sum::<f32>() / shares.len() as f32 };
+            let f = &frames[at];
+            let p = |b: Bone| f.position[b as usize];
+            let elbow = (p(RUpperArm) - p(RLowerArm)).angle_between(p(RHand) - p(RLowerArm)).to_degrees();
+            let before = &frames[at.saturating_sub(FPS as usize / 5)];
+            let edge_deg = matches!(f.kind, Kind::Sword | Kind::Dual)
+                .then(|| Some([edge_off(frames, hit)?.0.round(), edge_off_with(frames, hit, neutral_edge)?.0.round()]))
+                .flatten();
+            Chain {
+                t: hit,
+                fastest_ms: ((fastest as f32 - at as f32) * 1000.0 / FPS as f32).round() as i32,
+                peak_ms,
+                peak_deg_s,
+                in_order,
+                trunk_share: (trunk_share * 100.0).round() / 100.0,
+                elbow_deg: elbow.round(),
+                wrist_off_deg: f.wrist_bend.round(),
+                front_weight_pct: [(front_share(before) * 100.0).round() as u8, (front_share(f) * 100.0).round() as u8],
+                edge_deg,
+            }
+        })
+        .collect()
+}
+
+/// What a blow's chain says is wrong with it, as (level, code, message).
+pub(crate) fn chain_issues(c: &Chain) -> Vec<(&'static str, &'static str, String)> {
+    let mut out = Vec::new();
+    // A trunk turning against the blow takes force out of it: clearly a fault.
+    if c.trunk_share < -0.1 {
+        out.push(("warning", "trunk_against", format!(
+            "the chest carries the hand {:.0}% backwards against the blow; turn `chest_turn` and `hips_turn` the way the blade travels into the hit, against it in the wind-up",
+            -c.trunk_share * 100.0)));
+    } else if c.trunk_share < 0.1 && c.peak_deg_s[1] < 150.0 {
+        out.push(("hint", "arms_only", format!(
+            "the trunk adds {:.0}% of the hand's speed (captured real strikes 23 to 43%): the blow is thrown with the arms alone; twist the chest and hips against the blow in the wind-up and through it at the hit",
+            c.trunk_share * 100.0)));
+    }
+    // The trunk still speeding up after the weapon has peaked: the chain runs backwards.
+    let frames = (1000.0 / FPS as f32).ceil() as i32 * 2;
+    let late = c.peak_ms[0].max(c.peak_ms[1]);
+    if c.peak_deg_s[1] > 200.0 && late > c.peak_ms[4] + frames {
+        out.push(("hint", "chain_reversed", format!(
+            "the {} turns fastest {} ms after the weapon does; the body should lead and the weapon come last: turn the hips and chest more in the stretch into the hit and less after it",
+            if c.peak_ms[0] >= c.peak_ms[1] { "hips" } else { "chest" }, late - c.peak_ms[4])));
+    }
+    // The edge leads only because the wrist is cranked round: a hand bent like that cannot
+    // hold the edge against a target.
+    if let Some([held, straight]) = c.edge_deg {
+        if held <= 35.0 && straight > 60.0 && c.wrist_off_deg > 50.0 {
+            out.push(("hint", "wrist_edge", format!(
+                "the wrist alone turns the edge into the cut: bent {:.0} degrees, and {straight:.0} degrees off with it straight; turn `blade` toward where the forearm already faces, or aim `right_elbow` so the forearm faces the travel",
+                c.wrist_off_deg)));
+        }
+    }
+    out
 }
 
 /// The key pose at `t`, or the two it falls between.
@@ -638,6 +812,13 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
+    let chained = chain(clip);
+    for c in chained.iter().filter(|_| clip.windup) {
+        for (level, code, message) in chain_issues(c) {
+            issue(level, code, c.t, message);
+        }
+    }
+
     // Say which poses to edit: a time alone does not tell the author where to look.
     for found in &mut issues {
         if let Some(place) = place(clip, found.t) {
@@ -702,6 +883,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             })
             .collect(),
         seam_cm: seam,
+        chain: chained,
         issues,
     }
 }

@@ -258,6 +258,9 @@ fn cuts(poses: &[Pose], weapon: &Weapon, hits: &[usize]) -> Vec<Option<Cut>> {
         .collect()
 }
 
+/// Price of a bent wrist while cutting, against the other costs of an arm.
+const BRACE: f32 = 1.0;
+
 /// Every way of solving an arm and its hand together. The elbow hint is only a wish: the
 /// elbow swings about the shoulder-wrist line to where the forearm and wrist can really take
 /// the hand, the way a person adjusts their elbow to hold something.
@@ -321,7 +324,12 @@ fn reaches(
             // A bent elbow shows where it is, so moving it from the hint costs; a straight
             // arm can roll in the shoulder for free.
             let bent = (elbow - limb.root).normalize().cross(forearm).length();
-            let cost = over_range(roll, 70.0)
+            // While cutting, the edge is to be turned by the forearm, elbow and shoulder with the
+            // wrist near straight, where a hand can push: a wrist bent to aim the edge cannot
+            // hold it against a target.
+            let braced = cut.map_or(0.0, |c| ((bend / 35.0).powi(2) + (sideways / 18.0).powi(2)) * c.weight * BRACE);
+            let cost = braced
+                + over_range(roll, 70.0)
                 // Bending the wrist back into range can leave the forearm over-rolled.
                 + over_range(roll, 100.0) * 10.0
                 + over_range(bend, 55.0) * 2.0

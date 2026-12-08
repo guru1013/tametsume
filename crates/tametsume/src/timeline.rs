@@ -87,6 +87,53 @@ fn overshoot<'a>(
     })
 }
 
+/// How far ahead in the keys one part of the trunk runs at `t`: the kinetic chain. A blow is
+/// thrown from the ground up: the pelvis turns first and is already braking when the blow
+/// lands, the chest a little later, and the arm arrives at full speed (proximal to distal:
+/// Putnam 1993; Cheetham et al. 2008; Fleisig et al. 1999).
+///
+/// Away from the hits a part simply runs `lead` ahead, as before. Into a hit the lead shrinks
+/// to nothing, so every part is on the authored pose on the hit frame and a part ahead slows
+/// into the blow: at the hit it runs at `1 - brake` of its keyed speed. A part with a short
+/// lead holds its speed longer and brakes later, so the hips peak first and the chest after.
+/// Through the follow-through it trails by as much (the arm and weapon carry on past the trunk),
+/// with its speed unbroken at the hit, and over the next stretch it returns to its lead.
+fn chain_offset(keys: &[Key], t: f32, lead: f32, brake: f32) -> f32 {
+    if lead <= 0.0 || brake <= 0.0 {
+        return lead;
+    }
+    // `d = size * (1 - (1 - u)^n)` over `span`: its slope at the hit is `size * n / span`.
+    // A slope under 1 keeps the part from ever running backwards.
+    let brake = brake.min(0.9);
+    let shape = |size: f32, span: f32, u: f32| {
+        let n = (brake * span / size).max(1.0);
+        size * (1.0 - (1.0 - u.clamp(0.0, 1.0)).powf(n))
+    };
+    let hits = || (1..keys.len()).filter(|&h| keys[h].hit);
+    let span = |h: usize| (keys[h].t - keys[h - 1].t).max(lead / brake).max(1e-3);
+    for h in hits() {
+        let hit = keys[h].t;
+        if t <= hit && t > hit - span(h) {
+            return shape(lead, span(h), (hit - t) / span(h));
+        }
+    }
+    for h in hits() {
+        let (hit, Some(next)) = (keys[h].t, keys.get(h + 1)) else { continue };
+        let follow = (next.t - hit).max(1e-3);
+        // Trail by `lead`, or less on a follow-through too short to brake that much in.
+        let behind = lead.min(brake * follow);
+        if t > hit && t <= next.t {
+            return -shape(behind, follow, (t - hit) / follow);
+        }
+        let back = keys.get(h + 2).map_or(0.2, |k| k.t - next.t).max((lead + behind) * 2.0);
+        if t > next.t && t < next.t + back {
+            let u = (t - next.t) / back;
+            return -behind + (lead + behind) * u * u * (3.0 - 2.0 * u);
+        }
+    }
+    lead
+}
+
 /// Shoulder height used as the pivot for hand arcs.
 const PIVOT: Vec3 = Vec3::new(0.0, 1.22, 0.0);
 
@@ -105,16 +152,19 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     // The pelvis leads, the chest follows, then the hands, then blade and head.
     // The lead ramps in, so the first frame is exactly the first pose (combo seams).
     let ramp = ((t - keys[0].t) / 0.1).clamp(0.0, 1.0);
-    let (a, b, x) = at(t + f.hips_lead * ramp);
+    // Around a hit the lead of each part follows the kinetic chain; `chain = 0` keeps it fixed.
+    let brake = 0.7 * f.chain.clamp(0.0, 1.0);
+    let part = |lead: f32| at(t + chain_offset(keys, t, lead * ramp, brake));
+    let (a, b, x) = part(f.hips_lead);
     let mut out = Pose {
         hips: v(a.hips, b.hips, x),
         hips_turn: v(a.hips_turn, b.hips_turn, x),
         ..Pose::default()
     };
     // The twist climbs the spine: waist first, then the ribs.
-    let (a, b, x) = at(t + f.chest_lead * 1.7 * ramp);
+    let (a, b, x) = part(f.chest_lead * 1.7);
     out.waist_turn = v(a.waist_turn, b.waist_turn, x);
-    let (a, b, x) = at(t + f.chest_lead * 0.6 * ramp);
+    let (a, b, x) = part(f.chest_lead * 0.6);
     out.chest_turn = v(a.chest_turn, b.chest_turn, x);
     let (a, b, x) = at(t);
     out.spin = a.spin + (b.spin - a.spin) * x;
@@ -146,6 +196,8 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
         out.fingers[side].hook = from.hook + (to.hook - from.hook) * x;
     }
     // The blade trails the hand, but not at a hit: there it has to be where it was authored.
+    // (Making it whip faster through the hit was tried: swords already turn about as fast in
+    // a frame as reference attacks ever do, and it broke `blink_swing` and the edge.)
     let near = keys.iter().filter(|k| k.hit).map(|k| ((t - k.t).abs() / 0.1).min(1.0)).fold(1.0, f32::min);
     let (a, b, x) = at(t - f.blade_drag * near);
     out.blade = dir(a.blade, b.blade, x);

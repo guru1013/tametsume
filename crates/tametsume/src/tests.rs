@@ -1034,3 +1034,119 @@ fn a_weapon_file_says_which_way_the_edge_faces() {
     assert!(reversed.unwrap() > 145.0);
     assert!(along.is_err());
 }
+
+/// A level cut from right to left, the chest turning `chest` degrees into it (negative: right
+/// to left, with the blow) and the hips `hips`.
+fn level_cut(chest: f32, hips: f32, chain: f32) -> crate::compile::Clip {
+    let spec: crate::spec::MotionSpec = toml::from_str(&format!(
+        "name='cut'
+[feel]
+chain={chain}
+[poses.back]
+right_hand=[0.3, 1.1, 0.3]
+right_elbow=[0.8, -0.6, -0.1]
+blade=[0.5, 0.0, 0.85]
+chest_turn=[{c0}, 0.0, 0.0]
+hips_turn=[{h0}, 0.0, 0.0]
+hips=[0.0, -0.1, 0.0]
+[poses.through]
+right_hand=[-0.1, 1.05, 0.45]
+right_elbow=[0.6, -0.8, 0.0]
+blade=[-0.3, 0.0, 0.95]
+chest_turn=[{c1}, 0.0, 0.0]
+hips_turn=[{h1}, 0.0, 0.0]
+hips=[0.0, -0.12, 0.05]
+[poses.past]
+from='through'
+right_hand=[-0.3, 1.0, 0.35]
+blade=[-0.8, -0.1, 0.5]
+chest_turn=[{c2}, 0.0, 0.0]
+hips_turn=[{h2}, 0.0, 0.0]
+[[keys]]
+t=0.0
+pose='back'
+[[keys]]
+t=0.12
+pose='back'
+[[keys]]
+t=0.3
+pose='through'
+ease='in'
+hit=true
+[[keys]]
+t=0.42
+pose='past'
+ease='snap'
+[[keys]]
+t=0.8
+pose='past'",
+        c0 = -chest / 2.0,
+        c1 = chest / 2.0,
+        c2 = chest * 0.7,
+        h0 = -hips / 2.0,
+        h1 = hips / 2.0,
+        h2 = hips * 0.7,
+    ))
+    .unwrap();
+    crate::compile::compile(&spec, &Skeleton::default(), None).unwrap()
+}
+
+#[test]
+fn the_hips_lead_the_blow_and_brake_into_the_hit_frame_as_written() {
+    // Degrees per second the hips turn at each frame.
+    let speeds = |clip: &crate::compile::Clip| -> Vec<f32> {
+        clip.poses.windows(2).map(|w| (w[1].hips_turn.x - w[0].hips_turn.x).abs() * 60.0).collect()
+    };
+    let (chained, plain) = (level_cut(-50.0, -60.0, 1.0), level_cut(-50.0, -60.0, 0.0));
+    let hit = (chained.hits[0] * 60.0).round() as usize;
+    // On the hit frame the hips are where they were written, which the plain lead missed.
+    assert!((chained.poses[hit].hips_turn.x - -30.0).abs() < 0.5, "{}", chained.poses[hit].hips_turn.x);
+    assert!((plain.poses[hit].hips_turn.x - -30.0).abs() > 2.0);
+    // They peak earlier, and are braking by the hit instead of arriving at full speed.
+    let peak = |s: &[f32]| (0..hit).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap();
+    let (a, b) = (speeds(&chained), speeds(&plain));
+    assert!(peak(&a) < peak(&b), "{} {}", peak(&a), peak(&b));
+    assert!(a[hit - 1] < a[peak(&a)] * 0.75, "{} {}", a[hit - 1], a[peak(&a)]);
+    // The report sees the order: hips first, chest no later than the weapon.
+    let c = &check(&chained, None).chain[0];
+    assert!(c.peak_ms[0] < c.peak_ms[4] && c.peak_ms[1] <= c.peak_ms[4] + 17, "{:?}", c.peak_ms);
+    assert!(c.trunk_share > 0.1, "{}", c.trunk_share);
+}
+
+#[test]
+fn a_trunk_turning_against_the_blow_is_a_fault_and_none_at_all_is_arms_only() {
+    let codes = |chest: f32, hips: f32| {
+        let report = check(&level_cut(chest, hips, 1.0), None);
+        (report.chain[0].trunk_share, report.issues.iter().map(|i| i.code).collect::<Vec<_>>())
+    };
+    let (with, good) = codes(-50.0, -60.0);
+    let (against, bad) = codes(60.0, 70.0);
+    let (_, still) = codes(0.0, 0.0);
+    assert!(with > 0.1 && against < -0.1, "{with} {against}");
+    assert!(!good.contains(&"trunk_against") && !good.contains(&"arms_only"), "{good:?}");
+    assert!(bad.contains(&"trunk_against"), "{bad:?}");
+    assert!(still.contains(&"arms_only"), "{still:?}");
+}
+
+#[test]
+fn a_chain_running_backwards_and_an_edge_aimed_by_the_wrist_are_named() {
+    use crate::check::{Chain, chain_issues};
+    let sound = Chain {
+        t: 0.3,
+        fastest_ms: 0,
+        peak_ms: [-83, -50, 0, 0, 17],
+        peak_deg_s: [400.0, 600.0, 900.0, 1000.0, 1500.0],
+        in_order: 4,
+        trunk_share: 0.35,
+        elbow_deg: 120.0,
+        wrist_off_deg: 30.0,
+        front_weight_pct: [40, 65],
+        edge_deg: Some([10.0, 25.0]),
+    };
+    assert!(chain_issues(&sound).is_empty());
+    let codes = |c: Chain| chain_issues(&c).into_iter().map(|i| i.1).collect::<Vec<_>>();
+    assert_eq!(codes(Chain { peak_ms: [0, 67, 0, 0, -17], ..sound.clone() }), ["chain_reversed"]);
+    assert_eq!(codes(Chain { wrist_off_deg: 65.0, edge_deg: Some([20.0, 80.0]), ..sound.clone() }), ["wrist_edge"]);
+    // Bent, but the edge would lead anyway: the arm did it.
+    assert!(codes(Chain { wrist_off_deg: 65.0, ..sound.clone() }).is_empty());
+}

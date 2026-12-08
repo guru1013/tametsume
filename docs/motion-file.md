@@ -180,4 +180,16 @@ attack.
 
 `[feel]`: `weight` (0 anime, 1 physical), `punch` (exaggerate wind-up and follow-through),
 `drift` (how much a held pose keeps creeping), `step_fps` (12 for "on twos"), `breath`,
-`hips_lead`, `chest_lead`, `blade_drag`, `head_drag`, `follow_hz`, `follow_decay`.
+`hips_lead`, `chest_lead`, `blade_drag`, `head_drag`, `follow_hz`, `follow_decay`, and `chain`
+(1, the default, to 0): around each hit the hips and chest start the blow first and are already
+braking when it lands, while the arm arrives at full speed, as in a real strike (pelvis, chest,
+arm, weapon); on the hit frame every part is exactly on its authored pose. 0 keeps the old even
+lead, under which the hips at the hit were already 45 ms into the follow-through.
+
+The report's `chain` has one entry per hit: `peak_ms`, when the hips, chest, upper arm, forearm
+and weapon turn fastest, in milliseconds from the hand's fastest moment (`fastest_ms` from the
+hit); `trunk_share`, how much of the hand's speed into the hit the trunk carries (captured real
+punches and pushes 0.23 to 0.43, arms only 0, negative against the blow); `elbow_deg` and
+`wrist_off_deg` at the hit; `front_weight_pct`, the weight on the front foot 0.2 s before the
+hit and at it; and for swords `edge_deg`, the edge's angle off the travel as held and as it
+would be with the wrist straight (a small second number means the arm and body aimed the edge).

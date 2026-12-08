@@ -161,6 +161,11 @@ pub struct Feel {
     /// Seconds by which the blade and head trail the hands.
     pub blade_drag: f32,
     pub head_drag: f32,
+    /// The kinetic chain around each hit, 0..1: the hips and chest start the blow first and are
+    /// already slowing when it lands, the arm arrives at full speed and the blade turns over
+    /// last. Every part is still on the authored pose at the hit. 0 shifts the parts in time
+    /// evenly, as before.
+    pub chain: f32,
     /// Frequency (Hz) and decay time (s) of the overshoot wobble.
     pub follow_hz: f32,
     pub follow_decay: f32,
@@ -179,6 +184,7 @@ impl Default for Feel {
             chest_lead: 0.022,
             blade_drag: 0.018,
             head_drag: 0.04,
+            chain: 1.0,
             follow_hz: 4.5,
             follow_decay: 0.11,
             breath: 0.006,

@@ -37,6 +37,11 @@ it keeps creeping (`drift`).
 - Twist the chest against the hips in the wind-up and let it pass through in the follow-through.
   The report's `swing_turn_deg` is [chest, hips]; professional full cuts turn about [180, 130].
   A cut that turns half that tends to read as arms only.
+- Write the trunk into the keys and leave the timing to the tool: around each hit the hips start
+  first and brake into the blow, the chest follows and the arm arrives fastest (`[feel] chain`).
+  The report's `chain` says whether it worked: `peak_ms` should run from negative (hips) to about
+  0 (weapon), `trunk_share` near 0.2 to 0.5. A share over 1 means the trunk turns far more than the
+  hand travels: the arm is being carried, not swinging.
 - The hit is the picture the game freezes on: the blade should already be at the target there,
   arm long. Check that frame on the sheet. If `blade_adjusted` names the hit, the hand is too
   high or too close for that blade; lower it or reach further.
@@ -133,6 +138,10 @@ The sheet cannot show a face; check it on the character.
 | `small_silhouette` | extend arm and blade sideways at the follow-through, open the free arm |
 | `stiff_hit` | drop the hips, widen the stance or step |
 | `seam_gap` | the first pose does not match the previous attack's cancel pose |
+| `trunk_against` | the chest and hips turn the opposite way to the blade at the hit, taking force out of the blow. Twist them against the blow in the wind-up and with it into the hit |
+| `arms_only` | the trunk adds almost nothing to the hand's speed (`chain.trunk_share`; real strikes 0.23 to 0.43). Put more `chest_turn` and `hips_turn` between the wind-up and the hit, and step in |
+| `chain_reversed` | the hips or chest are still speeding up after the weapon has peaked. Move hip and chest turn out of the follow-through pose into the stretch before the hit |
+| `wrist_edge` | the edge leads only because the wrist is cranked round (`chain.edge_deg` second number large). Turn `blade` toward where the forearm already faces, or aim `right_elbow` so the forearm faces the travel |
 | `end_gap` | the last frame is not where the motion named in `then` begins. Key that motion's first pose last; if it already is, the arm or blade still differs: check the elbow hint and `blade` of that key |
 
 ## Finishing
