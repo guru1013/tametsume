@@ -4,6 +4,7 @@
 //! Coordinates everywhere: metres, +Y up, facing -Z, the character's left toward -X.
 
 pub mod accessory;
+pub mod assemble;
 pub mod clothing;
 pub mod hair;
 pub mod mcp;
@@ -119,6 +120,32 @@ pub fn guide() -> String {
         text.push('\n');
     }
     text
+}
+
+/// A part file built on the body preset `wearer` whatever the file itself says: its kind,
+/// name and the checked part. For putting parts on an assembled character.
+pub fn make_part(text: &str, wearer: &str) -> Result<(String, String, Part), String> {
+    let file: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
+    let string = |key: &str| file.get(key).and_then(|v| v.as_str());
+    let kind = string("kind").ok_or("give `kind`")?;
+    let name = string("name").ok_or("give `name`")?;
+    if let Some(key) = file.keys().find(|k| !["kind", "name", "wearer", kind].contains(&k.as_str())) {
+        return Err(format!("unknown key `{key}`"));
+    }
+    let wearer = Wearer::new(wearer)?;
+    let empty = toml::Table::new();
+    let spec = file.get(kind).and_then(|v| v.as_table()).unwrap_or(&empty);
+    let build = match kind {
+        "hair" => hair::build,
+        "clothing" => clothing::build,
+        "shoes" => shoes::build,
+        "accessory" => accessory::build,
+        "weapon" => weapon::build,
+        _ => return Err(format!("no kind `{kind}`; one of {}", KINDS.join(", "))),
+    };
+    let mut part = build(spec, &wearer)?;
+    output::check(&mut part);
+    Ok((kind.to_string(), name.to_string(), part))
 }
 
 pub struct Built {

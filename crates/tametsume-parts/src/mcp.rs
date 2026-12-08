@@ -42,12 +42,19 @@ pub fn handle(line: &str) -> Option<Value> {
               "inputSchema": { "type": "object", "required": ["toml"], "properties": {
                 "toml": { "type": "string", "description": "The part file's text." },
                 "out": { "type": "string", "description": "Output directory, default `out`." } } } },
+            { "name": "assemble", "description": "Join a generated head, a body preset and optional part files into one VRM 0.x model on the motion tool's skeleton. Writes <name>.vrm, .report.json and .sheet.png into `out`. Give clips made by the motion tool on that .vrm to pose, judge and draw it.",
+              "inputSchema": { "type": "object", "required": ["toml"], "properties": {
+                "toml": { "type": "string", "description": "The assembly file's text: name, head, body, parts." },
+                "dir": { "type": "string", "description": "Where the file's relative names start, default the working directory." },
+                "out": { "type": "string", "description": "Output directory, default `out`." },
+                "clips": { "type": "array", "items": { "type": "string" }, "description": "Paths of *.clip.json files." } } } },
         ] }),
         "tools/call" => {
             let args = &params["arguments"];
             let run = || match params["name"].as_str().unwrap_or("") {
                 "guide" => Ok(vec![text(crate::guide())]),
                 "build" => build(args),
+                "assemble" => assemble(args),
                 other => Err(format!("no tool `{other}`")),
             };
             // A file that trips a bug must not take the server down with it.
@@ -66,6 +73,16 @@ fn build(args: &Value) -> Result<Vec<Value>, String> {
     let body = args["toml"].as_str().ok_or("give `toml`")?;
     let out = std::path::absolute(args["out"].as_str().unwrap_or("out")).map_err(|e| e.to_string())?;
     let built = crate::build_text(body, &out)?;
+    let png = std::fs::read(&built.sheet).map_err(|e| e.to_string())?;
+    Ok(vec![text(built.report.to_string()), json!({ "type": "image", "mimeType": "image/png", "data": base64(&png) })])
+}
+
+fn assemble(args: &Value) -> Result<Vec<Value>, String> {
+    let body = args["toml"].as_str().ok_or("give `toml`")?;
+    let out = std::path::absolute(args["out"].as_str().unwrap_or("out")).map_err(|e| e.to_string())?;
+    let dir = std::path::absolute(args["dir"].as_str().unwrap_or(".")).map_err(|e| e.to_string())?;
+    let clips: Vec<std::path::PathBuf> = args["clips"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).map(std::path::PathBuf::from).collect();
+    let built = crate::assemble::assemble_text(body, &dir, &out, &clips)?;
     let png = std::fs::read(&built.sheet).map_err(|e| e.to_string())?;
     Ok(vec![text(built.report.to_string()), json!({ "type": "image", "mimeType": "image/png", "data": base64(&png) })])
 }

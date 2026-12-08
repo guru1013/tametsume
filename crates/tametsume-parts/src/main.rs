@@ -3,7 +3,30 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       tametsume-parts mcp | guide";
+const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       tametsume-parts assemble <character.toml>... [--out dir] [--clip file.clip.json]...\n       tametsume-parts mcp | guide";
+
+/// Head, body and parts into one VRM, and posed by any clips given.
+fn assemble(args: &[String]) -> Result<bool, String> {
+    let (mut out, mut files, mut clips) = (PathBuf::from("out"), Vec::new(), Vec::new());
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--out" => out = rest.next().ok_or(USAGE)?.into(),
+            "--clip" => clips.push(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
+            _ => files.push(arg),
+        }
+    }
+    let mut ok = !files.is_empty();
+    for file in &files {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let base = std::path::Path::new(file).parent().unwrap_or(std::path::Path::new("."));
+        let built = tametsume_parts::assemble::assemble_text(&text, base, &out, &clips).map_err(|e| format!("{file}: {e}"))?;
+        ok &= built.ok;
+        println!("{}", built.report);
+    }
+    Ok(ok)
+}
 
 fn run() -> Result<bool, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -13,6 +36,7 @@ fn run() -> Result<bool, String> {
             print!("{}", tametsume_parts::guide());
             return Ok(true);
         }
+        Some("assemble") => return assemble(&args[1..]),
         Some("mcp") => {
             tametsume_parts::mcp::serve(std::io::stdin().lock(), std::io::stdout()).map_err(|e| e.to_string())?;
             return Ok(true);

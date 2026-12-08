@@ -1,0 +1,231 @@
+//! Posing the written model by a motion tool clip, doing the skinning here, and drawing it.
+
+use super::body::{self, COUNT, NAMES, PARENTS};
+use super::vrm::{Loaded, LoadedMesh};
+use super::Rig;
+use glam::{Quat, Vec3, vec3};
+use tametsume_character::mesh::{Image, Material, Mesh, Model, Part, Primitive, Surface as Look};
+use tametsume_character::render::{Renderer, View};
+
+/// A `tametsume-clip-1` file.
+pub struct Clip {
+    pub name: String,
+    pub fps: f32,
+    pub hits: Vec<f32>,
+    /// Per frame, the turn of each bone away from the T-pose (`NAMES` order).
+    pub rotations: Vec<[Quat; COUNT]>,
+    /// Hips offset from rest, in units of the rest hips height.
+    pub hips: Vec<Vec3>,
+    /// Right wrist and blade direction the tool computed.
+    pub check: Vec<[f32; 6]>,
+}
+
+impl Clip {
+    pub fn parse(text: &str) -> Result<Clip, String> {
+        let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if v["format"] != "tametsume-clip-1" {
+            return Err("not a tametsume-clip-1 file".into());
+        }
+        let names: Vec<&str> = v["bones"].as_array().ok_or("no `bones`")?.iter().filter_map(|b| b.as_str()).collect();
+        let slot: Vec<Option<usize>> = names.iter().map(|n| NAMES.iter().position(|m| m == n)).collect();
+        let numbers = |value: &serde_json::Value| -> Vec<f32> { value.as_array().map_or(Vec::new(), |a| a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect()) };
+        let mut rotations = Vec::new();
+        for frame in v["rotations"].as_array().ok_or("no `rotations`")? {
+            let mut row = [Quat::IDENTITY; COUNT];
+            for (i, q) in frame.as_array().ok_or("a frame is not a list")?.iter().enumerate() {
+                let q = numbers(q);
+                if let (Some(Some(at)), 4) = (slot.get(i), q.len()) {
+                    row[*at] = Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize();
+                }
+            }
+            rotations.push(row);
+        }
+        let triple = |value: &serde_json::Value| -> Vec<Vec3> { value.as_array().map_or(Vec::new(), |a| a.iter().map(|t| { let t = numbers(t); Vec3::new(t[0], t[1], t[2]) }).collect()) };
+        let hips = triple(&v["hips"]);
+        let check: Vec<[f32; 6]> = v["check"].as_array().map_or(Vec::new(), |a| a.iter().map(|c| { let c = numbers(c); std::array::from_fn(|k| c.get(k).copied().unwrap_or(0.0)) }).collect());
+        if rotations.is_empty() || hips.len() != rotations.len() {
+            return Err("the clip has no frames, or `hips` and `rotations` differ in length".into());
+        }
+        Ok(Clip {
+            name: v["name"].as_str().unwrap_or("clip").to_string(),
+            fps: v["fps"].as_f64().unwrap_or(60.0) as f32,
+            hits: numbers(&v["hits"]),
+            rotations,
+            hips,
+            check,
+        })
+    }
+}
+
+/// Where each bone is in a frame.
+pub struct Pose {
+    pub position: [Vec3; COUNT],
+    pub rotation: [Quat; COUNT],
+}
+
+pub fn forward(rest: &[Vec3; COUNT], clip: &Clip, frame: usize) -> Pose {
+    let rotation = clip.rotations[frame];
+    let mut position = [Vec3::ZERO; COUNT];
+    for i in 0..COUNT {
+        position[i] = match PARENTS[i] {
+            -1 => rest[i] + clip.hips[frame] * rest[i].y,
+            p => position[p as usize] + rotation[p as usize] * (rest[i] - rest[p as usize]),
+        };
+    }
+    Pose { position, rotation }
+}
+
+/// A vertex carried by its bones: each bone's turn about its own joint, blended by weight.
+pub fn skin_vertex(rest: &[Vec3; COUNT], pose: &Pose, joints: [usize; 4], weights: [f32; 4], p: Vec3, n: Vec3) -> (Vec3, Vec3) {
+    let (mut at, mut direction) = (Vec3::ZERO, Vec3::ZERO);
+    for k in 0..4 {
+        let (b, w) = (joints[k], weights[k]);
+        if w <= 0.0 || b >= COUNT {
+            continue;
+        }
+        at += (pose.position[b] + pose.rotation[b] * (p - rest[b])) * w;
+        direction += pose.rotation[b] * n * w;
+    }
+    (at, direction.normalize_or(Vec3::Y))
+}
+
+pub fn skin_mesh(rest: &[Vec3; COUNT], pose: &Pose, mesh: &LoadedMesh) -> (Vec<Vec3>, Vec<Vec3>) {
+    if !mesh.skinned {
+        return (mesh.positions.clone(), mesh.normals.clone());
+    }
+    (0..mesh.positions.len())
+        .map(|i| skin_vertex(rest, pose, mesh.joints[i], mesh.weights[i], mesh.positions[i], mesh.normals[i]))
+        .unzip()
+}
+
+// ---- Drawing -----------------------------------------------------------------------------------
+
+const SCALE: f32 = 2.5;
+const W: usize = 230;
+const H: usize = 400;
+
+fn turned(v: Vec3) -> Vec3 {
+    vec3(-v.x, v.y, -v.z) * SCALE
+}
+
+fn render_model(rig: &Rig, loaded: &Loaded, posed: &[(Vec<Vec3>, Vec<Vec3>)], stick: Option<[Vec3; 3]>) -> Model {
+    let mut model = Model {
+        primitives: Vec::new(),
+        expressions: Vec::new(),
+        materials: rig.materials.iter().map(|m| Material { outline_width: m.outline_width * SCALE, ..*m }).collect(),
+        textures: rig.textures.clone(),
+        toony: rig.toony,
+        shift: rig.shift,
+        scale: 1.0,
+    };
+    for (i, ((positions, normals), mesh)) in posed.iter().zip(&loaded.meshes).enumerate() {
+        let mut m = Mesh::default();
+        for (k, (p, n)) in positions.iter().zip(normals).enumerate() {
+            let v = m.push(turned(*p), mesh.uvs[k], rig.surfaces[i].outline[k]);
+            m.normals[v as usize] = vec3(-n.x, n.y, -n.z);
+        }
+        m.indices = mesh.indices.clone();
+        model.primitives.push(Primitive { part: Part::Face, group: "mesh", mesh: m, material: mesh.material });
+    }
+    if let Some([pommel, grip, tip]) = stick {
+        let at = model.textures.len();
+        model.textures.push(("lit", Image::new(4, 4, [150, 155, 170])));
+        model.textures.push(("shade", Image::new(4, 4, [80, 84, 100])));
+        model.materials.push(Material { name: "stick", lit: at, shade: at + 1, outline_color: [30, 30, 40], outline_width: 0.004, double_sided: true, outline_mask: None, surface: Look::default() });
+        let axis = (tip - pommel).normalize_or(Vec3::Z);
+        let a = axis.cross(Vec3::Y).normalize_or(Vec3::X) * 0.011;
+        let b = axis.cross(a).normalize_or(Vec3::Y) * 0.004;
+        let mut m = Mesh::default();
+        let ends = [pommel, grip, tip];
+        let corners = [a + b, a - b, -a - b, -a + b];
+        let mut ring = Vec::new();
+        for e in ends {
+            for c in corners {
+                ring.push(m.push(turned(e + c), glam::Vec2::ZERO, 1.0));
+            }
+        }
+        for s in 0..2 {
+            for k in 0..4 {
+                let (p, q) = (ring[s * 4 + k], ring[s * 4 + (k + 1) % 4]);
+                m.indices.extend([p, q, q + 4, p, q + 4, p + 4]);
+            }
+        }
+        m.smooth_normals();
+        model.primitives.push(Primitive { part: Part::Outfit, group: "stick", mesh: m, material: model.materials.len() - 1 });
+    }
+    model
+}
+
+fn bounds(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
+    points.fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)))
+}
+
+fn look(low: Vec3, high: Vec3, yaw: f32, width: usize, height: usize) -> View {
+    let (a, b) = (turned(low), turned(high));
+    let (centre, size) = ((a + b) / 2.0, (a - b).abs());
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    let across = size.x * cos.abs() + size.z * sin.abs();
+    let half = (size.y / 2.0).max(across / 2.0 * height as f32 / width as f32) * 1.08;
+    View { target: centre, half, light: (-55.0, 25.0), ..View::face(yaw, width, height) }
+}
+
+/// Frames worth looking at: the start, the run-up, the hit, what follows and the end.
+pub fn chosen_frames(clip: &Clip) -> Vec<usize> {
+    let last = clip.rotations.len() - 1;
+    let hit = clip.hits.first().map_or(last / 2, |t| ((t * clip.fps).round() as usize).min(last));
+    let mut frames = vec![0, hit / 2, hit, hit + (last - hit) / 3, hit + 2 * (last - hit) / 3, last];
+    frames.dedup();
+    frames
+}
+
+/// Where the weapon lies in a frame: pommel, grip and tip, from the tool's own numbers.
+fn blade_of(rest: &[Vec3; COUNT], clip: &Clip, frame: usize, pose: &Pose) -> Option<[Vec3; 3]> {
+    let c = clip.check.get(frame)?;
+    let knuckle = rest[body::finger(1, 2, 0)].x - rest[body::R_HAND].x;
+    let palm = vec3(knuckle * 1.04, -knuckle.abs() * 0.31, 0.0);
+    let grip = vec3(c[0], c[1], c[2]) + pose.rotation[body::R_HAND] * palm;
+    let along = vec3(c[3], c[4], c[5]);
+    Some([grip - along * 0.2, grip, grip + along * 0.9])
+}
+
+/// A sheet: the model at rest from four sides and close up, and for each clip six frames from
+/// the front and from the side. The grey bar is a weapon laid where the tool says it is held.
+pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String> {
+    let rest = loaded.rest().ok_or("the written model lacks bones; no sheet")?;
+    if loaded.meshes.len() != rig.surfaces.iter().filter(|s| !s.indices.is_empty()).count() {
+        return Err("the written file and the model disagree on the meshes".into());
+    }
+    let columns = 6;
+    let rows = 1 + 2 * clips.len();
+    let mut sheet = Image::new(columns * (W + 2), rows * (H + 2), [196, 199, 210]);
+    let at_rest: Vec<(Vec<Vec3>, Vec<Vec3>)> = loaded.meshes.iter().map(|m| (m.positions.clone(), m.normals.clone())).collect();
+    let still = render_model(rig, loaded, &at_rest, None);
+    let renderer = Renderer::new(&still);
+    let (low, high) = bounds(at_rest.iter().flat_map(|m| m.0.iter().copied()));
+    let whole = (low - Vec3::splat(0.02), high + Vec3::splat(0.02));
+    let neck = rest[body::NECK];
+    let hand = rest[body::R_HAND];
+    let close = [
+        (whole, 0.0), (whole, 35.0), (whole, 90.0), (whole, 180.0),
+        ((vec3(-0.30, neck.y - 0.22, -0.2), vec3(0.30, high.y, 0.2)), 25.0),
+        ((hand - vec3(0.12, 0.14, 0.14), hand + vec3(0.28, 0.14, 0.14)), 0.0),
+    ];
+    for (column, ((l, h), yaw)) in close.into_iter().enumerate() {
+        sheet.blit(&renderer.picture(&look(l, h, yaw, W, H)), column * (W + 2), 0);
+    }
+    for (number, clip) in clips.iter().enumerate() {
+        let frames = chosen_frames(clip);
+        let poses: Vec<Pose> = frames.iter().map(|&f| forward(&rest, clip, f)).collect();
+        let skinned: Vec<Vec<(Vec<Vec3>, Vec<Vec3>)>> = poses.iter().map(|p| loaded.meshes.iter().map(|m| skin_mesh(&rest, p, m)).collect()).collect();
+        let (low, high) = bounds(skinned.iter().flat_map(|f| f.iter().flat_map(|m| m.0.iter().copied())));
+        let (low, high) = (low - Vec3::splat(0.05), high + Vec3::splat(0.05));
+        for (column, ((&frame, pose), meshes)) in frames.iter().zip(&poses).zip(&skinned).enumerate() {
+            let model = render_model(rig, loaded, meshes, blade_of(&rest, clip, frame, pose));
+            let renderer = Renderer::new(&model);
+            for (k, yaw) in [0.0, 90.0].into_iter().enumerate() {
+                sheet.blit(&renderer.picture(&look(low, high, yaw, W, H)), column * (W + 2), (1 + 2 * number + k) * (H + 2));
+            }
+        }
+    }
+    Ok(sheet)
+}
