@@ -591,12 +591,15 @@ pub fn judge(pieces: &[Piece], wearer: &Wearer, pose: Pose, skin: &Skin, split: 
         // Real feet: the height of the instep at half the foot's length is about a quarter to
         // three tenths of its length (anthropometric surveys of adult feet, recalled from
         // memory, not re-read here); a shoe holds it with ease, a tabi hugs it.
-        let least = if split.is_some() { 0.29 } else { 0.325 };
+        // The window is scaled to the foot the shoe holds: a shoe's instep stands 1.5 to 1.94
+        // times the skin's own (1.34 for a tabi, which hugs it), the ratio the window had on
+        // the body it was first drawn on (skin 0.216 of the length, 0.325 to 0.42 for shoes).
+        let (least, most) = (if split.is_some() { 1.34 } else { 1.5 } * sh.skin_ratio, 1.94 * sh.skin_ratio);
         if sh.covered {
             let flat_top = sh.dome.is_finite() && sh.dome < 0.50;
-            if sh.instep_ratio < least || sh.instep_ratio > 0.42 || flat_top {
+            if sh.instep_ratio < least || sh.instep_ratio > most || flat_top {
                 issues.push(issue("error", "flat_instep", format!(
-                    "the instep is {:.2} of the foot's length high at the middle of the foot (between {least:.3} and 0.42 wanted) and only {:.0} percent of the rise from the toe joints to the ankle is made by the middle of the way (a dome makes 50 or more, a ramp that steepens toward the ankle less): the top is a flat ramp. Raise `toe_depth` or lift the instep dome",
+                    "the instep is {:.2} of the foot's length high at the middle of the foot (between {least:.3} and {most:.3} wanted) and only {:.0} percent of the rise from the toe joints to the ankle is made by the middle of the way (a dome makes 50 or more, a ramp that steepens toward the ankle less): the top is a flat ramp. Raise `toe_depth` or lift the instep dome",
                     sh.instep_ratio, sh.dome * 100.0)));
             }
         }
