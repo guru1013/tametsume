@@ -8,7 +8,7 @@ about a second.
 cargo run --release -- my_move.toml --skeleton character.skel.json
 ```
 
-`out/<name>.sheet.png` shows every key and the moments between, from three sides, with the hit
+`out/<name>.sheet.png` shows every key and the moments between, from four views, with the hit
 marked. Open it and look; the numbers do not tell you whether a pose reads well.
 
 ## Before writing anything

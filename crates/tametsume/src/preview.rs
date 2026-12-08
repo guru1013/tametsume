@@ -198,6 +198,40 @@ impl Camera {
     }
 }
 
+/// The usual camera, moved or drawn back only as far as it takes to keep the whole clip in the
+/// picture: a lunge with a long blade would otherwise lose its point.
+fn framing(clip: &Clip, view: View, w: usize, h: usize) -> Camera {
+    let mut camera = Camera::new(view, w, h, Vec3::new(0.0, 1.05, -0.15));
+    let size = Vec2::new(w as f32, h as f32);
+    let (mut low, mut high) = (Vec2::MAX, Vec2::MIN);
+    for f in &clip.frames {
+        let ends = [f.tip, f.pommel].into_iter().chain(f.off.into_iter().flatten());
+        for p in f.position.iter().copied().chain(ends) {
+            let at = camera.project(p).0;
+            (low, high) = (low.min(at), high.max(at));
+        }
+    }
+    let margin = Vec2::splat(h as f32 * 0.03);
+    let (low, high) = (low - margin, high + margin);
+    if low.cmpge(Vec2::ZERO).all() && high.cmple(size).all() {
+        return camera;
+    }
+    let shrink = (size / (high - low)).min_element().min(1.0);
+    // Along each axis, recentre only where it does not fit as it is.
+    let middle = (low + high) * 0.5;
+    let fits = |axis: usize| {
+        let reach = |v: f32| size[axis] * 0.5 + (v - size[axis] * 0.5) * shrink;
+        reach(low[axis]) >= 0.0 && reach(high[axis]) <= size[axis]
+    };
+    let shift = Vec2::new(
+        if fits(0) { 0.0 } else { middle.x - size.x * 0.5 },
+        if fits(1) { 0.0 } else { middle.y - size.y * 0.5 },
+    );
+    camera.look += (camera.right * shift.x - camera.up * shift.y) / camera.scale;
+    camera.scale *= shrink;
+    camera
+}
+
 enum Prim {
     Capsule(Vec3, Vec3, f32, [u8; 3]),
     Ribbon([Vec3; 3], [u8; 3], f32),
@@ -293,7 +327,7 @@ fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
 
 pub fn render(clip: &Clip, frame: usize, view: View, w: usize, h: usize) -> Image {
     let mut img = Image::new(w * 2, h * 2);
-    let camera = Camera::new(view, w * 2, h * 2, Vec3::new(0.0, 1.05, -0.15));
+    let camera = framing(clip, view, w * 2, h * 2);
     // Floor grid, 25 cm.
     for i in -6..=6 {
         let k = i as f32 * 0.25;

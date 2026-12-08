@@ -346,7 +346,8 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         .iter()
         .map(|&t| (((t * FPS as f32).round() as usize).min(frames.len() - 1), t))
         .find(|&(i, _)| frames[i].gave[1] > 20.0);
-    if let (true, Some((i, t))) = (count < 3, at_hit) {
+    // Said apart from the worst spot below, which may be elsewhere.
+    if let Some((i, t)) = at_hit {
         issue("warning", "blade_adjusted", t, format!(
             "no arm can hold `blade` as authored at the hit ({:.0} degrees); it was turned to [{:.2}, {:.2}, {:.2}]. Move `right_hand` lower or further out, or change `right_elbow`",
             frames[i].gave[1], frames[i].blade_used.x, frames[i].blade_used.y, frames[i].blade_used.z));
@@ -488,7 +489,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             } else if rolled_over(frames, &v) {
                 ("limb_snap", "the arm rolls over while barely moving, to hold the weapon another way: change that elbow hint or `blade` between these keys")
             } else {
-                ("limb_snap", "give that change more time, move less between these keys, or ease with something gentler than `snap`")
+                ("limb_snap", "give that change more time, move less between these keys, or add a pose halfway; `snap` and `in` crowd the travel into few frames")
             };
             issue("warning", code, v.frame as f32 * dt, format!(
                 "{} turns {:.0} degrees in one frame ({} such frames); {remedy}",

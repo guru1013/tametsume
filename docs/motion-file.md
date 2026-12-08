@@ -6,9 +6,12 @@ A TOML file: named poses, then keys that place them in time. Unknown fields are 
 
 Every position and direction is `[right, up, forward]`, in metres, from the character's point of
 view: `[-0.2, 1.0, 0.4]` is a little to their left, chest high, in front. Hands are measured from
-the floor point under the pelvis, feet from the character's origin (they stay put when the pelvis
-moves). On the built-in body a hand hangs at about `[0.22, 0.80, 0.02]`, an ankle standing on the
+the floor point under the pelvis, so they travel with `hips`: after a 0.4 m lunge, a hand at
+`forward = 0.5` is 0.9 m from the start. Feet are measured from the character's origin and stay put
+when the pelvis moves. On the built-in body a hand hangs at about `[0.22, 0.80, 0.02]`, an ankle standing on the
 floor is `up = 0.101`, and a hand reaches about 0.5 m forward, less with both on the grip.
+Its shoulders are 1.27 m up, the arm is 0.43 m from shoulder to wrist and the leg 0.77 m from hip
+to ankle.
 
 ## A whole file
 
@@ -80,6 +83,11 @@ pose = "stance"
 ease = "out"
 ```
 
+## The sheet
+
+One column per key and per moment between. Rows from the top: from above and the side as a game
+camera sees it, three-quarter front, side, straight down, then close-ups of the two hands.
+
 ## Poses
 
 A pose lists only what differs from the pose named in `from`. A pose without `from` starts from
@@ -124,7 +132,10 @@ hit); `after`, the file of the attack this one follows; `authored_hips`, the hip
 positions were written for, if not the built-in body's.
 
 `[weapon]`: `kind` (`sword`, `dual`, `hammer`, `staff`, `pistol`), `length` grip to tip, `handle`
-grip to butt, `tilt` and `lean` degrees off square in the hand, `gap` between the two hands.
+grip to butt (defaults 0.82 and 0.16), `gap` between the two hands, and how it sits in the fist:
+`lean` tips the point toward the fingertips, so more in line with the forearm (about 15 for a
+katana, 35 for a level one-handed thrust, which otherwise droops), `tilt` the other way it can
+come off square. In a game, copy both from how the weapon model is attached.
 
 `[feel]`: `weight` (0 anime, 1 physical), `punch` (exaggerate wind-up and follow-through),
 `drift` (how much a held pose keeps creeping), `step_fps` (12 for "on twos"), `breath`,
