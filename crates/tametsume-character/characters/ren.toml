@@ -12,7 +12,7 @@ chin_length = 0.6
 chin_point = -0.35
 forehead = -0.1
 profile_depth = 0.4
-neck_width = 1.2
+neck_width = 1.0
 
 [eyes]
 line = 0.445
@@ -48,7 +48,7 @@ color = "#121014"
 height = -0.85
 angle_deg = 14.0
 arch = 0.1
-thickness = 0.95
+thickness = 0.85
 length = 0.5
 color = "#14161c"
 

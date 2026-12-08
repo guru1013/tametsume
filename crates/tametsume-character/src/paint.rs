@@ -399,12 +399,10 @@ fn mouth(canvas: &mut Canvas, c: &Character, layout: &Layout, shaded: bool) {
         y + corner * u * u + 0.0022 * (-((u.abs() - 0.3) / 0.22).powi(2)).exp() - 0.001
     };
     let line: Vec<Vec2> = (0..=32).map(|i| half * (i as f32 / 16.0 - 1.0)).map(|x| vec2(x, curve(x))).collect();
-    // Pressed lips drawn as two strokes with a break in the middle.
+    // One pressed line, fine at the corners.
     let ink = mix(lip, [0.12, 0.02, 0.04], 0.82);
-    for (from, to) in [(0, 15), (18, 32)] {
-        let shape = stroke(&line[from..=to], |t| 0.0058 + 0.0038 * (t * PI).sin().powf(0.6));
-        canvas.fill(&shape, ink, 1.0);
-    }
+    let shape = stroke(&line, |t| 0.0034 + 0.0040 * (t * PI).sin().powf(0.8));
+    canvas.fill(&shape, ink, 1.0);
     // A tint inside the lips and a short shadow under the lower one.
     canvas.glow(vec2(0.0, y - 0.012), vec2(half * 0.55, 0.011), lip, if shaded { 0.2 } else { 0.32 });
     let under: Vec<Vec2> = (0..=12).map(|i| vec2(half * 0.32 * (i as f32 / 6.0 - 1.0), y - 0.029)).collect();
