@@ -419,8 +419,15 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     // Drawings held on twos jump by design.
     if !clip.stepped {
         for v in crate::limits::pops(frames.iter().map(|f| &f.rotation[..])).iter().take(3) {
+            // Just after cancelling out of another motion the limb is still where that one left
+            // it, and nothing authored here changes where it starts.
+            let remedy = if previous.is_some() && v.frame <= 12 {
+                "it is leaving the way the previous motion left it: move `cancel` there a few frames, or turn that elbow hint there; a hint in this file will not help"
+            } else {
+                "turn that elbow hint about 20 degrees, move the hand or foot, or move less between these keys"
+            };
             issue("warning", "limb_pop", v.frame as f32 * dt, format!(
-                "the {} jumps {:.0} degrees in one frame while moving {:.0} around it ({} such frames); the limb flipped to another solution: turn that elbow hint about 20 degrees, move the hand or foot, or move less between these keys",
+                "the {} jumps {:.0} degrees in one frame while moving {:.0} around it ({} such frames); the limb flipped to another solution: {remedy}",
                 v.joint, v.angle, v.limit, v.frames));
         }
     }

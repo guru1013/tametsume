@@ -18,7 +18,9 @@ Judging (the weakest part today):
   in a frame against a reference maximum of 0.7. The cause is mostly keys that are too far apart
   in too little time; a gentler `snap` curve removes only about one case in eight. Some shoulder
   jumps are the solver switching how the arm is rolled; a price on that in the solver traded them
-  for joint-limit and blade-clipping cases and was left out. Open: re-time
+  for joint-limit and blade-clipping cases and was left out. So was easing the elbow over the first
+  frames after a cancel: it moved the jump into the wrist on other motions. The report now says that
+  such a pop is fixed in the motion cancelled out of. Open: re-time
   the shipped examples and compare them in motion, which still frames cannot do
 - Arms through the body: `arm_in_body` reports a forearm or hand deep inside the head or trunk
   (no professional clip tried breaks it). Only the core of each part counts, so shallow

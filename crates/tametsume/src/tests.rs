@@ -620,3 +620,20 @@ fn an_arm_rolling_over_is_a_pop_but_a_hand_going_somewhere_is_not() {
     assert!(jumped(Vec3::X));
     assert!(!jumped(Vec3::Y));
 }
+
+#[test]
+fn a_pop_just_after_a_cancel_is_blamed_on_the_motion_cancelled_out_of() {
+    let dir = std::env::temp_dir().join(format!("tametsume-takeover-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in MOTIONS {
+        let text = std::fs::read_to_string(path(name)).unwrap();
+        // Without this hint the finisher takes the left arm over in a place it leaves at once.
+        let text = text.replace("left_elbow = [-0.5, -0.8, -0.3]", "");
+        std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
+    }
+    let loaded = load(&dir.join("finisher.toml"), &Skeleton::default(), &[]).unwrap();
+    let report = check(&loaded.clip, loaded.previous.as_ref());
+    std::fs::remove_dir_all(&dir).ok();
+    let early = report.issues.iter().find(|i| i.code == "limb_pop" && i.message.contains("`cancel`"));
+    assert!(early.is_some(), "{:?}", report.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+}
