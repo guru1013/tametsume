@@ -28,6 +28,7 @@ pub const CODES: &[&str] = &[
     "strand_inside_head",
     "over_budget",
     "off_reference",
+    "slider_ignored",
 ];
 
 #[derive(Serialize, Clone)]
@@ -95,6 +96,17 @@ fn safe_range(c: &Character, out: &mut Vec<Issue>) {
         let doc = find(u.key).map_or("", |p| p.doc);
         let message = format!("`{}` = {} is outside the reviewed range {}..{} ({doc})", u.key, u.value, u.safe.0, u.safe.1);
         out.push(issue("warning", "beyond_safe", message, vec![set(c, u.key, u.value.clamp(u.safe.0, u.safe.1))]));
+    }
+}
+
+/// A slider that is set but does nothing must say so.
+fn ignored_sliders(c: &Character, out: &mut Vec<Issue>) {
+    for &(index, value) in &c.sliders {
+        let slider = &crate::sliders::catalogue()[index];
+        if let (Some(why), true) = (&slider.todo, value != 0.0) {
+            let message = format!("slider `{}` = {value} changes nothing: {why}", slider.id);
+            out.push(issue("warning", "slider_ignored", message, Vec::new()));
+        }
     }
 }
 
@@ -445,6 +457,7 @@ pub fn judge(c: &Character, model: &Model) -> Verdict {
     let layout = head.layout();
     let mut issues = Vec::new();
     safe_range(c, &mut issues);
+    ignored_sliders(c, &mut issues);
     layout_checks(c, &layout, &mut issues);
     color_checks(c, &mut issues);
     strand_checks(c, &head, &mut issues);

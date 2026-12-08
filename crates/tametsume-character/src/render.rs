@@ -29,7 +29,7 @@ impl View {
     /// `span` pixels, so a render lies over a drawing.
     pub fn framed(head: &Head, yaw: f32, pitch: f32, size: usize, chin: (f32, f32), span: f32) -> View {
         let layout = head.layout();
-        let point = vec3(0.0, layout.chin_y, head.surface(0.0, 0.012).z);
+        let point = head.posed(vec3(0.0, layout.chin_y, head.surface(0.0, 0.012).z));
         View::framed_at(point, layout.eye_y - layout.chin_y, yaw, pitch, size, chin, span)
     }
 

@@ -12,6 +12,9 @@ use crate::glb::Glb;
 use crate::matching::{Anchors, Kindview, decode_png};
 use crate::mesh::{Alpha, Image, Material, Mesh, Model, Part, Primitive, Surface};
 use crate::registry::Character;
+use crate::curve::lerp;
+use crate::sliders::Warp;
+use std::cell::OnceCell;
 use glam::{Vec2, Vec3, Vec4, vec2, vec3};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -676,6 +679,34 @@ impl Source {
     }
 
     /// Where a point of the face goes. `seam` is 0 where the face joins the neck.
+    /// The slider anchors on this avatar.
+    fn warp(&self, c: &Character) -> Warp {
+        let z = self.sizes;
+        let front = z.eye_z + 0.02;
+        let nose = z.nose;
+        Warp::with_anchors(c, |name| {
+            let one = |p: Vec3| Some((p, false));
+            let two = |p: Vec3| Some((p, true));
+            match name {
+                "neck" => one(vec3(0.0, 0.0, 0.0)),
+                "skull" => one(vec3(0.0, 0.5, 0.0)),
+                "brow" => two(vec3(z.eye_x, z.eye_y + 2.0 * z.b, front)),
+                "nose_root" => one(vec3(0.0, z.eye_y, front)),
+                "nose_bridge" => one(vec3(0.0, lerp(nose.y, z.eye_y, 0.45), lerp(nose.z, front, 0.45))),
+                "nose_tip" => one(nose),
+                "nose_base" => one(nose - vec3(0.0, 0.028, 0.03)),
+                "nostril" => two(nose + vec3(0.032, -0.012, -0.03)),
+                "mouth" => one(vec3(0.0, z.mouth_y, nose.z - 0.07)),
+                "jaw" => two(vec3(0.22, 0.11, nose.z - 0.2)),
+                "chin" => one(vec3(0.0, 0.012, nose.z - 0.1)),
+                "cheek" => two(vec3(0.19, 0.21, nose.z - 0.12)),
+                "forehead" => one(vec3(0.0, 0.64, front)),
+                "sinciput" => one(vec3(0.0, 0.88, 0.18)),
+                _ => None,
+            }
+        })
+    }
+
     fn face_point(&self, s: &Shape, p: Vec3, seam: f32) -> Vec3 {
         let z = self.sizes;
         let mut out = p;
@@ -702,7 +733,8 @@ impl Source {
         if p.z > z.nose.z - 0.12 {
             out.z += 0.045 * s.nose_depth * (-near).exp();
         }
-        out
+        // Held at the seam, which the avatar's neck does not follow.
+        out + (s.warp.get_or_init(|| self.warp(&s.sliders)).point_of("face", p) - p) * seam
     }
 
     fn hair_point(&self, s: &Shape, p: Vec3) -> Vec3 {
@@ -712,7 +744,15 @@ impl Source {
         if out.y < pivot {
             out.y = pivot + (out.y - pivot) * s.hair_length;
         }
-        out
+        out + s.warp.get_or_init(|| self.warp(&s.sliders)).point_of("hair", p) - p
+    }
+
+    /// Every face and hair vertex as this character shapes them.
+    #[cfg(test)]
+    pub(crate) fn shape_points(&self, c: &Character) -> Vec<Vec3> {
+        let shape = Shape::new(c);
+        let hair = self.hair.iter().map(|p| self.hair_point(&shape, *p));
+        self.deformed_face(&shape).into_iter().chain(hair).collect()
     }
 
     fn deformed_face(&self, s: &Shape) -> Vec<Vec3> {
@@ -727,6 +767,26 @@ impl Source {
     }
 }
 
+/// Sliders that move nothing on a finished avatar: painted features, ears and the body are
+/// the avatar's own.
+pub fn ignored_sliders(c: &Character) -> Vec<Value> {
+    c.sliders
+        .iter()
+        .filter_map(|&(index, value)| {
+            let slider = &crate::sliders::catalogue()[index];
+            let why = match &slider.todo {
+                Some(why) => why.as_str(),
+                None if !slider.works_on_base() => "it changes drawn features or parts that are the avatar's own",
+                None => return None,
+            };
+            (value != 0.0).then(|| {
+                let message = format!("slider `{}` = {value} changes nothing here: {why}", slider.id);
+                json!({ "level": "warning", "code": "slider_ignored", "message": message })
+            })
+        })
+        .collect()
+}
+
 struct Shape {
     eye_size: f32,
     eye_open: f32,
@@ -737,6 +797,9 @@ struct Shape {
     nose_depth: f32,
     hair_length: f32,
     hair_volume: f32,
+    /// For the slider deformations, which need the avatar's anchors.
+    sliders: Character,
+    warp: OnceCell<Warp>,
 }
 
 impl Shape {
@@ -749,6 +812,8 @@ impl Shape {
             chin_length: c.num("base.chin_length"),
             jaw_width: c.num("base.jaw_width"),
             nose_depth: c.num("base.nose_depth"),
+            sliders: c.clone(),
+            warp: OnceCell::new(),
             hair_length: c.num("base.hair_length"),
             hair_volume: c.num("base.hair_volume"),
         }

@@ -175,6 +175,8 @@ pub struct Character {
     /// Keys the file set itself.
     pub given: Vec<&'static str>,
     pub strands: Vec<Strand>,
+    /// `(slider, value)` from the `[sliders]` table.
+    pub sliders: Vec<(usize, f32)>,
 }
 
 /// A value that is allowed but outside the reviewed range.
@@ -205,6 +207,11 @@ impl Character {
         }
     }
 
+    /// What the sliders add to a drawing channel.
+    pub fn channel(&self, name: &str) -> f32 {
+        self.sliders.iter().map(|&(i, v)| v * crate::sliders::catalogue()[i].set.get(name).copied().unwrap_or(0.0)).sum()
+    }
+
     pub fn color(&self, key: &str) -> [u8; 3] {
         match self.values[key] {
             Value::Color(v) => v,
@@ -232,7 +239,7 @@ impl Character {
                 (p.key, value)
             })
             .collect();
-        let mut character = Character { base: None, name: String::new(), values, given: Vec::new(), strands: Vec::new() };
+        let mut character = Character { base: None, name: String::new(), values, given: Vec::new(), strands: Vec::new(), sliders: Vec::new() };
         character.read("", &table)?;
         if character.base.as_ref().is_some_and(|b| b.model.as_os_str().is_empty()) {
             return Err("`[base]` needs `model = \"file.vrm\"`".into());
@@ -264,6 +271,8 @@ impl Character {
                 let list = value.as_array().and_then(|a| a.iter().map(|v| v.as_integer().and_then(|i| usize::try_from(i).ok())).collect());
                 self.base.get_or_insert_with(Default::default).drop_hair =
                     list.ok_or("`base.drop_hair` must be a list of strand numbers")?;
+            } else if key == "sliders" {
+                self.sliders = crate::sliders::parse(value)?;
             } else if key == "hair.strand" {
                 self.strands = strands(value)?;
             } else if let Some(param) = find(&key) {
@@ -304,6 +313,10 @@ impl Character {
                 };
                 (key.to_string(), value)
             })
+            .chain(self.sliders.iter().map(|&(i, v)| {
+                let value = ((v as f64 * 100_000.0).round() / 100_000.0).into();
+                (format!("sliders.{}", crate::sliders::catalogue()[i].id), value)
+            }))
             .collect()
     }
 
@@ -428,6 +441,8 @@ pub fn document() -> String {
         };
         out += &format!("| `{name}` | {default} | {safe} | {hard} | {} |\n", p.doc);
     }
+    out += "\n";
+    out += &crate::sliders::document();
     out += "\n## [base]: correcting a finished VRM\n\n\
         `model = \"avatar.vrm\"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are\n\
         relative to the character file. `hair = \"other.vrm\"` takes the hair of another file with the\n\

@@ -196,7 +196,35 @@ impl Eye {
         for p in upper.iter_mut().chain(lower.iter_mut()) {
             p.y = (p.y - (top + bottom) / 2.0) * 2.0 / (top - bottom);
         }
-        let angle = side * c.num("eyes.tilt_deg").to_radians();
+        // Slider offsets come after the stretch, which would otherwise take them back.
+        let ch = |name: &str| c.channel(name);
+        let (outer, centre, inner) = (ch("lid.outer"), ch("lid.center"), ch("lid.inner"));
+        let (jito, droop, curve) = (ch("lid.jito"), ch("lid.droop"), ch("lid.inner_curve"));
+        let (flat_up, flat_low) = (ch("lid.straight_upper"), ch("lid.straight_lower"));
+        let offsets = [
+            0.35 * inner,
+            0.7 * inner + 0.30 * flat_up - 0.10 * jito - 0.25 * curve,
+            0.35 * inner + centre + 0.06 * flat_up - 0.35 * jito,
+            centre - 0.45 * jito,
+            0.5 * centre + 0.5 * outer + 0.14 * flat_up - 0.30 * jito - 0.22 * droop,
+            outer - 0.45 * droop,
+        ];
+        for (p, offset) in upper.iter_mut().zip(offsets) {
+            p.y += offset;
+        }
+        let offsets = [
+            0.35 * inner,
+            0.5 * inner - 0.25 * flat_low,
+            -0.10 * flat_low,
+            0.0,
+            -0.10 * flat_low + 0.15 * outer,
+            0.5 * outer - 0.25 * flat_low - 0.2 * droop,
+            outer - 0.45 * droop,
+        ];
+        for (p, offset) in lower.iter_mut().zip(offsets) {
+            p.y += offset;
+        }
+        let angle = side * (c.num("eyes.tilt_deg") + ch("eye.tilt")).to_radians();
         let mut eye = Eye {
             side,
             centre: vec2(side * layout.eye_x, layout.eye_y),
@@ -212,9 +240,10 @@ impl Eye {
         let tall = c.num("eyes.iris.size") * layout.eye_h;
         let wide = (tall * c.num("eyes.iris.aspect")).min(layout.eye_w * 0.72);
         // Taller than what shows: the upper lid cuts off the top of the iris.
-        eye.iris_radius = vec2(wide * 1.07, tall * 1.12) / 2.0;
+        eye.iris_radius = vec2(wide * 1.07 * (1.0 + ch("iris.w")), tall * 1.12 * (1.0 + ch("iris.h"))) / 2.0;
         // Resting on the lower lid, toward the nose so the gaze meets the viewer.
-        eye.iris_centre = eye.centre + vec2(-side * 0.045 * layout.eye_w, -layout.eye_h * 0.48 + eye.iris_radius.y);
+        eye.iris_centre = eye.centre
+            + vec2(-side * (0.045 + ch("iris.x")) * layout.eye_w, -layout.eye_h * 0.48 + tall * 0.56 + ch("iris.y") * layout.eye_h);
         let mut opening = eye.upper_line(0.0, 1.0);
         opening.extend(eye.lower_line(0.0, 1.0).into_iter().rev());
         eye.opening = opening;
@@ -427,12 +456,12 @@ impl Eye {
 
 /// The centre line of one brow, from the inner end out.
 pub fn brow_line(c: &Character, layout: &Layout, side: f32) -> Vec<Vec2> {
-    let inner_x = layout.eye_x - layout.eye_w * 0.50 + 0.022 * c.num("brows.spacing");
-    let length = layout.eye_w * (1.06 + 0.25 * c.num("brows.length"));
-    let rise = c.num("brows.angle_deg").to_radians().tan() * length;
-    let arch = 0.036 * c.num("brows.arch");
+    let inner_x = layout.rest_eye.0 - layout.rest_eye.2 * 0.50 + 0.022 * c.num("brows.spacing") + c.channel("brow.x");
+    let length = layout.rest_eye.2 * (1.06 + 0.25 * c.num("brows.length")) * (1.0 + c.channel("brow.length"));
+    let rise = (c.num("brows.angle_deg") + c.channel("brow.tilt")).to_radians().tan() * length;
+    let arch = 0.036 * c.num("brows.arch") + c.channel("brow.arch");
     let a = vec2(side * inner_x, layout.brow_y - rise * 0.5);
-    let d = vec2(side * (inner_x + length), layout.brow_y + rise * 0.5);
+    let d = vec2(side * (inner_x + length), layout.brow_y + rise * 0.5 + c.channel("brow.outer"));
     let b = a.lerp(d, 0.35) + vec2(0.0, arch);
     let end = d - vec2(0.0, arch * 0.45);
     let e = a.lerp(d, 0.72) + vec2(0.0, arch * 1.1);
@@ -441,21 +470,21 @@ pub fn brow_line(c: &Character, layout: &Layout, side: f32) -> Vec<Vec2> {
 
 fn brow(canvas: &mut Canvas, c: &Character, layout: &Layout, side: f32) {
     let line = brow_line(c, layout, side);
-    let weight = 0.004 + 0.017 * c.num("brows.thickness");
+    let weight = (0.004 + 0.017 * c.num("brows.thickness")) * (1.0 + c.channel("brow.weight")).max(0.2);
     let shape = stroke(&line, |t| weight * (0.75 + 0.25 * smooth(0.0, 0.2, t)) * (1.0 - 0.8 * smooth(0.55, 1.0, t)));
     canvas.fill(&shape, rgb(c.color("brows.color")), 0.95);
 }
 
 /// Half the drawn width of the mouth.
 pub fn mouth_half(c: &Character) -> f32 {
-    0.054 * (1.0 + 0.45 * c.num("mouth.width"))
+    0.054 * (1.0 + 0.45 * c.num("mouth.width")) * (1.0 + c.channel("mouth.width"))
 }
 
 fn mouth(canvas: &mut Canvas, c: &Character, layout: &Layout, shaded: bool) {
     let skin = rgb(c.color(if shaded { "skin.shade_color" } else { "skin.color" }));
     let lip = rgb(c.color("mouth.lip_color"));
     let half = mouth_half(c);
-    let corner = c.num("mouth.corner") * 0.015;
+    let corner = c.num("mouth.corner") * 0.015 + c.channel("mouth.corner");
     let y = layout.mouth_y;
     let curve = |x: f32| {
         let u = x / half;
@@ -468,7 +497,8 @@ fn mouth(canvas: &mut Canvas, c: &Character, layout: &Layout, shaded: bool) {
     let shape = stroke(&line, |t| 0.0030 + 0.0042 * (t * PI).sin().max(0.0).powf(0.8));
     canvas.fill(&shape, ink, 1.0);
     // A tint inside the lips, and under the lower one a flat cel shadow as drawings have.
-    canvas.glow(vec2(0.0, y - 0.014), vec2(half * 0.62, 0.013), lip, if shaded { 0.25 } else { 0.5 });
+    let full = 1.0 + c.channel("mouth.lip");
+    canvas.glow(vec2(0.0, y - 0.014), vec2(half * 0.62, 0.013 * full), lip, if shaded { 0.25 } else { 0.5 } * full);
     let under = y - 0.030;
     let shadow = [
         vec2(-half * 0.38, under),

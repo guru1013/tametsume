@@ -3,6 +3,7 @@
 //! `tametsume-character marks <picture.ref.toml> <out.png>`
 //! `tametsume-character mcp | guide | params`
 //! `tametsume-character shot <character.toml> <out.png> --yaw deg --size px --chin x,y --eye-chin px`
+//! (`--no-hair` leaves the hair off; `--still` uses one camera for every character.)
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -13,15 +14,25 @@ const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir] 
     tametsume-character match <character.toml> <picture.ref.toml>... [--fit] [--out dir] [--log dir]\n       \
     tametsume-character marks <picture.ref.toml> <out.png>\n       \
     tametsume-character mcp | guide | params\n       \
-    tametsume-character shot <character.toml> <out.png> [--yaw deg] [--pitch deg] [--size px] [--chin x,y] [--eye-chin px]";
+    tametsume-character shot <character.toml> <out.png> [--yaw deg] [--pitch deg] [--size px] [--chin x,y] [--eye-chin px] [--no-hair] [--still]";
 
 /// One view framed by landmarks, to lay beside a drawing: the chin lands on `chin` and the
 /// eye-to-chin height spans `eye-chin` pixels.
 fn shot(args: &[String]) -> Result<(), String> {
     let [file, out, options @ ..] = args else { return Err(USAGE.into()) };
     let (mut yaw, mut pitch, mut size, mut chin, mut span) = (0.0f32, 0.0f32, 1024usize, (512.0f32, 715.0f32), 256.0f32);
-    for pair in options.chunks(2) {
-        let [name, value] = pair else { return Err(USAGE.into()) };
+    let (mut hair, mut still) = (true, false);
+    let mut rest = options.iter();
+    while let Some(name) = rest.next() {
+        match name.as_str() {
+            "--no-hair" => hair = false,
+            "--still" => still = true,
+            _ => {}
+        }
+        if matches!(name.as_str(), "--no-hair" | "--still") {
+            continue;
+        }
+        let value = rest.next().ok_or(USAGE)?;
         let number = || value.parse::<f32>().map_err(|e| format!("{name} {value}: {e}"));
         match name.as_str() {
             "--yaw" => yaw = number()?,
@@ -36,8 +47,14 @@ fn shot(args: &[String]) -> Result<(), String> {
         }
     }
     let character = tametsume_character::load(Path::new(file))?;
-    let model = tametsume_character::model::build(&character);
-    let view = if character.base.is_some() {
+    let mut model = tametsume_character::model::build(&character);
+    if !hair {
+        model.primitives.retain(|p| p.part != tametsume_character::mesh::Part::Hair);
+    }
+    let view = if still {
+        // The same camera whatever the character, to compare two of them.
+        View { pitch, ..View::face(yaw, size, size) }
+    } else if character.base.is_some() {
         let (chin_y, eye_y) = tametsume_character::base::source(&character)?.span(&character);
         View::framed_at(glam::vec3(0.0, chin_y, 0.30), eye_y - chin_y, yaw, pitch, size, chin, span)
     } else {

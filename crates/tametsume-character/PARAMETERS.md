@@ -198,6 +198,94 @@ the character's own.
 | `brow_shadow` | 0.35 | 0..1 | 0..1 | Painted shadow under the inner brows. |
 | `face_smoothing` | 1 | 0.8..1 | 0..1 | How far face normals are replaced by a smooth proxy. 0 shades the raw mesh. |
 
+## [sliders]
+
+Named as VRoid Studio's, each -1..1 with 0 leaving the character as written. Either name of a pair may be used; the second counts the other way. 65 of 81 work on a generated character. "base" marks those that also move a `[base]` avatar (geometry only).
+
+| slider (+1) | other way (-1) | group | meaning | 뜻 | base |
+|---|---|---|---|---|---|
+| `headScaleMag` | `headScaleShrink` | Head | Head larger / smaller | 머리 크게 / 작게 | yes |
+| `headWide` | `headNarrow` | Head | Head wider / narrower | 머리 넓게 / 좁게 | yes |
+| `eyeIrisScaleXMag` | `eyeIrisScaleXShrink` | IrisShape | Iris wider / narrower | 눈동자 가로 크게 / 작게 |  |
+| `eyeIrisScaleYMag` | `eyeIrisScaleYShrink` | IrisShape | Iris taller / shorter | 눈동자 세로 크게 / 작게 |  |
+| `gazeUpward` | `gazeDownward` | IrisShape | Look up / down | 시선 위 / 아래 |  |
+| `gazeInside` | `gazeOutside` | IrisShape | Look toward the nose / away | 시선 안쪽 / 바깥쪽 |  |
+| `eyePosUp` | `eyePosDown` | EyePosition | Eyes higher / lower | 눈 위 / 아래 |  |
+| `eyePosOut` | `eyePosIn` | EyePosition | Eyes apart / together | 눈 벌리기 / 모으기 |  |
+| `eyeSizeX` | `eyeSizeXShrink` | EyePosition | Eyes wider / narrower | 눈 가로 크게 / 작게 |  |
+| `eyeSizeY` | `eyeSizeYShrink` | EyePosition | Eyes taller / shorter | 눈 세로 크게 / 작게 |  |
+| `eyeRotateOuter` | `eyeRotateInner` | EyePosition | Outer corner turned up / down | 눈 바깥쪽 회전 / 안쪽 회전 |  |
+| `eyeOutsideUp` | `eyeOutsideDown` | EyeShape | Outer part of the eye up / down | 눈꼬리 쪽 올리기 / 내리기 |  |
+| `eyeCenterUp` | `eyeCenterDown` | EyeShape | Middle of the upper lid up / down | 눈 가운데 올리기 / 내리기 |  |
+| `eyeInsideUp` | `eyeInsideDown` | EyeShape | Inner part of the eye up / down | 눈 앞머리 올리기 / 내리기 |  |
+| `eyeShapeFemale` | `eyeShapeMale` | EyeShape | Rounder, softer eyes / flatter, narrower eyes | 여성형 눈 / 남성형 눈 |  |
+| `eyelidStraightUpper` |  | EyeShape | Straighter upper lid | 윗눈꺼풀 직선 |  |
+| `eyelidStraightLower` |  | EyeShape | Straighter lower lid | 아랫눈꺼풀 직선 |  |
+| `eyeJitome` |  | EyeShape | Half-lidded flat stare | 반눈 (지토메) |  |
+| `eyeInsideSuppressCurve` |  | EyeShape | Less curve at the inner corner | 눈 앞머리 곡선 억제 |  |
+| `eyeDrooping` |  | EyeShape | Drooping eyes | 처진 눈 |  |
+| `eyebrowUp` | `eyebrowDown` | EyebrowPosition | Brows higher / lower | 눈썹 위 / 아래 |  |
+| `eyebrowSeparate` | `eyebrowGather` | EyebrowPosition | Brows apart / together | 눈썹 벌리기 / 모으기 |  |
+| `eyebrowRise` | `eyebrowDrooping` | EyebrowPosition | Outer ends up / down | 눈썹 치켜올리기 / 처지게 |  |
+| `eyebrowShapeFemale` | `eyebrowShapeMale` | EyebrowPosition | Thin arched brows / thick straight brows | 여성형 눈썹 / 남성형 눈썹 |  |
+| `eyebrowForward` | `eyebrowBackward` | EyebrowPosition | Brow ridge forward / back | 눈썹 앞 / 뒤 | yes |
+| `eyebrowRotateOuter` | `eyebrowRotateInner` | EyebrowPosition | Brows turned outer-up / inner-up | 눈썹 바깥 회전 / 안쪽 회전 |  |
+| `eyebrowSizeY` | `eyebrowSizeYShrink` | EyebrowPosition | Brows thicker / thinner | 눈썹 두껍게 / 얇게 |  |
+| `eyebrowSizeX` | `eyebrowSizeXShrink` | EyebrowPosition | Brows longer / shorter | 눈썹 길게 / 짧게 |  |
+| `noseUp` | `noseDown` | Nose | Nose tip up / down | 코끝 위 / 아래 | yes |
+| `noseWide` |  | Nose | Broader nose | 넓은 코 | yes |
+| `noseBig` | `noseSmall` | Nose | Nose bigger / smaller | 코 크게 / 작게 | yes |
+| `noseShapeFemale` | `noseShapeMale` | Nose | Small soft nose / strong straight nose | 여성형 코 / 남성형 코 | yes |
+| `noseRootLow` |  | Nose | Lower root of the nose | 콧대 시작점 낮게 | yes |
+| `noseCurve` |  | Nose | Arched bridge | 콧대 곡선 | yes |
+| `noseBridgeWide` | `noseBridgeNarrow` | Nose | Bridge wider / narrower | 콧대 넓게 / 좁게 | yes |
+| `noseWingWide` | `noseWingNarrow` | Nose | Nostrils wider / narrower | 콧볼 넓게 / 좁게 | yes |
+| `noseBottomUp` | `noseBottomDown` | Nose | Underside of the nose up / down | 코 밑 위 / 아래 | yes |
+| `noseBottomForward` | `noseBottomBackward` | Nose | Underside of the nose forward / back | 코 밑 앞 / 뒤 | yes |
+| `noseWholeUp` | `noseWholeDown` | Nose | Whole nose up / down | 코 전체 위 / 아래 | yes |
+| `mouthUp` | `mouthDown` | MouthShape | Mouth higher / lower | 입 위 / 아래 |  |
+| `mouthWide` | `mouthNarrow` | MouthShape | Mouth wider / narrower | 입 넓게 / 좁게 |  |
+| `mouthCornerUp` | `mouthCornerDown` | MouthShape | Corners up / down | 입꼬리 올리기 / 내리기 |  |
+| `mouthShapeFemale` | `mouthShapeMale` | MouthShape | Small full mouth / wide plain mouth | 여성형 입 / 남성형 입 | yes |
+| `mouthForward` | `mouthBackward` | MouthShape | Mouth forward / back | 입 앞 / 뒤 | yes |
+| `earScaleMag` | `earScaleShrink` | Ear | Ears larger / smaller | 귀 크게 / 작게 |  |
+| `earTipUp` | `earTipDown` | Ear | Ear tips up / down | 귀 끝 위 / 아래 |  |
+| `earTipWide` |  | Ear | Wider top of the ear | 귀 윗부분 넓게 |  |
+| `earStandUp` | `earLieDown` | Ear | Ears standing out / lying flat | 귀 세우기 / 눕히기 |  |
+| `earRound` |  | Ear | Rounder ears | 둥근 귀 |  |
+| `facelineUp` | `facelineDown` | FaceShape | Jaw line higher / lower | 얼굴선 위 / 아래 | yes |
+| `mandibleSize` |  | FaceShape | Bigger jaw corners | 턱뼈 크기 | yes |
+| `facelineForward` | `facelineBackward` | FaceShape | Jaw line forward / back | 얼굴선 앞 / 뒤 | yes |
+| `chinSlim` |  | FaceShape | Slimmer chin | 턱 갸름하게 | yes |
+| `chinUp` | `chinDown` | FaceShape | Chin up (short) / down (long) | 턱 위 / 아래 | yes |
+| `chinRoundness` |  | FaceShape | Rounder, broader chin tip | 턱 둥글기 | yes |
+| `chinSharp` | `chinRound` | FaceShape | Pointed / round chin | 뾰족한 턱 / 둥근 턱 | yes |
+| `chinFullCheeked` |  | FaceShape | Fuller cheeks | 볼살 | yes |
+| `chinJawForward` | `chinJawBackward` | FaceShape | Chin forward / back | 턱 앞 / 뒤 | yes |
+| `chinOutlineFemale` | `chinOutlineMale` | FaceShape | Soft V jaw outline / angular jaw outline | 여성형 턱선 / 남성형 턱선 | yes |
+| `sinciputUp` | `sinciputDown` | FaceShape | Top front of the head higher / lower | 정수리 앞쪽 위 / 아래 | yes |
+| `faceFemale` | `faceMale` | FaceShape | Softer face / stronger face | 여성적 얼굴 / 남성적 얼굴 | yes |
+| `headShapeFemale` | `headShapeMale` | FaceShape | Round forehead, narrow skull / flat forehead, broad skull | 여성형 두상 / 남성형 두상 | yes |
+| `neckLong` | `neckShort` | Body | Longer / shorter neck | 목 길게 / 짧게 |  |
+| `shoulderBroad` | `shoulderNarrow` | Body | Broader / narrower shoulders | 어깨 넓게 / 좁게 |  |
+| `wholeBodyScaleMag` | `wholeBodyScaleShrink` | Body | Whole model larger / smaller (real size) | 전신 크게 / 작게 |  |
+| `armLong` | `armShort` | Body | Longer / shorter arms (**not implemented**: the generated model has no arms) | 팔 길게 / 짧게 |  |
+| `legLong` | `legShort` | Body | Longer / shorter legs (**not implemented**: the generated model has no legs) | 다리 길게 / 짧게 |  |
+| `waistLong` | `waistShort` | Body | Longer / shorter waist (**not implemented**: the generated model ends at the shoulders) | 허리 길게 / 짧게 |  |
+| `waistScaleMag` | `waistScaleShrink` | Body | Thicker / thinner waist (**not implemented**: the generated model ends at the shoulders) | 허리 굵게 / 얇게 |  |
+| `handScaleMag` | `handScaleShrink` | Body | Larger / smaller hands (**not implemented**: the generated model has no hands) | 손 크게 / 작게 |  |
+| `fingerThick` | `fingerThin` | Body | Thicker / thinner fingers (**not implemented**: the generated model has no hands) | 손가락 굵게 / 얇게 |  |
+| `footScaleMag` | `footScaleShrink` | Body | Larger / smaller feet (**not implemented**: the generated model has no feet) | 발 크게 / 작게 |  |
+| `bustUp` | `bustDown` | Body | Bust higher / lower (**not implemented**: the generated model has no torso below the shoulders) | 가슴 위 / 아래 |  |
+| `bustOpen` | `bustClose` | Body | Bust apart / together (**not implemented**: the generated model has no torso below the shoulders) | 가슴 벌리기 / 모으기 |  |
+| `bustScaleMag` | `bustScaleShrink` | Body | Bust larger / smaller (**not implemented**: the generated model has no torso below the shoulders) | 가슴 크게 / 작게 |  |
+| `figureHeightNeutral` |  | Body | Height, neutral build (**not implemented**: no full body to proportion) | 키 (중성) |  |
+| `figureHeightFemale` |  | Body | Height, female build (**not implemented**: no full body to proportion) | 키 (여성) |  |
+| `figureHeightMale` |  | Body | Height, male build (**not implemented**: no full body to proportion) | 키 (남성) |  |
+| `figureSlenderNeutral` |  | Body | Slenderness, neutral build (**not implemented**: no full body to proportion) | 슬림함 (중성) |  |
+| `figureSlenderFemale` |  | Body | Slenderness, female build (**not implemented**: no full body to proportion) | 슬림함 (여성) |  |
+| `figureSlenderMale` |  | Body | Slenderness, male build (**not implemented**: no full body to proportion) | 슬림함 (남성) |  |
+
 ## [base]: correcting a finished VRM
 
 `model = "avatar.vrm"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are

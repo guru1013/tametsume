@@ -9,9 +9,10 @@
 use crate::check::Change;
 use crate::metrics::{self, Metric, Shot};
 use crate::head::{self, Head};
-use crate::mesh::Image;
+use crate::mesh::{Image, Part};
 use crate::paint::{Eye, brow_line, mouth_half};
 use crate::registry::{Character, Kind, find, parse_color};
+use crate::sliders::Warp;
 use crate::render::{Renderer, View, camera};
 use crate::{base, hair, model, nose, sheet};
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -379,7 +380,7 @@ pub fn anchors(c: &Character, view: Kindview, facing: f32) -> Anchors {
     };
     points.push(("nose", furthest(layout.mouth_y + 0.04, layout.eye_y - 0.05)));
     let half = mouth_half(c);
-    let corner = c.num("mouth.corner") * 0.015;
+    let corner = c.num("mouth.corner") * 0.015 + c.channel("mouth.corner");
     points.push(("mouth", on_face(&head, vec2(0.0, layout.mouth_y))));
     points.push(("nose_root", head.surface(0.0, head.ring_of(layout.eye_y))));
     points.push(("mouth_l", on_face(&head, vec2(-half, layout.mouth_y + corner))));
@@ -387,11 +388,18 @@ pub fn anchors(c: &Character, view: Kindview, facing: f32) -> Anchors {
     points.push(("chin", vec3(0.0, layout.chin_y, head.surface(0.0, 0.012).z)));
 
     let ring_h: Vec<f32> = (0..44).map(|i| 0.004 + 0.74 * (i as f32 / 43.0).powf(1.4)).collect();
-    let rings = ring_h
+    let rings: Vec<Vec<Vec3>> = ring_h
         .iter()
         .map(|&h| (0..=96).map(|k| head.surface((k as f32 / 48.0 - 1.0) * std::f32::consts::PI, h)).collect())
         .collect();
-    let hair = hair::build(c, &head).into_iter().flat_map(|g| g.mesh.positions).collect();
+    let hair: Vec<Vec3> = hair::build(c, &head).into_iter().flat_map(|g| g.mesh.positions).collect();
+    // Everything above is on the head as written; the sliders move it.
+    let warp = Warp::new(c);
+    for point in &mut points {
+        point.1 = warp.point(Part::Face, point.1);
+    }
+    let rings = rings.into_iter().map(|r: Vec<Vec3>| r.into_iter().map(|p| warp.point(Part::Face, p)).collect()).collect();
+    let hair = hair.into_iter().map(|p| warp.point(Part::Hair, p)).collect();
     Anchors { points, rings, ring_h, eye_y: layout.eye_y, mouth_y: layout.mouth_y, hair }
 }
 

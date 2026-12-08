@@ -7,8 +7,9 @@
 
 use crate::curve::{bump, catmull, lerp, smooth, spline};
 use crate::face_template as template;
-use crate::mesh::Mesh;
+use crate::mesh::{Mesh, Part};
 use crate::registry::Character;
+use crate::sliders::Warp;
 use glam::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::PI;
 
@@ -40,6 +41,8 @@ pub struct Layout {
     pub chin_y: f32,
     /// Face width at the eye line.
     pub face_w: f32,
+    /// Eye x, y, width and height before the sliders: what brows and ears are placed by.
+    pub rest_eye: (f32, f32, f32, f32),
 }
 
 pub struct Head<'a> {
@@ -298,6 +301,11 @@ impl<'a> Head<'a> {
         z
     }
 
+    /// Where the sliders take a point of the face.
+    pub fn posed(&self, p: Vec3) -> Vec3 {
+        Warp::new(self.c).point(Part::Face, p)
+    }
+
     pub fn surface(&self, theta: f32, h: f32) -> Vec3 {
         let mut p = self.base(theta, h);
         if theta.abs() < PI / 2.0 {
@@ -329,8 +337,14 @@ impl<'a> Head<'a> {
         let nose_y = self.y(NOSE_H - 0.022);
         let chin_y = self.y(0.0);
         let mouth_y = lerp(nose_y, chin_y, self.n("mouth.height") * 0.9);
-        let brow_y = eye_y + eye_h * 0.5 + 0.082 + 0.045 * self.n("brows.height");
-        Layout { eye_y, eye_x, eye_w, eye_h, brow_y, nose_y, mouth_y, chin_y, face_w }
+        let brow_y = eye_y + eye_h * 0.5 + 0.082 + 0.045 * self.n("brows.height") + self.c.channel("brow.y");
+        let rest_eye = (eye_x, eye_y, eye_w, eye_h);
+        let eye_x = eye_x + self.c.channel("eye.x");
+        let eye_y = eye_y + self.c.channel("eye.y");
+        let eye_w = eye_w * (1.0 + self.c.channel("eye.w"));
+        let eye_h = eye_h * (1.0 + self.c.channel("eye.h"));
+        let mouth_y = mouth_y + self.c.channel("mouth.y");
+        Layout { eye_y, eye_x, eye_w, eye_h, brow_y, nose_y, mouth_y, chin_y, face_w, rest_eye }
     }
 
     /// Rings from chin to crown, dense where the profile has detail.
@@ -367,6 +381,8 @@ impl<'a> Head<'a> {
         for c in 0..COLUMNS as u32 - 1 {
             mesh.tri(tip, c + 1, c);
         }
+        // After the texture coordinates, so painted features go where the surface takes them.
+        Warp::new(self.c).mesh(Part::Face, &mut mesh);
         mesh.smooth_normals();
         self.face_normals(&mut mesh);
         mesh

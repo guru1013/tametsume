@@ -226,6 +226,7 @@ fn every_check_catches_a_broken_file() {
         ("strand_inside_head", &[("hair.strand", "[{ points = [[0.0, 0.5, 0.1, 0.05, 0.01], [0.0, 0.4, 0.1, 0.0, 0.0]] }]")]),
         ("over_budget", &[("hair.back.count", "30"), ("hair.front.count", "24"), ("hair.side.count", "8"), ("hair.back.length", "2.6")]),
         ("off_reference", &[("mouth.width", "1.4")]),
+        ("slider_ignored", &[("sliders.armLong", "0.5")]),
     ];
     assert_eq!(broken.len(), CODES.len());
     let clean = judged(&with(BASE, &[]));
@@ -584,5 +585,155 @@ fn a_corrected_vrm_keeps_what_the_avatar_had() {
         eye - chin
     };
     assert!(e(&changed) > e(&plain) + 0.02, "a longer chin: {} {}", e(&changed), e(&plain));
+
+    // Every slider said to work on an avatar moves it; the others say they do not.
+    let points = |c: &Character| crate::base::source(c).unwrap().shape_points(c);
+    let rest = points(&plain);
+    for slider in crate::sliders::catalogue().iter().filter(|s| s.todo.is_none()) {
+        let c = Character::parse(&text(&format!("[sliders]\n{} = 1.0\n", slider.id))).unwrap();
+        let moved = points(&c).iter().zip(&rest).filter(|(a, b)| a.distance(**b) > 0.0015).count();
+        assert_eq!(moved > 3, slider.works_on_base(), "{}: {moved} vertices", slider.id);
+        assert_eq!(crate::base::ignored_sliders(&c).is_empty(), slider.works_on_base(), "{}", slider.id);
+    }
     std::fs::remove_file(out).ok();
+}
+
+/// What a slider changed, as `(|x|, y, amount)` over moved vertices and repainted face pixels,
+/// and the parts that moved.
+fn changes(rest: &crate::mesh::Model, moved: &crate::mesh::Model) -> (Vec<(f32, f32, f32)>, Vec<crate::mesh::Part>) {
+    use crate::head::{FACE_MAX, FACE_MIN};
+    let mut samples = Vec::new();
+    let mut parts = Vec::new();
+    assert_eq!(rest.primitives.len(), moved.primitives.len());
+    for (a, b) in rest.primitives.iter().zip(&moved.primitives) {
+        assert_eq!(a.mesh.positions.len(), b.mesh.positions.len(), "{}", a.group);
+        for (p, q) in a.mesh.positions.iter().zip(&b.mesh.positions) {
+            let far = p.distance(*q);
+            if far > 0.0015 {
+                samples.push((p.x.abs(), p.y, far));
+                parts.push(a.part);
+            }
+        }
+    }
+    for ((name, a), (_, b)) in rest.textures.iter().zip(&moved.textures) {
+        if *name != "face" {
+            continue;
+        }
+        for y in 0..a.height {
+            for x in 0..a.width {
+                let (p, q) = (a.get(x, y), b.get(x, y));
+                let far: i32 = (0..3).map(|k| (p[k] as i32 - q[k] as i32).abs()).sum();
+                if far > 30 {
+                    let at = glam::vec2((x as f32 + 0.5) / a.width as f32, (y as f32 + 0.5) / a.height as f32);
+                    let size = FACE_MAX - FACE_MIN;
+                    samples.push(((FACE_MIN.x + at.x * size.x).abs(), FACE_MAX.y - at.y * size.y, far as f32));
+                }
+            }
+        }
+    }
+    (samples, parts)
+}
+
+/// Every slider that claims to work changes the model both ways, in the place it names.
+#[test]
+fn every_slider_moves_what_it_names() {
+    use crate::mesh::Part;
+    let rest = model::build(&with(BASE, &[]));
+    let c = with(BASE, &[]);
+    let l = crate::head::Head::new(&c).layout();
+    let mut wrong = Vec::new();
+    for slider in crate::sliders::catalogue() {
+        if slider.todo.is_some() {
+            assert!(slider.set.is_empty() && slider.deform.is_empty(), "{} is marked todo but acts", slider.id);
+            continue;
+        }
+        assert!(crate::sliders::REGIONS.contains(&slider.region.as_str()), "{}: where = {}", slider.id, slider.region);
+        for channel in slider.set.keys() {
+            assert!(crate::sliders::CHANNELS.contains(&channel.as_str()), "{}: {channel}", slider.id);
+        }
+        for d in &slider.deform {
+            assert!(crate::sliders::ANCHORS.contains(&d.at.as_str()), "{}: {}", slider.id, d.at);
+        }
+        let key = format!("sliders.{}", slider.id);
+        let ways = ["-1.0", "1.0"].map(|v| model::build(&with(BASE, &[(&key, v)])));
+        for (way, moved) in ["-1", "+1"].iter().zip(&ways) {
+            let name = format!("{} {way}", slider.id);
+            if slider.region == "size" {
+                if (moved.scale / rest.scale - 1.0).abs() < 0.02 {
+                    wrong.push(format!("{name}: scale unchanged"));
+                }
+                continue;
+            }
+            let (samples, parts) = changes(&rest, moved);
+            let total: f32 = samples.iter().map(|s| s.2).sum();
+            if samples.len() < 8 {
+                wrong.push(format!("{name}: only {} changes", samples.len()));
+                continue;
+            }
+            let x = samples.iter().map(|s| s.0 * s.2).sum::<f32>() / total;
+            let y = samples.iter().map(|s| s.1 * s.2).sum::<f32>() / total;
+            let beside_eyes = (l.eye_x - l.eye_w..l.eye_x + l.eye_w).contains(&x);
+            let ok = match slider.region.as_str() {
+                "eyes" => beside_eyes && (y - l.eye_y).abs() < l.eye_h,
+                "brows" => beside_eyes && (l.brow_y - 0.05..l.brow_y + 0.07).contains(&y),
+                "nose" => x < 0.08 && (l.nose_y - 0.08..l.eye_y + 0.05).contains(&y),
+                "mouth" => x < 0.12 && (y - l.mouth_y).abs() < 0.07,
+                "ears" => parts.contains(&Part::Ear),
+                "jaw" => y < l.mouth_y + 0.14,
+                "forehead" => y > l.brow_y - 0.06,
+                "face" => y < l.brow_y,
+                "neck" => parts.iter().any(|p| matches!(p, Part::Neck | Part::Outfit)),
+                _ => parts.contains(&Part::Face),
+            };
+            if !ok {
+                wrong.push(format!("{name} ({}): centred at |x| {x:.3}, y {y:.3}", slider.region));
+            }
+        }
+        if slider.region != "size" && changes(&ways[0], &ways[1]).0.len() < 8 {
+            wrong.push(format!("{}: -1 and +1 look the same", slider.id));
+        }
+    }
+    assert!(wrong.is_empty(), "eye {} {} brow {} nose {} mouth {}\n{}", l.eye_x, l.eye_y, l.brow_y, l.nose_y, l.mouth_y, wrong.join("\n"));
+}
+
+#[test]
+fn sliders_are_read_by_either_name() {
+    let up = Character::parse("name = \"a\"\n[sliders]\nnoseUp = -0.5\n").unwrap();
+    let down = Character::parse("name = \"a\"\n[sliders]\nnoseDown = 0.5\n").unwrap();
+    assert_eq!(up.sliders, down.sliders);
+    assert_eq!(up.resolved()["sliders.noseUp"], -0.5);
+    for bad in ["noseUp = 1.5", "noseUpp = 0.1", "noseUp = 0.1\nnoseDown = 0.1"] {
+        assert!(Character::parse(&format!("name = \"a\"\n[sliders]\n{bad}\n")).is_err(), "{bad}");
+    }
+    // Every name stands for one slider only.
+    for (i, s) in crate::sliders::catalogue().iter().enumerate() {
+        assert_eq!(crate::sliders::find(&s.id), Some((i, 1.0)), "{}", s.id);
+        if let Some(minus) = &s.minus {
+            assert_eq!(crate::sliders::find(minus), Some((i, -1.0)), "{minus}");
+        }
+    }
+}
+
+/// A few directions, so that a sign cannot flip unnoticed.
+#[test]
+fn sliders_move_the_way_they_are_named() {
+    let layout = |key: &str| crate::head::Head::new(&with(BASE, &[(key, "1.0")])).layout();
+    let rest = crate::head::Head::new(&with(BASE, &[])).layout();
+    assert!(layout("sliders.eyePosUp").eye_y > rest.eye_y);
+    assert!(layout("sliders.eyePosOut").eye_x > rest.eye_x);
+    assert!(layout("sliders.eyebrowUp").brow_y > rest.brow_y);
+    assert!(layout("sliders.mouthUp").mouth_y > rest.mouth_y);
+
+    // The sum of how far the face's vertices moved, away from the middle in x.
+    let flat = model::build(&with(BASE, &[]));
+    let moved = |key: &str| {
+        let model = model::build(&with(BASE, &[(key, "1.0")]));
+        let face = |m: &crate::mesh::Model| m.primitives[0].mesh.positions.clone();
+        face(&flat).iter().zip(face(&model)).map(|(a, b)| (b - *a) * glam::vec3(a.x.signum(), 1.0, 1.0)).sum::<glam::Vec3>()
+    };
+    assert!(moved("sliders.noseUp").y > 0.0);
+    assert!(moved("sliders.chinUp").y > 0.0);
+    assert!(moved("sliders.headWide").x > 0.0);
+    assert!(moved("sliders.mouthForward").z > 0.0);
+    assert!(moved("sliders.mandibleSize").x > 0.0);
 }

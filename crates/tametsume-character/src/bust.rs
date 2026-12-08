@@ -121,7 +121,7 @@ pub fn ear(head: &Head, layout: &Layout, side: f32) -> Mesh {
     const AROUND: usize = 28;
     // Radius fraction and how far each ring stands off the head.
     const RINGS: [(f32, f32); 6] = [(0.0, 0.016), (0.34, 0.012), (0.62, 0.020), (0.80, 0.042), (0.94, 0.040), (1.0, 0.020)];
-    let top = layout.eye_y + layout.eye_h * 0.62;
+    let top = layout.rest_eye.1 + layout.rest_eye.3 * 0.62;
     let bottom = layout.nose_y - 0.004;
     let (centre_y, half_h) = ((top + bottom) / 2.0, (top - bottom) / 2.0);
     let centre_z = -0.085;

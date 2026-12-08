@@ -3,6 +3,7 @@
 use crate::mesh::{Material, Mesh, Model, Part, Primitive};
 use crate::paint::{self, bytes, mix, rgb};
 use crate::registry::Character;
+use crate::sliders::Warp;
 use crate::{bust, hair, head::Head};
 
 pub fn build(c: &Character) -> Model {
@@ -52,7 +53,14 @@ pub fn build(c: &Character) -> Model {
         material("outfit", 6, 7, bytes(mix(outfit, [0.0; 3], 0.65)), line, true, None),
     ];
 
-    let primitive = |part, group, mesh, material| Primitive { part, group, mesh, material };
+    let warp = Warp::new(c);
+    let primitive = |part, group, mut mesh: Mesh, material| {
+        // The face was deformed as it was built.
+        if part != Part::Face {
+            warp.mesh(part, &mut mesh);
+        }
+        Primitive { part, group, mesh, material }
+    };
     let mut primitives = vec![primitive(Part::Face, "head", head.mesh(), 0)];
     primitives.push(primitive(Part::Neck, "neck", bust::neck(c.num("face.neck_width")), 2));
     let mut ears = bust::ear(&head, &layout, 1.0);
@@ -67,6 +75,6 @@ pub fn build(c: &Character) -> Model {
         textures,
         toony: c.num("shading.toony"),
         shift: c.num("shading.shift"),
-        scale,
+        scale: scale * (1.0 + c.channel("body.scale")),
     }
 }

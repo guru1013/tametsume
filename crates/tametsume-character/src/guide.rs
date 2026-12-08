@@ -41,6 +41,23 @@ part = -0.5
   neck read as male; set `style.reference = "male"` so the report compares with male drawings.
 - Look at the 45 degree and side cells of the sheet as hard as the front.
 
+## Sliders
+
+`[sliders]` takes the sliders of VRoid Studio by name, each -1..1, on top of the parameters.
+They have the same names and meaning but their own shapes here, so a value copied from VRoid
+Studio is only a starting point. They are listed at the end of this guide.
+
+```toml
+[sliders]
+eyeOuterCanthusUp = 0.4
+noseDown = 0.3        # the same slider as noseUp = -0.3
+earSizeMag = -0.2
+```
+
+Shape the character with the parameters first (they carry the checks and reference ranges),
+then use sliders for what the parameters cannot say. Several pushed to 1 at once can break
+the face; look at the sheet.
+
 ## Reading the report
 
 `issues` has `level` (`error`: do not ship; `warning`: usually looks wrong; `hint`: differs
@@ -62,6 +79,7 @@ read from anime drawings.
 | `strand_inside_head` | a hand-placed lock goes into the skull |
 | `over_budget` | more than 30000 triangles |
 | `off_reference` | a landmark ratio is outside the range of the reference drawings |
+| `slider_ignored` | a slider is set that does nothing on this model |
 
 The checks find measurable faults only. No issues does not mean the character looks good or
 looks like anyone in particular: open the sheet.

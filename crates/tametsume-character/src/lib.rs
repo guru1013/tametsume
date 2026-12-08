@@ -23,6 +23,7 @@ pub mod proportions;
 pub mod registry;
 pub mod render;
 pub mod sheet;
+pub mod sliders;
 
 use serde_json::{Value, json};
 use std::path::Path;
@@ -127,6 +128,7 @@ fn build_on_base(character: &registry::Character, out: &Path, start: std::time::
         "name": character.name,
         "ok": true,
         "checks": "none: the geometry checks are for generated heads",
+        "issues": base::ignored_sliders(character),
         "kept": base::inventory(&file(".vrm"))?,
         "model": file(".vrm").display().to_string(),
         "sheet": file(".sheet.png").display().to_string(),

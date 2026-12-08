@@ -66,7 +66,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "guide",
-            "description": "How to write character.toml, every parameter with its range, and what each issue code means. Read before writing.",
+            "description": "How to write character.toml, every parameter with its range, the [sliders] named as VRoid Studio's, and what each issue code means. Read before writing.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
