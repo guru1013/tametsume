@@ -608,3 +608,49 @@ fn peplum_fires_when_a_fitted_jacket_flares_out_over_the_hips() {
     }
     assert!(verdict(&outfit, &w, &[]).issues.iter().any(|i| i.code == "peplum" && i.level == "error"));
 }
+
+fn uniform_swing() -> (Outfit, Vec<motion::Swing>) {
+    let w = wearer("standard");
+    let outfit = design(&table("preset = \"uniform\""), &w).unwrap();
+    let walk = checks::poses().into_iter().find(|p| p.name == "walk").unwrap();
+    let swings = motion::simulate(&outfit, &w, &walk, 30, 15, 45);
+    (outfit, swings)
+}
+
+#[test]
+fn layer_order_motion_fires_when_the_skirt_rides_out_over_the_jacket() {
+    let (outfit, mut swings) = uniform_swing();
+    let sw = swings.iter_mut().find(|s| outfit.garments[s.garment].kind == spec::Kind::Skirt).unwrap();
+    assert!(checks::walk_order(&outfit, sw).is_none(), "the shipped skirt stays under its jacket in the walk");
+    // Carry the skirt's top band out by 2 cm in the middle of the stride, as the old walk let it ride.
+    for (i, n) in checks::overlap_band(&outfit, sw.garment, &sw.rest) {
+        for f in 10..30 {
+            sw.frames[f][i] += sw.hips[f].transform_vector3(n) * 0.02;
+        }
+    }
+    let (frames, _, count, deep, _) = checks::walk_order(&outfit, sw).expect("a skirt out over the jacket is found");
+    assert!(frames >= 10 && count >= 3 && deep > 0.01, "{frames} {count} {deep}");
+}
+
+#[test]
+fn flare_lost_in_motion_fires_when_the_pleats_collapse_under_the_stride() {
+    let (outfit, mut swings) = uniform_swing();
+    let sw = swings.iter_mut().find(|s| outfit.garments[s.garment].kind == spec::Kind::Skirt).unwrap();
+    let (bad, _, floor, low, _) = checks::walk_flare(&outfit, sw).unwrap();
+    assert!(bad == 0 && low > floor, "the shipped pleats keep their flare walking: {low} against {floor}");
+    // Draw everything but the waist in towards the hips' axis, as a skirt hanging slack would.
+    let top = sw.rest.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+    for f in 0..sw.frames.len() {
+        let (m, inv) = (sw.hips[f], sw.hips[f].inverse());
+        for i in 0..sw.rest.len() {
+            if sw.rest[i].y < top - 0.05 {
+                let mut p = inv.transform_point3(sw.frames[f][i]);
+                p.x *= 0.6;
+                p.z *= 0.6;
+                sw.frames[f][i] = m.transform_point3(p);
+            }
+        }
+    }
+    let (bad, _, floor, low, _) = checks::walk_flare(&outfit, sw).unwrap();
+    assert!(bad > 5 && low < floor, "{bad} {low} {floor}");
+}

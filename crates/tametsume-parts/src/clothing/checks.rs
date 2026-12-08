@@ -280,7 +280,7 @@ impl Body {
 }
 
 /// Cloth, moved by `m`, as triangles: the pieces that stand for the garment (not drawn creases).
-fn cloth_tris(outfit: &Outfit, m: Option<&[Mat4]>, keep: impl Fn(&Sheet) -> bool) -> Tris {
+pub(super) fn cloth_tris(outfit: &Outfit, m: Option<&[Mat4]>, keep: impl Fn(&Sheet) -> bool) -> Tris {
     let mut items = Vec::new();
     for s in outfit.sheets.iter().filter(|s| s.role != Role::Fold && keep(s)) {
         let moved: Vec<(Vec3, Vec3)> = match m {
@@ -307,9 +307,9 @@ pub struct Verdict {
 }
 
 /// Every code this harness can report; the guide lists each.
-pub const CODES: [&str; 19] = [
+pub const CODES: [&str; 20] = [
     "skin_through", "bare_skin", "skin_posed", "fold_pinch", "layers_cross", "layers_cross_posed", "open_seam", "tears", "hem_in_legs",
-    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen", "body_hidden", "layer_poke", "flare_lost", "peplum",
+    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen", "body_hidden", "layer_poke", "flare_lost", "peplum", "layer_order_motion",
 ];
 
 fn issue(level: &'static str, code: &'static str, message: String) -> Issue {
@@ -681,7 +681,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
     if only.is_none_or(|o| o.contains(&"walk")) {
         let walk = poses().into_iter().find(|p| p.name == "walk").unwrap();
         let mut report = Vec::new();
-        for sw in super::motion::simulate(outfit, wearer, &walk, 30, 15, 4) {
+        for sw in super::motion::simulate(outfit, wearer, &walk, 30, 15, 45) {
             let limit = super::cloth::fabric(outfit.garments[sw.garment].fabric).map_or(0.05, |f| f.limit);
             report.push(json!({ "garment": sw.garment + 1, "overstretched_edges": sw.overstretched, "worst_strain": sw.worst_strain, "peak_energy_j": sw.peak_energy, "travelled_m": sw.travelled }));
             if !sw.finite || sw.peak_energy > 50.0 {
@@ -692,6 +692,23 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
                     "hem_in_legs",
                     format!("walking, {} would have to stretch {} edges by up to {:.0} percent (the fabric gives {:.0}) to let the legs through; make it wider (`flare`, `looseness`) or open at the front", label(outfit, sw.garment as u32), sw.overstretched, sw.worst_strain * 100.0, limit * 100.0),
                 ));
+            }
+            if let Some((frames, f, count, deep, quarter)) = walk_order(outfit, &sw) {
+                issues.push(issue(
+                    "error",
+                    "layer_order_motion",
+                    format!("walking, {} comes out over the garment worn over it in {frames} frames, worst in frame {} at the {quarter} ({count} corners, up to {:.1} cm): its top is not held to the body; pin more of it to the hips or give the garment over it a longer hem", label(outfit, sw.garment as u32), f + 1, deep * 100.0),
+                ));
+            }
+            if let Some((bad, cut, floor, low, f)) = walk_flare(outfit, &sw) {
+                report.push(json!({ "garment": sw.garment + 1, "walk_hem_over_waist_lowest": low, "as_cut": cut, "floor": floor, "frames_below": bad }));
+                if bad > 5 {
+                    issues.push(issue(
+                        "error",
+                        "flare_lost",
+                        format!("walking, {} closes up to {:.2} times as far from the axis at the hem as at the waist (frame {}, {bad} frames below {:.2}, which is 70 percent of the flare it was cut with, {:.2}): the pleats collapse under the stride", label(outfit, sw.garment as u32), low, f + 1, floor, cut),
+                    ));
+                }
             }
             if sw.travelled < 0.004 {
                 issues.push(issue("warning", "cloth_frozen", format!("{} does not move when the body does: it is pinned or too stiff to swing", label(outfit, sw.garment as u32))));
@@ -897,6 +914,113 @@ pub fn hem_flare(outfit: &Outfit, g: usize, cut: bool) -> Option<f32> {
     };
     let (w, h) = (mean(&|y| y > top - 0.03), mean(&|y| y < bottom + 0.03));
     if w > 0.01 { Some(h / w) } else { None }
+}
+
+/// The corners of garment `g`'s hanging cloth (welded `rest` positions) that lie under the cloth of the
+/// garments over it, in the top band: each with the horizontal direction out of the body there.
+pub fn overlap_band(outfit: &Outfit, g: usize, rest: &[Vec3]) -> Vec<(usize, Vec3)> {
+    let outer_rest = cloth_tris(outfit, None, |s| s.garment > g && !s.drape && !s.arm);
+    let top = rest.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+    let ring: Vec<Vec3> = rest.iter().filter(|p| p.y > top - 0.01).copied().collect();
+    if ring.is_empty() {
+        return Vec::new();
+    }
+    let centre = ring.iter().fold(Vec3::ZERO, |a, p| a + vec3(p.x, 0.0, p.z)) / ring.len() as f32;
+    let mut band = Vec::new();
+    for (i, &p) in rest.iter().enumerate() {
+        if p.y < top - 0.14 {
+            continue;
+        }
+        let out = vec3(p.x - centre.x, 0.0, p.z - centre.z);
+        if out.length() < 0.03 {
+            continue;
+        }
+        let n = out.normalize();
+        if probe(&outer_rest, p, n, 0.0, 0.12).above.is_some() {
+            band.push((i, n));
+        }
+    }
+    band
+}
+
+/// Walking: the skirt's cloth against the cloth worn over it. Over every frame, the skirt's corners that
+/// lie under the outer garment at rest (its top band) must stay under it. Returns the number of frames
+/// with at least three corners outside by more than 4 mm, the worst frame, how many corners and how
+/// deep, and which quarter of the body that is.
+pub fn walk_order(outfit: &Outfit, sw: &super::motion::Swing) -> Option<(usize, usize, usize, f32, &'static str)> {
+    let g = sw.garment;
+    // The rows at the outer hem's own edge are left out: a ray level with an edge can pass under it.
+    let band = overlap_band(outfit, g, &sw.rest);
+    let edge = band.iter().map(|&(i, _)| sw.rest[i].y).fold(f32::MAX, f32::min) + 0.012;
+    let band: Vec<(usize, Vec3)> = band.into_iter().filter(|&(i, _)| sw.rest[i].y > edge).collect();
+    if band.is_empty() {
+        return None;
+    }
+    let (mut bad_frames, mut worst) = (0usize, (0usize, 0usize, 0.0f32, Vec3::Z));
+    for (f, frame) in sw.frames.iter().enumerate() {
+        let outer = cloth_tris(outfit, Some(&sw.bones[f]), |s| s.garment > g && !s.drape && !s.arm);
+        let (mut count, mut deep, mut at) = (0usize, 0.0f32, Vec3::Z);
+        for &(i, n) in &band {
+            let n = sw.hips[f].transform_vector3(n).normalize_or_zero();
+            let r = probe(&outer, frame[i], n, 0.08, 0.12);
+            if let (None, Some((d, _))) = (r.above, r.below) {
+                if d > 0.004 {
+                    count += 1;
+                    if d > deep {
+                        deep = d;
+                        at = n;
+                    }
+                }
+            }
+        }
+        if count >= 3 {
+            bad_frames += 1;
+            if count > worst.1 {
+                worst = (f, count, deep, at);
+            }
+        }
+    }
+    if bad_frames == 0 {
+        return None;
+    }
+    let (f, count, deep, at) = worst;
+    let hips = sw.hips[f].inverse();
+    let at = hips.transform_vector3(at);
+    let quarter = if at.z.abs() >= at.x.abs() { if at.z < 0.0 { "front" } else { "back" } } else if at.x > 0.0 { "right" } else { "left" };
+    Some((bad_frames, f, count, deep, quarter))
+}
+
+/// Walking: a pleated skirt's hem over its waist, in the hips' frame, frame by frame. Returns the frames
+/// below the floor (70 percent of the flare it was cut with), the cut and floor ratios, and the lowest
+/// ratio with its frame.
+pub fn walk_flare(outfit: &Outfit, sw: &super::motion::Swing) -> Option<(usize, f32, f32, f32, usize)> {
+    let g = sw.garment;
+    let spec = &outfit.garments[g];
+    if spec.kind != super::spec::Kind::Skirt || spec.pleats == 0 {
+        return None;
+    }
+    let cut = hem_flare(outfit, g, true)?;
+    let floor = 1.0 + 0.7 * (cut - 1.0).max(0.0);
+    let (top, bottom) = sw.rest.iter().fold((f32::MIN, f32::MAX), |(t, b), p| (t.max(p.y), b.min(p.y)));
+    let up: Vec<usize> = (0..sw.rest.len()).filter(|&i| sw.rest[i].y > top - 0.03).collect();
+    let down: Vec<usize> = (0..sw.rest.len()).filter(|&i| sw.rest[i].y < bottom + 0.03).collect();
+    if up.is_empty() || down.is_empty() {
+        return None;
+    }
+    let (mut bad, mut low) = (0usize, (f32::MAX, 0usize));
+    for (f, frame) in sw.frames.iter().enumerate() {
+        let inv = sw.hips[f].inverse();
+        let mean = |ix: &[usize]| ix.iter().map(|&i| { let p = inv.transform_point3(frame[i]); (p.x * p.x + p.z * p.z).sqrt() }).sum::<f32>() / ix.len() as f32;
+        let w = mean(&up);
+        let ratio = if w > 0.01 { mean(&down) / w } else { continue };
+        if ratio < floor {
+            bad += 1;
+        }
+        if ratio < low.0 {
+            low = (ratio, f);
+        }
+    }
+    Some((bad, cut, floor, low.0, low.1))
 }
 
 /// For a fitted shirt, jacket or bodysuit: how far its cloth stands off the body at the chest and at
