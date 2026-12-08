@@ -1,0 +1,6 @@
+kind = "hair"
+name = "twin_tails"
+wearer = "standard"
+
+[hair]
+preset = "twin_tails"
