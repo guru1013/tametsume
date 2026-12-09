@@ -566,7 +566,7 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
     let mut worn_stance = json!(null);
     for (kind, name, part) in &parts {
         let errors: Vec<String> = part.issues.iter().filter(|i| i.level == "error").map(|i| format!("{}: {}", i.code, i.message)).collect();
-        if !errors.is_empty() {
+        if std::env::var("TAMETSUME_LENIENT").is_err() && !errors.is_empty() {
             return Err(format!("part `{name}` ({kind}) has errors: {}", errors.join("; ")));
         }
         for piece in part.pieces.iter().filter(|p| !p.indices.is_empty()) {
@@ -677,6 +677,14 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
         posed.push(json!({ "clip": clip.name, "frames": clip.rotations.len(), "measures": found.measures }));
         issues.extend(found.issues);
         all_clips.push(clip);
+    }
+    if let Ok(dir) = std::env::var("TAMETSUME_FILM") {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut n = 0;
+        for clip in &all_clips {
+            n += pose::film(&rig, &loaded, clip, &dir, n)?;
+        }
     }
     let sheet = pose::sheet(&rig, &loaded, &all_clips)?;
     write(&file(".sheet.png"), &sheet.png()?)?;

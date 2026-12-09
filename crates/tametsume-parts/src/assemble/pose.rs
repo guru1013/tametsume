@@ -331,3 +331,26 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
     }
     Ok(sheet)
 }
+
+/// Every frame of `clip` as a film still, written `dir/NNNNN.png` from `first` on: the figure from
+/// three quarters in front, followed at the hips, beside the game's high camera. Returns how
+/// many were written.
+pub fn film(rig: &Rig, loaded: &Loaded, clip: &Clip, dir: &std::path::Path, first: usize) -> Result<usize, String> {
+    let rest = loaded.rest().ok_or("the written model lacks bones; no film")?;
+    let frames = clip.rotations.len();
+    for frame in 0..frames {
+        let pose = forward(&rest, clip, frame);
+        let meshes: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(&rest, &pose, m)).collect();
+        let model = render_model(rig, loaded, &meshes, blade_of(&rest, clip, frame, &pose));
+        let renderer = Renderer::new(&model);
+        let h = pose.position[body::HIPS];
+        let box_ = (vec3(h.x - 0.95, -0.05, h.z - 0.95), vec3(h.x + 0.95, 1.95, h.z + 0.95));
+        let mut still = Image::new(1280, 720, [40, 44, 56]);
+        still.blit(&renderer.picture(&look(box_.0, box_.1, 30.0, 720, 720)), 0, 0);
+        let mut game = look(box_.0 - vec3(0.6, 0.0, 0.6), box_.1 + vec3(0.6, 0.0, 0.6), -35.0, 560, 720);
+        game.pitch = 35.0;
+        still.blit(&renderer.picture(&game), 720, 0);
+        std::fs::write(dir.join(format!("{:05}.png", first + frame)), still.png()?).map_err(|e| e.to_string())?;
+    }
+    Ok(frames)
+}
