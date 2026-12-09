@@ -191,11 +191,18 @@ fn blade_of(rest: &[Vec3; COUNT], clip: &Clip, frame: usize, pose: &Pose) -> Opt
 /// One frame looked at closely: the box `focus` (low, high corners, in the file's space) seen from
 /// `yaw` degrees, drawn `width` by `height` pixels. For looking at one place on one frame.
 pub fn detail(rig: &Rig, loaded: &Loaded, clip: &Clip, frame: usize, focus: (Vec3, Vec3), yaw: f32, width: usize, height: usize) -> Result<Image, String> {
+    detail_from(rig, loaded, clip, frame, focus, (yaw, 0.0), width, height)
+}
+
+/// The same, the camera also looking down `pitch` degrees (`(yaw, pitch)`); 90 looks straight down.
+pub fn detail_from(rig: &Rig, loaded: &Loaded, clip: &Clip, frame: usize, focus: (Vec3, Vec3), (yaw, pitch): (f32, f32), width: usize, height: usize) -> Result<Image, String> {
     let rest = loaded.rest().ok_or("the written model lacks bones; no picture")?;
     let pose = forward(&rest, clip, frame);
     let meshes: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(&rest, &pose, m)).collect();
     let model = render_model(rig, loaded, &meshes, blade_of(&rest, clip, frame, &pose));
-    Ok(Renderer::new(&model).picture(&look(focus.0, focus.1, yaw, width, height)))
+    let mut view = look(focus.0, focus.1, yaw, width, height);
+    view.pitch = pitch;
+    Ok(Renderer::new(&model).picture(&view))
 }
 
 /// The rest pose with the right hand closed: the four fingers curled by `curl` (0 open, 1 a

@@ -1,7 +1,7 @@
 //! The body as one skinned surface on the motion tool's skeleton, in its T-pose: the volume
 //! mannequin of `tametsume_character::figure`, lifted level at the arms, meshed, thinned,
-//! cut at the neck and weighted to the bones with smooth falloffs. Fingers are separate
-//! closed tubes, because a mannequin hand is a mitten.
+//! cut at the neck and weighted to the bones with smooth falloffs. The arms end just before
+//! the wrists; the hands are made apart, much finer (`hand`).
 
 use glam::{Vec3, vec3};
 use std::collections::HashMap;
@@ -99,6 +99,9 @@ pub fn t_pose(preset: &'static Preset, points: &[Point]) -> (Mannequin, Vec<Poin
         }
     }
     m.lofts[1] = Loft::new(1, &m.skeleton, &points, preset.exponent);
+    // The arm ends a little before the wrist, inside the hand's own forearm (`hand`).
+    let wrist = m.skeleton.joints["Hand"];
+    let m = m.arms_ending_at(wrist + Vec3::X * super::hand::BODY_CUT * palm / 0.067, -Vec3::X);
 
     let j = &m.skeleton.joints;
     let mut out = [Vec3::ZERO; COUNT];
@@ -402,14 +405,13 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
     let leg_share = smooth(0.05, -0.05, leg.distance(q) - d_trunk) * smooth(j[L_UPPER_LEG].y + 0.07, j[L_UPPER_LEG].y - 0.05, p.y);
 
 
-    let (shoulder, elbow, wrist) = (j[L_UPPER_ARM].x.abs(), j[L_LOWER_ARM].x.abs(), j[L_HAND].x.abs());
+    // The arm ends before the wrist: the hand and the wrist's skin are the hand's own (`hand`).
+    let (shoulder, elbow) = (j[L_UPPER_ARM].x.abs(), j[L_LOWER_ARM].x.abs());
     let upper = smooth(shoulder + 0.0, shoulder + 0.15, ax);
     let lower = smooth(elbow - 0.04, elbow + 0.04, ax);
-    let hand = smooth(wrist - 0.02, wrist + 0.02, ax);
     let arm_bone = L_SHOULDER + side * 4;
     w[arm_bone + 1] = arm_share * upper * (1.0 - lower);
-    w[arm_bone + 2] = arm_share * lower * (1.0 - hand);
-    w[arm_bone + 3] = arm_share * hand;
+    w[arm_bone + 2] = arm_share * lower;
 
     let (knee, ankle, toe) = (j[L_LOWER_LEG], j[L_FOOT], j[L_TOE]);
     let below_knee = smooth(knee.y + 0.055, knee.y - 0.055, p.y);
@@ -542,86 +544,6 @@ pub fn top_four(row: &[f32]) -> [(u8, f32); 4] {
         *slot = (i as u8, row[i] / total);
     }
     out
-}
-
-// ---- Fingers -----------------------------------------------------------------------------------
-
-/// One closed tube per finger, skinned to its joints. Positions, normals, triangles, weights.
-pub fn fingers(j: &[Vec3; COUNT]) -> (Vec<Vec3>, Vec<Vec3>, Vec<u32>, Vec<[(u8, f32); 4]>) {
-    const AROUND: usize = 8;
-    let (mut positions, mut normals, mut indices, mut weights) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for side in 0..2 {
-        let hand = L_HAND + side * 4;
-        let size = j[hand].distance(j[finger(side, 2, 0)]) / 0.067;
-        for digit in 0..5 {
-            let joint = |k: usize| j[finger(side, digit, k)];
-            let bone = |k: usize| finger(side, digit, k) as u8;
-            let (p1, p2, p3) = (joint(0), joint(1), joint(2));
-            let (d1, d2) = ((p2 - p1).normalize(), (p3 - p2).normalize());
-            let reach = p2.distance(p3) * 0.8;
-            let grow = if digit == 0 { 1.22 } else { [1.0, 1.0, 0.97, 0.85][digit - 1] };
-            let r = [0.0078, 0.0070, 0.0058].map(|v| v * size * grow);
-            let hand_bone = hand as u8;
-            let mid = |a: Vec3, b: Vec3| (a + b) * 0.5;
-            // Ring centre, direction, radius, weights.
-            let rings: Vec<(Vec3, Vec3, f32, [(u8, f32); 2])> = vec![
-                (p1 - d1 * 0.014 * size, d1, r[0] * 0.92, [(hand_bone, 1.0), (0, 0.0)]),
-                (p1, d1, r[0], [(hand_bone, 0.5), (bone(0), 0.5)]),
-                (mid(p1, p2), d1.lerp(d2, 0.5).normalize(), (r[0] + r[1]) * 0.5, [(bone(0), 1.0), (0, 0.0)]),
-                (p2, d1.lerp(d2, 0.5).normalize(), r[1], [(bone(0), 0.5), (bone(1), 0.5)]),
-                (mid(p2, p3), d2, (r[1] + r[2]) * 0.5, [(bone(1), 1.0), (0, 0.0)]),
-                (p3, d2, r[2], [(bone(1), 0.5), (bone(2), 0.5)]),
-                (p3 + d2 * reach * 0.6, d2, r[2] * 0.95, [(bone(2), 1.0), (0, 0.0)]),
-                (p3 + d2 * reach, d2, r[2] * 0.62, [(bone(2), 1.0), (0, 0.0)]),
-            ];
-            let first = positions.len() as u32;
-            for (c, d, radius, w) in &rings {
-                let a = d.cross(Vec3::Y).normalize_or(Vec3::Z);
-                let b = a.cross(*d);
-                for k in 0..AROUND {
-                    let t = std::f32::consts::TAU * k as f32 / AROUND as f32;
-                    let out = a * t.cos() + b * t.sin();
-                    positions.push(*c + out * *radius);
-                    normals.push(out);
-                    weights.push([(w[0].0, w[0].1), (w[1].0, w[1].1), (0, 0.0), (0, 0.0)]);
-                }
-            }
-            let cap = |positions: &mut Vec<Vec3>, normals: &mut Vec<Vec3>, weights: &mut Vec<[(u8, f32); 4]>, at: Vec3, axis: Vec3, w: u8| {
-                positions.push(at);
-                normals.push(axis);
-                weights.push([(w, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
-                positions.len() as u32 - 1
-            };
-            let last = rings.last().unwrap();
-            let base_cap = cap(&mut positions, &mut normals, &mut weights, rings[0].0 - d1 * rings[0].2 * 0.6, -d1, hand_bone);
-            let tip_cap = cap(&mut positions, &mut normals, &mut weights, last.0 + d2 * last.2 * 0.7, d2, bone(2));
-            // Winding is fixed by testing the first quad against its outward direction.
-            let ring_at = |r: usize, c: usize| first + (r * AROUND + c % AROUND) as u32;
-            let probe = {
-                let (a, b, c) = (positions[ring_at(0, 0) as usize], positions[ring_at(0, 1) as usize], positions[ring_at(1, 1) as usize]);
-                (b - a).cross(c - a).dot(normals[ring_at(0, 0) as usize])
-            };
-            let flip = probe < 0.0;
-            let mut tri = |a: u32, b: u32, c: u32| {
-                if flip {
-                    indices.extend([a, c, b]);
-                } else {
-                    indices.extend([a, b, c]);
-                }
-            };
-            for r in 0..rings.len() - 1 {
-                for c in 0..AROUND {
-                    tri(ring_at(r, c), ring_at(r, c + 1), ring_at(r + 1, c + 1));
-                    tri(ring_at(r, c), ring_at(r + 1, c + 1), ring_at(r + 1, c));
-                }
-            }
-            for c in 0..AROUND {
-                tri(base_cap, ring_at(0, c + 1), ring_at(0, c));
-                tri(tip_cap, ring_at(rings.len() - 1, c), ring_at(rings.len() - 1, c + 1));
-            }
-        }
-    }
-    (positions, normals, indices, weights)
 }
 
 #[cfg(test)]
