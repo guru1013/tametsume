@@ -269,8 +269,10 @@ pub fn picture(model: &Model, glb: &Glb, numbers: &[usize], cell: (usize, usize)
         name: "strand",
         lit,
         shade: lit,
+        // No outline: an avatar's hair faces may wind either way, and a hull turned toward
+        // the camera would cover the strand in black.
         outline_color: [40, 40, 48],
-        outline_width: 0.004,
+        outline_width: 0.0,
         double_sided: true,
         outline_mask: None,
         surface: Surface { alpha: Alpha::Opaque, ..flat },

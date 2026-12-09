@@ -352,7 +352,7 @@ fn hair(head: u16, chain: impl Fn(usize) -> (u16, u16)) -> (Vec<Vec3>, Vec<[f32;
     for r in 0..rows - 1 {
         for c in 0..columns - 1 {
             let i = |r: usize, c: usize| (r * columns + c) as u32;
-            indices.extend([i(r, c), i(r + 1, c + 1), i(r, c + 1), i(r, c), i(r + 1, c), i(r + 1, c + 1)]);
+            indices.extend([i(r, c), i(r, c + 1), i(r + 1, c + 1), i(r, c), i(r + 1, c + 1), i(r + 1, c)]);
         }
     }
     for (k, (root, length)) in locks().into_iter().enumerate() {
