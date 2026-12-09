@@ -149,7 +149,16 @@ pub const PARAMS: &[Param] = &[
         "With `[base]`: the `Tops` colour in shade. Written as the MToon `_ShadeColor`, a multiplier: this colour over the texture's median.",
     ),
     color("outfit.legwear.color", "#3c3c42", "With `[base]`: stockings painted into the body skin, repainted to this; skin is left alone."),
-    color("outfit.legwear.shade_color", "#2a2a30", "With `[base]`: the stockings in shade; written into the body skin's shade texture."),
+    color(
+        "outfit.legwear.shade_color",
+        "#2a2a30",
+        "With `[base]`: the stockings in shade; where it is written, `outfit.legwear.shade_in` says.",
+    ),
+    choice(
+        "outfit.legwear.shade_in",
+        &["texture", "material"],
+        "With `[base]`: `texture` writes the stockings' shade into a shade texture of the body skin's own (MToon reads it); `material` moves the stocking triangles into a material of their own, `<skin>_Legwear_CLOTH`, whose `_ShadeColor` makes their main texture the shade colour, for a shader that reads only the main texture.",
+    ),
     num(
         "outfit.legwear.top",
         1.0,

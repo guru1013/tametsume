@@ -269,6 +269,125 @@ fn tip_colour_grades_the_locks_toward_their_tips() {
     assert!(distance(cap, [0xd8, 0xd4, 0xe4]) < 40.0, "cap {cap:?}");
 }
 
+/// A UV triangle covers its own texels with barycentric weights that put each back where it is;
+/// a sign slip once rasterised the triangle mirrored across an edge, which left stockings
+/// striped on a real avatar.
+#[test]
+fn a_uv_triangle_covers_its_own_texels() {
+    let uv = [glam::vec2(0.0, 0.0), glam::vec2(1.0, 0.0), glam::vec2(0.0, 1.0)];
+    let mut count = 0;
+    crate::basepaint::raster_uv(uv, 20, 20, |at, b| {
+        let (x, y) = ((at % 20) as f32 + 0.5, (at / 20) as f32 + 0.5);
+        assert!(x + y <= 20.0 + 1e-3, "texel {x},{y} outside");
+        let back = uv[0] * b[0] + uv[1] * b[1] + uv[2] * b[2];
+        assert!((back * 20.0 - glam::vec2(x, y)).length() < 1e-3, "{back} for {x},{y}");
+        count += 1;
+    });
+    assert!((190..=210).contains(&count), "{count} texels");
+}
+
+/// A dense leg mesh on a 2048 texture, as a VRoid body has: thin triangles of both windings,
+/// diagonals both ways, corners off the texel grid. Every texel inside the island is reached
+/// with no help from the spreading that follows, or the stockings come out striped.
+#[test]
+fn a_dense_uv_mesh_on_a_real_size_texture_is_covered_completely() {
+    let size = 2048;
+    let (columns, rows) = (97, 151);
+    let (left, top, right, bottom) = (0.0012f32, 0.5861f32, 0.2443f32, 0.8297f32);
+    let at = |c: usize, r: usize| {
+        let wobble = if c > 0 && c < columns && r > 0 && r < rows { ((c * 7 + r * 13) % 11) as f32 / 11.0 - 0.5 } else { 0.0 };
+        glam::vec2(
+            left + (right - left) * (c as f32 + 0.3 * wobble) / columns as f32,
+            top + (bottom - top) * (r as f32 - 0.3 * wobble) / rows as f32,
+        )
+    };
+    let mut hit = vec![false; size * size];
+    for r in 0..rows {
+        for c in 0..columns {
+            let (a, b, d, e) = (at(c, r), at(c + 1, r), at(c, r + 1), at(c + 1, r + 1));
+            let triangles = if (c + r) % 2 == 0 { [[a, b, e], [a, e, d]] } else { [[a, d, b], [b, d, e]] };
+            for t in triangles {
+                crate::basepaint::raster_uv(t, size, size, |i, _| hit[i] = true);
+            }
+        }
+    }
+    let (x0, x1) = ((left * size as f32).ceil() as usize, (right * size as f32).floor() as usize);
+    let (y0, y1) = ((top * size as f32).ceil() as usize, (bottom * size as f32).floor() as usize);
+    let total = (x1 - x0) * (y1 - y0);
+    let missed: Vec<(usize, usize)> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| !hit[y * size + x]).collect();
+    assert!(missed.is_empty(), "{} of {total} texels missed, first {:?}", missed.len(), &missed[..missed.len().min(5)]);
+}
+
+/// B2 for a shader that reads only the main texture: the stockings become a cloth material of
+/// their own whose `_ShadeColor` turns their main texture into the shade asked for; the skin's
+/// shade stays as it was.
+#[test]
+fn stockings_can_be_a_material_of_their_own() {
+    let extra = "[outfit.legwear]\ncolor = \"#8a8c90\"\nshade_color = \"#6a6c70\"\nshade_in = \"material\"\n";
+    let (glb, report) = built("legmat", Options::default(), extra);
+    let names: Vec<String> = glb.list("materials").iter().map(|m| m["name"].as_str().unwrap_or("").to_string()).collect();
+    let legwear = names.iter().find(|n| n.contains("_Legwear_CLOTH")).unwrap_or_else(|| panic!("{names:?}"));
+    assert!(!legwear.contains("_SKIN"), "{legwear}");
+    assert_eq!(report["legwear"]["legwear_material"].as_str(), Some(legwear.as_str()), "{}", report["legwear"]);
+    assert!(report["legwear"]["triangles_moved"].as_u64().unwrap() > 0);
+    let (lit, shade) = images_of(&glb, "_Legwear_CLOTH");
+    let lit = lit.unwrap();
+    assert_eq!(shade.unwrap().pixels, lit.pixels, "shaded from its main texture");
+    let stocking = middle(body_texels(&lit, |leg, h, _| leg && h < vroid_fixture::STOCKING_TOP - 0.05));
+    assert!(distance(stocking, [0x8a, 0x8c, 0x90]) < 8.0, "lit {stocking:?}");
+    let shaded = in_shade(stocking, shade_color_of(&glb, "_Legwear_CLOTH"));
+    assert!(distance(shaded, [0x6a, 0x6c, 0x70]) < 8.0, "in shade {shaded:?}");
+    // The skin keeps its shade colour and has no stocking shade texture.
+    let original = vroid_fixture::build(Options::default());
+    assert_eq!(shade_color_of(&glb, "Body_00_SKIN"), shade_color_of(&original, "Body_00_SKIN"));
+    assert!(!glb.list("images").iter().any(|i| i["name"] == "legwear_shade"));
+}
+
+/// A white shirt that shows inside a navy vest in one texture stays white when the vest is
+/// recoloured, while the vest's folds move with it.
+#[test]
+fn a_light_trim_keeps_its_colour_when_a_dark_cloth_is_recoloured() {
+    let mut image = Image::new(100, 10, [0x39, 0x3c, 0x54]);
+    for x in 0..20 {
+        for y in 0..10 {
+            image.put(x, y, [0xf2, 0xf4, 0xfc]);
+        }
+    }
+    for y in 0..10 {
+        image.put(50, y, [0x1d, 0x1e, 0x2c]);
+    }
+    let out = crate::basepaint::cloth_shifted(&image, [0x3b, 0x33, 0x30]);
+    assert!(distance(out.get(5, 5), [0xf2, 0xf4, 0xfc]) < 6.0, "shirt {:?}", out.get(5, 5));
+    assert!(distance(out.get(80, 5), [0x3b, 0x33, 0x30]) < 3.0, "vest {:?}", out.get(80, 5));
+    let fold = out.get(50, 5);
+    assert!(fold[0] >= fold[2], "a fold of the vest turns brown too: {fold:?}");
+}
+
+/// A material shaded from a bluer texture of its own is shaded from its main texture once a
+/// shade colour is given, so that a shader reading only the main texture times `_ShadeColor`
+/// shows the colour asked for, as MToon does.
+#[test]
+fn a_shade_colour_is_written_against_the_main_texture() {
+    let mut glb = vroid_fixture::build(Options::default());
+    let m = glb.list("materials").iter().position(|v| v["name"].as_str().is_some_and(|n| n.contains("Tops"))).unwrap();
+    let main = crate::base::main_texture(&glb, m).unwrap();
+    let blue = Image::new(16, 16, [0x9a, 0xa8, 0xf0]);
+    let view = glb.add_view(blue.png().unwrap(), None);
+    let image = glb.push("images", serde_json::json!({ "name": "blue_shade", "bufferView": view, "mimeType": "image/png" }));
+    let mut texture = glb.json["textures"][main].clone();
+    texture["source"] = image.into();
+    let texture = glb.push("textures", texture);
+    glb.json["extensions"]["VRM"]["materialProperties"][m]["textureProperties"]["_ShadeTexture"] = texture.into();
+    let c = loads("shadetex", Options::default(), "[base.material.\"Tops\"]\nshade_color = \"#c8b8a8\"\n").unwrap();
+    let painted = crate::basepaint::recolour(&mut glb, &c).unwrap();
+    let (lit, shade) = images_of(&glb, "Tops");
+    assert_eq!(shade.unwrap().pixels, lit.as_ref().unwrap().pixels, "shaded from the main texture");
+    let shaded = in_shade(median_color(&lit.unwrap()), shade_color_of(&glb, "Tops"));
+    assert!(distance(shaded, [0xc8, 0xb8, 0xa8]) < 6.0, "top in shade {shaded:?}");
+    let codes: Vec<&str> = painted.issues.iter().filter_map(|i| i["code"].as_str()).collect();
+    assert!(!codes.contains(&"shade_hue_shift"), "{codes:?}");
+}
+
 /// Writes before and after pictures into `TAMETSUME_FIXTURE_OUT`: the fixture as it is, and
 /// with `TAMETSUME_FIXTURE_EXTRA`, each as the sheet, the `--flat` preview and a toon render
 /// of the whole figure with its shaded side toward the camera.
@@ -289,6 +408,48 @@ fn fixture_pictures() {
         std::fs::write(directory.join(format!("{name}.report.pretty.json")), serde_json::to_string_pretty(&built.report).unwrap()).unwrap();
         toon(&built.model, &directory.join(format!("{name}.toon.png")));
     }
+}
+
+/// Builds each `[base]` file named in `TAMETSUME_REAL` (separated by `;`) into
+/// `TAMETSUME_REAL_OUT` and pictures it as a game draws it: from above at about 60 pixels tall
+/// (shown also enlarged four times, pixel for pixel), and close up from the waist, shaded side
+/// toward the camera. For checking a recolour on a real avatar, which no test may ship.
+#[test]
+#[ignore]
+fn real_model_pictures() {
+    let (Ok(files), Ok(out)) = (std::env::var("TAMETSUME_REAL"), std::env::var("TAMETSUME_REAL_OUT")) else { return };
+    let directory = PathBuf::from(out);
+    for file in files.split(';').filter(|f| !f.is_empty()) {
+        let toml = PathBuf::from(file);
+        let name = toml.file_stem().unwrap().to_string_lossy().into_owned();
+        let built = crate::build_with(&toml, &directory, true).unwrap();
+        std::fs::write(directory.join(format!("{name}.report.pretty.json")), serde_json::to_string_pretty(&built.report).unwrap()).unwrap();
+        toon(&built.model, &directory.join(format!("{name}.toon.png")));
+        game_and_close(&built.model, &directory.join(format!("{name}.game.png")));
+    }
+}
+
+/// The game's camera, small and enlarged, beside a close-up of the upper body.
+fn game_and_close(model: &crate::mesh::Model, path: &Path) {
+    use crate::render::{Renderer, View};
+    let (low, high) = model.primitives.iter().flat_map(|p| p.mesh.positions.iter().map(|q| q.y)).fold((f32::MAX, f32::MIN), |(l, h), y| (l.min(y), h.max(y)));
+    let tall = high - low;
+    let renderer = Renderer::new(model);
+    let light = (-60.0, 50.0);
+    // From above and in front, as a top-down action game frames its characters.
+    let (w, h) = (64, 80);
+    let small = renderer.picture(&View { yaw: 25.0, pitch: 50.0, target: glam::vec3(0.0, low + tall * 0.5, 0.0), half: tall * 0.62, width: w, height: h, light });
+    let scale = 4;
+    let close = renderer.picture(&View { yaw: 30.0, pitch: 10.0, target: glam::vec3(0.0, low + tall * 0.72, 0.0), half: tall * 0.3, width: 640, height: h * scale, light });
+    let mut image = Image::new(w + 8 + w * scale + 8 + 640, h * scale, [20, 20, 24]);
+    image.blit(&small, 0, 0);
+    for y in 0..h * scale {
+        for x in 0..w * scale {
+            image.put(w + 8 + x, y, small.get(x / scale, y / scale));
+        }
+    }
+    image.blit(&close, w + 8 + w * scale + 8, 0);
+    std::fs::write(path, image.png().unwrap()).unwrap();
 }
 
 /// The whole figure in the toon renderer, front and three-quarter, lit from one side so that

@@ -193,7 +193,8 @@ the character's own.
 | key | default | safe | limits | meaning |
 |---|---|---|---|---|
 | `color` | #3c3c42 | #rrggbb |  | With `[base]`: stockings painted into the body skin, repainted to this; skin is left alone. |
-| `shade_color` | #2a2a30 | #rrggbb |  | With `[base]`: the stockings in shade; written into the body skin's shade texture. |
+| `shade_color` | #2a2a30 | #rrggbb |  | With `[base]`: the stockings in shade; where it is written, `outfit.legwear.shade_in` says. |
+| `shade_in` | texture | texture, material |  | With `[base]`: `texture` writes the stockings' shade into a shade texture of the body skin's own (MToon reads it); `material` moves the stocking triangles into a material of their own, `<skin>_Legwear_CLOTH`, whose `_ShadeColor` makes their main texture the shade colour, for a shader that reads only the main texture. |
 | `top` | 1 | 0.2..1.1 | 0..1.4 | With `[base]`: the highest a stocking texel is looked for, over the height of the hip joints above the floor. |
 | `bottom` | 0 | 0..0.8 | 0..1.2 | With `[base]`: the lowest, in the same measure. |
 

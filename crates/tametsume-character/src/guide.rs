@@ -136,7 +136,11 @@ shade_color = "#505056"
   `bottom` bound the band, as fractions of the hip height); skin and anything outside the band
   stay. Their shade goes into a shade texture of the body skin's own, so the skin's rose shade
   does not turn them brown; a shader that reads only the main texture gets
-  `shade_if_only_the_main_texture_is_read`.
+  `shade_if_only_the_main_texture_is_read`. For such a shader set `shade_in = "material"`: the
+  stocking triangles move into a cloth material of their own (`..._Legwear_CLOTH`) whose
+  `_ShadeColor` gives the shade from the main texture.
+- A material given a `shade_color` is shaded from its main texture from then on (VRoid's own
+  shade textures are bluer), so MToon and a main-texture-only shader agree.
 - `hair.tip_color` grades each lock from its root to its tip.
 - `--flat` writes `<name>.flat.png`: the figure and face with no light at all, all lit and all in
   shade, with swatches of every material changed.

@@ -128,6 +128,9 @@ pub fn hue_shift(what: &str, multiplier: [u8; 3], lit: [u8; 3]) -> Option<Value>
     if spread < 0.03 || ls < 0.08 {
         return None;
     }
+    // The multiplier's own hue, not only what a linear multiply draws: a shader that raises
+    // `_ShadeColor` to a power (as one consumer does) shows the multiplier's tint even when the
+    // plain multiply comes out the colour asked for.
     let apart = (mh - lh).abs().min(360.0 - (mh - lh).abs());
     (apart > 15.0).then(|| {
         let message = format!(
@@ -143,16 +146,22 @@ pub fn hue_shift(what: &str, multiplier: [u8; 3], lit: [u8; 3]) -> Option<Value>
 
 /// Shift the texture's main colour to `target` and leave colours far from it alone: a white
 /// sole on a navy shoe, a red ribbon on a white shirt. Folds, darker and lighter versions of
-/// the main colour, move with it.
+/// the main colour, move with it. A colour is far when its hue differs (the channels' ratios to
+/// the main colour spread apart) or its lightness does by much more than a fold makes: a white
+/// shirt showing in the neck of a navy vest stays white.
 pub fn cloth_shifted(image: &Image, target: [u8; 3]) -> Image {
     let usual = median_color(image).map(|v| linear(v as f32 / 255.0).max(0.004));
+    let usual_luma = 0.2126 * usual[0] + 0.7152 * usual[1] + 0.0722 * usual[2];
     let gain: [f32; 3] = std::array::from_fn(|i| linear(target[i] as f32 / 255.0) / usual[i]);
     let mut out = image.clone();
     for p in out.pixels.chunks_mut(4) {
         let c: [f32; 3] = std::array::from_fn(|i| linear(p[i] as f32 / 255.0));
         let logs: [f32; 3] = std::array::from_fn(|i| (c[i].max(0.004) / usual[i]).ln());
         let spread = logs.iter().fold(f32::MIN, |a, v| a.max(*v)) - logs.iter().fold(f32::MAX, |a, v| a.min(*v));
-        let w = 1.0 - smooth(0.5, 0.9, spread);
+        // Painted folds run to about a quarter and four times the lightness of the cloth.
+        let luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let apart = (luma.max(0.002) / usual_luma).ln().abs() * 0.4;
+        let w = 1.0 - smooth(0.5, 0.9, spread.max(apart));
         for i in 0..3 {
             p[i] = byte(srgb(c[i] * (1.0 + (gain[i] - 1.0) * w)));
         }
@@ -173,7 +182,7 @@ pub(crate) fn raster_uv(uv: [Vec2; 3], width: usize, height: usize, mut visit: i
     for y in y0..y1 {
         for x in x0..x1 {
             let q = vec2(x as f32 + 0.5, y as f32 + 0.5);
-            let b1 = (q - p[0]).perp_dot(p[2] - p[0]) / -area;
+            let b1 = (q - p[0]).perp_dot(p[2] - p[0]) / area;
             let b2 = (p[1] - p[0]).perp_dot(q - p[0]) / area;
             let b0 = 1.0 - b1 - b2;
             if b0 >= -1e-4 && b1 >= -1e-4 && b2 >= -1e-4 {
@@ -430,8 +439,15 @@ pub fn recolour(glb: &mut Glb, c: &Character) -> Result<Painted, String> {
             set_vector(glb, m, "_ShadeColor", shade);
         }
         if let Some(target) = plan.shade
-            && let Some(image) = shade_image(glb, m)
+            && let Some(main) = main_texture(glb, m)
         {
+            // VRoid draws its shade from a texture of its own, often bluer than the lit one, but
+            // a toon shader may read only the main texture times `_ShadeColor`. Shading from the
+            // main texture makes both come out the colour asked for.
+            if texture_property(glb, m, "_ShadeTexture").is_some_and(|t| image_of(glb, t) != image_of(glb, main)) {
+                glb.json["extensions"]["VRM"]["materialProperties"][m]["textureProperties"]["_ShadeTexture"] = main.into();
+            }
+            let image = image_of(glb, main);
             let median = median_color(&decode_png(glb.image(image))?);
             let multiplier = ratio(target, median);
             set_vector(glb, m, "_ShadeColor", multiplier);
@@ -507,7 +523,9 @@ fn legwear(glb: &mut Glb, c: &Character) -> Result<Value, String> {
             });
         }
     }
-    spread(&mut inside, width, height, 3);
+    // Into the island's padding too, deep enough that mipmaps do not bleed the old colour
+    // into the seams; only texels dark like the stockings are painted there.
+    spread(&mut inside, width, height, 12);
     let lightness: Vec<f32> = image.pixels.chunks(4).map(light).collect();
     let luma = |i: usize| lightness[i];
     let mut lumas: Vec<f32> = (0..width * height).filter(|&i| covered[i]).map(luma).collect();
@@ -551,7 +569,9 @@ fn legwear(glb: &mut Glb, c: &Character) -> Result<Value, String> {
         if w <= 0.0 {
             continue;
         }
-        let k = (luma(i) / typical.max(1.0)).powf(0.6).clamp(0.4, 1.6);
+        // The painted folds carried over, softened so that the faint noise of a near-black
+        // stocking is not blown up into a pattern on a lighter one.
+        let k = ((luma(i) + 24.0) / (typical + 24.0)).powf(0.8).clamp(0.5, 1.5);
         for ch in 0..3 {
             let old = image.pixels[i * 4 + ch] as f32;
             let new = (lit[ch] as f32 * k).min(255.0);
@@ -564,6 +584,21 @@ fn legwear(glb: &mut Glb, c: &Character) -> Result<Value, String> {
         }
     }
     glb.set_image(source, image.png()?);
+    let multiplied = times(lit, skin_shade);
+    if c.choice("outfit.legwear.shade_in") == "material" {
+        let (name, moved) = legwear_material(glb, &prims, source, &weight, width, height, ratio(shade, lit))?;
+        return Ok(json!({
+            "material": glb.json["materials"][material]["name"],
+            "band_m": [(band.0 as f64 * 1000.0).round() / 1000.0, (band.1 as f64 * 1000.0).round() / 1000.0],
+            "texels": chosen.len(),
+            "median_before": hex(before),
+            "median_lit": hex(lit),
+            "median_shade": hex(shade),
+            "shade": "the stockings are a material of their own, shaded from the main texture by its `_ShadeColor`",
+            "legwear_material": name,
+            "triangles_moved": moved,
+        }));
+    }
     // A shade texture of the skin's own, so the face and the rest of the skin keep theirs.
     let mut note = "written into a shade texture of the body skin's own (`_ShadeTexture`)";
     if same_size {
@@ -578,7 +613,6 @@ fn legwear(glb: &mut Glb, c: &Character) -> Result<Value, String> {
     } else {
         note = "not written: the body skin's shade texture is another size than its main texture";
     }
-    let multiplied = times(lit, skin_shade);
     Ok(json!({
         "material": glb.json["materials"][material]["name"],
         "band_m": [(band.0 as f64 * 1000.0).round() / 1000.0, (band.1 as f64 * 1000.0).round() / 1000.0],
@@ -589,6 +623,89 @@ fn legwear(glb: &mut Glb, c: &Character) -> Result<Value, String> {
         "shade": note,
         "shade_if_only_the_main_texture_is_read": hex(multiplied),
     }))
+}
+
+/// Moves the body skin's triangles that are mostly stocking into a material of their own, named
+/// as VRoid names cloth, whose `_ShadeColor` (over its main texture) is `multiplier`. Returns
+/// its name and how many triangles moved.
+#[allow(clippy::too_many_arguments)]
+fn legwear_material(
+    glb: &mut Glb,
+    prims: &[Prim],
+    source: usize,
+    weight: &[f32],
+    width: usize,
+    height: usize,
+    multiplier: [u8; 3],
+) -> Result<(String, usize), String> {
+    let skin = prims[0].material;
+    let skin_name = glb.json["materials"][skin]["name"].as_str().unwrap_or("Body_SKIN").to_string();
+    let name = if skin_name.contains("_SKIN") { skin_name.replacen("_SKIN", "_Legwear_CLOTH", 1) } else { format!("{skin_name}_Legwear_CLOTH") };
+    let mut material = glb.json["materials"][skin].clone();
+    material["name"] = name.clone().into();
+    let mut properties = glb.json["extensions"]["VRM"]["materialProperties"][skin].clone();
+    properties["name"] = name.clone().into();
+    let new = glb.push("materials", material);
+    // VRM 0.x keeps one property entry per material, in the same order.
+    if let Some(list) = glb.json["extensions"]["VRM"]["materialProperties"].as_array_mut() {
+        while list.len() < new {
+            list.push(json!({}));
+        }
+        list.push(properties);
+    }
+    if let Some(main) = main_texture(glb, new) {
+        glb.json["extensions"]["VRM"]["materialProperties"][new]["textureProperties"]["_ShadeTexture"] = main.into();
+    }
+    set_vector(glb, new, "_ShadeColor", multiplier);
+    let mut moved = 0;
+    for prim in prims {
+        if main_texture(glb, prim.material).map(|t| image_of(glb, t)) != Some(source) {
+            continue;
+        }
+        let (uv, corners) = (uvs(glb, prim), indices(glb, prim.indices));
+        let (mut kept, mut legs) = (Vec::new(), Vec::new());
+        for t in corners.chunks(3) {
+            let (mut sum, mut count) = (0.0, 0usize);
+            let corner = [uv[t[0]], uv[t[1]], uv[t[2]]];
+            raster_uv(corner, width, height, |at, _| {
+                sum += weight[at];
+                count += 1;
+            });
+            if count == 0 {
+                // Smaller than a texel: the texel under its centre.
+                let centre = (corner[0] + corner[1] + corner[2]) / 3.0;
+                let (x, y) = ((centre.x * width as f32) as usize, (centre.y * height as f32) as usize);
+                sum = weight[y.min(height - 1) * width + x.min(width - 1)];
+                count = 1;
+            }
+            let list = if sum / count as f32 >= 0.5 { &mut legs } else { &mut kept };
+            list.extend(t.iter().map(|&i| i as u32));
+        }
+        if legs.is_empty() {
+            continue;
+        }
+        moved += legs.len() / 3;
+        let accessor = |glb: &mut Glb, list: &[u32]| {
+            let bytes: Vec<u8> = list.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let view = glb.add_view(bytes, Some(&json!({ "target": 34963 })));
+            glb.push("accessors", json!({ "bufferView": view, "componentType": 5125, "count": list.len(), "type": "SCALAR" }))
+        };
+        let mut piece = glb.json["meshes"][prim.mesh]["primitives"][prim.number].clone();
+        piece["indices"] = accessor(glb, &legs).into();
+        piece["material"] = new.into();
+        if kept.is_empty() {
+            glb.json["meshes"][prim.mesh]["primitives"][prim.number] = piece;
+        } else {
+            glb.json["meshes"][prim.mesh]["primitives"][prim.number]["indices"] = accessor(glb, &kept).into();
+            if let Some(list) = glb.json["meshes"][prim.mesh]["primitives"].as_array_mut() {
+                list.push(piece);
+            }
+        }
+    }
+    if moved == 0 {
+        return Err("`outfit.legwear.shade_in = \"material\"`: no triangle of the body skin is mostly stocking".into());
+    }
+    Ok((name, moved))
 }
 
 /// Swatches of every material touched: the median lit and shade colours, as MToon draws them
