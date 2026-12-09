@@ -185,7 +185,17 @@ the character's own.
 
 | key | default | safe | limits | meaning |
 |---|---|---|---|---|
-| `color` | #39425e | #rrggbb |  | Colour of the collar shown under the neck. |
+| `color` | #39425e | #rrggbb |  | Colour of the collar shown under the neck. With `[base]`: the `Tops` texture is shifted to it. |
+| `shade_color` | #2a3048 | #rrggbb |  | With `[base]`: the `Tops` colour in shade. Written as the MToon `_ShadeColor`, a multiplier: this colour over the texture's median. |
+
+## [outfit.legwear]
+
+| key | default | safe | limits | meaning |
+|---|---|---|---|---|
+| `color` | #3c3c42 | #rrggbb |  | With `[base]`: stockings painted into the body skin, repainted to this; skin is left alone. |
+| `shade_color` | #2a2a30 | #rrggbb |  | With `[base]`: the stockings in shade; written into the body skin's shade texture. |
+| `top` | 1 | 0.2..1.1 | 0..1.4 | With `[base]`: the highest a stocking texel is looked for, over the height of the hip joints above the floor. |
+| `bottom` | 0 | 0..0.8 | 0..1.2 | With `[base]`: the lowest, in the same measure. |
 
 ## [shading]
 
@@ -424,10 +434,17 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 
 `model = "avatar.vrm"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are
 relative to the character file. `hair = "other.vrm"` takes the hair of another file with the
-same licence terms, and `drop_hair = [0, 1]` leaves strands out. Only the `base.*` values change
-the shape then. Colours repaint the avatar only when written: `hair.color`, `hair.shade_color`,
+same licence terms, and `drop_hair = [0, 1]` leaves out the strands numbered on the sheet and in
+the report's `hair_strands`. Only the `base.*` values change the shape then. Colours repaint the
+avatar only when written: `hair.color`, `hair.tip_color`, `hair.shade_color`,
 `eyes.iris.top_color`, `eyes.iris.bottom_color`, `skin.color`, `brows.color`, `eyes.lash.color`,
-`outfit.color`; `shading.*` likewise.
+`outfit.color`, `outfit.shade_color`, `[outfit.legwear]`; `shading.*` likewise. A shade colour is
+written as the MToon `_ShadeColor`, a multiplier: the shade colour over the lit one.
+
+`[base.material."<name>"]` takes `color` and `shade_color` for every material whose name
+contains `<name>` (`Tops`, `Bottoms`, `Shoes`, ...). `bake = true` writes `brows.color` and
+`eyes.lash.color` into their textures. `mouth_y = 1.38` gives the mouth's height in metres for
+a face whose mouth cannot be found on the texture.
 
 ## [[hair.strand]]
 

@@ -107,6 +107,45 @@ what bending each joint does; `<name>.body.json` lists the volumes and masses.
 `tametsume-character body <character.toml> --out dir` draws the layers, one upper arm on a
 checker and in two tones, and volume comparisons.
 
+## Colours of a `[base]` avatar
+
+```toml
+[base]
+model = "avatar.vrm"
+bake = true                   # brow and lash colours into their textures, not only the factor
+[base.material."Tops"]        # every material whose name contains "Tops"
+color = "#f6f6f8"             # the texture's main colour; trims of other colours stay
+shade_color = "#c8cad4"       # that colour in shade
+[base.material."Shoes"]
+color = "#151515"
+[outfit.legwear]              # stockings painted into the body skin
+color = "#6e6e76"
+shade_color = "#505056"
+```
+
+- A `shade_color` is the colour the texture's median takes in shade. MToon multiplies, so what
+  is written as `_ShadeColor` is a multiplier: shade over lit, per channel in linear light. The
+  report's `colours` prints it (`shade_multiplier`, `_ShadeColor`) beside the median lit and
+  shade colours in sRGB, so a game with its own shader can compare numbers, not pictures.
+- Choose a shade of the lit colour's own hue, darker (warmer for skin and brown hair). A
+  multiplier whose hue is off by more than about 15 degrees warns `shade_hue_shift`: a brown
+  with a shade bluer than its green turns mauve wherever it is in shadow.
+- Default VRoid clothes have a lavender `_ShadeColor`; a white top then reads lavender in a game
+  that shades most of it. Give the top a neutral or warm grey `shade_color`.
+- `[outfit.legwear]` repaints only texels on the legs clearly darker than the skin (`top` and
+  `bottom` bound the band, as fractions of the hip height); skin and anything outside the band
+  stay. Their shade goes into a shade texture of the body skin's own, so the skin's rose shade
+  does not turn them brown; a shader that reads only the main texture gets
+  `shade_if_only_the_main_texture_is_read`.
+- `hair.tip_color` grades each lock from its root to its tip.
+- `--flat` writes `<name>.flat.png`: the figure and face with no light at all, all lit and all in
+  shade, with swatches of every material changed.
+- `drop_hair = [3, 4]` drops the locks numbered on the sheet's lower row (`hair_strands` in the
+  report): VRoid's merged hair is split by the bone chain each lock swings on. Numbers do not
+  change when others are dropped.
+- A face whose mouth is not painted clearly enough to find is placed by its `FaceMouth`
+  material, or by `[base] mouth_y` (metres, as the file has it).
+
 ## Reading the report
 
 `issues` has `level` (`error`: do not ship; `warning`: usually looks wrong; `hint`: differs
@@ -137,6 +176,9 @@ read from anime drawings.
 | `slider_ignored` | a slider is set that does nothing on this model |
 | `body_ignored` | `[body]` on a model that has no body |
 | `expressions_ignored` | `[expressions]` on a `[base]` avatar, which keeps its own |
+| `shade_hue_shift` | a shade multiplier turns the hue of a lit colour by more than about 15 degrees: the shaded part changes colour |
+| `bake_shared` | `bake` asked for, but the brow or lash texture is shared with other materials; only the factor was set |
+| `mouth_not_painted` | no painted mouth found on a `[base]` face; it was placed by the FaceMouth material or `mouth_y` |
 
 The checks find measurable faults only. No issues does not mean the character looks good or
 looks like anyone in particular: open the sheet.

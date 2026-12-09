@@ -142,7 +142,22 @@ pub const PARAMS: &[Param] = &[
     num("hair.back.taper", 0.75, (0.3, 1.0), (0.0, 1.0), "Blunt to pointed tips."),
     num("hair.back.curl", 0.7, (-1.0, 1.0), (-1.5, 1.5), "Tips flipped out (negative) or tucked in."),
 
-    color("outfit.color", "#39425e", "Colour of the collar shown under the neck."),
+    color("outfit.color", "#39425e", "Colour of the collar shown under the neck. With `[base]`: the `Tops` texture is shifted to it."),
+    color(
+        "outfit.shade_color",
+        "#2a3048",
+        "With `[base]`: the `Tops` colour in shade. Written as the MToon `_ShadeColor`, a multiplier: this colour over the texture's median.",
+    ),
+    color("outfit.legwear.color", "#3c3c42", "With `[base]`: stockings painted into the body skin, repainted to this; skin is left alone."),
+    color("outfit.legwear.shade_color", "#2a2a30", "With `[base]`: the stockings in shade; written into the body skin's shade texture."),
+    num(
+        "outfit.legwear.top",
+        1.0,
+        (0.2, 1.1),
+        (0.0, 1.4),
+        "With `[base]`: the highest a stocking texel is looked for, over the height of the hip joints above the floor.",
+    ),
+    num("outfit.legwear.bottom", 0.0, (0.0, 0.8), (0.0, 1.2), "With `[base]`: the lowest, in the same measure."),
 
     num("shading.toony", 0.94, (0.8, 1.0), (0.0, 1.0), "MToon shadingToonyFactor: soft to hard shadow edge."),
     num("shading.shift", 0.1, (-0.2, 0.3), (-0.6, 0.6), "MToon shadingShiftFactor: more or less of the surface lit."),
@@ -181,6 +196,8 @@ pub struct Character {
     pub expressions: BTreeMap<String, crate::expressions::Parts>,
     /// `(slider, value)` from the `[sliders]` table.
     pub sliders: Vec<(usize, f32)>,
+    /// Colours for a `[base]` avatar's own materials, and how they are written.
+    pub paint: crate::base::Paint,
 }
 
 /// A value that is allowed but outside the reviewed range.
@@ -243,7 +260,7 @@ impl Character {
                 (p.key, value)
             })
             .collect();
-        let mut character = Character { base: None, name: String::new(), values, given: Vec::new(), strands: Vec::new(), sliders: Vec::new(), expressions: BTreeMap::new(), body: None };
+        let mut character = Character { base: None, name: String::new(), values, given: Vec::new(), strands: Vec::new(), sliders: Vec::new(), expressions: BTreeMap::new(), body: None, paint: Default::default() };
         character.read("", &table)?;
         if character.base.as_ref().is_some_and(|b| b.model.as_os_str().is_empty()) {
             return Err("`[base]` needs `model = \"file.vrm\"`".into());
@@ -275,6 +292,14 @@ impl Character {
                 let list = value.as_array().and_then(|a| a.iter().map(|v| v.as_integer().and_then(|i| usize::try_from(i).ok())).collect());
                 self.base.get_or_insert_with(Default::default).drop_hair =
                     list.ok_or("`base.drop_hair` must be a list of strand numbers")?;
+            } else if key == "base.mouth_y" {
+                let y = value.as_float().or_else(|| value.as_integer().map(|i| i as f64)).filter(|y| y.is_finite());
+                self.base.get_or_insert_with(Default::default).mouth_y =
+                    Some(y.ok_or("`base.mouth_y` must be a height in metres, as the file has it")? as f32);
+            } else if key == "base.bake" {
+                self.paint.bake = value.as_bool().ok_or("`base.bake` must be true or false")?;
+            } else if key == "base.material" {
+                self.paint.materials = crate::base::parse_materials(value)?;
             } else if key == "body" {
                 self.body = Some(crate::body::parse(value)?);
             } else if key == "expressions" {
@@ -456,10 +481,16 @@ pub fn document() -> String {
     out += "\n## [base]: correcting a finished VRM\n\n\
         `model = \"avatar.vrm\"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are\n\
         relative to the character file. `hair = \"other.vrm\"` takes the hair of another file with the\n\
-        same licence terms, and `drop_hair = [0, 1]` leaves strands out. Only the `base.*` values change\n\
-        the shape then. Colours repaint the avatar only when written: `hair.color`, `hair.shade_color`,\n\
+        same licence terms, and `drop_hair = [0, 1]` leaves out the strands numbered on the sheet and in\n\
+        the report's `hair_strands`. Only the `base.*` values change the shape then. Colours repaint the\n\
+        avatar only when written: `hair.color`, `hair.tip_color`, `hair.shade_color`,\n\
         `eyes.iris.top_color`, `eyes.iris.bottom_color`, `skin.color`, `brows.color`, `eyes.lash.color`,\n\
-        `outfit.color`; `shading.*` likewise.\n";
+        `outfit.color`, `outfit.shade_color`, `[outfit.legwear]`; `shading.*` likewise. A shade colour is\n\
+        written as the MToon `_ShadeColor`, a multiplier: the shade colour over the lit one.\n\n\
+        `[base.material.\"<name>\"]` takes `color` and `shade_color` for every material whose name\n\
+        contains `<name>` (`Tops`, `Bottoms`, `Shoes`, ...). `bake = true` writes `brows.color` and\n\
+        `eyes.lash.color` into their textures. `mouth_y = 1.38` gives the mouth's height in metres for\n\
+        a face whose mouth cannot be found on the texture.\n";
     out += "\n## [[hair.strand]]\n\n\
         Extra hand-placed locks (an antenna lock, a long tress). `points` is 2 to 12 entries of\n\
         `[x, y, z, width, thickness]` in head heights: x toward the character's left, y up from the chin,\n\
