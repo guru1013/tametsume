@@ -132,7 +132,11 @@ fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> (Vec<Soli
     let spine = (if edge_up { -Vec3::Y } else { Vec3::Y }).reject_from_normalized(down).normalize();
     let across = down.cross(spine);
     let place = |mouth: Vec3, p: Vec3| mouth + down * -p.z + spine * p.y + across * p.x;
-    let mut mouth = if cords || spec.kind == "daggers" { vec3(side * 0.15, hips.y + 0.02, -0.06) } else { vec3(side * 0.11, hips.y + 0.14, -0.09) };
+    // The belt mouth sits high at the front of the waist, inside the line of the hanging arm and
+    // above the fold a raised thigh closes against the belly (lower, it sank 50 to 70 mm into the
+    // thigh in tucked jumps; beside the hip, the arm went through it).
+    let belt = !cords && spec.kind != "daggers";
+    let mut mouth = if cords || spec.kind == "daggers" { vec3(side * 0.15, hips.y + 0.02, -0.06) } else { vec3(side * 0.12, hips.y + 0.17, -0.12) };
     let hand = wearer.joint(if side < 0.0 { "leftHand" } else { "rightHand" }).unwrap_or_default();
     for _ in 0..30 {
         let (clearance, worst) = solids
@@ -145,9 +149,11 @@ fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> (Vec<Soli
         if clearance >= 0.012 {
             break;
         }
-        // Out of the skin where it is nearest: off the belly forward, off the hip sideways.
+        // Out of the skin where it is nearest: off the belly forward, off the hip sideways. A
+        // belt saya only ever moves forward: pushed out sideways its mouth ends beside the hip,
+        // where the hanging arm passes through it.
         let away = wearer.normal(worst);
-        let away = if away.x * side < 0.0 { vec3(0.0, 0.0, away.z.min(0.0)).normalize_or(vec3(side, 0.0, 0.0)) } else { away.with_y(0.0).normalize_or(vec3(side, 0.0, 0.0)) };
+        let away = if belt { vec3(0.0, 0.0, -1.0) } else if away.x * side < 0.0 { vec3(0.0, 0.0, away.z.min(0.0)).normalize_or(vec3(side, 0.0, 0.0)) } else { away.with_y(0.0).normalize_or(vec3(side, 0.0, 0.0)) };
         mouth += away * (0.012 - clearance).max(0.002);
     }
     for s in &mut solids {

@@ -1177,17 +1177,28 @@ fn a_clip_compiled_for_a_shorter_handle_is_told_to_use_the_weapon_she_holds() {
 // ---- The scabbard -----------------------------------------------------------------------------
 
 #[test]
-fn the_saya_mouth_stays_out_of_the_fold_of_a_tucked_hip() {
-    // In a tucked jump or a deep lunge the left thigh comes up to the belly. A mouth in front of
-    // the hip joint sat in that fold, where no spring can move it (a spring turns about its
-    // root): its bands went 50 to 70 mm into the thigh in the aerial, iai and launcher clips. At
-    // the side of the waist, outside the hip joint, the thigh rises inside it.
-    let rig = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
-    let loaded = through_file(&rig, "tuck");
-    let rest = loaded.rest().unwrap();
-    let s = &loaded.swinging[0];
-    let hip = rest[body::L_UPPER_LEG];
-    assert!(s.at.x < hip.x - 0.06 && s.at.y > hip.y + 0.1 && s.at.z < 0.0, "mouth {} hip joint {hip}", s.at);
+fn the_saya_mouth_stays_out_of_the_fold_of_a_raised_thigh_and_inside_the_hanging_arm() {
+    // In a tucked jump or a deep lunge the left thigh comes up to the belly. A mouth low at the
+    // front of the waist sat in that fold, where no spring can move it (a spring turns about its
+    // root): its bands went 50 to 70 mm into the thigh in the aerial, iai and launcher clips.
+    // Pushed out beside the hip instead, the hanging arm went through it. High at the front of the
+    // waist it clears both.
+    for part in [katana_part(), crate::make_part(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/weapon/katana.toml")).unwrap(), "standard").unwrap()] {
+        let rig = build_rig_with(&spec("standard"), vec![part], 0.012).unwrap();
+        let loaded = through_file(&rig, "tuck");
+        let s = &loaded.swinging[0];
+        let hip = loaded.rest().unwrap()[body::L_UPPER_LEG];
+        assert!(s.at.y > hip.y + 0.15 && s.at.x > -0.15 && s.at.z < -0.1, "mouth {} hip joint {hip}", s.at);
+        let tuck: Vec<Vec<(usize, Quat)>> = (0..30)
+            .map(|i| {
+                let k = (i as f32 / 20.0).min(1.0);
+                vec![(body::L_UPPER_LEG, Quat::from_rotation_x(1.9 * k)), (body::L_LOWER_LEG, Quat::from_rotation_x(1.9 * k) * Quat::from_rotation_x(-2.2 * k))]
+            })
+            .collect();
+        let refs: Vec<&[(usize, Quat)]> = tuck.iter().map(|f| &f[..]).collect();
+        let (issues, table) = check::clash(&loaded, &loaded.rest().unwrap(), &clip_of(&loaded, &refs));
+        assert!(!issues.iter().any(|i| i.message.contains("_worn")), "{table}");
+    }
 }
 
 #[test]
@@ -1243,3 +1254,4 @@ fn the_scabbard_swings_from_the_hip_and_out_of_the_way_of_a_back_kick() {
     let found = check::posed(&loaded, &clip);
     assert!(found.measures["swinging"][0]["swing_max_deg"]["degrees"].as_f64().unwrap() > 5.0, "{}", found.measures["swinging"]);
 }
+
