@@ -798,10 +798,13 @@ impl Tailor<'_> {
         // The two legs are kept apart, or lifting one would drag the other. A cage's crotch is
         // a rounded saddle, not a notch: a slot cut level 4 mm under its lowest point would
         // leave cloth thinner than the grid under the rest of it, and a hole. There the slot
-        // follows the saddle front to back, 8 mm (more than a grid cell) above the cloth's
-        // underside, and no higher than 4 mm under the skin.
+        // follows the saddle front to back, 4 mm under the skin: the same for every garment,
+        // so the slot of one pair of legs lies on that of the pair over it, and more than a
+        // grid cell above the underside of any cloth that stands 12 mm or more off the skin.
+        // It stops 8 mm over the lowest point: higher, where the saddle turns up into the front
+        // and the back, it would split the cloth there instead of the cloth between the legs.
         let saddle: Option<(Vec<f32>, f32)> = form.on_cage().then(|| {
-            let gap = (off + form.ease(vec3(0.0, crotch, 0.0)) - 0.008).max(0.004);
+            let gap = 0.004;
             let low = (0..=64).map(|k| {
                 let z = -0.08 + k as f32 * 0.0025;
                 let mut y = crotch + 0.08;
@@ -811,7 +814,7 @@ impl Tailor<'_> {
                 while y > crotch - 0.05 && form.body(vec3(0.0, y - 0.001, z)) < 0.0 {
                     y -= 0.001;
                 }
-                (y - gap).min(crotch + 0.05)
+                (y - gap).min(crotch + 0.008)
             }).collect();
             (low, gap)
         });

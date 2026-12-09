@@ -1148,6 +1148,10 @@ pub struct MeshField {
     /// Per cell: how many cells (Chebyshev) to the nearest cell holding a triangle, capped at
     /// 255. A search skips the rings that are known to be empty.
     empty: Vec<u8>,
+    /// Per cell: the distance from its middle to the middle of the nearest cell holding a
+    /// triangle, in metres (a Euclidean distance transform): within half a cell's diagonal
+    /// of the true distance, however far out.
+    edt: Vec<f32>,
 }
 
 fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
@@ -1219,7 +1223,8 @@ impl MeshField {
             }
         }
         let empty = chebyshev(&cells, dims);
-        MeshField { tris, low, cell, dims, cells, column, columns, stacks, empty }
+        let edt = euclidean(&cells, dims).into_iter().map(|d| d.sqrt() * cell).collect();
+        MeshField { tris, low, cell, dims, cells, column, columns, stacks, empty, edt }
     }
 
     fn cell_of(&self, p: Vec3) -> Option<usize> {
@@ -1243,17 +1248,22 @@ impl MeshField {
     /// A smooth estimate of the distance to the mesh far from it (within about a cell and a
     /// half), unsigned: the empty-cell radius blended between cell centres.
     pub fn far(&self, p: Vec3) -> f32 {
+        // Blended between the middles of the eight cells round `p`; outside the grid, the
+        // nearest cell's value and the way out to it.
         let g = (p - self.low) / self.cell - Vec3::splat(0.5);
-        let base = g.floor();
-        let t = g - base;
+        let top = Vec3::new(self.dims[0] as f32 - 1.0, self.dims[1] as f32 - 1.0, self.dims[2] as f32 - 1.0);
+        let inside = g.clamp(Vec3::ZERO, top);
+        let out = (g - inside).length() * self.cell;
+        let base = inside.floor().min(top - Vec3::ONE).max(Vec3::ZERO);
+        let t = inside - base;
         let mut sum = 0.0;
         for k in 0..8 {
-            let o = Vec3::new((k & 1) as f32, ((k >> 1) & 1) as f32, ((k >> 2) & 1) as f32);
-            let w = (if o.x > 0.0 { t.x } else { 1.0 - t.x }) * (if o.y > 0.0 { t.y } else { 1.0 - t.y }) * (if o.z > 0.0 { t.z } else { 1.0 - t.z });
-            let c = self.low + (base + o + Vec3::splat(0.5)) * self.cell;
-            sum += w * self.lower_bound(c);
+            let o = [(k & 1) as usize, ((k >> 1) & 1) as usize, ((k >> 2) & 1) as usize];
+            let w = (if o[0] > 0 { t.x } else { 1.0 - t.x }) * (if o[1] > 0 { t.y } else { 1.0 - t.y }) * (if o[2] > 0 { t.z } else { 1.0 - t.z });
+            let (x, y, z) = ((base.x as usize + o[0]).min(self.dims[0] - 1), (base.y as usize + o[1]).min(self.dims[1] - 1), (base.z as usize + o[2]).min(self.dims[2] - 1));
+            sum += w * self.edt[(z * self.dims[1] + y) * self.dims[0] + x];
         }
-        sum + 0.5 * self.cell
+        sum + out
     }
 
     /// Inside: an odd number of crossings straight up.
@@ -1406,6 +1416,90 @@ fn chebyshev(cells: &[Vec<u32>], dims: [usize; 3]) -> Vec<u8> {
                 }
             }
             d[i] = best;
+        }
+    }
+    d
+}
+
+/// Squared distances, in cells, from each cell to the nearest cell holding a triangle
+/// (Felzenszwalb and Huttenlocher's transform, one axis at a time).
+fn euclidean(cells: &[Vec<u32>], dims: [usize; 3]) -> Vec<f32> {
+    const FAR: f32 = 1e12;
+    let [nx, ny, nz] = dims;
+    let mut d: Vec<f32> = cells.iter().map(|c| if c.is_empty() { FAR } else { 0.0 }).collect();
+    let line = |f: &[f32], out: &mut [f32], v: &mut Vec<usize>, z: &mut Vec<f32>| {
+        let n = f.len();
+        v.clear();
+        z.clear();
+        for q in 0..n {
+            if f[q] >= FAR {
+                continue;
+            }
+            loop {
+                let Some(&p) = v.last() else { break };
+                let s = ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * (q as f32 - p as f32));
+                if s <= *z.last().unwrap() {
+                    v.pop();
+                    z.pop();
+                } else {
+                    z.push(s);
+                    break;
+                }
+            }
+            if v.is_empty() {
+                z.push(f32::MIN);
+            }
+            v.push(q);
+        }
+        if v.is_empty() {
+            out.fill(FAR);
+            return;
+        }
+        // z[i] is where parabola v[i] starts to be the lowest.
+        let mut k = 0;
+        for q in 0..n {
+            while k + 1 < v.len() && z[k + 1] < q as f32 {
+                k += 1;
+            }
+            let p = v[k];
+            out[q] = f[p] + ((q as f32 - p as f32) * (q as f32 - p as f32));
+        }
+    };
+    let (mut v, mut zs) = (Vec::new(), Vec::new());
+    let longest = nx.max(ny).max(nz);
+    let (mut f, mut out) = (vec![0.0; longest], vec![0.0; longest]);
+    let at = |x: usize, y: usize, z: usize| (z * ny + y) * nx + x;
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                f[x] = d[at(x, y, z)];
+            }
+            line(&f[..nx], &mut out[..nx], &mut v, &mut zs);
+            for x in 0..nx {
+                d[at(x, y, z)] = out[x];
+            }
+        }
+    }
+    for z in 0..nz {
+        for x in 0..nx {
+            for y in 0..ny {
+                f[y] = d[at(x, y, z)];
+            }
+            line(&f[..ny], &mut out[..ny], &mut v, &mut zs);
+            for y in 0..ny {
+                d[at(x, y, z)] = out[y];
+            }
+        }
+    }
+    for y in 0..ny {
+        for x in 0..nx {
+            for z in 0..nz {
+                f[z] = d[at(x, y, z)];
+            }
+            line(&f[..nz], &mut out[..nz], &mut v, &mut zs);
+            for z in 0..nz {
+                d[at(x, y, z)] = out[z];
+            }
         }
     }
     d

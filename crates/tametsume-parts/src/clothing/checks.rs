@@ -274,6 +274,10 @@ impl Body {
         count
     }
 
+    pub(super) fn posed_tris(&self, m: &[Mat4]) -> Tris {
+        self.posed(m)
+    }
+
     fn posed(&self, m: &[Mat4]) -> Tris {
         let moved: Vec<(Vec3, Vec3)> = self.corners.iter().map(|c| skin(m, &c.2, c.0, c.1)).collect();
         Tris::new(self.faces.iter().zip(&self.face_arm).map(|(f, &arm)| ([moved[f[0] as usize].0, moved[f[1] as usize].0, moved[f[2] as usize].0], moved[f[0] as usize].1 + moved[f[1] as usize].1 + moved[f[2] as usize].1, arm as u32)))
@@ -357,6 +361,36 @@ fn pokes(outfit: &Outfit, body: &Body, covered: &[bool], m: Option<&[Mat4]>, cre
         }
     }
     (per, at)
+}
+
+/// Skin covered at rest that a pose leaves with no cloth over it or under it: a gap opened
+/// between garments or between the pieces of one (a sleeve pulled off the shoulder). Each with
+/// the garment that covered it at rest.
+pub(super) fn opened(outfit: &Outfit, body: &Body, m: &[Mat4], creased: &Tris) -> Vec<(usize, u32)> {
+    let rest = cloth_tris(outfit, None, |_| true);
+    let cloth = cloth_tris(outfit, Some(m), |_| true);
+    let mut out = Vec::new();
+    for (i, s) in body.samples.iter().enumerate() {
+        if s.area.is_none() {
+            continue;
+        }
+        let Some((_, owner)) = probe(&rest, s.p, s.n, 0.03, 0.15).above else { continue };
+        // A hanging hem lifts off the legs by design; it is judged walking.
+        if owner >> 16 != 0 {
+            continue;
+        }
+        let (p, n) = skin(m, &s.w, s.p, s.n);
+        let mut inside = false;
+        creased.along(p, n, 0.003, 0.03, |_, _, facing| inside |= facing < -0.2);
+        if inside {
+            continue;
+        }
+        let r = probe(&cloth, p, n, 0.03, 0.15);
+        if r.above.is_none() && r.below.is_none() {
+            out.push((i, owner & 0xff));
+        }
+    }
+    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -524,7 +558,12 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
         let (mut outside, mut count, mut buried) = (0, 0, 0);
         let outer = cloth_tris(outfit, None, |s| s.garment > g);
         for s in outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth && !s.drape) {
-            for (&p, &n) in s.mesh.positions.iter().zip(&s.mesh.normals) {
+            for ((&p, &n), &cut) in s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.pattern) {
+                // The cut edge itself (a waist, a hem) is a line, not cloth that shows: lying at
+                // the same height as the edge of the garment over it, it is seen edge on.
+                if s.openings.iter().any(|f| f(cut).abs() < 0.005) {
+                    continue;
+                }
                 count += 1;
                 if wearer.distance(p) > 0.0 {
                     outside += 1;

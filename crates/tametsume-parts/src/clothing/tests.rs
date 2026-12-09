@@ -947,3 +947,98 @@ fn weights_debug() {
         }
     }
 }
+
+fn sector_debug(outfit: &Outfit, g: usize, y: f32) {
+    let form = &outfit.form;
+    for k in 0..4 {
+        let (mut all, mut near) = (0, Vec::new());
+        for s in outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth && !s.drape && !s.arm) {
+            for p in &s.mesh.positions {
+                if (p.y - y).abs() < 0.012 && ((garments::theta_of(*p) / (std::f32::consts::TAU / 4.0) + 0.5).floor() as usize) % 4 == k {
+                    all += 1;
+                    if form.arm(*p) > 0.05 {
+                        near.push(form.body(*p));
+                    }
+                }
+            }
+        }
+        near.sort_by(|a, b| a.total_cmp(b));
+        eprintln!("  y {y:.3} q{k} all {all} kept {} p80 {:?}", near.len(), near.get(near.len() * 4 / 5));
+    }
+}
+
+/// What the peplum and covered_up unit tests see, printed.
+#[test]
+#[ignore = "prints what to look at"]
+fn unit_debug() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"shirt\"\nlooseness = 0.3\n[[garment]]\ntype = \"jacket\"\nlooseness = 0.4\n", "standard");
+    eprintln!("peplum before {:?}", checks::hem_step(&outfit, 1));
+    {
+        let low = outfit.sheets.iter().filter(|s| s.garment == 1 && !s.drape && !s.arm).flat_map(|s| s.mesh.positions.iter()).fold(f32::MAX, |m, p| m.min(p.y));
+        sector_debug(&outfit, 1, low + 0.025);
+        sector_debug(&outfit, 1, outfit.form.spine.y);
+    }
+    let low = outfit.sheets.iter().filter(|s| s.garment == 1 && !s.drape && !s.arm).flat_map(|s| s.mesh.positions.iter()).fold(f32::MAX, |m, p| m.min(p.y));
+    for s in outfit.sheets.iter_mut().filter(|s| s.garment == 1 && !s.drape && !s.arm) {
+        for p in s.mesh.positions.iter_mut() {
+            if p.y < low + 0.05 {
+                let out = glam::vec3(p.x, 0.0, p.z).normalize_or_zero();
+                *p += out * 0.045;
+            }
+        }
+    }
+    eprintln!("peplum after {:?} low {low:.3} waist {:.3}", checks::hem_step(&outfit, 1), outfit.form.spine.y);
+    sector_debug(&outfit, 1, low + 0.025);
+    for s in outfit.sheets.iter().filter(|s| s.garment == 1 && s.role == Role::Cloth) {
+        let lo = s.mesh.positions.iter().fold(f32::MAX, |m, p| m.min(p.y));
+        eprintln!("  sheet {} drape {} arm {} low {lo:.3} n {}", s.name, s.drape, s.arm, s.mesh.positions.len());
+    }
+
+    let (outfit, w2) = outfit_from("[[garment]]\ntype = \"trousers\"\n[[garment]]\ntype = \"trousers\"\nlooseness = 0.6\n", "standard");
+    let _ = w;
+    for g in 0..outfit.garments.len() {
+        let (mut outside, mut count, mut buried) = (0, 0, 0);
+        let outer = checks::cloth_tris(&outfit, None, |s| s.garment > g);
+        let mut shown = 0;
+        for s in outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth && !s.drape) {
+            for (&p, &n) in s.mesh.positions.iter().zip(&s.mesh.normals) {
+                count += 1;
+                if w2.distance(p) > 0.0 {
+                    outside += 1;
+                    if checks::probe(&outer, p, n, 0.0, 0.12).above.is_some() {
+                        buried += 1;
+                    } else if shown < 140 {
+                        shown += 1;
+                        eprintln!("  g{} unburied {} p {:.3} {:.3} {:.3} n {:.2} {:.2} {:.2}", g + 1, s.name, p.x, p.y, p.z, n.x, n.y, n.z);
+                    }
+                }
+            }
+        }
+        eprintln!("covered g{} count {count} outside {outside} buried {buried}", g + 1);
+    }
+}
+
+/// Skin a pose uncovers, per pose, printed with where.
+#[test]
+#[ignore = "prints what to look at"]
+fn opened_debug() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let (outfit, w) = outfit_of(&text, &body);
+    let b = checks::Body::new(&w, &outfit.form);
+    let rig = checks::Rig::new(&w).unwrap();
+    for pose in checks::poses() {
+        let m = rig.matrices(&pose);
+        let posed = b.posed_tris(&m);
+        let found = checks::opened(&outfit, &b, &m, &posed);
+        let mut areas: std::collections::BTreeMap<&str, usize> = Default::default();
+        for &(i, _) in &found {
+            *areas.entry(b.samples[i].area.map_or("?", |a| a.0)).or_default() += 1;
+        }
+        eprintln!("{} {} {:?}", pose.name, found.len(), areas);
+        for &(i, g) in found.iter().take(6) {
+            let s = &b.samples[i];
+            eprintln!("   g{} {:.3} {:.3} {:.3}", g + 1, s.p.x, s.p.y, s.p.z);
+        }
+    }
+}
