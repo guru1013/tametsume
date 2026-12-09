@@ -161,6 +161,16 @@ every limit says what it rests on (kendo and iaido grip studies, joint ranges, m
 Wrist limits differ by phase of the swing: wind-up, swing, impact, follow-through and guard.
 `--profile my_game.toml` overrides any of it, and `clip.json` records the profile that judged it.
 
+### Edge, grip and weight
+
+A sword's edge is judged on every cutting frame, not only at the hit: `edge_trails` fires when
+the flat or the back leads through the swing or the follow-through, and says why (a follow pose
+that sends the blade back the way it came, or a burst that starts before the blade has turned).
+`grip_inverted` catches a weapon held end for end; `[weapon] reversed = true` is a real reverse
+grip, and the `carry` kind judges a sword carried at a run. `[feel] track = 1` passes the
+compiled motion through a light physical body: the trunk lags and settles after a blow and the
+knees give under it, while the hands, the blade and every hit frame stay exactly as written.
+
 ### Dry runs: does the agent notice?
 
 `tametsume dryrun <motion.toml | dir>` plants known defects (a cranked wrist, a blade through
