@@ -203,11 +203,19 @@ impl Posed {
 /// How far the worst vertex of a piece goes into the body further than the skin under it does,
 /// over every pose: the pose check's own judgement, for fitting a piece to a body.
 pub(super) fn worst_excess(body: &Body, positions: &[Vec3], weights: &[[(u8, f32); 4]]) -> f32 {
+    let mut each = vertex_excess(body, positions, weights);
+    // The check counts a pose only when two vertices are in.
+    each.sort_by(|a, b| b.total_cmp(a));
+    each.get(1).copied().unwrap_or(0.0).max(0.0)
+}
+
+/// For each vertex, the furthest it goes into the body past the skin under it in any pose.
+pub(super) fn vertex_excess(body: &Body, positions: &[Vec3], weights: &[[(u8, f32); 4]]) -> Vec<f32> {
     let rest: Vec<(f32, Vec3)> = positions.iter().map(|&v| {
         let d = body.skin(v);
         (d, v - body.wearer.normal(v) * d)
     }).collect();
-    let mut worst = (0.0f32, 0.0f32);
+    let mut worst = vec![0.0f32; positions.len()];
     for pose in poses() {
         let posed = Posed::new(body, &pose);
         for (v, &p) in positions.iter().enumerate() {
@@ -220,16 +228,10 @@ pub(super) fn worst_excess(body: &Body, positions: &[Vec3], weights: &[[(u8, f32
             let (d, foot) = rest[v];
             let foot: Vec3 = w.iter().filter(|(_, s)| *s > 0.0).map(|&(b, s)| posed.forward(b as usize, foot) * s).sum();
             let under = depth_in(body, &posed, foot);
-            let excess = depth - (-d * 1000.0).max(0.0).max(under);
-            // The check counts a pose only when two vertices are in.
-            if excess > worst.0 {
-                worst = (excess, worst.0);
-            } else if excess > worst.1 {
-                worst.1 = excess;
-            }
+            worst[v] = worst[v].max(depth - (-d * 1000.0).max(0.0).max(under));
         }
     }
-    worst.1
+    worst
 }
 
 /// The bones that move in some pose, and the part of the body each carries.

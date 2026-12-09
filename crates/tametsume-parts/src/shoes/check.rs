@@ -299,7 +299,9 @@ fn profile(left: &[Side], rig: &Rig, skin: &Skin) -> Option<Shape> {
         bulge_y: bulge_y - floor,
         instep_ratio: (top_at(0.5) - floor) / length,
         dome: if [t1, t2, t3].contains(&f32::MIN) || t3 - t1 < 0.004 * k { f32::NAN } else { (t2 - t1) / (t3 - t1) },
-        covered: top_at(0.5) > skin_top + 0.002 * k,
+        // A shoe open over the instep (a pump) stops well below the skin's top there; a closed
+        // one lies on it, if only just when its instep is flat.
+        covered: top_at(0.5) > skin_top - 0.002 * k,
         skin_ratio: (skin_top - floor) / length,
         peak_ahead: (ankle_frac - peak.1) * length,
     })

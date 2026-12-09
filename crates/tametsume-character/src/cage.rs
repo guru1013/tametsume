@@ -1226,7 +1226,10 @@ impl MeshField {
         if cx < 0.0 || cz < 0.0 || cx as usize >= self.columns[0] || cz as usize >= self.columns[1] {
             return false;
         }
-        let mut crossings = 0;
+        // Counted both up and down the column. Where the skin folds into itself (a bust over a
+        // belly, a thigh into the other) one way passes the fold and its count is off by one;
+        // the two then disagree, and the way with fewer crossings is believed.
+        let (mut above, mut below) = (0, 0);
         for &i in &self.stacks[cz as usize * self.columns[0] + cx as usize] {
             let [a, b, c] = self.tris[i as usize];
             let det = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
@@ -1240,10 +1243,12 @@ impl MeshField {
             }
             let y = a.y + u * (b.y - a.y) + v * (c.y - a.y);
             if y > p.y {
-                crossings += 1;
+                above += 1;
+            } else {
+                below += 1;
             }
         }
-        crossings % 2 == 1
+        if above % 2 == below % 2 { above % 2 == 1 } else if above <= below { above % 2 == 1 } else { below % 2 == 1 }
     }
 
     /// Signed distance, negative inside, searched out to `reach` metres; `None` past that.

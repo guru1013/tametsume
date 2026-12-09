@@ -235,10 +235,6 @@ impl Last {
         if self.d.flat_profile == 1 {
             return self.rear;
         }
-        if self.d.flat_profile == 2 {
-            let low = 0.003 * k * (1.0 - smooth(0.0, 0.034 * k, y));
-            return self.rear - low - 0.013 * k * smooth(0.040 * k, 0.085 * k, y);
-        }
         // Behind the ankle the last follows the Achilles: the skin's own back, with a little
         // ease, so the hollow is as deep as the leg's. Below that it is the rounded heel.
         let at = (y / 0.002).clamp(0.0, 119.999);
@@ -246,6 +242,12 @@ impl Last {
         let (a, b) = (self.skin_back[i], self.skin_back[i + 1]);
         let skin = if a.is_nan() || b.is_nan() { return self.rear } else { a + (b - a) * t };
         let low = 0.003 * k * (1.0 - smooth(0.0, 0.034 * k, y));
+        if self.d.flat_profile == 2 {
+            // The first attempt: a straight back that leans in a little above the heel but
+            // stands as far off the tendon as it did on the body it was drawn on (18 mm).
+            let wall = self.rear - low - 0.013 * k * smooth(0.040 * k, 0.085 * k, y);
+            return wall.max((skin + 0.018 * k).min(self.rear - low));
+        }
         // The counter cups the heel: a rounded bulge a little behind the bone, at the height
         // where the heel bone is widest, then the shoe hugs the tendon.
         let cup = 0.005 * k * (-((y - 0.034 * k) / (0.028 * k)).powi(2)).exp();

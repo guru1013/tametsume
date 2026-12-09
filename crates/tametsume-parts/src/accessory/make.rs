@@ -665,7 +665,7 @@ fn shoulder_armour(body: &Body, item: &Item, made: &mut Made) {
                 let (s, c) = (i as f32 / AROUND as f32 * TAU).sin_cos();
                 // Reaches furthest down the outside of the arm, and over the collarbone in
                 // front of the neck, least straight up toward the neck.
-                let reach = 0.82 + 0.15 * s + 0.60 * (-s).max(0.0).powf(1.2) + 0.1 * (-c).max(0.0) * (-s).max(0.0);
+                let reach = 0.82 + 0.15 * s + 0.66 * (-s).max(0.0).powf(1.2) + 0.1 * (-c).max(0.0) * (-s).max(0.0);
                 let phi = widest * reach * q;
                 let d = axis * phi.cos() + (across * c + third * s) * phi.sin();
                 let skin = Body::exit(|p| body.skin(p), shoulder, d);
@@ -726,6 +726,8 @@ fn shoulder_armour(body: &Body, item: &Item, made: &mut Made) {
         }
     }
     tries.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The few smallest changes first; past them the fit vertex by vertex below does better.
+    tries.truncate(16);
     let (mut behind, mut crown, mut neck) = (0.0f32, CROWN, 1.0f32);
     let mut best = f32::MAX;
     for &(_, b, c, n) in &tries {
@@ -740,7 +742,69 @@ fn shoulder_armour(body: &Body, item: &Item, made: &mut Made) {
             break;
         }
     }
-    let (dome_w, rim_w) = both(behind, crown, neck);
+    let (mut dome_w, mut rim_w) = both(behind, crown, neck);
+    if best > 8.0 && item.offset == [0.0; 3] {
+        // No one rule for the whole cap passes on this body: each vertex then takes the share of
+        // chest that keeps it out of the body in every pose, nearest the rule's own, and the
+        // shares are smoothed over a finger's width so the cap bends rather than tears.
+        // The rim is fitted with the dome: it lies on the dome's edge, nearest the skin.
+        // Fitted first from the usual rule, so what needs no change keeps it (the neck edge on
+        // the chest bone); from the best of the tries only if that does not pass.
+        let positions = &all_positions;
+        let n = positions.len();
+        let row = |c: f32| -> [(u8, f32); 4] { [(bone as u8, 1.0 - c), (CHEST as u8, c), (0, 0.0), (0, 0.0)] };
+        const SHARES: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+        let table: Vec<Vec<f32>> = SHARES.iter().map(|&c| super::check::vertex_excess(body, positions, &vec![row(c); n])).collect();
+        let fit = |start: Vec<[(u8, f32); 4]>| -> (f32, Vec<[(u8, f32); 4]>) {
+            let base: Vec<f32> = start.iter().map(|w| w[1].1).collect();
+            let base_excess = super::check::vertex_excess(body, positions, &start);
+            let raw: Vec<f32> = (0..n)
+                .map(|v| {
+                    if base_excess[v] <= 6.0 {
+                        return base[v];
+                    }
+                    let cost = |s: usize| table[s][v].max(0.0) + 4.0 * (SHARES[s] - base[v]).abs();
+                    SHARES[(0..SHARES.len()).min_by(|&a, &b| cost(a).total_cmp(&cost(b))).unwrap_or(0)]
+                })
+                .collect();
+            let reach = 0.012 * body.k;
+            // Only what changed is smoothed, into what it meets: the rest keeps the rule's shares.
+            let smooth: Vec<f32> = (0..n)
+                .map(|v| {
+                    if raw[v] == base[v] {
+                        return base[v];
+                    }
+                    let (mut sum, mut total) = (0.0, 0.0);
+                    for u in 0..n {
+                        let d = positions[u].distance(positions[v]);
+                        if d < reach {
+                            let w = 1.0 - d / reach;
+                            sum += raw[u] * w;
+                            total += w;
+                        }
+                    }
+                    sum / total
+                })
+                .collect();
+            let smooth_w: Vec<_> = smooth.iter().map(|&c| row(c)).collect();
+            let smooth_excess = super::check::vertex_excess(body, positions, &smooth_w);
+            // Where smoothing lets a vertex back in, it keeps its own share.
+            let fitted: Vec<_> = (0..n).map(|v| if smooth_excess[v] > 8.0 { row(raw[v]) } else { smooth_w[v] }).collect();
+            (super::check::worst_excess(body, positions, &fitted), fitted)
+        };
+        let usual = both(0.0, CROWN, 1.0);
+        let mut found = fit(usual.0.into_iter().chain(usual.1).collect());
+        if found.0 > 8.0 {
+            let other = fit(dome_w.iter().chain(&rim_w).copied().collect());
+            if other.0 < found.0 {
+                found = other;
+            }
+        }
+        if found.0 < best {
+            let dome_n = dome_w.len();
+            (dome_w, rim_w) = (found.1[..dome_n].to_vec(), found.1[dome_n..].to_vec());
+        }
+    }
     let dome = made.piece("dome", item.color, dome_shape, bone);
     made.pieces[dome].weights = dome_w;
     let rim = made.piece("rim", item.accent, rim_shape, bone);
@@ -748,8 +812,10 @@ fn shoulder_armour(body: &Body, item: &Item, made: &mut Made) {
     // Three lames below, each overlapping the one above, round the outside of the arm only.
     let down = (elbow - shoulder).normalize();
     let shade = |k: usize| item.color.map(|v| (v as f32 * (0.92 - 0.06 * k as f32)) as u8);
-    for k in 0..3usize {
-        let centre = shoulder + down * ((0.040 + 0.030 * k as f32) * body.k);
+    // One lame, `k` down the arm from `first`: inside and outside rows.
+    type Rows = (Vec<Vec<Vec3>>, Vec<Vec<Vec3>>);
+    let lame = |k: usize, first: f32| -> Rows {
+        let centre = shoulder + down * (first + 0.030 * k as f32 * body.k);
         let ring = Ring { centre, axis: -down, front: -Vec3::Z, bone, loft: 1, slope: false };
         let reach = [58.0f32, 50.0, 42.0][k];
         let height = 0.040 * size * body.k;
@@ -776,6 +842,22 @@ fn shoulder_armour(body: &Body, item: &Item, made: &mut Made) {
             inner.push(row.iter().map(|p| p.0).collect::<Vec<_>>());
             outer.push(row.iter().map(|p| p.1).collect::<Vec<_>>());
         }
+        (inner, outer)
+    };
+    // An arm held out from the side lifts the outside of the arm toward the joint's height: the
+    // lames start lower down it there, so the first still hangs below the top of the shoulder.
+    let mut first = 0.040 * body.k;
+    let mut top = lame(0, first);
+    for _ in 0..10 {
+        let high = top.1.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max);
+        if high < shoulder.y - 0.008 * body.k {
+            break;
+        }
+        first += 0.004 * body.k;
+        top = lame(0, first);
+    }
+    for k in 0..3usize {
+        let (inner, outer) = if k == 0 { top.clone() } else { lame(k, first) };
         made.piece(&format!("lame{k}"), shade(k), shape::slab(&inner, &outer, false), bone);
     }
     made.at = shoulder + axis * Body::exit(|p| body.skin(p), shoulder, axis);
@@ -784,31 +866,65 @@ fn shoulder_armour(body: &Body, item: &Item, made: &mut Made) {
 
 fn cape_clasp(body: &Body, item: &Item, made: &mut Made) {
     let radius = 0.025 * item.size * body.k;
-    let mut discs = Solid::default();
-    let mut jewels = Solid::default();
-    let mut ends = Vec::new();
-    for side in [-1.0, 1.0f32] {
-        let spot = body.spot("collar", side).expect("collar");
-        let n = spot.out;
-        let u = spot.up;
-        let r = u.cross(n).normalize();
-        // Stand on the highest skin under the disc.
-        let mut rise = 0.0f32;
-        for (a, b) in [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)] {
-            let p = spot.at + (r * a + u * b) * radius;
-            let mut k = rise;
-            while k < 0.03 && body.skin(p + n * k) < 0.001 {
-                k += 0.001;
+    // The discs, the jewels and where the chain ends, with each disc moved `inward` toward the
+    // middle of the chest from the collarbone.
+    let build = |inward: f32| -> (Solid, Solid, Vec<Vec3>, Vec<Vec3>) {
+        let mut discs = Solid::default();
+        let mut jewels = Solid::default();
+        let (mut ends, mut contacts) = (Vec::new(), Vec::new());
+        for side in [-1.0, 1.0f32] {
+            let mut spot = body.spot("collar", side).expect("collar");
+            if inward > 0.0 {
+                spot.at = body.cast(vec3(spot.at.x - side * inward, spot.at.y, 0.0), -Vec3::Z);
+                spot.out = body.wearer.normal(spot.at);
+                spot.up = (Vec3::Y - spot.out * spot.out.y).normalize_or(-Vec3::Z);
             }
-            rise = rise.max(k);
+            let n = spot.out;
+            let u = spot.up;
+            let r = u.cross(n).normalize();
+            // Stand on the highest skin under the disc.
+            let mut rise = 0.0f32;
+            for (a, b) in [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)] {
+                let p = spot.at + (r * a + u * b) * radius;
+                let mut k = rise;
+                while k < 0.03 && body.skin(p + n * k) < 0.001 {
+                    k += 0.001;
+                }
+                rise = rise.max(k);
+            }
+            let centre = spot.at + n * (rise + 0.005);
+            let axes = Mat3::from_cols(r, u, n);
+            discs.append(&shape::lump(centre, axes, vec3(radius, radius, 0.006), 0.85, 16));
+            jewels.append(&shape::lump(centre + n * 0.007, axes, vec3(radius * 0.52, radius * 0.52, 0.006), 1.0, 12));
+            contacts.push(centre - n * 0.006);
+            ends.push(centre);
         }
-        let centre = spot.at + n * (rise + 0.005);
-        let axes = Mat3::from_cols(r, u, n);
-        discs.append(&shape::lump(centre, axes, vec3(radius, radius, 0.006), 0.85, 16));
-        jewels.append(&shape::lump(centre + n * 0.007, axes, vec3(radius * 0.52, radius * 0.52, 0.006), 1.0, 12));
-        made.contacts.push(centre - n * 0.006);
-        ends.push(centre);
+        (discs, jewels, ends, contacts)
+    };
+    // The chest bone does not follow the arms, and on a narrow chest the pectoral the arm draws
+    // forward reaches under the collarbone: there the discs move in toward the breastbone, a
+    // few millimetres at a time, until no pose takes the skin over them. An author's offset is
+    // left as written, for the check to judge.
+    let mut made_at = build(0.0);
+    if item.offset == [0.0; 3] {
+        let excess = |b: &(Solid, Solid, Vec<Vec3>, Vec<Vec3>)| {
+            let positions: Vec<Vec3> = b.0.positions.iter().chain(&b.1.positions).copied().collect();
+            super::check::worst_excess(body, &positions, &vec![[(CHEST as u8, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]; positions.len()])
+        };
+        let mut best = excess(&made_at);
+        for step in 1..=6 {
+            if best <= 6.0 {
+                break;
+            }
+            let next = build(0.004 * step as f32 * body.k);
+            let e = excess(&next);
+            if e < best {
+                (best, made_at) = (e, next);
+            }
+        }
     }
+    let (mut discs, jewels, ends, contacts) = made_at;
+    made.contacts.extend(contacts);
     let middle = (ends[0] + ends[1]) / 2.0 - Vec3::Y * (0.06 * item.length * body.k);
     let chain: Vec<Vec3> = shape::bend(ends[0], middle, ends[1], 12).into_iter().map(|p| clear(body, p, -Vec3::Z, 0.007, 0.1)).collect();
     discs.append(&shape::tube(&chain, &vec![0.0055 * item.size; chain.len()], 6, false));
