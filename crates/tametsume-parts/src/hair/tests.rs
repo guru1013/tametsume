@@ -353,7 +353,7 @@ fn every_triangle_faces_out_and_every_weight_adds_up() {
 }
 
 #[test]
-fn long_hair_is_skinned_down_the_body_and_tails_swing_clear() {
+fn hair_on_spring_joints_rides_them_alone_and_tails_swing_clear() {
     let wearer = Wearer::new("standard").unwrap();
     let neck = wearer.joint("neck").unwrap().y;
     let weight_of = |part: &Part, bone: &str| -> f32 {
@@ -365,7 +365,28 @@ fn long_hair_is_skinned_down_the_body_and_tails_swing_clear() {
         part.pieces.iter().flat_map(|p| p.weights.iter().zip(&p.positions).filter(|(_, v)| v.y < neck + 0.04)).map(|(w, _)| w.iter().filter(|x| x.0 == b).map(|x| x.1).sum::<f32>()).sum()
     };
     let long = built(&preset("long_straight"), "standard");
-    assert!(weight_of(&long, "chest") > 50.0 && weight_of_band(&long, "neck") > 5.0);
+    // Below the neck, hair the spring joints carry in full follows them alone; what they carry
+    // only in part, or not at all, rides the neck and chest for the rest.
+    let rows = sim::bindings(&long);
+    let (mut carried, mut held, mut left) = (0.0f32, 0.0f32, 0.0f32);
+    for (p, rows) in long.pieces.iter().zip(&rows) {
+        for ((w, v), r) in p.weights.iter().zip(&p.positions).zip(rows) {
+            if v.y < neck + 0.04 {
+                let on: f32 = r.iter().map(|x| x.2).sum();
+                let body: f32 = w.iter().filter(|x| x.0 != 4).map(|x| x.1).sum();
+                if on > 0.99 {
+                    carried += body;
+                } else {
+                    held += body;
+                    left += 1.0 - on;
+                }
+            }
+        }
+    }
+    assert!(carried < 0.01, "{carried} of the body's weight on hair the joints carry");
+    // Where they carry a part, the body has at most the rest.
+    assert!(held <= left + 1e-3, "{held} {left}");
+    assert!(weight_of(&long, "chest") < 0.01 && weight_of_band(&long, "neck") < 0.01);
     for p in &long.pieces {
         for (w, v) in p.weights.iter().zip(&p.positions) {
             if v.y > neck + 0.05 {
@@ -619,6 +640,42 @@ style = \"masses\"
     let inner = part.pieces.iter().find(|p| p.name == "back_inner_shade").expect("inner hair");
     let shade = part.pieces.iter().find(|p| p.name == "back_shade").unwrap();
     assert!(inner.color.iter().map(|&c| c as u32).sum::<u32>() > shade.color.iter().map(|&c| c as u32).sum::<u32>());
+}
+
+/// Frames of the slash in which 20 or more vertices of the back hair are inside a forearm's skin.
+fn back_hair_in_forearm(part: &Part, wearer: &Wearer, rig: &sim::Rig) -> usize {
+    let poses = slash(wearer);
+    let run = sim::simulate(rig, &poses, 60.0);
+    (0..poses.len())
+        .filter(|&f| {
+            let posed = sim::deform(part, rig, &poses[f], &run.frames[f]);
+            let arms: Vec<_> = sim::posed(rig, &poses[f]).into_iter().filter(|c| c.3.ends_with("LowerArm")).collect();
+            let inside = |p: &Vec3| arms.iter().any(|&(a, b, r, _)| p.distance(sim::on_segment(a, b, *p)) < r - spring::HAIR_OFFSET);
+            posed.pieces.iter().filter(|p| p.name.starts_with("back")).flat_map(|p| p.positions.iter()).filter(|p| inside(p)).count() >= 20
+        })
+        .count()
+}
+
+#[test]
+fn hair_on_spring_joints_stays_with_them_when_the_chest_turns_against_the_head() {
+    let (part, wearer, rig) = rig_of("long_straight", "standard");
+    let now = back_hair_in_forearm(&part, &wearer, &rig);
+    // What is left is the hand passing the back of the head, where the hair is held by the head.
+    assert!(now <= 12, "{now} of the slash's frames have back hair in a forearm");
+    // The same hair also skinned to the chest below the neck, as it was: the chest's turn
+    // against the head carries the locks off the joints that the forearm is kept clear of.
+    let neck = wearer.joint("neck").unwrap().y;
+    let chest = crate::BONES.iter().position(|b| b.0 == "chest").unwrap() as u8;
+    let head = crate::BONES.iter().position(|b| b.0 == "head").unwrap() as u8;
+    let mut broken = Part { pieces: part.pieces.clone(), meta: part.meta.clone(), ..Part::default() };
+    for piece in broken.pieces.iter_mut().filter(|p| p.name.starts_with("back")) {
+        for (w, p) in piece.weights.iter_mut().zip(&piece.positions) {
+            let low = ((neck + 0.045 - p.y) / 0.175).clamp(0.0, 1.0);
+            *w = [(head, 1.0 - low), (chest, low), (0, 0.0), (0, 0.0)];
+        }
+    }
+    let worse = back_hair_in_forearm(&broken, &wearer, &rig);
+    assert!(worse >= now + 10, "skinned to the chest {worse} frames, now {now}");
 }
 
 #[test]

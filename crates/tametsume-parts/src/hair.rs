@@ -356,7 +356,8 @@ fn round(v: f32) -> f32 {
 }
 
 /// A surface in the model's frame, skinned: to the head, and where it lies on the neck,
-/// shoulders and back, to the neck and chest, so turning the head does not drag it through.
+/// shoulders and back, to the neck and chest, so turning the head does not drag it through;
+/// hair on spring joints only for the share the joints do not carry.
 fn piece(head: &Head, section: &Section, surface: &Surface, name: String, color: [u8; 3]) -> Piece {
     let bone = |n: &str| BONES.iter().position(|b| b.0 == n).expect("bone") as u8;
     let (h, n, c) = (bone("head"), bone("neck"), bone("chest"));
@@ -364,12 +365,20 @@ fn piece(head: &Head, section: &Section, surface: &Surface, name: String, color:
     let positions: Vec<Vec3> = surface.positions.iter().map(|&p| head.world(p)).collect();
     let weights = positions
         .iter()
-        .map(|&p| {
+        .enumerate()
+        .map(|(v, &p)| {
             let mut low = smooth(neck + 0.045, neck - 0.13, p.y);
             if section.free && low > 0.0 {
                 // A tail swings clear of the body; only where it rests on it does it follow.
                 low *= smooth(0.09, 0.03, head.wearer.distance(p));
             }
+            // Hair carried by spring joints goes where they go. The joints' move is added to the
+            // skinned vertex, measured from the head's rest; a vertex also skinned to the chest
+            // would be put off its joints by however far the chest turns against the head, which
+            // in a slash throws the locks 6 to 14 cm off the joints the forearm is kept clear of,
+            // into the arm. The share the joints carry is taken off the neck and chest.
+            let chained: f32 = surface.follow.get(v).map_or(0.0, |f| f.iter().flatten().map(|f| f.weight * sim::root_ramp(f.at)).sum());
+            low *= 1.0 - chained.clamp(0.0, 1.0);
             let chest = low * smooth(neck + 0.01, neck - 0.1, p.y);
             [(h, 1.0 - low), (n, low - chest), (c, chest), (0, 0.0)]
         })
