@@ -1,7 +1,9 @@
 # An attack in the air, often out of a flip: the feet leave the ground and the hips tuck.
 base = "katana_cut"
+track_root = 0.0
 [joints]
 "hip flex" = [-45.0, 150.0]
 [basis]
 joints = "research note, flip column: hip flexion with the knee bent 150 when tucked (CDC 134 general; gymnasts' straight-leg 141-149, DONTI) [D]"
 tame_frames = "research note suggests 6 f60 (the apex gives a natural hang) [D]; the accepted aerial holds 4: kept at 3"
+track_root = "in the air no knee carries the blow: the pelvis follows the arc the game moves it on, so tracked physics leaves it as compiled"

@@ -43,8 +43,11 @@ pub struct Solved {
     pub head: f32,
     /// How far the left palm is from the haft it should be holding.
     pub haft_gap: f32,
-    /// Degrees between the weapon hand's forearm and the weapon (0 empty-handed).
+    /// Degrees between the weapon hand's forearm and the weapon (0 empty-handed): the end
+    /// that leaves the thumb side, so the handle of a reversed grip.
     pub grip_deg: f32,
+    /// The weapon is held reversed (`[weapon] reversed`): blade out of the little-finger side.
+    pub reversed: bool,
 }
 
 fn frame(axis: Vec3, pole: Vec3) -> Mat3 {
@@ -514,6 +517,8 @@ struct Grip {
     held_along: Vec3,
     /// The way its edge faces in that frame.
     edge: Vec3,
+    /// Held reversed: the blade leaves the little-finger side.
+    reversed: bool,
 }
 
 impl Grip {
@@ -530,7 +535,23 @@ impl Grip {
         let [x, y, z] = weapon.edge;
         let level = Vec3::new(-y, x, -z);
         let edge = Quat::from_rotation_arc(Vec3::NEG_Z, held_along.normalize()) * level.normalize_or(Vec3::X);
-        Self { lean: [lean_sin, lean_cos], held_along, edge }
+        // A reversed grip is the same fist turned half round the fingers: the blade leaves the
+        // little-finger side, the edge still faces the way the knuckles do.
+        let reversed = weapon.reversed && weapon.kind != Kind::Pistol;
+        let flip = if reversed { Quat::from_rotation_x(std::f32::consts::PI) } else { Quat::IDENTITY };
+        Self { lean: [lean_sin, lean_cos], held_along: flip * held_along, edge: flip * edge, reversed }
+    }
+
+    /// The weapon's end that leaves the thumb side, in the hand's frame: the blade, or the
+    /// handle of a reversed grip. The grip angle is measured to it.
+    fn thumb_end(&self) -> Vec3 {
+        if self.reversed { -self.held_along } else { self.held_along }
+    }
+
+    /// The hand's own axis the blade leaves along, for a hand that holds with its thumb toward
+    /// the blade (`-Z`) or, reversed, toward the butt (`+Z`).
+    fn out_of_fist(&self) -> Vec3 {
+        if self.reversed { Vec3::Z } else { Vec3::NEG_Z }
     }
 
     /// Fingers that follow the forearm while holding something that points `blade`.
@@ -552,7 +573,7 @@ fn right_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &W
     let blade = pose.blade;
     let chest = frame.rotation[UpperChest as usize];
     let grasp = (!matches!(weapon.kind, Kind::Empty | Kind::Pistol))
-        .then(|| Grasp { along: grip.held_along.normalize(), angle: pose.grip, firm: pose.grip_firm });
+        .then(|| Grasp { along: grip.thumb_end().normalize(), angle: pose.grip, firm: pose.grip_firm });
     reaches(arm, target, pose.right_elbow, chest, 1.0, cut, grasp, |_| target, |forearm, lower| {
         if weapon.kind == Kind::Empty {
             lower
@@ -595,11 +616,11 @@ fn left_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &We
             let free = if weapon.kind == Kind::Dual {
                 let blade = pose.left_blade;
                 let fingers = holder.fingers(blade, forearm, blade.any_orthonormal_vector());
-                aim(Vec3::NEG_X, Vec3::NEG_Z, fingers, blade)
+                aim(Vec3::NEG_X, holder.out_of_fist(), fingers, blade)
             } else {
                 lower
             };
-            free.slerp(aim(Vec3::NEG_X, Vec3::NEG_Z, around(forearm), blade), pose.two_handed)
+            free.slerp(aim(Vec3::NEG_X, holder.out_of_fist(), around(forearm), blade), pose.two_handed)
         });
     options
 }
@@ -710,7 +731,7 @@ fn finish(
     let grip_deg = if weapon.kind == Kind::Empty {
         0.0
     } else {
-        (right.wrist - right.elbow).angle_between(right.hand * holder.held_along).to_degrees()
+        (right.wrist - right.elbow).angle_between(right.hand * holder.thumb_end()).to_degrees()
     };
 
     let (grip, blade) = weapon_in(skeleton, &right, weapon);
@@ -721,7 +742,7 @@ fn finish(
     let pommel = if empty { grip } else { grip - blade * weapon.handle };
     let off = (weapon.kind == Kind::Dual).then(|| {
         let grip = left.wrist + left.hand * palm(skeleton, 0);
-        [grip, grip + (left.hand * Vec3::new(-lean_sin, 0.0, -lean_cos)) * weapon.length]
+        [grip, grip + (left.hand * (Vec3::new(-lean_sin, 0.0, 0.0) + holder.out_of_fist() * lean_cos)) * weapon.length]
     });
 
     // Legs. The knee points forward (-Z), slightly following the foot.
@@ -831,6 +852,7 @@ fn finish(
         rotation, position, grip, tip, pommel, kind: weapon.kind, off, free_hand, overreach, miss, wrist_bend,
         arms, gave, blade_used, haft_gap, edge, grip_deg,
         air: pose.air,
+        reversed: holder.reversed && !empty,
         blade_off: if empty { 0.0 } else { pose.blade.angle_between(blade).to_degrees() },
         head: weapon.head,
     }

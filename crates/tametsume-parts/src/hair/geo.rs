@@ -163,6 +163,9 @@ pub struct Section {
     pub shade: Surface,
     /// A lighter band along the crest of each lock.
     pub light: Surface,
+    /// The inner hair showing between the locks of a layered back: a step darker than the
+    /// locks' own shadow, lighter than the undersides.
+    pub inner: Surface,
 }
 
 #[derive(Clone, Copy)]
@@ -252,6 +255,22 @@ pub fn clump(u: f32, clumps: usize) -> (usize, f32) {
     (i, (x - i as f32).clamp(0.0, 1.0))
 }
 
+/// `clump` with locks of their own widths: lock `i` is `1 + 0.9 uneven vary(i)` wide against
+/// the rest (at least a third of the mean).
+fn uneven_clump(u: f32, clumps: usize, uneven: f32) -> (usize, f32) {
+    let widths: Vec<f32> = (0..clumps).map(|i| (1.0 + 0.9 * uneven * vary(i, 14.0)).max(0.35)).collect();
+    let total: f32 = widths.iter().sum();
+    let mut start = 0.0;
+    for (i, w) in widths.iter().enumerate() {
+        let w = w / total;
+        if u <= start + w || i == clumps - 1 {
+            return (i, ((u - start) / w).clamp(0.0, 1.0));
+        }
+        start += w;
+    }
+    (clumps - 1, 1.0)
+}
+
 pub struct Sheet {
     pub clumps: usize,
     pub tip: Tip,
@@ -264,8 +283,11 @@ pub struct Sheet {
     /// The sheet closes on itself: no side edges.
     pub ring: bool,
     pub soft: f32,
-    /// A layer under another, all in the shade tone.
+    /// A layer under another: its outer face is the inner hair (`Section::inner`).
     pub under: bool,
+    /// How uneven the hem is, 0 to 1: the locks' widths and the depth of the notches between
+    /// them vary, so the scallops do not repeat.
+    pub uneven: f32,
     /// Which way the shell slides to clear the shoulders.
     pub toward: Vec3,
 }
@@ -316,13 +338,21 @@ pub fn sheet(
     let columns: Vec<(Path, f32, f32)> = (0..across)
         .map(|c| {
             let u = c as f32 / (across - 1) as f32;
-            let (mut which, f) = clump(u, s.clumps);
+            // Uneven: each lock of the hem gets its own width, notch depth and lean, all drawn
+            // together, so the scallops do not repeat.
+            let (mut which, mut f) = if s.uneven > 0.0 { uneven_clump(u, s.clumps, s.uneven) } else { clump(u, s.clumps) };
             if s.ring && which == s.clumps - 1 && f >= 1.0 {
                 which = 0;
             }
-            let reach = s.tip.reach(f, 0.5 + 0.26 * vary(which, 11.0));
+            let peak = 0.5 + (0.26 + 0.16 * s.uneven) * vary(which, 11.0);
+            if s.uneven > 0.0 {
+                // The rounded end leans toward its peak.
+                f = if f < peak { 0.5 * f / peak } else { 0.5 + 0.5 * (f - peak) / (1.0 - peak) };
+            }
+            let reach = s.tip.reach(f, peak);
             let uneven = if s.tip == Tip::Blunt { 0.12 } else { 0.5 };
-            let cut = s.notch * (1.0 - reach) + uneven * s.notch * vary(which, 12.0).abs();
+            let notch = s.notch * (1.0 + s.uneven * 0.9 * vary(which, 13.0)).max(0.2);
+            let cut = notch * (1.0 - reach) + uneven * notch * vary(which, 12.0).abs();
             // The lock a column belongs to swells in the middle and creases at its sides.
             let swell = (f * PI).sin().max(0.0).powf(0.5);
             (resample(&column(u, cut), rows), reach, swell)
@@ -362,7 +392,7 @@ pub fn sheet(
     let flip = |t: &[usize; 3]| [t[0], t[2], t[1]];
     let front: Vec<[usize; 3]> = if facing >= 0.0 { faces.clone() } else { faces.iter().map(flip).collect() };
     let back: Vec<[usize; 3]> = front.iter().map(flip).collect();
-    add(if s.under { &mut out.shade } else { &mut out.lit }, &outer, &front, s.soft);
+    add(if s.under { &mut out.inner } else { &mut out.lit }, &outer, &front, s.soft);
     add(&mut out.shade, &inner, &back, 0.0);
 }
 
@@ -388,6 +418,16 @@ const GROOVE_MOST: f32 = 0.05;
 
 // (across, outward), counter-clockwise seen from the tip.
 const LOCK_RING: [(f32, f32); 6] = [(0.5, 0.0), (0.27, 0.75), (-0.08, 1.0), (-0.34, 0.65), (-0.5, 0.0), (0.0, -0.4)];
+
+/// A volume mass of hair, like a fox tail: a thick lens across, full on the outer side and
+/// flatter against the head, ten sides, the inner four in the shade tone.
+pub fn mass(out: &mut Section, nodes: &[Node], soft: f32) {
+    ring_lock(out, nodes, soft, &MASS_RING, 6, None, GROOVE);
+}
+
+// (across, outward), counter-clockwise seen from the tip: a lens, fat outward.
+const MASS_RING: [(f32, f32); 10] =
+    [(0.5, 0.0), (0.42, 0.55), (0.24, 0.9), (0.0, 1.0), (-0.24, 0.9), (-0.42, 0.55), (-0.5, 0.0), (-0.3, -0.3), (0.0, -0.38), (0.3, -0.3)];
 
 /// A lock whose vertices follow several thin chains side by side: `splits[row]` holds one
 /// follow per chain, left to right across the lock, and each vertex takes the two nearest.

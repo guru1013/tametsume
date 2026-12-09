@@ -113,6 +113,10 @@ head, neck, trunk, arms and forearms (VRM 0.x gets them as rows of spheres).
 /// one (70 and down) further, or its lit and turned sides read as one value.
 const MID_TONE: (f32, f32) = (0.55, 0.7);
 
+/// How far the inner hair between the locks of a layered back sits from the locks' shadow tone
+/// toward the shade tone.
+const INNER_STEP: f32 = 0.4;
+
 fn mid_tone(base: [u8; 3]) -> f32 {
     let luma = 0.299 * base[0] as f32 + 0.587 * base[1] as f32 + 0.114 * base[2] as f32;
     let t = ((140.0 - luma) / 70.0).clamp(0.0, 1.0);
@@ -151,7 +155,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
         };
         // Tails hang round the skull as well as the shoulders.
         let all = section.name == "tails";
-        for surface in [&mut section.lit, &mut section.shade, &mut section.light] {
+        for surface in [&mut section.lit, &mut section.shade, &mut section.light, &mut section.inner] {
             for p in &mut surface.positions {
                 if p.y < -0.5 || all {
                     *p = head.clear(*p, 0.03, vec3(p.x.signum() * across, 0.0, front).normalize());
@@ -229,7 +233,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             moves.push(by);
         }
         for section in &mut hair.sections {
-            for surface in [&mut section.lit, &mut section.shade, &mut section.light] {
+            for surface in [&mut section.lit, &mut section.shade, &mut section.light, &mut section.inner] {
                 for (p, follow) in surface.positions.iter_mut().zip(&surface.follow) {
                     for f in follow.iter().flatten() {
                         let by = &moves[f.chain];
@@ -245,12 +249,13 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
     let mut bindings = serde_json::Map::new();
     for section in &hair.sections {
         let tie = section.name == "tie";
-        for (surface, kind) in [(&section.lit, 0), (&section.shade, 1), (&section.light, 2)] {
+        for (surface, kind) in [(&section.lit, 0), (&section.shade, 1), (&section.light, 2), (&section.inner, 3)] {
             if surface.indices.is_empty() {
                 continue;
             }
             let name = match kind {
                 1 => format!("{}_shade", section.name),
+                3 => format!("{}_inner_shade", section.name),
                 2 => format!("{}_light", section.name),
                 _ => section.name.to_string(),
             };
@@ -275,7 +280,17 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             // of a lock that swings up reads as a black wedge).
             if !tie && kind != 2 {
                 let (base, shade) = (spec.color("color"), spec.color("shade"));
-                made.shade = Some(if kind == 1 { shade } else { std::array::from_fn(|i| (base[i] as f32 + (shade[i] as f32 - base[i] as f32) * mid_tone(base)).round() as u8) });
+                let mid: [u8; 3] = std::array::from_fn(|i| (base[i] as f32 + (shade[i] as f32 - base[i] as f32) * mid_tone(base)).round() as u8);
+                made.shade = Some(match kind {
+                    1 => shade,
+                    // The inner hair between the locks: one step darker than the locks' shadow,
+                    // `INNER_STEP` of the way on to the shade tone; near black, it reads as a hole.
+                    3 => std::array::from_fn(|i| (mid[i] as f32 + (shade[i] as f32 - mid[i] as f32) * INNER_STEP).round() as u8),
+                    _ => mid,
+                });
+                if kind == 3 {
+                    made.color = made.shade.unwrap();
+                }
             }
             pieces.push(made);
         }
@@ -341,7 +356,8 @@ fn round(v: f32) -> f32 {
 }
 
 /// A surface in the model's frame, skinned: to the head, and where it lies on the neck,
-/// shoulders and back, to the neck and chest, so turning the head does not drag it through.
+/// shoulders and back, to the neck and chest, so turning the head does not drag it through;
+/// hair on spring joints only for the share the joints do not carry.
 fn piece(head: &Head, section: &Section, surface: &Surface, name: String, color: [u8; 3]) -> Piece {
     let bone = |n: &str| BONES.iter().position(|b| b.0 == n).expect("bone") as u8;
     let (h, n, c) = (bone("head"), bone("neck"), bone("chest"));
@@ -349,12 +365,20 @@ fn piece(head: &Head, section: &Section, surface: &Surface, name: String, color:
     let positions: Vec<Vec3> = surface.positions.iter().map(|&p| head.world(p)).collect();
     let weights = positions
         .iter()
-        .map(|&p| {
+        .enumerate()
+        .map(|(v, &p)| {
             let mut low = smooth(neck + 0.045, neck - 0.13, p.y);
             if section.free && low > 0.0 {
                 // A tail swings clear of the body; only where it rests on it does it follow.
                 low *= smooth(0.09, 0.03, head.wearer.distance(p));
             }
+            // Hair carried by spring joints goes where they go. The joints' move is added to the
+            // skinned vertex, measured from the head's rest; a vertex also skinned to the chest
+            // would be put off its joints by however far the chest turns against the head, which
+            // in a slash throws the locks 6 to 14 cm off the joints the forearm is kept clear of,
+            // into the arm. The share the joints carry is taken off the neck and chest.
+            let chained: f32 = surface.follow.get(v).map_or(0.0, |f| f.iter().flatten().map(|f| f.weight * sim::root_ramp(f.at)).sum());
+            low *= 1.0 - chained.clamp(0.0, 1.0);
             let chest = low * smooth(neck + 0.01, neck - 0.1, p.y);
             [(h, 1.0 - low), (n, low - chest), (c, chest), (0, 0.0)]
         })

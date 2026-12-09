@@ -2,6 +2,8 @@
 base = "katana_cut"
 off = ["swing_scoop"]
 tame_frames = 8
+track_root = 0.0
 [basis]
 off = "the blade rises through the contact on purpose (ZNKR gyaku kesa: after cutting up, the right fist above the right shoulder [Q]); research note: invert the scoop criterion for a rising cut [D]"
 tame_frames = "research note: launcher 8 f60 [D] (Tekken launchers i15 [S]); the accepted launcher holds 8"
+track_root = "a rising cut carries the body up with the foe (anime launchers lift the attacker onto the toes or into a jump); the knees sinking after it read against the move, so tracked physics leaves the pelvis as compiled"

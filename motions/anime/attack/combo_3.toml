@@ -103,7 +103,7 @@ left_hand = [-0.40, 0.90, -0.05]
 left_elbow = [-0.6, -0.6, -0.4]
 left_fingers = "spread"
 
-# Pose-stop: arm and blade carried on far left, held.
+# Pose-stop: arm and blade carried on far left along the cut, not swung back, held.
 [poses.finish]
 from = "impact"
 spin = -370
@@ -113,22 +113,23 @@ left_foot = [-0.186, 0.101, 0.425]
 right_foot = [0.165, 0.101, -0.348]
 hips_turn = [-28, 14, 0]
 chest_turn = [-26, 14, 0]
-right_hand = [-0.40, 0.97, 0.38]
-right_elbow = [0.5, -0.8, 0.2]
-blade = [-0.7, -0.3, -0.65]
-left_hand = [-0.42, 0.98, -0.20]
+right_hand = [-0.17, 1.12, 0.45]
+right_elbow = [0.48, -0.69, 0.18]
+blade = [-0.81, 0.14, 0.59]
+left_hand = [-0.45, 1.04, -0.21]
 left_fingers = "fist"
 
 [poses.hold]
 from = "finish"
 hips = [-0.06, -0.39, 0.22]
+blade = [-0.99, 0.15, 0.07]
 
 [poses.recover]
 from = "hold"
 hips = [-0.04, -0.22, 0.16]
 right_foot = [0.18, 0.24, -0.32]
 right_foot_turn = [30, 30]
-right_hand = [0.02, 0.96, 0.32]
+right_hand = [0.02, 0.90, 0.39]
 right_elbow = [0.8, -0.6, -0.3]
 blade = [-0.45, 0.4, 0.8]
 two_handed = true

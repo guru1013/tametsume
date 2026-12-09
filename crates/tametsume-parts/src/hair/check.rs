@@ -310,7 +310,7 @@ fn back_gap(mesh: &Mesh, pieces: &[Piece]) -> f32 {
     for (t, &i) in mesh.triangles.iter().zip(&mesh.piece) {
         let seen = t.map(|p| vec3(-p.x, p.y, -p.z));
         all.draw(seen);
-        if pieces[i].name == "back" || pieces[i].name == "back_shade" {
+        if matches!(pieces[i].name.as_str(), "back" | "back_shade" | "back_inner_shade") {
             back.draw(seen);
             bottom = t.iter().map(|p| p.y).fold(bottom, f32::min);
         }
@@ -461,7 +461,7 @@ fn back_hem(mesh: &Mesh, pieces: &[Piece]) -> Vec<(f32, f32)> {
     let mut back = Raster::new((-1.2, -3.2), (1.2, 0.5), 0.01);
     let mut bottom = f32::MAX;
     for (t, &i) in mesh.triangles.iter().zip(&mesh.piece) {
-        if pieces[i].name == "back" || pieces[i].name == "back_shade" {
+        if matches!(pieces[i].name.as_str(), "back" | "back_shade" | "back_inner_shade") {
             back.draw(t.map(|p| vec3(-p.x, p.y, -p.z)));
             bottom = t.iter().map(|p| p.y).fold(bottom, f32::min);
         }

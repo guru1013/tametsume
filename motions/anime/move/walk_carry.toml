@@ -1,0 +1,78 @@
+# Walk cycle with the katana carried in the right hand, point low and forward, the run's carry
+# at a walk: shorter strides, both feet down at each contact, the trunk nearly upright.
+# Authored in place: the game moves the root.
+name = "walk_carry"
+kind = "carry"
+loop = true
+
+[weapon]
+lean = 15
+
+[poses.contact_l]
+hips = [0.0, -0.04, 0.0]
+hips_turn = [-6, 4, 0]
+chest_turn = [10, 2, 0]
+head_turn = [0, -4, 0]
+left_foot = [-0.10, 0.101, 0.22]
+right_foot = [0.10, 0.12, -0.22]
+right_foot_turn = [0, 30]
+right_hand = [0.24, 0.93, 0.13]
+right_elbow = [0.4, -0.8, 0.45]
+blade = [-0.05, -0.42, 0.90]
+left_hand = [-0.22, 0.98, -0.18]
+left_elbow = [-0.3, -0.5, 0.8]
+left_fingers = "fist"
+
+[poses.pass_l]
+from = "contact_l"
+hips = [0.0, -0.01, 0.0]
+hips_turn = [0, 4, 0]
+chest_turn = [0, 2, 0]
+left_foot = [-0.10, 0.101, 0.02]
+right_foot = [0.11, 0.20, -0.02]
+right_foot_turn = [0, 10]
+right_hand = [0.25, 0.93, 0.04]
+blade = [0.13, -0.58, 0.80]
+left_hand = [-0.24, 0.94, 0.02]
+
+[poses.contact_r]
+from = "contact_l"
+hips_turn = [6, 4, 0]
+chest_turn = [-10, 2, 0]
+left_foot = [-0.10, 0.12, -0.22]
+left_foot_turn = [0, 30]
+right_foot = [0.10, 0.101, 0.22]
+right_foot_turn = [0, 0]
+right_hand = [0.25, 0.93, -0.05]
+right_elbow = [0.6, -0.6, 0.4]
+blade = [0.14, -0.62, 0.77]
+left_hand = [-0.20, 1.02, 0.22]
+left_elbow = [-0.6, -0.7, 0.3]
+
+[poses.pass_r]
+from = "contact_r"
+hips = [0.0, -0.01, 0.0]
+hips_turn = [0, 4, 0]
+chest_turn = [0, 2, 0]
+left_foot = [-0.11, 0.20, -0.02]
+left_foot_turn = [0, 10]
+right_foot = [0.10, 0.101, 0.02]
+right_hand = [0.25, 0.93, 0.04]
+blade = [0.13, -0.58, 0.80]
+left_hand = [-0.24, 0.94, 0.02]
+
+[[keys]]
+t = 0.0
+pose = "contact_l"
+[[keys]]
+t = 0.25
+pose = "pass_l"
+[[keys]]
+t = 0.5
+pose = "contact_r"
+[[keys]]
+t = 0.75
+pose = "pass_r"
+[[keys]]
+t = 1.0
+pose = "contact_l"

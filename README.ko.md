@@ -38,6 +38,8 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 ## 모션 종류별 경고, 드라이런, 캐릭터와 부품
 
 - `kind = "parry"`(또는 `--kind`)처럼 모션 종류를 적으면 그 종류에 맞는 경고 기준으로 판정한다. 종류마다 [profiles](crates/tametsume/profiles)에 근거가 붙은 기준이 있고, 손목 기준은 휘두르기 단계(모으기·휘두르기·타격·팔로스루·가드)마다 다르다. 게임별로는 `--profile`로 덮어쓴다.
+- 칼날은 타격 순간만이 아니라 베는 모든 프레임에서 판정한다. `edge_trails`는 휘두르기나 팔로스루에서 칼 옆면이나 등이 앞서면 경고하고 원인(왔던 길로 되돌아가는 팔로스루, 날이 돌기 전에 터지는 휘두르기)을 말해 준다. `grip_inverted`는 무기를 거꾸로 쥔 것을 잡고, 진짜 역수 파지는 `[weapon] reversed = true`, 칼을 든 달리기는 `carry` 종류로 판정한다.
+- `[feel] track = 1`은 모션을 가벼운 물리 몸에 통과시킨다. 타격 뒤 상체가 늦게 따라와 자리 잡고 무릎이 받아내며, 손·칼·타격 프레임은 적은 그대로 둔다.
 - `tametsume dryrun`은 정상 모션에 알려진 결함을 심어 어떤 검사가 잡는지 보여 준다. 놓치는 검사와 정상 모션에 거짓 경고를 내는 검사를 찾는 데 쓴다.
 - `tametsume-character`는 성인 애니 캐릭터를 만들거나 기존 VRoid 모델(`[base]`)의 색·의상·얼굴(속눈썹, 홍채 테두리, 하이라이트, 눈썹, 입)을 바꾼다.
 - `tametsume-parts`는 머리카락·옷·신발·장신구·무기를 만들고 `assemble`로 캐릭터에 입혀 VRM 하나로 쓴다.

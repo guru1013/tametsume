@@ -78,7 +78,14 @@ impl Default for Pose {
     }
 }
 
-fn apply(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
+/// The least `grip` a pose may write: 30, the solver's own floor and kendo's guard, except in a
+/// carry, where the arm hangs about 20 degrees off the body and the sword about 40 (a
+/// reviewer's estimate; the carry kind rejects under 15 as in line).
+pub fn least_grip(spec: &MotionSpec) -> f32 {
+    if spec.kind.as_deref() == Some("carry") { 20.0 } else { 30.0 }
+}
+
+fn apply(pose: &mut Pose, s: &PoseSpec, least_grip: f32) -> Result<(), String> {
     let direction = |v: V3| model(v).normalize_or_zero();
     if let Some(v) = s.hips { pose.hips = model(v) }
     if let Some(v) = s.spin { pose.spin = v }
@@ -100,8 +107,8 @@ fn apply(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
     if let Some(v) = s.left_foot_turn { pose.foot_turn[0] = v.into() }
     if let Some(v) = s.right_foot_turn { pose.foot_turn[1] = v.into() }
     if let Some(v) = s.grip {
-        if !(30.0..=150.0).contains(&v) {
-            return Err(format!("`grip` = {v} must be between 30 and 150 degrees"));
+        if !(least_grip..=150.0).contains(&v) {
+            return Err(format!("`grip` = {v} must be between {least_grip} and 150 degrees{}", if least_grip > 20.0 { " (20 in a `carry`)" } else { "" }));
         }
         pose.grip = v;
         pose.grip_firm = 1.0;
@@ -138,7 +145,7 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
         pose.foot_turn = [Vec2::new(-6.0, 35.0), Vec2::new(8.0, 28.0)];
     }
     for p in chain.iter().rev() {
-        apply(&mut pose, p)?;
+        apply(&mut pose, p, least_grip(spec))?;
     }
     if spec.weapon.kind == Kind::Empty && pose.two_handed > 0.0 {
         return Err(format!("pose `{name}`: `two_handed` needs a weapon, and `kind` is \"empty\""));

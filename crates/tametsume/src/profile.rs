@@ -29,6 +29,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("idle", include_str!("../profiles/idle.toml")),
     ("dance", include_str!("../profiles/dance.toml")),
     ("dash", include_str!("../profiles/dash.toml")),
+    ("carry", include_str!("../profiles/carry.toml")),
     ("hammer_smash", include_str!("../profiles/hammer_smash.toml")),
 ];
 
@@ -49,6 +50,12 @@ pub struct Profile {
     pub grip: BTreeMap<String, Band>,
     /// Frames out of the grip band in a row before `grip_off` (any number at a hit).
     pub grip_frames: usize,
+    /// The most degrees the edge may be off the way the tip travels on a cutting frame:
+    /// `swing` before the hit and `after` it (`edge_trails`), `hit` on the hit frame
+    /// (`flat_cut`). Left out, not judged.
+    pub edge: BTreeMap<String, f32>,
+    /// Frames over it in a row before `edge_trails`.
+    pub edge_frames: usize,
     /// Centimetres of weapon in the arm pocket that count as tucked (`blade_tucked`).
     pub tuck_cm: f32,
     /// Tucked frames in a row before `blade_tucked` (any number at a hit).
@@ -78,6 +85,10 @@ pub struct Profile {
     pub hit_by_s: Option<f32>,
     /// Seconds a loop may run, shortest and longest (`loop_length`).
     pub loop_s: [f32; 2],
+    /// How much of each blow's push the knees take under `[feel] track` when the motion's
+    /// `[track] root` does not say: 0 keeps the pelvis as compiled.
+    #[serde(default = "knees_give")]
+    pub track_root: f32,
     /// Joint ranges in place of the general body's, by joint name without its side
     /// (`"hip flex" = [-45, 160]`), for kinds a trained body does (`joint_limit`).
     #[serde(default)]
@@ -85,6 +96,10 @@ pub struct Profile {
     /// What each value rests on, by field name.
     #[serde(default)]
     pub basis: BTreeMap<String, String>,
+}
+
+fn knees_give() -> f32 {
+    2.0
 }
 
 /// The grip one phase of a cut accepts.
@@ -195,6 +210,9 @@ pub fn resolve(kind: &str, layers: &[toml::Table]) -> Result<Profile, String> {
     table.insert("kind".into(), kind.into());
     table.remove("base");
     let profile: Profile = table.try_into().map_err(|e: toml::de::Error| format!("profile `{kind}`: {e}"))?;
+    if let Some(name) = profile.edge.keys().find(|k| !["swing", "hit", "after"].contains(&k.as_str())) {
+        return Err(format!("profile `{kind}`: no edge limit `{name}`; they are swing, hit, after"));
+    }
     if let Some(name) = profile.grip.keys().find(|k| !crate::measure::PHASES.contains(&k.as_str())) {
         return Err(format!("profile `{kind}`: no phase `{name}`; the phases are {}", crate::measure::PHASES.join(", ")));
     }

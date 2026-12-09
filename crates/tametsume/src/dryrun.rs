@@ -43,11 +43,11 @@ pub const KNOWN_DEFECTS: &[(&str, &[&str], &str)] = &[
     ("anime/air/cartwheel.toml", &["foot_slide", "joint_limit", "weapon_in_floor"], "upside down the right hip rolls 97 degrees and the planted foot drags 29 cm: the legs read broken"),
     ("anime/air/super_jump.toml", &["foot_slide", "limb_pop", "limb_snap", "out_of_reach", "weak_impact"], "the hero landing's fist is out of reach and snaps the elbow 83 degrees in a frame; the landing hit is timed on a blade the clip does not swing; landing, the raised left elbow rolls 24 degrees out and back in one frame"),
     ("anime/attack/aerial.toml", &["grip_off"], "in the wind-up the wrist cranks 36-40 degrees toward the thumb for 4 frames and the blade hangs down behind the head"),
-    ("anime/study/cut_rising.toml", &["blade_close"], "the blade passes 3 cm from the head at the impact"),
-    ("anime/study/cut_side.toml", &["limb_pop"], "the left shoulder flips 68 degrees for one frame at the burst"),
-    ("anime/study/jump_attack.toml", &["blade_adjusted"], "the first pose asks for a blade no arm can hold (33 degrees off)"),
-    ("katana/finisher.toml", &["limb_pop"], "the right shoulder and elbow pop 5 degrees in the wind-up"),
-    ("katana/slash_a.toml", &["arms_cross"], "the forearms pass 4 cm through each other in the follow-through"),
+    ("anime/study/cut_down.toml", &["edge_trails", "flat_cut"], "the edge is 39 degrees off the travel at the hit, and the blade rebounds off it back-first (107) the frame after"),
+    ("anime/study/cut_rising.toml", &["blade_close", "edge_trails"], "the blade passes 3 cm from the head at the impact; it rebounds off the hit back-first (128) the frame after"),
+    ("anime/study/cut_side.toml", &["edge_trails", "flat_cut", "limb_pop"], "the left shoulder flips 68 degrees for one frame at the burst; the edge is 31 off at the hit and the blade rebounds back-first (115, 111)"),
+    ("anime/study/jump_attack.toml", &["blade_adjusted", "edge_trails", "flat_cut"], "the first pose asks for a blade no arm can hold (33 degrees off); the edge is 34 off at the hit and the back leads once in the follow-through (179)"),
+    ("anime/study/spin_cut.toml", &["edge_trails"], "the flat leads for two frames just after the hit (82, 60) as the follow pose swings the blade back"),
     ("katana/slash_b.toml", &["arms_cross", "blade_adjusted"], "the forearms cross 5 cm for 13 frames and the hit's blade cannot be held"),
     ("hammer/smash.toml", &["handle_in_body", "limb_snap"], "the haft's end sinks 7 cm into the left thigh; the right elbow snaps 69 degrees in one frame"),
 ];
@@ -190,6 +190,10 @@ fn frame_of(t: f32, clip: &Clip) -> usize {
     ((t * FPS as f32).round() as usize).min(clip.frames.len().saturating_sub(1))
 }
 
+fn reversed(t: &Table) -> bool {
+    t.get("weapon").and_then(|w| w.get("reversed")).and_then(Value::as_bool).unwrap_or(false)
+}
+
 fn sword(t: &Table) -> bool {
     let kind = t.get("weapon").and_then(|w| w.get("kind")).and_then(Value::as_str).unwrap_or("sword");
     matches!(kind, "sword" | "dual")
@@ -225,6 +229,18 @@ fn always(_: &Judged, _: &Judged, _: &Seeded) -> Option<(String, bool)> {
 /// The edge at the hit: degrees off the travel as held.
 fn edge(j: &Judged) -> Option<f32> {
     j.report.chain.first().and_then(|c| c.edge_deg).map(|e| e[0])
+}
+
+/// The edge through the swing into the hit keyed at `at`: the worst two cutting frames running,
+/// as the lesser of them, degrees off the travel.
+fn mid_swing_edge(clip: &Clip, at: f32) -> Option<f32> {
+    // A hit lands on the next whole frame after its key (`compile`).
+    let t = clip.hits.iter().copied().find(|h| (h - at).abs() < 1.5 / FPS as f32).unwrap_or(at);
+    let hit = frame_of(t, clip);
+    let phase = crate::measure::phases(clip);
+    let edges: Vec<(usize, f32)> =
+        crate::check::edge_frames(clip, &phase).into_iter().filter(|e| e.2 == 2 && e.0 < hit && e.0 + 20 > hit).map(|e| (e.0, e.1)).collect();
+    edges.windows(2).filter(|w| w[1].0 == w[0].0 + 1).map(|w| w[0].1.min(w[1].1)).reduce(f32::max)
 }
 
 fn grip_at(j: &Judged, s: &Seeded) -> Option<(f32, f32)> {
@@ -300,7 +316,8 @@ pub const DEFECTS: &[Defect] = &[
         id: "edge_off_travel",
         what: "the edge does not lead the cut: the hit's blade turned about the way the tip travels, so the flat or the back meets the target",
         seen: true,
-        expect: &["flat_cut", "wrist_edge"],
+        // The frames round the hit trail with it, so the swing check may name it first.
+        expect: &["flat_cut", "wrist_edge", "edge_trails"],
         advise: false,
         seed: |t, path, base, skeleton, _| {
             if !sword(t) {
@@ -321,10 +338,47 @@ pub const DEFECTS: &[Defect] = &[
         },
     },
     Defect {
+        id: "edge_flipped_mid_swing",
+        what: "the edge leads at the hit but trails through the middle of the swing: the gathered blade turned so the flat or the back cuts the air until the wrist rolls over at the last moment",
+        seen: false,
+        expect: &["edge_trails"],
+        advise: false,
+        seed: |t, path, base, skeleton, _| {
+            if !sword(t) {
+                return None;
+            }
+            let hit = hit_key(t)?;
+            let gather = gather_key(t, hit)?;
+            let at = key_t(&keys(t)[hit]);
+            let before = crate::check::edge_off(&base.clip.frames, at).map_or(0.0, |e| e.0);
+            let f = &base.clip.frames;
+            let i = frame_of(at, &base.clip).max(2);
+            let travel = (f[i].tip - f[i - 2].tip).normalize_or_zero();
+            let (turned, off) = turn_blade(t, path, skeleton, gather, &[travel, Vec3::X, Vec3::Y, Vec3::Z], |clip, _| {
+                // The hit itself must still cut: only the middle of the swing is wrong.
+                let hit_edge = crate::check::edge_off(&clip.frames, at).map_or(0.0, |e| e.0);
+                if hit_edge > 35.0 || hit_edge > before + 15.0 {
+                    return None;
+                }
+                mid_swing_edge(clip, at)
+            })?;
+            change_key(t, gather, &[("blade", value(turned))])?;
+            let gt = key_t(&keys(t)[gather]);
+            Some(Seeded { change: format!("gathered `blade` at {gt:.2} turned to {} (mid-swing edge {off:.0} deg off)", value(turned)), frame_t: at })
+        },
+        measure: |b, s, seeded| {
+            let before = mid_swing_edge(&b.clip, seeded.frame_t).unwrap_or(0.0);
+            let after = mid_swing_edge(&s.clip, seeded.frame_t)?;
+            let hit = crate::check::edge_off(&s.clip.frames, seeded.frame_t).map_or(0.0, |e| e.0);
+            Some((format!("mid-swing edge {before:.0} -> {after:.0} deg off the travel, {hit:.0} at the hit"), after > 75.0 && after - before > 30.0))
+        },
+    },
+    Defect {
         id: "edge_reversed",
         what: "the back of the blade leads: the weapon's edge mounted the other way",
         seen: true,
-        expect: &["flat_cut"],
+        // At the hit it is a flat cut; through the swing and the follow-through the back leads.
+        expect: &["flat_cut", "edge_trails"],
         advise: false,
         seed: |t, _, _, _, _| {
             if !sword(t) {
@@ -727,6 +781,86 @@ pub const DEFECTS: &[Defect] = &[
         },
     },
     Defect {
+        id: "inverted_grip",
+        what: "the weapon held end for end: `length` and `handle` swapped and every `blade` turned round, to fake a blade trailing behind (a consumer's walk/run feedback); the handle then leaves the fist by the thumb",
+        seen: true,
+        expect: &["grip_inverted"],
+        advise: false,
+        seed: |t, _, base, _, _| {
+            if !sword(t) {
+                return None;
+            }
+            let was_reversed = reversed(t);
+            let weapon = t.entry("weapon").or_insert(Table::new().into()).as_table_mut()?;
+            // A reversed carry faked this way is what the consumer did: the flag left out.
+            weapon.remove("reversed");
+            let d = crate::spec::Weapon::default();
+            let length = weapon.get("length").and_then(number).unwrap_or(d.length);
+            let handle = weapon.get("handle").and_then(number).unwrap_or(d.handle);
+            weapon.insert("length".into(), (handle as f64).into());
+            weapon.insert("handle".into(), (length as f64).into());
+            // The author then writes where the real blade (now the "handle") should point.
+            let poses = t.get_mut("poses")?.as_table_mut()?;
+            for (_, pose) in poses.iter_mut() {
+                if let Some(blade) = pose.get("blade").and_then(vec3) {
+                    pose.as_table_mut()?.insert("blade".into(), value(-blade));
+                }
+            }
+            let at = base.clip.hits.first().copied().unwrap_or(0.0);
+            Some(Seeded {
+                change: format!("[weapon] length = {handle}, handle = {length}{}; every `blade` turned round", if was_reversed { ", `reversed` taken out" } else { "" }),
+                frame_t: at,
+            })
+        },
+        measure: |_, s, seeded| {
+            let f = &s.clip.frames[frame_of(seeded.frame_t, &s.clip)];
+            let side = crate::hold::sides(f, &s.clip.skeleton).first().map(|x| x.1.butt_thumb)?;
+            Some((format!("butt on the thumb axis {side:.2} (1 = thumb side)"), side > crate::hold::SIDE))
+        },
+    },
+    Defect {
+        id: "blade_in_line_carry",
+        what: "a sword carried with arm and blade in one straight line, which a fist cannot hold: a mount leaning the blade toward the fingertips (`lean` 70) and every pose's `blade` written along its forearm",
+        seen: true,
+        expect: &["grip_off"],
+        advise: false,
+        seed: |t, _, base, _, _| {
+            // A carry: a one-handed sword and no blow struck with it.
+            if !sword(t) || reversed(t) || hit_key(t).is_some() {
+                return None;
+            }
+            let list = keys(t);
+            let mut written = Vec::new();
+            for k in &list {
+                let pose = key_pose(k);
+                if written.contains(&pose) {
+                    continue;
+                }
+                if field(t, &pose, "two_handed").and_then(|v| v.as_bool()).unwrap_or(false)
+                    || field(t, &pose, "arms").is_some_and(|a| a.as_str() == Some("chest"))
+                {
+                    return None;
+                }
+                let f = &base.clip.frames[frame_of(key_t(k), &base.clip)];
+                let forearm = (f.position[Bone::RHand as usize] - f.position[Bone::RLowerArm as usize]).normalize();
+                let blade = Vec3::new(forearm.x, forearm.y, -forearm.z);
+                t.get_mut("poses")?.as_table_mut()?.get_mut(&pose)?.as_table_mut()?.insert("blade".into(), value(blade));
+                written.push(pose);
+            }
+            // No wrist takes the blade that far round: the solver would turn it back. A mount
+            // leaning the blade toward the fingertips lets it through, as a game's attachment can.
+            let weapon = t.entry("weapon").or_insert(Table::new().into()).as_table_mut()?;
+            weapon.insert("lean".into(), 70.0.into());
+            let at = key_t(list.first()?);
+            Some(Seeded { change: format!("`lean` = 70 and `blade` along the forearm on {} poses", written.len()), frame_t: at })
+        },
+        measure: |b, s, _| {
+            let low = |j: &Judged| j.report.grip.as_ref().map(|g| g.blade_forearm_deg[0]);
+            let (before, after) = (low(b)?, low(s)?);
+            Some((format!("blade off the forearm, 5th percentile {before:.0} -> {after:.0} deg"), after < 12.0 && before - after > 10.0))
+        },
+    },
+    Defect {
         id: "no_return",
         what: "the motion ends on its follow-through instead of the idle it hands over to",
         seen: false,
@@ -1021,5 +1155,24 @@ mod tests {
             assert_eq!(c.outcome, Outcome::Caught, "{} in {}: new {:?}, {}", c.defect, c.motion, c.new, c.measured.clone().unwrap_or_default());
         }
         assert!(m.corpus[0].false_warnings.is_empty(), "{:?}", m.corpus[0].false_warnings);
+    }
+
+    /// A weapon held end for end (`length` and `handle` swapped, as a consumer faked a
+    /// reversed carry) and a carry with arm and blade in one line: both named, on the ordinary
+    /// carries and on the reversed one, which pass as shipped.
+    #[test]
+    fn a_grip_held_end_for_end_and_a_blade_in_line_are_reported() {
+        let out = std::env::temp_dir().join("tametsume-dryrun-grip-test");
+        let only: Vec<String> = ["inverted_grip", "blade_in_line_carry"].map(String::from).to_vec();
+        let files = [motion("anime/move/run_carry.toml"), motion("anime/move/walk_carry.toml"), motion("anime/move/run_carry_reversed.toml")];
+        let m = run(&files, &only, &Skeleton::default(), &Harness::default(), &out).unwrap();
+        // The in-line seed is for an ordinary grip; the reversed carry takes only the swap.
+        assert_eq!(m.cases.len(), 5);
+        for c in &m.cases {
+            assert_eq!(c.outcome, Outcome::Caught, "{} in {}: new {:?}, {}", c.defect, c.motion, c.new, c.measured.clone().unwrap_or_default());
+        }
+        for e in &m.corpus {
+            assert!(e.false_warnings.is_empty() && e.warnings.is_empty(), "{}: {:?}", e.motion, e.warnings);
+        }
     }
 }

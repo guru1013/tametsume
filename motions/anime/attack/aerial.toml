@@ -87,9 +87,9 @@ waist_turn = [0, 12, 0]
 head_turn = [0, 24, 0]
 left_foot = [-0.16, 0.55, 0.45]
 right_foot = [0.24, 0.30, -0.24]
-right_hand = [0.04, 0.88, 0.52]
-right_elbow = [0.5, -0.85, -0.1]
-blade = [0.0, 0.0, 1.0]
+right_hand = [0.07, 0.85, 0.56]
+right_elbow = [0.66, -0.73, -0.36]
+blade = [-0.13, -0.05, 0.99]
 left_elbow = [-0.7, -0.6, 0.2]
 
 # Hard landing: the knees buckle deep, the free hand thrown out for balance, the blade

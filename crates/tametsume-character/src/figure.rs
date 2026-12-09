@@ -189,6 +189,18 @@ pub fn preset(name: &str) -> Option<&'static Preset> {
     presets().iter().find(|p| p.0 == name).map(|p| &p.1)
 }
 
+impl Preset {
+    /// The preset's `scale.hand`: how thick its hand is against the standard's (its mean, if
+    /// written per point).
+    pub fn hand_scale(&self) -> f32 {
+        match self.scale.get("hand") {
+            Some(Scale::All(s)) => *s,
+            Some(Scale::Four(s)) => s.iter().sum::<f32>() / 4.0,
+            None => 1.0,
+        }
+    }
+}
+
 /// The preset every ratio is measured against: the points as written.
 pub fn standard() -> &'static Preset {
     preset("standard").expect("a standard preset")
@@ -674,6 +686,9 @@ pub struct Mannequin {
     part: u8,
     /// Whether the hand is made (a body that makes its own fingers leaves the arm as a mitten).
     hands: bool,
+    /// A plane (a point on it and the way out, on the left side) past which the arm is cut off:
+    /// for a body whose hands are made apart and reach up over the forearm's end.
+    arm_end: Option<(Vec3, Vec3)>,
 }
 
 impl Mannequin {
@@ -682,7 +697,7 @@ impl Mannequin {
         let lofts = std::array::from_fn(|i| Loft::new(i, &skeleton, points, preset.exponent));
         let forms = base_forms().iter().chain(&preset.form).filter_map(|f| Placed::new(f, &lofts, skeleton.height / 1.6)).collect();
         let hand = Mannequin::hand_of(&skeleton, &lofts);
-        Mannequin { skeleton, lofts, chest: preset.chest, forms, hand, ball_joints: preset.ball_joints, part: 0, hands: true }
+        Mannequin { skeleton, lofts, chest: preset.chest, forms, hand, ball_joints: preset.ball_joints, part: 0, hands: true, arm_end: None }
     }
 
     /// Distance to the figure (or the leg or foot it was made for), with its swells; what the
@@ -703,6 +718,12 @@ impl Mannequin {
     /// hand is placed once, on the skeleton the figure was made with, and would be left behind.
     pub fn without_hands(self) -> Mannequin {
         Mannequin { hands: false, ..self }
+    }
+
+    /// The arms cut off flat at the plane through `at` (on the left side) facing `out`: what is
+    /// further out is left to a hand made apart, which runs up over the cut.
+    pub fn arms_ending_at(self, at: Vec3, out: Vec3) -> Mannequin {
+        Mannequin { arm_end: Some((at, out.normalize_or(-Vec3::X))), ..self }
     }
 
     fn hand_of(skeleton: &Skeleton, lofts: &[Loft; 4]) -> Hand {
@@ -808,6 +829,12 @@ impl Mannequin {
         if self.hands {
             arm_d = arm_d.max((q - hand.wrist).dot(hand.axes[0]) - 0.012);
         }
+        if let Some((at, out)) = self.arm_end {
+            // Drawn in over the last 12 mm, so the coarse skin and its cut edge stay under the
+            // hand's own forearm, which lies on the uncut surface.
+            let past = (q - at).dot(out);
+            arm_d = arm_d.max(past) + 0.0025 * crate::curve::smooth(-0.012, 0.0, past);
+        }
         arm_d = self.joint(arm_d, q, 1, "UpperArm", 0.95);
         arm_d = self.joint(arm_d, q, 1, "LowerArm", 0.95);
         arm_d = self.joint(arm_d, q, 1, "Hand", 0.9);
@@ -862,7 +889,7 @@ impl Mannequin {
 }
 
 /// Marching tetrahedra over the box `(low, high)`.
-fn march(field_at: &(dyn Fn(Vec3) -> f32 + Sync), (low, high): (Vec3, Vec3), step: f32) -> (Vec<Face>, f32) {
+pub fn march(field_at: &(dyn Fn(Vec3) -> f32 + Sync), (low, high): (Vec3, Vec3), step: f32) -> (Vec<Face>, f32) {
         let count = ((high - low) / step).ceil().as_uvec3() + glam::UVec3::ONE;
         let (nx, ny, nz) = (count.x as usize, count.y as usize, count.z as usize);
         let at = |x: usize, y: usize, z: usize| low + vec3(x as f32, y as f32, z as f32) * step;

@@ -9,9 +9,9 @@ use tametsume::skeleton::Skeleton;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--kind name] [--profile file.toml] [--check]
+const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--weapon weapon.toml] [--kind name] [--profile file.toml] [--check]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--skeleton ...] [--length m] [--handle m]
-       tametsume look <motion.toml | clip.json> <frame>... [--out dir] [--skeleton ...]
+       tametsume look <motion.toml | clip.json> <frame>... [--edge] [--out dir] [--skeleton ...]
        tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
        tametsume mcp";
 
@@ -94,6 +94,7 @@ fn run() -> Result<bool, String> {
     let mut combo = false;
     let (mut kind, mut profile) = (None, None::<PathBuf>);
     let mut check = false;
+    let mut edge = false;
     let mut defects = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -108,15 +109,33 @@ fn run() -> Result<bool, String> {
             // Judge as another kind of motion, or with a profile file laid over last.
             "--kind" => kind = Some(args.next().ok_or(USAGE)?),
             "--profile" => profile = Some(args.next().ok_or(USAGE)?.into()),
-            // The weapon a finished clip held, when the file does not say.
+            // The weapon a finished clip held, when the file does not say; for a motion file,
+            // the weapon it is compiled for in place of its own `[weapon]` sizes.
             "--length" | "--handle" => {
                 let value: f32 = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("{arg}: {e}"))?;
                 if arg == "--length" { length = Some(value) } else { handle = Some(value) }
+                set.push((format!("weapon.{}", &arg[2..]), value));
+            }
+            // The weapon the character really holds: a `[weapon]` block as a weapon part writes it
+            // (`<character>.weapon.toml` from `tametsume-parts assemble`). Its sizes and mass
+            // replace the motion's; how the motion holds it (`tilt`, `lean`, `edge`) stays.
+            "--weapon" => {
+                let path = args.next().ok_or(USAGE)?;
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+                let table: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("{path}: {e}"))?;
+                let weapon = table.get("weapon").and_then(|w| w.as_table()).ok_or_else(|| format!("{path}: no [weapon] table"))?;
+                for key in ["length", "handle", "gap", "head", "mass"] {
+                    if let Some(v) = weapon.get(key).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64))) {
+                        set.push((format!("weapon.{key}"), v as f32));
+                    }
+                }
             }
             // One more video: the given motions in order, each cut at its `cancel`.
             "--combo" => combo = true,
             // Only the report and the clip: no sheet, no VRMA. For searches over many variants.
             "--check" => check = true,
+            // `look`: the edge and the way the tip travels drawn on each frame, not the grip.
+            "--edge" => edge = true,
             // `--weight 0.5` is short for `--set weight=0.5`.
             "--weight" | "--set" => {
                 let value = args.next().ok_or(USAGE)?;
@@ -161,10 +180,15 @@ fn run() -> Result<bool, String> {
         };
         let picked: Vec<usize> =
             picked.iter().map(|f| f.parse().map_err(|e| format!("frame `{f}`: {e}"))).collect::<Result<_, _>>()?;
-        let labels: Vec<String> = picked.iter().map(|&i| tametsume::measure::label(&clip, i)).collect();
+        let labels: Vec<String> =
+            picked.iter().map(|&i| if edge { tametsume::check::edge_label(&clip, i) } else { tametsume::measure::label(&clip, i) }).collect();
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        let file = out.join(format!("{}.look.png", clip.name));
-        tametsume::preview::closeups(&clip, &picked, &labels).save(&file)?;
+        let file = out.join(format!("{}.{}.png", clip.name, if edge { "edge" } else { "look" }));
+        if edge {
+            tametsume::preview::edge_closeups(&clip, &picked, &labels).save(&file)?;
+        } else {
+            tametsume::preview::closeups(&clip, &picked, &labels).save(&file)?;
+        }
         println!("{}", serde_json::json!({ "look": file.display().to_string(), "frames": picked, "labels": labels }));
         return Ok(true);
     }

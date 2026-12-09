@@ -626,9 +626,11 @@ fn a_pop_just_after_a_cancel_is_blamed_on_the_motion_cancelled_out_of() {
     let dir = std::env::temp_dir().join(format!("tametsume-takeover-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for name in MOTIONS {
-        let text = std::fs::read_to_string(path(name)).unwrap();
+        let text = std::fs::read_to_string(path(name)).unwrap().replace("\r\n", "\n");
         // Without this hint the finisher takes the left arm over in a place it leaves at once.
         let text = text.replace("left_elbow = [-0.5, -0.8, -0.3]", "");
+        // It also needs the arm thrown up fast and past vertical, as slash_b's follow-through once was.
+        let text = text.replace("blade = [0.3, 0.85, 0.4]", "blade = [0.4, 0.8, 0.2]").replace("pose = \"follow\"\nease = \"linear\"", "pose = \"follow\"\nease = \"snap\"\nfollow = 0.12");
         std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
     }
     let loaded = load(&dir.join("finisher.toml"), &Skeleton::default(), &[]).unwrap();
@@ -1622,6 +1624,50 @@ fn anime_spacing_lingers_on_the_poses_and_hands_the_crossing_to_the_game() {
 }
 
 #[test]
+fn the_clip_says_how_the_weapon_sits_in_the_hand_so_an_importer_can_mount_its_edge() {
+    use glam::Vec3;
+    let motion = "name = \"cut\"
+[weapon]
+lean = 15
+[poses.up]
+right_hand = [0.25, 1.5, 0.1]
+right_elbow = [0.9, 0.1, 0.2]
+blade = [0.1, 0.9, -0.3]
+        [poses.down]
+right_hand = [0.05, 0.9, 0.5]
+right_elbow = [0.5, -0.85, 0.0]
+blade = [0.0, 0.2, 1.0]
+        [[keys]]
+t = 0
+pose = \"up\"
+[[keys]]
+t = 0.4
+pose = \"down\"
+hit = true
+";
+    let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let json = crate::compile::export(&clip, &Skeleton::default());
+    let v = |a: &serde_json::Value| Vec3::new(a[0].as_f64().unwrap() as f32, a[1].as_f64().unwrap() as f32, a[2].as_f64().unwrap() as f32);
+    let (point, edge) = (v(&json["grip"]["point"]), v(&json["grip"]["edge"]));
+    // Fixed in the hand: in every frame the hand's turn carries them onto the blade and edge.
+    assert!(point.dot(edge).abs() < 0.01, "{point} {edge}");
+    for (i, f) in clip.frames.iter().enumerate() {
+        let hand = f.rotation[Bone::RHand as usize];
+        assert!((hand * point).angle_between(f.tip - f.grip).to_degrees() < 1.0, "frame {i}");
+        assert!((hand * edge).angle_between(f.edge).to_degrees() < 1.0, "frame {i}");
+        assert!(v(&json["edge"][i]).angle_between(f.edge).to_degrees() < 1.0, "frame {i}");
+    }
+    // The knuckle side, which faces along the hand's own +X (the fingers' rest direction).
+    assert!(edge.x > 0.9, "{edge}");
+    // Nothing held, nothing to mount.
+    let bare = motion.replace("lean = 15", "kind = \"empty\"");
+    let spec: crate::spec::MotionSpec = toml::from_str(&bare).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    assert!(crate::compile::export(&clip, &Skeleton::default())["grip"].is_null());
+}
+
+#[test]
 fn a_floating_body_trails_its_legs_and_turns_back_against_a_blow() {
     let motion = |float: &str| format!(
         "name = \"f\"\n[weapon]\nkind = \"empty\"\n{float}\n[poses.a]\nchest_turn = [-30, 0, 0]\n\
@@ -1816,7 +1862,7 @@ fn codes(clip: &crate::compile::Clip) -> Vec<&'static str> {
 fn shipped() -> Vec<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions");
     let mut out = Vec::new();
-    for dir in ["anime/attack", "anime/air", "anime/float", "anime/study", "katana", "hammer"] {
+    for dir in ["anime/attack", "anime/air", "anime/float", "anime/move", "anime/study", "katana", "hammer"] {
         for entry in std::fs::read_dir(root.join(dir)).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "toml") {
@@ -1991,11 +2037,12 @@ fn a_clip_file_keeps_the_harness_it_was_judged_by() {
     let text = crate::compile::export(&clip, &Skeleton::default()).to_string();
     let back = crate::measure::import(&text, &Skeleton::default(), None).unwrap();
     assert_eq!(back.profile, clip.profile);
-    // Judged again as a plain cut, the parry's flat beat is a flat cut.
+    // Judged again as a plain cut, the parry's flat beat is a flat cut, or a trailing edge.
     let mut again = crate::measure::import(&text, &Skeleton::default(), None).unwrap();
     crate::Harness { kind: Some("katana_cut".into()), layer: None }.apply(&mut again).unwrap();
     assert_eq!(again.profile.kind, "katana_cut");
-    assert!(codes(&again).contains(&"flat_cut") && !codes(&back).contains(&"flat_cut"));
+    let flat = |c: &[&str]| c.contains(&"flat_cut") || c.contains(&"edge_trails");
+    assert!(flat(&codes(&again)) && !flat(&codes(&back)));
 }
 
 #[test]
@@ -2074,4 +2121,68 @@ fn a_wrist_cocked_toward_the_thumb_in_a_held_pose_is_out_but_not_in_the_swing() 
     assert_eq!(p.grip["swing"].outside(116.0, 45.0).0, 0.0);
     // Putting the blade away turns the hand over.
     assert_eq!(crate::profile::resolve("sheathe", &[]).unwrap().grip["guard"].outside(115.0, 40.0).0, 0.0);
+}
+
+#[test]
+fn the_edge_is_judged_only_while_the_blade_cuts() {
+    // A tsume cut: held, crossed in a few frames, carried on past the hit and settled slowly.
+    let combo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/attack/combo_1.toml");
+    let clip = load(&combo, &Skeleton::default(), &[]).unwrap().clip;
+    let phase = crate::measure::phases(&clip);
+    let edges = crate::check::edge_frames(&clip, &phase);
+    let hit = (clip.hits[0] * crate::compile::FPS as f32).round() as usize;
+    // The hit is a cutting frame; the wind-up and the slow return are not.
+    assert!(edges.iter().any(|e| e.0 == hit), "{edges:?}");
+    assert!(edges.iter().all(|e| (2..=4).contains(&e.2)), "{edges:?}");
+    // The edge leads through the swing of an accepted cut: no two frames running past the
+    // swing limit, and none turned past the flat.
+    let swing: Vec<_> = edges.iter().filter(|e| e.2 == 2).collect();
+    assert!(swing.iter().all(|e| e.1 < 90.0), "{edges:?}");
+    assert!(swing.windows(2).all(|w| w[0].0 + 1 != w[1].0 || w[0].1.min(w[1].1) < clip.profile.edge["swing"]), "{edges:?}");
+    let report = check(&clip, None);
+    assert!(report.edge.is_some() && !report.issues.iter().any(|i| i.code == "edge_trails"));
+    // A parry beats on the flat on purpose.
+    assert!(!crate::profile::resolve("parry", &[]).unwrap().judges("edge_trails"));
+}
+
+#[test]
+fn a_motion_is_compiled_for_the_weapon_the_character_really_holds() {
+    // `--weapon` (and `--length`, `--handle`) put the real weapon's sizes over the motion's own
+    // [weapon], so a long katana's handle is not mistaken for the default one: its butt would end
+    // in the belly while every check thought it clear.
+    let motion = "name = \"held\"
+[weapon]
+lean = 15
+[poses.up]
+right_hand = [0.25, 1.5, 0.1]
+right_elbow = [0.9, 0.1, 0.2]
+blade = [0.1, 0.9, -0.3]
+[poses.down]
+right_hand = [0.05, 0.9, 0.5]
+right_elbow = [0.5, -0.85, 0.0]
+blade = [0.0, 0.2, 1.0]
+[[keys]]
+t = 0
+pose = \"up\"
+[[keys]]
+t = 0.4
+pose = \"down\"
+hit = true
+";
+    let dir = std::env::temp_dir().join(format!("tametsume-weapon-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("held.toml");
+    std::fs::write(&path, motion).unwrap();
+    let held = |set: &[(String, f32)]| {
+        let clip = crate::load(&path, &Skeleton::default(), set).unwrap().clip;
+        let json = crate::compile::export(&clip, &Skeleton::default());
+        (json["weapon"]["length"].as_f64().unwrap(), json["weapon"]["handle"].as_f64().unwrap(), clip.tsume)
+    };
+    let own = held(&[]);
+    let real = held(&[("weapon.length".into(), 1.0), ("weapon.handle".into(), 0.34), ("tsume".into(), 1.0)]);
+    assert!((own.1 - 0.16).abs() < 0.01, "{own:?}");
+    assert!((real.0 - 1.0).abs() < 0.01 && (real.1 - 0.34).abs() < 0.01, "{real:?}");
+    // The feel still takes plain names.
+    assert_eq!(real.2, 1.0);
+    let _ = std::fs::remove_dir_all(&dir);
 }

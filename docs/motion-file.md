@@ -127,7 +127,7 @@ the default: standing straight, arms down, sword in the right hand.
 | `right_hand`, `left_hand` | wrist position. `left_hand` is ignored while `two_handed` |
 | `right_elbow`, `left_elbow` | direction the elbow points: `[0.8, -0.6, -0.4]` is out, down and back. For the left arm "out" is a negative first number |
 | `blade` | direction the weapon points from the grip |
-| `grip` | degrees between the weapon hand's forearm and the weapon, 30 to 150. The solver swings the elbow and rolls the forearm to reach it instead of bending the wrist. Left out, the solver picks the grip itself: 30 to 50 in a guard or at the hit, as a kendo guard holds it. Captured katana cuts swing through 45 to 108 (median 78); write about 80 where the handle would otherwise point back along the forearm into the body |
+| `grip` | degrees between the weapon hand's forearm and the weapon (its handle end when `[weapon] reversed`), 30 to 150, or 20 to 150 in a `carry`. The wrist's ulnar bend runs out first: at `lean` 15 a fist holds no less than about 30, and asking for less gets that. The solver swings the elbow and rolls the forearm to reach it instead of bending the wrist. Left out, the solver picks the grip itself: 30 to 50 in a guard or at the hit, as a kendo guard holds it. Captured katana cuts swing through 45 to 108 (median 78); write about 80 where the handle would otherwise point back along the forearm into the body |
 | `arms` | `"floor"` (default) or `"chest"`. With `"chest"` this pose's `right_hand`, `left_hand`, elbow hints and `blade` are written as seen from the chest of a body standing straight (the chest is 1.22 m up; a hand at `[0.3, 1.1, 0.4]` is out to the right and in front of it): dropping `hips` or turning `hips_turn` and `chest_turn` then carries the arms along instead of leaving the hands where they were over the floor. The report's `keys` gives every key's hands seen from the chest, so a floor-written pose can be copied over |
 | `left_knee`, `right_knee` | direction a knee points, as the elbow hints do. Left out, the knee points forward and a little toward its foot; a deep lunge's back knee wants down and in, `[-0.2, -0.8, 0.3]` for the right |
 | `left_blade` | the second sword (`kind = "dual"`) |
@@ -159,6 +159,8 @@ At least two `[[keys]]`, in time order.
 
 clip.json lists each hit and release under `events`: the time and frame, both hands, the point between them, the weapon tip, and the velocities of the hands and the tip, all `[right, up, forward]` in metres of the target body. A game launches a thrown object or spawns a hit effect from these, so it does not hard-code times.
 
+clip.json's `grip` says how the weapon sits in the right hand, in that hand's own frame: `point` (grip to tip) and `edge` (the way the cutting side faces). A game or importer that hangs a weapon mesh on the hand turns it once so the mesh's own point and edge lie on these; the hand's rotation then carries the edge where the motion meant it in every frame. `edge` lists that direction per frame, to check against.
+
 A strike is usually wind-up `out` → the same pose held → impact `in` → follow-through `snap` →
 zanshin → recover.
 
@@ -178,9 +180,20 @@ pistol 0.9). `edge` is the way the cutting side or a hammer's face points, in th
 forearm, `blade`, `length` and `handle` are ignored, and `two_handed` is refused. Shape it with
 `right_fingers` (relaxed unless set).
 
+`reversed = true` holds the weapon the other way round in the fist (sakate, a blade trailing
+along the forearm): the blade leaves under the little finger and the handle's butt by the thumb.
+`blade` still says where the blade points and `length` and `handle` keep their meaning; never
+swap them to fake a reversed hold, since the report then takes the handle for the blade and
+`grip_inverted` fires. Held reversed, `grip` and the grip bands are measured to the handle end,
+the end that leaves the thumb side, so a reversed fist is judged by the same ranges as an
+ordinary one. clip.json's `weapon` says `reversed`.
+
 `kind`, at the top under `name`: what the motion is meant to be (`katana_cut`, `finisher`,
 `iai_draw`, `sheathe`, `parry`, `launcher_rise`, `thrust`, `spin`, `aerial`, `acrobatics`, `kick`,
-`punch`, `guard`, `hit_react`, `dash`, `idle`, `dance`, `hammer_smash`; left out, `default`). It
+`punch`, `guard`, `hit_react`, `dash`, `carry`, `idle`, `dance`, `hammer_smash`; left out,
+`default`). `carry` is a walk, run or dash cycle with a sword in hand: no blow, the feet not
+judged for sliding (the game moves the root), and the blade kept at least 15 degrees off the
+forearm, since arm and sword in one line cannot be held. A carry may write `grip` down to 20. It
 picks the profile in `crates/tametsume/profiles/` the motion is judged by: which checks apply and
 their limits, each with what it rests on. `--kind` and `--profile file.toml` override it from the
 command line.
@@ -231,6 +244,48 @@ not a ragdoll: it moves the hips, chest, hands and weapon, and the solver keeps 
 anatomical. It does not model balance or falling, and momentum does not carry into an `after`
 attack.
 
+`[feel] track` (0 to 1, off by default): tracked physics, a hand-held ragdoll laid over the
+finished motion. The trunk (spine, chest), neck, head and arms are rigid masses on joints; each
+joint is a damped spring with a limited pull, chasing the compiled pose, and the body feels the
+motion's turns, the shove of the pelvis and the arms' and weapon's own weight through the
+shoulders. What it does is kept at `track` of its size: the trunk and head lag a little behind a
+big move, carry past where it stops and settle; a hand holding nothing swings after the body; the
+elbows trail. The pelvis follows the compiled path except that each blow pushes back on it: after
+the hit it sinks and tips toward the blow on its knees, by the momentum of what landed the blow
+(an arm and its weapon, or a leg), and comes back up, at most 9 cm; the legs are solved again
+from the moved hips so the feet stay exactly where they were (the body cannot fall). A hand on the weapon is put back exactly where it was by solving the arm again
+from where the trunk carried the shoulder, so the weapon, its edge and every number about it are
+as compiled; and the springs stiffen into every hit, held pose, the `cancel` frame and the last
+frame, which come out exactly as compiled; after a hit they loosen (by `loosen` of their
+frequency) for about a fifth of a second, so the weight carries through the follow-through, then
+take hold again. Once the `cancel` frame has passed the springs are damped near critically and
+the trunk and head may stray only about a third as far (about 10 degrees over the whole trunk),
+so the way back to the guard does not swing past it if the game plays the clip to its end. The keys' own one-frame snaps are drawn, not felt:
+the body responds to the motion's broad strokes (smoothed at 5 Hz), so `tsume` spacing survives.
+Where the result would bend a joint further past its range, push an arm deeper into the body or
+take a held hand out of reach than the compiled frame does, or move a hand faster against the
+chest than anywhere in the compiled clip, less of it is kept there (the trunk gives way first,
+the knees after). Fixed step
+(1200 Hz), no randomness: the same file gives the same clip.
+
+```toml
+[feel]
+track = 1
+
+[track]          # stiffness per part, a multiple of the built-in (1); stiffer lags less
+trunk = 0.35     # spine and chest (softer is also let stray further, up to twice)
+head = 1.0       # neck and head
+arms = 1.0       # arms with a hand on the weapon (only their elbows show it)
+free = 1.0       # an arm holding nothing
+loosen = 0.6     # how far the springs loosen after a hit, 0 to 0.9
+root = 2.0       # how much of each blow's push the knees take; 0 keeps the pelvis as compiled
+                 # (unset: the kind's `track_root`, 2, or 0 for launcher_rise and aerial)
+```
+
+The values shown are the defaults. On a sword cut the knees give 2 to 4 cm (the arms, held to
+the weapon, limit how far the shoulders can drop); on a kick, whose leg carries more mass, 6 to
+9 cm.
+
 `[float]`: the character hovers, floats or drifts weightless for the whole motion (a flying
 caster, a ghost, a fighter in zero gravity). Every pose is off the ground unless it says
 `air = false`. Legs left unwritten hang relaxed (knees soft, toes pointed, one higher than the
@@ -277,7 +332,24 @@ way. This takes about a second per hit.
   sideways bend (negative toward the little finger); `per_frame`, [angle, deviation, phase] for
   every frame, the phase an index into `guard, windup, swing, impact, follow`; `by_phase`, the
   same percentiles and a frame count per phase. `grip_off` judges each phase by the profile's
-  `grip.<phase>` band.
+  `grip.<phase>` band. With `[weapon] reversed` the angle is to the handle end.
+- `edge` (swords): on every cutting frame, the degrees between the edge and the way the tip
+  travels, both measured square to the blade (0 the edge leads, 90 the flat, 180 the back).
+  Cutting frames are those of `swing`, `impact` and `follow` where the tip, with the body's
+  travel over the floor taken out, moves across the blade at 8 m/s or more: the wind-up and the
+  slow return cut nothing, and a pull straight along the blade is not a cut. A fast recoil that
+  sweeps sideways is judged. `per_frame` is [frame, degrees, phase]; `by_phase` gives per
+  phase [frames, 5th, 50th and 95th percentile, largest]. The profile's `edge` holds the
+  limits: `hit` for the hit frame (`flat_cut`, 20), `swing` before it (45) and `after` past it
+  (60) for `edge_trails`, which fires on `edge_frames` (2) frames running over the limit or on
+  any one frame over 90. Off for parries and thrusts. `tametsume look file.toml 12 13 14 --edge` draws the edge (yellow) and
+  the travel (cyan) on those frames, from the game camera and down the blade.
+  `grip_inverted` (swords) watches which side of the fist each end leaves, from the hand's
+  own frame: the butt (the shorter end) under the little finger in an ordinary grip, by the
+  thumb in a reversed one. It warns when the butt leaves by the thumb without `reversed` (the
+  weapon held end for end, as `length` and `handle` swapped give it), under the little finger
+  with `reversed`, or within 35 degrees of the forearm's line out past the knuckles (the handle
+  sticking out ahead of the arm), for `grip_frames` frames in a row or at a hit.
 - `swings` (swords, one per hit): `from_t` and `to_t`, the frames where the tip moves faster than
   30% of its peak; `tilt_deg`, the plane of the cut from level (0 level, 90 vertical);
   `off_plane`, how far the tip strays from it as a share of its radius; `contact_cm`, the striking
