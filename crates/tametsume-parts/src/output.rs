@@ -35,15 +35,17 @@ pub fn check(part: &mut Part) {
 const SCALE: f32 = 2.5;
 const BODY: [u8; 3] = [214, 204, 196];
 
-fn model(part: &Part, wearer: &Wearer, body: bool) -> Model {
+pub(crate) fn model(part: &Part, wearer: &Wearer, body: bool) -> Model {
     let mut model = Model { primitives: Vec::new(), expressions: Vec::new(), materials: Vec::new(), textures: Vec::new(), toony: 0.95, shift: -0.05, scale: 1.0 / SCALE };
     // The renderer's models face +Z.
     let turn = |v: Vec3| vec3(-v.x, v.y, -v.z);
-    let mut add = |color: [u8; 3], shade: [u8; 3], mesh: Mesh| {
+    // An inner layer (`*_shade`) draws no outline of its own: the outer layer's outline already
+    // draws the edge, and the inner one's hull shows under a hem that swings up as a black wedge.
+    let mut add = |color: [u8; 3], shade: [u8; 3], outlined: bool, mesh: Mesh| {
         let at = model.textures.len();
         model.textures.push(("lit", Image::new(4, 4, color)));
         model.textures.push(("shade", Image::new(4, 4, shade)));
-        model.materials.push(Material { name: "part", lit: at, shade: at + 1, outline_color: color.map(|v| v / 4), outline_width: 0.005, double_sided: true, outline_mask: None, surface: Default::default() });
+        model.materials.push(Material { name: "part", lit: at, shade: at + 1, outline_color: color.map(|v| v / 4), outline_width: if outlined { 0.005 } else { 0.0 }, double_sided: true, outline_mask: None, surface: Default::default() });
         model.primitives.push(Primitive { part: Surface::Outfit, group: "part", mesh, material: model.materials.len() - 1 });
     };
     if body {
@@ -55,7 +57,7 @@ fn model(part: &Part, wearer: &Wearer, body: bool) -> Model {
                 mesh.indices.push(v);
             }
         }
-        add(BODY, BODY.map(|v| (v as f32 * 0.68) as u8), mesh);
+        add(BODY, BODY.map(|v| (v as f32 * 0.68) as u8), true, mesh);
     }
     for p in &part.pieces {
         let mut mesh = Mesh::default();
@@ -64,7 +66,7 @@ fn model(part: &Part, wearer: &Wearer, body: bool) -> Model {
             mesh.normals[v as usize] = turn(n);
         }
         mesh.indices = p.indices.clone();
-        add(p.color, p.shade_color(), mesh);
+        add(p.color, p.shade_color(), !p.name.ends_with("_shade"), mesh);
     }
     model
 }
