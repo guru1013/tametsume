@@ -17,6 +17,9 @@ pub struct Held {
     pub kind: Kind,
     pub length: f32,
     pub handle: f32,
+    /// Held reversed: the blade leaves the fist on the little-finger side.
+    #[serde(default)]
+    pub reversed: bool,
 }
 
 #[derive(Deserialize)]
@@ -85,7 +88,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         return Err("the clip does not drive all the body bones".into());
     }
     let weapon = weapon.unwrap_or_else(|| match ext.weapon {
-        Some(h) => Weapon { kind: h.kind, length: h.length, handle: h.handle, ..Weapon::default() },
+        Some(h) => Weapon { kind: h.kind, length: h.length, handle: h.handle, reversed: h.reversed, ..Weapon::default() },
         None => Weapon::default(),
     });
     let empty = weapon.kind == Kind::Empty;
@@ -119,8 +122,11 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         let pommel = if empty { grip } else { grip - blade * weapon.handle };
         // The edge faces the way it does in this tool's own grip, seen from the hand.
         let [x, y, z] = weapon.edge;
-        let held_along = hand.inverse() * blade;
-        let edge = hand * (Quat::from_rotation_arc(Vec3::NEG_Z, held_along) * Vec3::new(-y, x, -z).normalize_or(Vec3::X));
+        // Held reversed, the blade leaves the little-finger side: the same grip turned half
+        // round the fingers.
+        let flip = if weapon.reversed { Quat::from_rotation_x(std::f32::consts::PI) } else { Quat::IDENTITY };
+        let held_along = flip * (hand.inverse() * blade);
+        let edge = hand * (flip * (Quat::from_rotation_arc(Vec3::NEG_Z, held_along) * Vec3::new(-y, x, -z).normalize_or(Vec3::X)));
         let (lw, lh) = (position[Bone::LHand as usize], rotation[Bone::LHand as usize]);
         let left_palm = lw + lh * palm(skeleton, 0);
         // A left palm on the haft holds it; anywhere else it is free.
@@ -167,7 +173,8 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
             blade_off: 0.0,
             head: weapon.head,
             haft_gap: 0.0,
-            grip_deg: if empty { 0.0 } else { (wrist - elbow).angle_between(blade).to_degrees() },
+            grip_deg: if empty { 0.0 } else { (wrist - elbow).angle_between(if weapon.reversed { -blade } else { blade }).to_degrees() },
+            reversed: weapon.reversed && !empty,
         });
         poses.push(Pose {
             hips: position[0] - skeleton.rest[0],
@@ -235,7 +242,9 @@ pub fn grip(f: &Solved) -> Option<(f32, Vec3)> {
         return None;
     }
     let forearm = f.position[RHand as usize] - f.position[RLowerArm as usize];
-    let blade = (f.tip - f.grip).normalize_or_zero();
+    // The end that leaves the thumb side: the blade, or the handle of a reversed grip, so a
+    // reversed hold is judged by the same bands as the fist that holds it.
+    let blade = (f.tip - f.grip).normalize_or_zero() * if f.reversed { -1.0 } else { 1.0 };
     let wrist = degrees_of(f.rotation[RLowerArm as usize].inverse() * f.rotation[RHand as usize]);
     Some((forearm.angle_between(blade).to_degrees(), wrist))
 }

@@ -107,6 +107,14 @@ it keeps creeping (`drift`).
   `spread` releasing it, `seal` along a blade, `fist` tucked back). A relaxed hand in a big
   pose looks unfinished. Check the close-up row at the bottom of the sheet.
 - A long weapon has two ends: the butt points opposite the head. Check where it goes.
+- A blade carried trailing along the forearm (sakate) is `[weapon] reversed = true`, not `length`
+  and `handle` swapped: swapped, the report takes the handle for the blade and `grip_inverted`
+  fires. An ordinary fist sends the blade out by the thumb and the butt under the little finger.
+- A walk, run or dash holding a sword is `kind = "carry"`. Arm and sword in one straight line
+  cannot be held: carried, the arm hangs about 20 degrees off the body and the sword about 40.
+  Below 15 degrees between forearm and blade `grip_off` fires. A carry may write `grip = 20`;
+  at `lean` 15 the wrist stops near 30, which from the side reads as about 20
+  (`motions/anime/move/run_carry_20.toml`).
 
 ## Say what the motion is: `kind`
 
@@ -230,6 +238,7 @@ The sheet cannot show a face; check it on the character.
 | `wrist_snap` | the hand whips round in one frame: spread the change over more time, or turn `blade` less between the two keys |
 | `hand_jump` | a hand crosses most of an arm's length in one frame, which no professional clip does. Give the two keys more time or put the hand positions closer; changing the ease alone rarely cures it. Usually clears the `limb_snap` beside it |
 | `limb_snap` | a shoulder, elbow, hip, knee or the head jumps further in one frame than any professional clip does. Give the change more frames, move less between the two keys, or replace `snap`, which puts over half the motion into the first frame of a short move. If the message says the arm rolls over, start with the elbow hint or `blade`, not the timing. If it says the weapon passes vertical, add a key between with `blade` tipped out to one side |
+| `grip_inverted` | the handle's butt leaves the fist by the thumb (or, with `reversed`, under the little finger), or sticks out ahead of the forearm: the weapon is held end for end. If `length` and `handle` were swapped to carry the blade trailing, put them back and set `[weapon] reversed = true`; otherwise turn `blade` so the point leaves by the thumb, or check `[weapon] tilt` |
 | `wrist_bent` | turn `blade` more across the forearm, or move the elbow |
 | `foot_slide` | keep planted feet at the same position, or lift them while they move. A pitched foot whose toes still touch the floor counts as planted |
 | `weak_impact` | ease into the hit with `in`; a fast wind-up should not outrun the strike. For a punch with the free hand or a kick, name what lands it with `strike` on the hit key, or the weapon is timed instead |

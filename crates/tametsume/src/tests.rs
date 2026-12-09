@@ -1818,7 +1818,7 @@ fn codes(clip: &crate::compile::Clip) -> Vec<&'static str> {
 fn shipped() -> Vec<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions");
     let mut out = Vec::new();
-    for dir in ["anime/attack", "anime/air", "anime/float", "anime/study", "katana", "hammer"] {
+    for dir in ["anime/attack", "anime/air", "anime/float", "anime/move", "anime/study", "katana", "hammer"] {
         for entry in std::fs::read_dir(root.join(dir)).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "toml") {

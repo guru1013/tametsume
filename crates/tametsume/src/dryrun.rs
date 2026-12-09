@@ -190,6 +190,10 @@ fn frame_of(t: f32, clip: &Clip) -> usize {
     ((t * FPS as f32).round() as usize).min(clip.frames.len().saturating_sub(1))
 }
 
+fn reversed(t: &Table) -> bool {
+    t.get("weapon").and_then(|w| w.get("reversed")).and_then(Value::as_bool).unwrap_or(false)
+}
+
 fn sword(t: &Table) -> bool {
     let kind = t.get("weapon").and_then(|w| w.get("kind")).and_then(Value::as_str).unwrap_or("sword");
     matches!(kind, "sword" | "dual")
@@ -777,6 +781,86 @@ pub const DEFECTS: &[Defect] = &[
         },
     },
     Defect {
+        id: "inverted_grip",
+        what: "the weapon held end for end: `length` and `handle` swapped and every `blade` turned round, to fake a blade trailing behind (a consumer's walk/run feedback); the handle then leaves the fist by the thumb",
+        seen: true,
+        expect: &["grip_inverted"],
+        advise: false,
+        seed: |t, _, base, _, _| {
+            if !sword(t) {
+                return None;
+            }
+            let was_reversed = reversed(t);
+            let weapon = t.entry("weapon").or_insert(Table::new().into()).as_table_mut()?;
+            // A reversed carry faked this way is what the consumer did: the flag left out.
+            weapon.remove("reversed");
+            let d = crate::spec::Weapon::default();
+            let length = weapon.get("length").and_then(number).unwrap_or(d.length);
+            let handle = weapon.get("handle").and_then(number).unwrap_or(d.handle);
+            weapon.insert("length".into(), (handle as f64).into());
+            weapon.insert("handle".into(), (length as f64).into());
+            // The author then writes where the real blade (now the "handle") should point.
+            let poses = t.get_mut("poses")?.as_table_mut()?;
+            for (_, pose) in poses.iter_mut() {
+                if let Some(blade) = pose.get("blade").and_then(vec3) {
+                    pose.as_table_mut()?.insert("blade".into(), value(-blade));
+                }
+            }
+            let at = base.clip.hits.first().copied().unwrap_or(0.0);
+            Some(Seeded {
+                change: format!("[weapon] length = {handle}, handle = {length}{}; every `blade` turned round", if was_reversed { ", `reversed` taken out" } else { "" }),
+                frame_t: at,
+            })
+        },
+        measure: |_, s, seeded| {
+            let f = &s.clip.frames[frame_of(seeded.frame_t, &s.clip)];
+            let side = crate::hold::sides(f, &s.clip.skeleton).first().map(|x| x.1.butt_thumb)?;
+            Some((format!("butt on the thumb axis {side:.2} (1 = thumb side)"), side > crate::hold::SIDE))
+        },
+    },
+    Defect {
+        id: "blade_in_line_carry",
+        what: "a sword carried with arm and blade in one straight line, which a fist cannot hold: a mount leaning the blade toward the fingertips (`lean` 70) and every pose's `blade` written along its forearm",
+        seen: true,
+        expect: &["grip_off"],
+        advise: false,
+        seed: |t, _, base, _, _| {
+            // A carry: a one-handed sword and no blow struck with it.
+            if !sword(t) || reversed(t) || hit_key(t).is_some() {
+                return None;
+            }
+            let list = keys(t);
+            let mut written = Vec::new();
+            for k in &list {
+                let pose = key_pose(k);
+                if written.contains(&pose) {
+                    continue;
+                }
+                if field(t, &pose, "two_handed").and_then(|v| v.as_bool()).unwrap_or(false)
+                    || field(t, &pose, "arms").is_some_and(|a| a.as_str() == Some("chest"))
+                {
+                    return None;
+                }
+                let f = &base.clip.frames[frame_of(key_t(k), &base.clip)];
+                let forearm = (f.position[Bone::RHand as usize] - f.position[Bone::RLowerArm as usize]).normalize();
+                let blade = Vec3::new(forearm.x, forearm.y, -forearm.z);
+                t.get_mut("poses")?.as_table_mut()?.get_mut(&pose)?.as_table_mut()?.insert("blade".into(), value(blade));
+                written.push(pose);
+            }
+            // No wrist takes the blade that far round: the solver would turn it back. A mount
+            // leaning the blade toward the fingertips lets it through, as a game's attachment can.
+            let weapon = t.entry("weapon").or_insert(Table::new().into()).as_table_mut()?;
+            weapon.insert("lean".into(), 70.0.into());
+            let at = key_t(list.first()?);
+            Some(Seeded { change: format!("`lean` = 70 and `blade` along the forearm on {} poses", written.len()), frame_t: at })
+        },
+        measure: |b, s, _| {
+            let low = |j: &Judged| j.report.grip.as_ref().map(|g| g.blade_forearm_deg[0]);
+            let (before, after) = (low(b)?, low(s)?);
+            Some((format!("blade off the forearm, 5th percentile {before:.0} -> {after:.0} deg"), after < 12.0 && before - after > 10.0))
+        },
+    },
+    Defect {
         id: "no_return",
         what: "the motion ends on its follow-through instead of the idle it hands over to",
         seen: false,
@@ -1071,5 +1155,24 @@ mod tests {
             assert_eq!(c.outcome, Outcome::Caught, "{} in {}: new {:?}, {}", c.defect, c.motion, c.new, c.measured.clone().unwrap_or_default());
         }
         assert!(m.corpus[0].false_warnings.is_empty(), "{:?}", m.corpus[0].false_warnings);
+    }
+
+    /// A weapon held end for end (`length` and `handle` swapped, as a consumer faked a
+    /// reversed carry) and a carry with arm and blade in one line: both named, on the ordinary
+    /// carries and on the reversed one, which pass as shipped.
+    #[test]
+    fn a_grip_held_end_for_end_and_a_blade_in_line_are_reported() {
+        let out = std::env::temp_dir().join("tametsume-dryrun-grip-test");
+        let only: Vec<String> = ["inverted_grip", "blade_in_line_carry"].map(String::from).to_vec();
+        let files = [motion("anime/move/run_carry.toml"), motion("anime/move/walk_carry.toml"), motion("anime/move/run_carry_reversed.toml")];
+        let m = run(&files, &only, &Skeleton::default(), &Harness::default(), &out).unwrap();
+        // The in-line seed is for an ordinary grip; the reversed carry takes only the swap.
+        assert_eq!(m.cases.len(), 5);
+        for c in &m.cases {
+            assert_eq!(c.outcome, Outcome::Caught, "{} in {}: new {:?}, {}", c.defect, c.motion, c.new, c.measured.clone().unwrap_or_default());
+        }
+        for e in &m.corpus {
+            assert!(e.false_warnings.is_empty() && e.warnings.is_empty(), "{}: {:?}", e.motion, e.warnings);
+        }
     }
 }

@@ -87,6 +87,9 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     if spec.weapon.fires.is_some_and(|f| glam::Vec3::from(f).length() < 1e-3) {
         return Err("`fires` must be a direction, not zero".to_string());
     }
+    if spec.weapon.reversed && matches!(spec.weapon.kind, crate::spec::Kind::Pistol | crate::spec::Kind::Empty) {
+        return Err("`reversed` is a grip on a blade or haft; a pistol or an empty hand has no end to reverse".to_string());
+    }
     if !(0.0..=1.0).contains(&spec.feel.weight) {
         return Err(format!("`weight` = {} is outside 0..1", spec.feel.weight));
     }
@@ -480,6 +483,7 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
             "kind": kind_name(f.kind),
             "length": round(f.tip.distance(f.grip)),
             "handle": round(f.pommel.distance(f.grip)),
+            "reversed": f.reversed,
         })),
         // What the motion is meant to be and the harness it was judged by, so `tametsume
         // clip.json` judges it the same way: the kind, the motion's own `[checks]`, and the

@@ -7,6 +7,7 @@ pub mod compile;
 pub mod dryrun;
 pub mod face;
 pub mod hand;
+pub mod hold;
 pub mod limits;
 pub mod mcp;
 pub mod measure;

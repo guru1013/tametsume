@@ -1,0 +1,85 @@
+# run_carry with the reviewer's carry written in: `grip = 20` on every pose and each `blade`
+# laid 20 degrees off its forearm, point down and a little forward. At `lean` 15 the wrist
+# runs out of ulnar bend first, so the solver holds 29 to 33 degrees: the closest a fist gets.
+# Seen from the side that is the reviewer's picture, forearm and blade 21 to 36 apart.
+# Authored in place: the game moves the root.
+name = "run_carry_20"
+kind = "carry"
+loop = true
+
+[weapon]
+lean = 15
+
+[poses.contact_l]
+grip = 20
+hips = [0.0, -0.07, 0.0]
+hips_turn = [-8, 12, 0]
+chest_turn = [14, 6, 0]
+head_turn = [0, -4, 0]
+left_foot = [-0.10, 0.101, 0.30]
+right_foot = [0.10, 0.30, -0.32]
+right_foot_turn = [0, 40]
+right_hand = [0.29, 0.96, 0.20]
+right_elbow = [0.4, -0.8, 0.45]
+blade = [-0.02, -1.00, 0.07]
+left_hand = [-0.22, 0.98, -0.18]
+left_elbow = [-0.3, -0.5, 0.8]
+left_fingers = "fist"
+
+[poses.pass_l]
+grip = 20
+from = "contact_l"
+right_elbow = [0.55, -0.75, 0.3]
+hips = [0.0, -0.04, 0.0]
+hips_turn = [0, 12, 0]
+chest_turn = [0, 6, 0]
+left_foot = [-0.10, 0.101, 0.02]
+right_foot = [0.11, 0.42, -0.05]
+right_foot_turn = [0, 10]
+right_hand = [0.29, 0.93, 0.04]
+blade = [-0.14, -0.98, 0.17]
+left_hand = [-0.24, 0.94, 0.02]
+
+[poses.contact_r]
+grip = 20
+from = "contact_l"
+hips_turn = [8, 12, 0]
+chest_turn = [-14, 6, 0]
+left_foot = [-0.10, 0.30, -0.32]
+left_foot_turn = [0, 40]
+right_foot = [0.10, 0.101, 0.30]
+right_foot_turn = [0, 0]
+right_hand = [0.29, 0.94, -0.10]
+right_elbow = [0.6, -0.6, 0.4]
+blade = [-0.03, -1.00, -0.03]
+left_hand = [-0.20, 1.02, 0.22]
+left_elbow = [-0.6, -0.7, 0.3]
+
+[poses.pass_r]
+grip = 20
+from = "contact_r"
+hips = [0.0, -0.04, 0.0]
+hips_turn = [0, 12, 0]
+chest_turn = [0, 6, 0]
+left_foot = [-0.11, 0.42, -0.05]
+left_foot_turn = [0, 10]
+right_foot = [0.10, 0.101, 0.02]
+right_hand = [0.29, 0.93, 0.04]
+blade = [-0.04, -0.93, 0.35]
+left_hand = [-0.24, 0.94, 0.02]
+
+[[keys]]
+t = 0.0
+pose = "contact_l"
+[[keys]]
+t = 0.18
+pose = "pass_l"
+[[keys]]
+t = 0.36
+pose = "contact_r"
+[[keys]]
+t = 0.54
+pose = "pass_r"
+[[keys]]
+t = 0.72
+pose = "contact_l"

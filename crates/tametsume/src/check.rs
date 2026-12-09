@@ -1335,7 +1335,8 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             let side = if wrist.y < 0.0 { "ulnar (toward the little finger)" } else { "radial (toward the thumb)" };
             format!("{name}: the wrist bent {:.0} degrees {side}, {by:.0} past the {:.0} to {:.0} the {name} phase holds", wrist.y.abs(), b.deviation[0], b.deviation[1])
         } else {
-            format!("{name}: the blade {angle:.0} degrees off the forearm, {by:.0} past the {:.0} to {:.0} the {name} phase holds", b.angle[0], b.angle[1])
+            let end = if frames[i].reversed { "the handle (held reversed)" } else { "the blade" };
+            format!("{name}: {end} {angle:.0} degrees off the forearm, {by:.0} past the {:.0} to {:.0} the {name} phase holds", b.angle[0], b.angle[1])
         };
         let phases_out: Vec<&str> = {
             let mut names: Vec<&str> = out.iter().map(|&i| crate::measure::PHASES[phase[i]]).collect();
@@ -1406,6 +1407,11 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         issue("warning", "edge_trails", i as f32 * dt, format!(
             "{name}: the edge {deg:.0} degrees off the way the tip travels, {} frames running over the {limit:.0} it holds there{at_hit}: {side} leads. {remedy}",
             worst_run.len()));
+    }
+
+    // Which side of the fist the handle leaves: a weapon held end for end (`hold.rs`).
+    if let Some(g) = crate::hold::grip_inverted(clip) {
+        issue(g.level, g.code, g.t, g.message);
     }
 
     // A cut that rises steeply through the contact reads as a scoop: the same parry's "swing
