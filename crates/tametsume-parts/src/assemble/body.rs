@@ -36,7 +36,7 @@ pub const PARENTS: [i32; COUNT] = [
     -1, 0, 1, 2, 3, 4, 3, 6, 7, 8, 3, 10, 11, 12, 0, 14, 15, 16, 0, 18, 19, 20,
     9, 22, 23, 9, 25, 26, 9, 28, 29, 9, 31, 32, 9, 34, 35,
     13, 37, 38, 13, 40, 41, 13, 43, 44, 13, 46, 47, 13, 49, 50,
-    L_UPPER_LEG as i32, R_UPPER_LEG as i32,
+    HIPS as i32, HIPS as i32,
 ];
 
 pub const HIPS: usize = 0;
@@ -68,17 +68,22 @@ pub const R_HIP_HELPER: usize = 53;
 /// raised past a right angle flattens the groin into a straight line and a sharp crease; the
 /// skin the two share goes to a bone turned half way between them, which keeps it round.
 pub const HELPERS: [(usize, usize); 2] = [(L_HIP_HELPER, L_UPPER_LEG), (R_HIP_HELPER, R_UPPER_LEG)];
-// A helper hangs from its thigh, at the hip joint (`PARENTS`). A player that does not drive it
-// leaves it turned with the thigh, so the groin then leans to the thigh. Hung from the hips
-// instead, the undriven groin leaned to the hips; two blind judges each, sides swapped, on the
-// same frames of combo_1 preferred the thigh both times. The cost: a VRM 1.0 rotation constraint
-// cannot say "half way back to the hips" from under the thigh (its weight runs 0 to 1), so
-// the file carries none, and the clips' tracks are what drive the helpers.
+// A helper hangs from the hips, at the hip joint (`PARENTS`), so a VRM 1.0 rotation constraint
+// (source the thigh, weight 0.5) drives it in any runtime that reads constraints, and clips
+// carry its track besides. A player that does neither leaves it turned with the hips. (Hung
+// from the thigh, two blind judges preferred the undriven groin at low confidence, but no
+// constraint can express the half turn from there, and the undriven fold was the worst.)
 /// How much of the share the hips and a thigh hold in common goes to the helper. All of it: a
 /// part left with the hips keeps a fifth bone on the vertex, and the four-bone cut tears there.
 pub const HELPER_SHARE: f32 = 1.0;
 /// How far from the hip joint, metres, a helper carries skin at all.
 pub const HELPER_REACH: f32 = 0.2;
+
+#[cfg(test)]
+thread_local! {
+    /// Build bodies on this thread without helper weights: the body as it was before them.
+    pub static NO_HELPERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// Whether bone `i` is one of the hip helpers.
 pub fn is_helper(i: usize) -> bool {
@@ -567,8 +572,9 @@ pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, 
 pub fn with_helpers(row: &[f32; BODY], p: Vec3, j: &[Vec3; COUNT]) -> [f32; COUNT] {
     let mut full = [0.0f32; COUNT];
     full[..BODY].copy_from_slice(row);
-    // The tests' pictures of the body before the helpers.
-    if cfg!(test) && std::env::var_os("ASSEMBLE_NO_HELPERS").is_some() {
+    // The tests' body before the helpers, to compare against.
+    #[cfg(test)]
+    if NO_HELPERS.with(|n| n.get()) {
         return full;
     }
     // Where both thighs hold some of it (the crotch), the hips' weight is split between the two

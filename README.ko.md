@@ -42,4 +42,4 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 - `tametsume-character`는 성인 애니 캐릭터를 만들거나 기존 VRoid 모델(`[base]`)의 색·의상·얼굴(속눈썹, 홍채 테두리, 하이라이트, 눈썹, 입)을 바꾼다.
 - `tametsume-parts`는 머리카락·옷·신발·장신구·무기를 만들고 `assemble`로 캐릭터에 입혀 VRM 하나로 쓴다.
   고간은 엉덩이와 허벅지 사이를 반만 도는 보조 본(`J_Sec_L_HipHelper`, `J_Sec_R_HipHelper`)에 실려,
-  무릎을 들어도 허벅지가 둥글게 남는다. 클립에는 이 본의 트랙이 52개 본 뒤에 함께 들어간다.
+  무릎을 들어도 허벅지가 둥글게 남는다. 클립에는 이 본의 트랙이 52개 본 뒤에 함께 들어가고, 모델에는 VRM 1.0 노드 제약으로도 적힌다.

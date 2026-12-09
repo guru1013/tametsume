@@ -78,8 +78,8 @@ pub const COUNT: usize = 52;
 
 /// Bones the assembled character carries beside the humanoid ones, each turning half way from
 /// the hips to a thigh: a raised knee keeps the groin round instead of flattening it into a
-/// crease. Each hangs from its thigh, at the hip joint. Clips carry their tracks after the 52, so
-/// a game drives them as any other bone; a player that ignores them leaves them with the thigh.
+/// crease. Each hangs from the hips, at the hip joint. Clips carry their tracks after the 52, so a
+/// game drives them as any other bone; a player that ignores them leaves them with the hips.
 pub const HELPERS: [(&str, Bone); 2] = [("J_Sec_L_HipHelper", Bone::LUpperLeg), ("J_Sec_R_HipHelper", Bone::RUpperLeg)];
 
 /// The hip helpers' world turns from the T-pose, given every bone's.

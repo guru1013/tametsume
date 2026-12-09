@@ -2097,15 +2097,14 @@ fn every_clip_carries_the_hip_helpers_turned_half_way_to_their_thighs() {
             assert!((half - full / 2.0).abs() < 2e-3 && leg.angle_between(helper) <= full / 2.0 + 2e-3, "{name} frame {frame}: {half} of {full}");
         }
     }
-    // The vrma has each helper as a node under its thigh, outside the humanoid, with a track.
+    // The vrma has each helper as a node under the hips, outside the humanoid, with a track.
     let bytes = crate::vrma::export(&clip, &skeleton);
     let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
     let gltf: serde_json::Value = serde_json::from_slice(&bytes[20..20 + word(12)]).unwrap();
     let nodes = gltf["nodes"].as_array().unwrap();
     for (name, _) in crate::skeleton::HELPERS {
         let node = nodes.iter().position(|n| n["name"] == name).expect("helper node");
-        let thigh = crate::skeleton::HELPERS.iter().find(|h| h.0 == name).unwrap().1 as usize;
-        assert!(nodes[thigh]["children"].as_array().unwrap().contains(&serde_json::json!(node)));
+        assert!(nodes[Bone::Hips as usize]["children"].as_array().unwrap().contains(&serde_json::json!(node)));
         assert!(gltf["animations"][0]["channels"].as_array().unwrap().iter().any(|c| c["target"]["node"] == node && c["target"]["path"] == "rotation"));
         let humanoid = gltf["extensions"]["VRMC_vrm_animation"]["humanoid"]["humanBones"].as_object().unwrap();
         assert!(!humanoid.values().any(|b| b["node"] == node));

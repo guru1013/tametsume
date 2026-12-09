@@ -156,7 +156,13 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
     for (i, name) in NAMES.iter().enumerate() {
         let parent = PARENTS[i];
         let from = if parent < 0 { Vec3::ZERO } else { rig.joints[parent as usize] };
-        nodes.push(json!({ "name": name, "translation": (rig.joints[i] - from).to_array() }));
+        let mut node = json!({ "name": name, "translation": (rig.joints[i] - from).to_array() });
+        // A hip helper turns half as far as its thigh: a VRM 1.0 rotation constraint says so to
+        // a runtime that reads it. Clips carry the same turn as a track.
+        if let Some(&(_, thigh)) = super::body::HELPERS.iter().find(|h| h.0 == i) {
+            node["extensions"] = json!({ "VRMC_node_constraint": { "specVersion": "1.0", "constraint": { "rotation": { "source": 1 + thigh, "weight": 0.5 } } } });
+        }
+        nodes.push(node);
         children.push(Vec::new());
         children[if parent < 0 { 0 } else { 1 + parent as usize }].push(1 + i);
     }
@@ -314,7 +320,7 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
     let head_node = 1 + super::body::HEAD;
     let document = json!({
         "asset": { "version": "2.0", "generator": "tametsume-parts assemble" },
-        "extensionsUsed": ["KHR_materials_unlit", "VRM"],
+        "extensionsUsed": ["KHR_materials_unlit", "VRM", "VRMC_node_constraint"],
         "extensions": { "VRM": {
             "exporterVersion": "tametsume-parts",
             "specVersion": "0.0",

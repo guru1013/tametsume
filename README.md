@@ -151,8 +151,9 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
 - Clips also carry two hip helpers (`J_Sec_L_HipHelper`, `J_Sec_R_HipHelper`), each turned half
   way from the hips to its thigh, after the 52 humanoid bones. A character assembled by
   `tametsume-parts` weights the groin to them, so a raised knee keeps the thigh round instead of
-  creasing. They hang from the thighs; a player that ignores their tracks leaves them turned with
-  the thighs, and the groin then folds more than with the tracks.
+  creasing. The model also says so as a VRM 1.0 node constraint, for runtimes that play other
+  animations. A runtime that reads neither leaves them with the hips, and the groin then folds
+  further than a body without them.
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.
 - `spin` turns the whole character, feet and weapons included.
 

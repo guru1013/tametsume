@@ -76,18 +76,17 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> Vec<u8> {
         channel(output, i, "rotation");
     }
     let hips = Bone::Hips as usize;
-    // The hip helpers: nodes under the thighs, at their joints, not humanoid bones, with a track
-    // turning them half way back to the hips. A player that only retargets humanoid bones skips
-    // them; one that plays nodes by name drives them.
+    // The hip helpers: nodes under the hips, at the thighs' joints, not humanoid bones, with a
+    // track turning half way to their thigh. A player that only retargets humanoid bones skips
+    // them (the model's own constraint then drives them); one that plays nodes by name drives them.
     for (k, (name, thigh)) in HELPERS.iter().enumerate() {
-        let (node, thigh) = (nodes.len(), *thigh as usize);
-        nodes.push(json!({ "name": name, "translation": [0.0, 0.0, 0.0] }));
-        let children = nodes[thigh].as_object_mut().expect("a node").entry("children").or_insert(json!([]));
-        children.as_array_mut().expect("children").push(json!(node));
+        let node = nodes.len();
+        nodes.push(json!({ "name": name, "translation": turn(skeleton.offset(*thigh as usize)).to_array() }));
+        nodes[hips]["children"].as_array_mut().expect("the hips have children").push(json!(node));
         let mut values = Vec::with_capacity(frames * 4);
         let mut last = Quat::IDENTITY;
         for f in &clip.frames {
-            let mut q = turn_rotation((f.rotation[thigh].inverse() * helper_turns(&f.rotation)[k]).normalize());
+            let mut q = turn_rotation((f.rotation[hips].inverse() * helper_turns(&f.rotation)[k]).normalize());
             if q.dot(last) < 0.0 {
                 q = -q;
             }

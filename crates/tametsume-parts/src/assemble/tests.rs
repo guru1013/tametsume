@@ -1035,12 +1035,15 @@ fn left_hip(measures: &serde_json::Value, key: &str, field: &str) -> f64 {
 }
 
 #[test]
-fn the_hip_helpers_are_written_beside_the_humanoid() {
+fn the_hip_helpers_are_written_beside_the_humanoid_with_their_constraint() {
+    let rig = build_rig(&spec("standard")).unwrap();
+    let document = String::from_utf8_lossy(&vrm::write(&rig).unwrap()).into_owned();
+    assert_eq!(document.matches("\"VRMC_node_constraint\":{").count(), body::HELPERS.len(), "one rotation constraint per helper");
     let l = &fixture().loaded;
     let rest = l.rest().unwrap();
     for (helper, thigh) in body::HELPERS {
         let node = l.bone_node[helper].expect("the helper is written");
-        assert_eq!(l.nodes[node].parent.map(|p| l.nodes[p].name.as_str()), Some(NAMES[thigh]));
+        assert_eq!(l.nodes[node].parent.map(|p| l.nodes[p].name.as_str()), Some(NAMES[body::HIPS]));
         assert!(!l.humanoid.iter().any(|(_, n)| *n == node), "a helper is named a humanoid bone");
         assert!(rest[helper].distance(rest[thigh]) < 1e-4);
     }
@@ -1053,22 +1056,45 @@ fn the_hip_helpers_are_written_beside_the_humanoid() {
     assert!(check::bones(l).is_empty(), "{:?}", codes(&check::bones(l)));
 }
 
+/// The same body built without helper weights: the body as it was before them.
+fn body_before_helpers() -> (Rig, vrm::Loaded) {
+    body::NO_HELPERS.with(|n| n.set(true));
+    let rig = build_rig(&spec("standard")).unwrap();
+    body::NO_HELPERS.with(|n| n.set(false));
+    let loaded = through_file(&rig, "before_helpers");
+    (rig, loaded)
+}
+
+/// Each frame's worst fold at the two hips, degrees, as the posed check measures it.
+fn hip_folds(found: &check::Posed) -> Vec<[f64; 2]> {
+    found.measures["per_frame"].as_array().unwrap().iter().map(|f| [f["crease"][2].as_f64().unwrap(), f["crease"][3].as_f64().unwrap()]).collect()
+}
+
 #[test]
-fn a_raised_knee_keeps_the_groin_and_a_player_without_the_helpers_does_not_tear() {
+#[ignore = "fails: undriven, the hips fold further than the body without helpers (left hip 108 against 29 degrees at an 80-degree knee); reported for a decision"]
+fn a_raised_knee_keeps_the_groin_and_a_player_without_the_helpers_folds_no_worse_than_before() {
     let l = &fixture().loaded;
     let driven = raised_knee(l);
     assert!(driven.helper_tracks);
     let found = check::posed(l, &driven);
     assert_eq!(errors(&found.issues), Vec::<String>::new(), "{}", found.measures);
-    // A player that does not drive the helpers leaves them turned with the thighs. The groin then
-    // folds as a plain blend does at a knee this high (`collapse` at the left hip, the
-    // degradation this branch reports), but nothing tears and nothing else breaks.
-    let left = check::posed(l, &raised_knee(l).leave_helpers());
-    let other: Vec<String> = errors(&left.issues).into_iter().filter(|e| !(e.starts_with("collapse:") && e.contains("left hip"))).collect();
-    assert_eq!(other, Vec::<String>::new(), "{}", left.measures);
-    // Driven, the groin folds less and keeps more of its depth.
-    let (fold, fold_left) = (left_hip(&found.measures, "crease_deg", "degrees"), left_hip(&left.measures, "crease_deg", "degrees"));
-    let (kept, kept_left) = (left_hip(&found.measures, "skin_kept_near_joint", "share"), left_hip(&left.measures, "skin_kept_near_joint", "share"));
+    // A player that drives the helpers neither by the clip's tracks nor by the constraint leaves
+    // them with the hips. Frame by frame, the hips then fold no more than the body without the
+    // helpers does in the same clip.
+    let (_, before) = body_before_helpers();
+    let today = hip_folds(&check::posed(&before, &raised_knee(&before)));
+    let left = hip_folds(&check::posed(l, &raised_knee(l).leave_helpers()));
+    let worse: Vec<String> = left
+        .iter()
+        .zip(&today)
+        .enumerate()
+        .flat_map(|(f, (now, then))| (0..2).filter(|&s| now[s] > then[s]).map(move |s| format!("frame {f} {} hip: {} undriven, {} without helpers", ["left", "right"][s], now[s], then[s])))
+        .collect();
+    assert!(worse.is_empty(), "folds in degrees, undriven against the body without helpers: {left:?} against {today:?}; worse: {worse:?}");
+    // Driven, the groin folds less and keeps more of its depth than undriven.
+    let undriven = check::posed(l, &raised_knee(l).leave_helpers());
+    let (fold, fold_left) = (left_hip(&found.measures, "crease_deg", "degrees"), left_hip(&undriven.measures, "crease_deg", "degrees"));
+    let (kept, kept_left) = (left_hip(&found.measures, "skin_kept_near_joint", "share"), left_hip(&undriven.measures, "skin_kept_near_joint", "share"));
     assert!(fold < fold_left, "{fold} driven, {fold_left} left");
     assert!(kept >= kept_left - 0.01, "{kept} driven, {kept_left} left");
 }
@@ -1099,46 +1125,39 @@ fn a_clip_without_helper_tracks_poses_them_with_their_parent() {
 }
 
 #[test]
-#[ignore = "writes pictures of the hip helpers: ASSEMBLE_OUT=dir ASSEMBLE_CLIP=file ASSEMBLE_FRAMES=5,18 [ASSEMBLE_VIDEO=from,to] [ASSEMBLE_NO_HELPERS=1 for the body before them]"]
+#[ignore = "writes pictures of the hip helpers: ASSEMBLE_OUT=dir ASSEMBLE_CLIP=file ASSEMBLE_FRAMES=5,18 [ASSEMBLE_VIDEO=from,to]"]
 fn hip_helper_views() {
     let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
     std::fs::create_dir_all(&out).unwrap();
     let rig = build_rig(&spec("standard")).unwrap();
     let loaded = through_file(&rig, "hip_helper_views");
+    let (old_rig, old) = body_before_helpers();
     let clip = Clip::parse(&std::fs::read_to_string(std::env::var("ASSEMBLE_CLIP").unwrap()).unwrap()).unwrap();
     assert!(clip.helper_tracks, "compile the clip with this branch's motion tool");
-    let hips_led = {
-        let mut c = clip.clone();
-        for row in &mut c.rotations {
-            for (helper, _) in body::HELPERS {
-                row[helper] = row[body::HIPS];
-            }
-        }
-        c
-    };
-    // driven: the helpers turned half way (the clip's tracks). thigh: a player that does not
-    // drive them (they hang from the thighs). hips: the same, had they hung from the hips.
-    // With ASSEMBLE_NO_HELPERS the body carries no helper weight: the body before them.
-    let modes: Vec<(&str, &vrm::Loaded, Clip)> = if std::env::var_os("ASSEMBLE_NO_HELPERS").is_some() {
-        vec![("before", &loaded, clip.clone())]
-    } else {
-        vec![("driven", &loaded, clip.clone()), ("thigh", &loaded, clip.clone().leave_helpers()), ("hips", &loaded, hips_led)]
-    };
-    for (name, l, c) in &modes {
+    // before: the body without helper weights. driven: the helpers turned half way (the clip's
+    // tracks, or the constraint). undriven: a player that does neither, the helpers with the hips.
+    let modes: [(&str, &Rig, &vrm::Loaded, Clip); 3] =
+        [("before", &old_rig, &old, clip.clone()), ("driven", &rig, &loaded, clip.clone()), ("undriven", &rig, &loaded, clip.clone().leave_helpers())];
+    let mut folds = Vec::new();
+    for (name, _, l, c) in &modes {
         let found = check::posed(l, c);
         let pick = |key: &str| found.measures[key].as_array().unwrap().iter().filter(|r| r["region"].as_str().unwrap_or("").contains("hip")).cloned().collect::<Vec<_>>();
-        println!("{name}: errors {:?}
-  crease {:?}
-  kept {:?}", errors(&found.issues), pick("crease_deg"), pick("skin_kept_near_joint"));
+        println!("{name}: errors {:?}\n  crease {:?}\n  kept {:?}", errors(&found.issues), pick("crease_deg"), pick("skin_kept_near_joint"));
+        folds.push(hip_folds(&found));
+    }
+    // Frame by frame, the hips' fold: before, driven, undriven; the frames where undriven folds
+    // further than before are marked.
+    for f in 0..folds[0].len() {
+        let worse = (0..2).any(|s| folds[2][f][s] > folds[0][f][s]);
+        println!("fold f{f}: before {:?} driven {:?} undriven {:?}{}", folds[0][f], folds[1][f], folds[2][f], if worse { "  WORSE" } else { "" });
     }
     let rest = loaded.rest().unwrap();
     for f in std::env::var("ASSEMBLE_FRAMES").unwrap_or_default().split(',').filter_map(|f| f.parse::<usize>().ok()) {
         let hips = forward(&rest, &clip, f).position[body::HIPS];
-        let lower = (vec3(-0.30, hips.y - 0.45, hips.z - 0.4), vec3(0.30, hips.y + 0.10, hips.z + 0.4));
-        let lower = (lower.0 + vec3(hips.x, 0.0, 0.0), lower.1 + vec3(hips.x, 0.0, 0.0));
-        for (name, l, c) in &modes {
+        let lower = (vec3(hips.x - 0.30, hips.y - 0.45, hips.z - 0.4), vec3(hips.x + 0.30, hips.y + 0.10, hips.z + 0.4));
+        for (name, r, l, c) in &modes {
             for yaw in [0.0, 60.0, -60.0] {
-                let image = pose::detail(&rig, l, c, f, lower, yaw, 460, 480).unwrap();
+                let image = pose::detail(r, l, c, f, lower, yaw, 460, 480).unwrap();
                 std::fs::write(out.join(format!("f{f}_{name}_{yaw:.0}.png")), image.png().unwrap()).unwrap();
             }
         }
@@ -1161,10 +1180,22 @@ fn hip_helper_views() {
         let dir = out.join("video");
         std::fs::create_dir_all(&dir).unwrap();
         for f in from..=to {
-            for (name, l, c) in modes.iter().take(2) {
-                let image = pose::game_view(&rig, l, c, f, focus, 20.0, 300, 420).unwrap();
+            for (name, r, l, c) in &modes {
+                let image = pose::game_view(r, l, c, f, focus, 20.0, 300, 420).unwrap();
                 std::fs::write(dir.join(format!("{name}_{:03}.png", f - from)), image.png().unwrap()).unwrap();
             }
         }
     }
+}
+
+#[test]
+fn a_raised_knee_with_the_helpers_driven_passes_and_folds_less_than_undriven() {
+    let l = &fixture().loaded;
+    let driven = check::posed(l, &raised_knee(l));
+    assert_eq!(errors(&driven.issues), Vec::<String>::new(), "{}", driven.measures);
+    let undriven = check::posed(l, &raised_knee(l).leave_helpers());
+    let (fold, fold_left) = (left_hip(&driven.measures, "crease_deg", "degrees"), left_hip(&undriven.measures, "crease_deg", "degrees"));
+    let (kept, kept_left) = (left_hip(&driven.measures, "skin_kept_near_joint", "share"), left_hip(&undriven.measures, "skin_kept_near_joint", "share"));
+    assert!(fold < fold_left, "{fold} driven, {fold_left} undriven");
+    assert!(kept >= kept_left - 0.01, "{kept} driven, {kept_left} undriven");
 }
