@@ -1,9 +1,11 @@
 # Tametsume
 
-**A harness for making motion assets with AI agents.** An agent writes key poses as text,
-the harness compiles them into game-ready clips with anime action timing, says what is wrong in
-numbers it can act on, and draws a contact sheet it can look at — in about a second, with no
-editor, engine or GPU.
+**A harness for making motion and character assets with AI agents.** An agent writes key poses
+as text, the harness compiles them into game-ready clips with anime action timing, says what is
+wrong in numbers it can act on, and draws a contact sheet it can look at — in about a second,
+with no editor, engine or GPU. Two sibling tools do the same for characters (a body, a face, a
+recoloured VRoid model) and for the parts they wear and hold (hair, clothing, shoes,
+accessories, weapons).
 
 Point your agent at [AGENTS.md](AGENTS.md) and ask for the move you want.
 
@@ -149,6 +151,49 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.
 - `spin` turns the whole character, feet and weapons included.
 
+### Warnings that fit the move
+
+A warning on a motion that is right for what it is meant to be is a bug in the tool. So every
+check's limit depends on the kind of motion: write `kind = "parry"` (or `katana_cut`,
+`finisher`, `iai_draw`, `spin`, `dance`, `idle`, ... 18 in all) under `name`, or pass
+`--kind`. Each kind is a file in [crates/tametsume/profiles](crates/tametsume/profiles) whose
+every limit says what it rests on (kendo and iaido grip studies, joint ranges, measured clips).
+Wrist limits differ by phase of the swing: wind-up, swing, impact, follow-through and guard.
+`--profile my_game.toml` overrides any of it, and `clip.json` records the profile that judged it.
+
+### Dry runs: does the agent notice?
+
+`tametsume dryrun <motion.toml | dir>` plants known defects (a cranked wrist, a blade through
+the body, a sliding foot, a popping elbow, ...) into good motions and reports which checks
+catch each one, so a check that misses a defect, or fires on a good clip, shows up before an
+agent relies on it. Clips with a known, not yet fixed defect are listed with the reason, and a
+fix that clears one is noticed.
+
+The sheet is drawn for an agent to read: her left and right sides and facing are marked in
+every view, and the bottom row shows each hand from one fixed camera, with the handle, and
+both hands together with the gap between them when the weapon is held in two.
+
+## Characters and parts
+
+Both tools follow the same loop as motions: a TOML file in, a VRM and a sheet out, a JSON
+report of what is wrong, and an MCP server (`mcp`) for agents.
+
+- **`tametsume-character`** builds an adult anime character from measured drawing
+  proportions (every key with its range: [PARAMETERS.md](crates/tametsume-character/PARAMETERS.md)),
+  or starts from an existing VRoid model (`[base]`) and changes it: recolour hair, skin, eyes
+  and each piece of clothing (trims kept), legwear, hair tips, and the drawn face (lash weight,
+  iris ring, highlights, brows, mouth, nose). `--flat` shows the colours without lighting
+  and a map of which material is where.
+- **`tametsume-parts`** makes hair, clothing, shoes, accessories and weapons from named,
+  ranged values, fitted to the body that wears them, and `assemble` dresses a character with
+  them, checks the dressed character as a whole, and writes one VRM. [CONTRACT.md](crates/tametsume-parts/CONTRACT.md) says what
+  every part harness must have.
+
+```
+cargo run --release -p tametsume-character -- crates/tametsume-character/characters/aoi.toml
+cargo run --release -p tametsume-parts -- assemble crates/tametsume-parts/examples/assemble/kaede_standard.toml
+```
+
 ## Playing a clip in Godot 4
 
 Copy the two scripts in `godot/` into your project. Bones may be named as VRoid names them
@@ -172,5 +217,6 @@ The weapon is attached by your game; secondary motion such as hair and cloth is 
 
 ## Status
 
-Early. Attacks, guards and aerials work; locomotion, smear frames and facial animation do not
-exist yet. See the [roadmap](ROADMAP.md). MIT licensed.
+Early. Attacks, guards, aerials, floating fighters and expressions (`[[face]]`) work, with smear
+data for the game to draw; locomotion does not exist yet. Characters and parts are newer and
+rougher than motions. See the [roadmap](ROADMAP.md). MIT licensed.
