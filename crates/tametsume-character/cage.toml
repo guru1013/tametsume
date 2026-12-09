@@ -37,7 +37,7 @@ height = 1.62
 heads = 7.4
 hip_joint = 0.55
 knee_joint = 0.32
-shoulders = 1.0
+shoulders = 0.97
 hips = 1.0
 arm = 1.0
 neck = 1.0
@@ -54,7 +54,7 @@ waist = { y = 0.657, width = 188, front = 67, back = 59 }
 underbust = { y = 0.712, width = 196, front = 77, back = 70 }
 bust = { y = 0.748, width = 198, front = 84, back = 76 }
 chest = { y = 0.770, width = 190, front = 80, back = 70 }
-shoulder = { y = 0.808, width = 334, front = 54, back = 60 }
+shoulder = { y = 0.808, width = 312, front = 52, back = 58 }
 neck_base = { y = 0.836, width = 100, front = 44, back = 48 }
 neck = { y = 0.862, width = 88, front = 46, back = 46 }
 
@@ -69,12 +69,12 @@ shin = { at = 0.62, front = 29, back = 40, inner = 31, outer = 30 }
 ankle = { at = 0.9, front = 27, back = 24, inner = 25, outer = 23 }
 
 [preset.arm_loop]
-upper_arm = { at = 0.4, front = 38, back = 39, inner = 33, outer = 46 }
-arm_low = { at = 0.75, front = 33, back = 32, inner = 30, outer = 32 }
-elbow = { at = 0.0, front = 29, back = 33, inner = 29, outer = 29 }
-forearm = { at = 0.22, front = 35, back = 31, inner = 33, outer = 34 }
-forearm_low = { at = 0.6, front = 29, back = 27, inner = 28, outer = 25 }
-wrist = { at = 0.97, front = 23, back = 23, inner = 17, outer = 18 }
+upper_arm = { at = 0.4, front = 34, back = 35, inner = 30, outer = 37 }
+arm_low = { at = 0.75, front = 30, back = 29, inner = 27, outer = 29 }
+elbow = { at = 0.0, front = 27, back = 30, inner = 27, outer = 27 }
+forearm = { at = 0.22, front = 32, back = 29, inner = 30, outer = 31 }
+forearm_low = { at = 0.6, front = 27, back = 25, inner = 26, outer = 23 }
+wrist = { at = 0.97, front = 22, back = 22, inner = 16, outer = 17 }
 
 [preset.bust]
 spacing = 58
@@ -165,7 +165,7 @@ waist = { y = 0.660, width = 192, front = 68, back = 58 }
 underbust = { y = 0.714, width = 200, front = 82, back = 70 }
 bust = { y = 0.750, width = 204, front = 90, back = 77 }
 chest = { y = 0.773, width = 196, front = 78, back = 71 }
-shoulder = { y = 0.811, width = 344, front = 54, back = 60 }
+shoulder = { y = 0.811, width = 322, front = 52, back = 58 }
 
 [preset.leg]
 thigh_top = { front = 88, back = 102, inner = 72, outer = 80 }

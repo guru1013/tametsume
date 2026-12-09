@@ -559,7 +559,7 @@ fn trunk_point(r: &Ring, k: usize, height: f32, square: f32) -> Vec3 {
 /// at the `bust` loop (the apex), a slope above it into the chest.
 fn bust_share(ring: &str) -> f32 {
     match ring {
-        "underbust" => 0.3,
+        "underbust" => 0.15,
         "bust_low" => 0.72,
         "bust" => 1.0,
         "chest" => 0.96,
@@ -578,9 +578,10 @@ fn bust_lift(b: &Bust, p: Vec3, share: f32) -> f32 {
     let (x, spacing) = (p.x.abs(), b.spacing / 1000.0);
     let across = if x < spacing {
         let t = 1.0 - x / spacing;
-        // On the midline every loop carries at most half the projection, so the valley runs
-        // down between the two sides without a fold of its own under the cleavage.
-        let middle = share.min(0.5) / share;
+        // On the midline every loop carries 0.3 to 0.5 of the projection, so the valley runs
+        // down between the two sides without a fold of its own under the cleavage: the fold is
+        // under each side only.
+        let middle = share.min(0.5).max(0.3) / share;
         1.0 - (1.0 - middle) * t * t
     } else {
         let dx = (x - spacing) / (b.size / 1000.0);

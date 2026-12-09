@@ -443,6 +443,10 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
 }
 
 const EXTRA: usize = 40;
+/// Rounds more at the hips alone.
+const HIP_EXTRA: usize = 60;
+/// The power the hips' share of the thighs is bent by: 1 - (1 - share)^HIP_BEND.
+const HIP_BEND: f32 = 2.0;
 /// Half the width, metres, over which the skin between the thighs goes from one leg to the other.
 const SPLIT: f32 = 0.035;
 
@@ -474,16 +478,34 @@ pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, 
         .iter()
         .map(|p| [L_UPPER_ARM, R_UPPER_ARM, L_UPPER_LEG, R_UPPER_LEG].iter().any(|&b| p.distance(j[b]) < 0.16))
         .collect();
-    for round in 0..16 + EXTRA {
+    // The hips turn furthest of all: a knee raised to the chest folds the groin past a right
+    // angle, and the skin there folds over itself unless the change of bone is spread wider still.
+    let hip: Vec<bool> = soup.p.iter().map(|p| [L_UPPER_LEG, R_UPPER_LEG].iter().any(|&b| p.distance(j[b]) < 0.16)).collect();
+    for round in 0..16 + EXTRA + HIP_EXTRA {
         let old = w.clone();
         for (i, row) in w.iter_mut().enumerate() {
-            if near[i].is_empty() || (round >= 16 && !wide[i]) {
+            if near[i].is_empty() || (round >= 16 && !wide[i]) || (round >= 16 + EXTRA && !hip[i]) {
                 continue;
             }
             for (k, v) in row.iter_mut().enumerate() {
                 let mean = near[i].iter().map(|&o| old[o as usize][k]).sum::<f32>() / near[i].len() as f32;
                 *v = 0.5 * old[i][k] + 0.5 * mean;
             }
+        }
+    }
+    // Smoothed, the thighs' share at the hips rises evenly, and an evenly blended groin turns
+    // half way with a raised knee: the thigh's top flattens into a straight line and meets the
+    // belly in a sharp crease. Bent toward the thigh, the skin goes over to it sooner and keeps
+    // its round top; the change of bone gathers at the crease.
+    for (row, h) in w.iter_mut().zip(&hip) {
+        let legs: f32 = (0..4).map(|k| row[L_UPPER_LEG + k] + row[R_UPPER_LEG + k]).sum();
+        if !*h || legs <= 1e-4 || legs >= 1.0 - 1e-4 {
+            continue;
+        }
+        let bent = 1.0 - (1.0 - legs).powf(HIP_BEND);
+        for (b, v) in row.iter_mut().enumerate() {
+            let leg = (L_UPPER_LEG..L_UPPER_LEG + 4).contains(&b) || (R_UPPER_LEG..R_UPPER_LEG + 4).contains(&b);
+            *v *= if leg { bent / legs } else { (1.0 - bent) / (1.0 - legs) };
         }
     }
     // Smoothing also carries the arms' weights in over the chest, which the arms do not move:
