@@ -2374,9 +2374,13 @@ impl Skin {
     pub fn left_arm_distance(&self, p: Vec3, reach: f32) -> f32 {
         match self.left_arm.nearest(p, reach) {
             None => self.left_arm.far(p).max(reach),
-            // Inside where the skin nearest is the arm's.
+            // Inside where the skin nearest is the arm's, and anywhere inside the skin but
+            // outside the trunk's: under the arm, where the skin nearest may be the trunk's,
+            // the sign would otherwise flip a few millimetres under the fold and raise a false
+            // surface there. The sign changes only on the trunk's skin, which its cloth covers.
             Some((_, d)) => {
-                let own = self.full.inside(p) && self.full.nearest(p, d + 1e-4).is_some_and(|(t, _)| self.arm[t][0] > 0.5);
+                let own = self.full.inside(p)
+                    && (self.full.nearest(p, d + 1e-4).is_some_and(|(t, _)| self.arm[t][0] > 0.5) || self.trunk_skin_distance(p, reach) > 0.0);
                 if own { -d } else { d }
             }
         }

@@ -267,6 +267,11 @@ pub fn left(p: Vec3) -> Vec3 {
 }
 
 impl Form {
+    /// Whether the body is a subdivision cage rather than the mannequin's lofts.
+    pub fn on_cage(&self) -> bool {
+        self.cage.is_some()
+    }
+
     pub fn new(wearer: &Wearer) -> Result<Form, String> {
         let joint = |name: &str| wearer.joint(name).ok_or_else(|| format!("no joint `{name}`"));
         let [trunk, arm, leg, foot] = wearer.body.lofts.clone();

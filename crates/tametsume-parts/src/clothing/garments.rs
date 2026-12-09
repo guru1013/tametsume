@@ -440,7 +440,17 @@ impl Tailor<'_> {
         let field = over(own, &self.layers, true);
         let (cut, ..) = self.arm_cut(end, true);
         let (low, high) = self.bounds_arm();
-        let mesh = clip(&net(&field, self.axes(low, high, 0.0145, None, false, false)), &*cut);
+        let mut mesh = clip(&net(&field, self.axes(low, high, 0.0145, None, false, false)), &*cut);
+        if self.form.on_cage() {
+            // A cage's arm field changes sign inside the skin under the arm, where the skin
+            // nearest turns from the arm's to the trunk's; a grid cell over that step leaves
+            // corners inside the arm, off the cloth's surface. Each is walked out onto it from
+            // the inside, where the field is smooth: cloth on its surface lies outside the arm.
+            let form = self.form.clone();
+            for p in mesh.positions.iter_mut().filter(|p| form.arm(**p) < -0.001) {
+                *p = project(&*field, *p, 0.0);
+            }
+        }
         let cuff = band(&mesh, &field, &*cut, if spec.collar == Collar::None { 0.009 } else { 0.022 }, 0.002);
         let mut folds = Mesh::default();
         if spec.folds > 0.0 && spec.kind != Kind::Bodysuit {
@@ -785,10 +795,38 @@ impl Tailor<'_> {
         };
         let composed = over(own, &self.layers, false);
         let crotch = form.crotch;
-        // The two legs are kept apart, or lifting one would drag the other.
+        // The two legs are kept apart, or lifting one would drag the other. A cage's crotch is
+        // a rounded saddle, not a notch: a slot cut level 4 mm under its lowest point would
+        // leave cloth thinner than the grid under the rest of it, and a hole. There the slot
+        // follows the saddle front to back, 8 mm (more than a grid cell) above the cloth's
+        // underside, and no higher than 4 mm under the skin.
+        let saddle: Option<(Vec<f32>, f32)> = form.on_cage().then(|| {
+            let gap = (off + form.ease(vec3(0.0, crotch, 0.0)) - 0.008).max(0.004);
+            let low = (0..=64).map(|k| {
+                let z = -0.08 + k as f32 * 0.0025;
+                let mut y = crotch + 0.08;
+                if form.body(vec3(0.0, y, z)) >= 0.0 {
+                    return crotch - 0.004;
+                }
+                while y > crotch - 0.05 && form.body(vec3(0.0, y - 0.001, z)) < 0.0 {
+                    y -= 0.001;
+                }
+                (y - gap).min(crotch + 0.05)
+            }).collect();
+            (low, gap)
+        });
         let field: Field = Arc::new(move |p| {
             let d = composed(p);
-            if p.y < crotch - 0.004 { d.max(0.0035 - p.x.abs()) } else { d }
+            let top = match &saddle {
+                Some((low, _)) => {
+                    let k = ((p.z + 0.08) / 0.0025).clamp(0.0, 64.0);
+                    let (a, t) = ((k as usize).min(63), k.fract());
+                    let at = if k >= 64.0 { low[64] } else { low[a] * (1.0 - t) + low[a + 1] * t };
+                    at.max(crotch - 0.004)
+                }
+                None => crotch - 0.004,
+            };
+            if p.y < top { d.max(0.0035 - p.x.abs()) } else { d }
         });
         let waist = if suit { None } else { Some(self.waist(spec.rise)) };
         let hem_cut: Cut = Arc::new(move |p| p.y - hem);

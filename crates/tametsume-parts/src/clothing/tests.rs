@@ -810,3 +810,140 @@ fn hem_ragged_fires_on_the_unevened_walk_and_the_shipped_hem_is_even() {
     let v = verdict(&outfit, &w, &["walk"]);
     assert!(!fired(&v, "hem_ragged"), "{:?}", v.issues.iter().map(|i| (&i.code, &i.message)).collect::<Vec<_>>());
 }
+
+/// Cloth corners near a point (`PART_AT=x,y,z`), printed.
+#[test]
+#[ignore = "prints what to look at"]
+fn near_debug() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let at: Vec<f32> = std::env::var("PART_AT").unwrap().split(',').map(|v| v.parse().unwrap()).collect();
+    let at = glam::vec3(at[0], at[1], at[2]);
+    let (outfit, _w) = outfit_of(&text, &body);
+    let form = &outfit.form;
+    eprintln!("crotch {:.4} body {:.4} leg {:.4}", form.crotch, form.body(at), form.leg(at));
+    for s in &outfit.sheets {
+        for (i, &p) in s.mesh.positions.iter().enumerate() {
+            if p.distance(at) < 0.03 {
+                let n = s.mesh.normals[i];
+                eprintln!("{} p {:.4} {:.4} {:.4} n {:.2} {:.2} {:.2} body {:.4}", s.name, p.x, p.y, p.z, n.x, n.y, n.z, form.body(p));
+            }
+        }
+    }
+    for k in 0..12 {
+        let y = at.y - k as f32 * 0.003;
+        eprintln!("x0 y {:.3} z {:.3} body {:.4}", y, at.z, form.body(glam::vec3(0.0, y, at.z)));
+    }
+}
+
+/// Edges shared by three triangles once welded, printed with their sheets.
+#[test]
+#[ignore = "prints what to look at"]
+fn loose_debug() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let (outfit, _w) = outfit_of(&text, &body);
+    for g in 0..outfit.garments.len() {
+        let sheets: Vec<&garments::Sheet> = outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth).collect();
+        let every: Vec<glam::Vec3> = sheets.iter().flat_map(|s| s.mesh.positions.iter().copied()).collect();
+        let joined = shell::weld_map(&every, garments::WELD);
+        let mut edges: std::collections::HashMap<(u32, u32), Vec<(usize, glam::Vec3)>> = Default::default();
+        let mut offset = 0;
+        for (si, s) in sheets.iter().enumerate() {
+            for t in s.mesh.indices.chunks(3) {
+                let w: Vec<u32> = (0..3).map(|k| joined[offset + t[k] as usize]).collect();
+                if w[0] == w[1] || w[1] == w[2] || w[0] == w[2] {
+                    continue;
+                }
+                for k in 0..3 {
+                    let (a, b) = (w[k], w[(k + 1) % 3]);
+                    let mid = (s.mesh.positions[t[k] as usize] + s.mesh.positions[t[(k + 1) % 3] as usize]) / 2.0;
+                    edges.entry((a.min(b), a.max(b))).or_default().push((si, mid));
+                }
+            }
+            offset += s.mesh.positions.len();
+        }
+        for list in edges.values().filter(|l| l.len() > 2) {
+            let names: Vec<&str> = list.iter().map(|(si, _)| sheets[*si].name.as_str()).collect();
+            let m = list[0].1;
+            eprintln!("g{} {:.4} {:.4} {:.4} {:?}", g + 1, m.x, m.y, m.z, names);
+        }
+    }
+}
+
+/// The body distance of a top's cloth by height and quarter, printed (`PART_GARMENT` is 1-based).
+#[test]
+#[ignore = "prints what to look at"]
+fn hem_debug() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let g: usize = std::env::var("PART_GARMENT").unwrap().parse::<usize>().unwrap() - 1;
+    let (outfit, _w) = outfit_of(&text, &body);
+    let form = &outfit.form;
+    let pts: Vec<glam::Vec3> = outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth && !s.drape && !s.arm).flat_map(|s| s.mesh.positions.iter().copied()).collect();
+    let low = pts.iter().fold(f32::MAX, |m, p| m.min(p.y));
+    eprintln!("low {low:.3} waist {:.3} hips {:.3} crotch {:.3}", form.spine.y, form.leg_line[0].y, form.crotch);
+    let mut y = low + 0.005;
+    while y < form.spine.y + 0.03 {
+        let mut row = format!("y {y:.3}");
+        for k in 0..4 {
+            let mut near: Vec<f32> = pts.iter().filter(|p| (p.y - y).abs() < 0.012 && form.arm(**p) > 0.05 && ((garments::theta_of(**p) / (std::f32::consts::TAU / 4.0) + 0.5).floor() as usize) % 4 == k).map(|p| form.body(*p)).collect();
+            near.sort_by(|a, b| a.total_cmp(b));
+            if near.len() >= 12 {
+                row += &format!("  q{k} {:.4}", near[near.len() * 4 / 5]);
+            }
+        }
+        // What lies under it: every other garment's cloth near the same height, at its 80th percentile.
+        for (h, _) in outfit.garments.iter().enumerate().filter(|(h, _)| *h < g) {
+            let mut near: Vec<f32> = outfit.sheets.iter().filter(|s| s.garment == h && s.role == Role::Cloth && !s.arm).flat_map(|s| s.mesh.positions.iter()).filter(|p| (p.y - y).abs() < 0.012 && form.arm(**p) > 0.05 && (garments::theta_of(**p) / (std::f32::consts::TAU / 4.0) + 0.5).floor() as usize % 4 == 0).map(|p| form.body(*p)).collect();
+            near.sort_by(|a, b| a.total_cmp(b));
+            if near.len() >= 12 {
+                row += &format!("  g{} {:.4}", h + 1, near[near.len() * 4 / 5]);
+            }
+        }
+        eprintln!("{row}");
+        y += 0.01;
+    }
+}
+
+/// Cloth corners whose weights differ from the skin straight under them, printed (`PART_GARMENT`
+/// is 1-based).
+#[test]
+#[ignore = "prints what to look at"]
+fn weights_debug() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let g: usize = std::env::var("PART_GARMENT").unwrap().parse::<usize>().unwrap() - 1;
+    let (outfit, w) = outfit_of(&text, &body);
+    let form = &outfit.form;
+    let b = checks::Body::new(&w, form);
+    let l1 = |a: &form::Weights, c: &form::Weights| {
+        let mut m: std::collections::BTreeMap<u8, f32> = Default::default();
+        for &(i, v) in a.iter() {
+            *m.entry(i).or_default() += v;
+        }
+        for &(i, v) in c.iter() {
+            *m.entry(i).or_default() -= v;
+        }
+        m.values().map(|v| v.abs()).sum::<f32>()
+    };
+    let mut shown = 0;
+    for s in outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth && !s.arm) {
+        for (i, &p) in s.mesh.positions.iter().enumerate() {
+            if p.y < 1.15 || p.x > 0.0 {
+                continue;
+            }
+            // The skin sample nearest the cloth corner.
+            let near = b.samples.iter().min_by(|a, c| a.p.distance(p).total_cmp(&c.p.distance(p))).unwrap();
+            let diff = l1(&s.weights[i], &near.w);
+            if diff > 0.12 && shown < 40 {
+                shown += 1;
+                let q = form.skin_point(p, false);
+                eprintln!(
+                    "{} p {:.3} {:.3} {:.3} skin {:.3} {:.3} {:.3} at {:.4} | point {:.3} {:.3} {:.3} | diff {:.2} share cloth {:.2} skin {:.2} | {:?} vs {:?}",
+                    s.name, p.x, p.y, p.z, near.p.x, near.p.y, near.p.z, near.p.distance(p), q.x, q.y, q.z, diff, form.arm_share(q), form.arm_share(near.p), s.weights[i], near.w
+                );
+            }
+        }
+    }
+}
