@@ -127,7 +127,7 @@ the default: standing straight, arms down, sword in the right hand.
 | `right_hand`, `left_hand` | wrist position. `left_hand` is ignored while `two_handed` |
 | `right_elbow`, `left_elbow` | direction the elbow points: `[0.8, -0.6, -0.4]` is out, down and back. For the left arm "out" is a negative first number |
 | `blade` | direction the weapon points from the grip |
-| `grip` | degrees between the weapon hand's forearm and the weapon (its handle end when `[weapon] reversed`), 30 to 150. The solver swings the elbow and rolls the forearm to reach it instead of bending the wrist. Left out, the solver picks the grip itself: 30 to 50 in a guard or at the hit, as a kendo guard holds it. Captured katana cuts swing through 45 to 108 (median 78); write about 80 where the handle would otherwise point back along the forearm into the body |
+| `grip` | degrees between the weapon hand's forearm and the weapon (its handle end when `[weapon] reversed`), 30 to 150, or 20 to 150 in a `carry`. The wrist's ulnar bend runs out first: at `lean` 15 a fist holds no less than about 30, and asking for less gets that. The solver swings the elbow and rolls the forearm to reach it instead of bending the wrist. Left out, the solver picks the grip itself: 30 to 50 in a guard or at the hit, as a kendo guard holds it. Captured katana cuts swing through 45 to 108 (median 78); write about 80 where the handle would otherwise point back along the forearm into the body |
 | `arms` | `"floor"` (default) or `"chest"`. With `"chest"` this pose's `right_hand`, `left_hand`, elbow hints and `blade` are written as seen from the chest of a body standing straight (the chest is 1.22 m up; a hand at `[0.3, 1.1, 0.4]` is out to the right and in front of it): dropping `hips` or turning `hips_turn` and `chest_turn` then carries the arms along instead of leaving the hands where they were over the floor. The report's `keys` gives every key's hands seen from the chest, so a floor-written pose can be copied over |
 | `left_knee`, `right_knee` | direction a knee points, as the elbow hints do. Left out, the knee points forward and a little toward its foot; a deep lunge's back knee wants down and in, `[-0.2, -0.8, 0.3]` for the right |
 | `left_blade` | the second sword (`kind = "dual"`) |
@@ -191,7 +191,7 @@ ordinary one. clip.json's `weapon` says `reversed`.
 `punch`, `guard`, `hit_react`, `dash`, `carry`, `idle`, `dance`, `hammer_smash`; left out,
 `default`). `carry` is a walk, run or dash cycle with a sword in hand: no blow, the feet not
 judged for sliding (the game moves the root), and the blade kept at least 15 degrees off the
-forearm, since arm and sword in one line cannot be held. It
+forearm, since arm and sword in one line cannot be held. A carry may write `grip` down to 20. It
 picks the profile in `crates/tametsume/profiles/` the motion is judged by: which checks apply and
 their limits, each with what it rests on. `--kind` and `--profile file.toml` override it from the
 command line.

@@ -106,7 +106,9 @@ it keeps creeping (`drift`).
   fires. An ordinary fist sends the blade out by the thumb and the butt under the little finger.
 - A walk, run or dash holding a sword is `kind = "carry"`. Arm and sword in one straight line
   cannot be held: carried, the arm hangs about 20 degrees off the body and the sword about 40.
-  Below 15 degrees between forearm and blade `grip_off` fires.
+  Below 15 degrees between forearm and blade `grip_off` fires. A carry may write `grip = 20`;
+  at `lean` 15 the wrist stops near 30, which from the side reads as about 20
+  (`motions/anime/move/run_carry_20.toml`).
 
 ## Say what the motion is: `kind`
 

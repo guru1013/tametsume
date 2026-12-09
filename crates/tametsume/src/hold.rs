@@ -272,6 +272,20 @@ mod tests {
     }
 
     #[test]
+    fn a_carry_may_write_grip_20_and_no_other_kind_may() {
+        let text = std::fs::read_to_string(motion("anime/move/run_carry_20.toml")).unwrap();
+        let clip = compile(&text);
+        // The wrist runs out of ulnar bend first: at lean 15 the fist holds about 30.
+        let grip = crate::check::check(&clip, None).grip.unwrap().blade_forearm_deg;
+        assert!(grip[0] >= 27.0 && grip[2] <= 36.0, "{grip:?}");
+        assert!(crate::check::check(&clip, None).issues.iter().all(|i| i.level == "hint"));
+        let cut = text.replace("kind = \"carry\"", "kind = \"katana_cut\"");
+        let spec: crate::spec::MotionSpec = toml::from_str(&cut).unwrap();
+        let refused = crate::compile::compile(&spec, &Skeleton::default(), None).err().expect("grip 20 accepted outside a carry");
+        assert!(refused.contains("between 30 and 150"), "{refused}");
+    }
+
+    #[test]
     fn a_carry_with_arm_and_blade_in_line_is_caught() {
         let path = motion("anime/move/run_carry.toml");
         let clip = crate::load(&path, &Skeleton::default(), &[]).unwrap().clip;
@@ -301,3 +315,4 @@ mod tests {
         assert!(found.message.starts_with("guard:"), "{}", found.message);
     }
 }
+
