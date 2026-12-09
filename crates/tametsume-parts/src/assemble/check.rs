@@ -256,6 +256,105 @@ pub fn loose_skin(l: &Loaded) -> Vec<Issue> {
     ))]
 }
 
+/// A weapon's frame arrows (point, edge, flat: `show_frame`) are drawn for its own sheet, never
+/// worn by a character in the game.
+pub fn gizmos(l: &Loaded) -> Vec<Issue> {
+    let found: Vec<String> = l.meshes.iter().filter(|m| ["_frame_point", "_frame_edge", "_frame_flat"].iter().any(|k| m.name.contains(k))).map(|m| m.name.clone()).collect();
+    if found.is_empty() {
+        return Vec::new();
+    }
+    vec![error("gizmo_in_model", format!("{} are a weapon's frame arrows, drawn for checking it, and show in the game as coloured sticks at the hand; leave them out", list(&found)))]
+}
+
+/// A piece written twice, the copy shifted by less than half its own size: a ghost of it shows
+/// beside it (a second blade a few centimetres off the real one), or the two flicker where they
+/// overlap. Repeats spaced further apart (bands, rivets, wraps) are a design, not a copy.
+pub fn doubled(l: &Loaded) -> Vec<Issue> {
+    // Each mesh's connected pieces: (mesh, vertices in order, triangles in the piece's own
+    // numbering, each turned to start at its least corner and the list sorted).
+    let mut pieces: Vec<(usize, Vec<usize>, Vec<[u32; 3]>)> = Vec::new();
+    for (mi, m) in l.meshes.iter().enumerate() {
+        let n = m.positions.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn root(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                p[i] = p[p[i]];
+                i = p[i];
+            }
+            i
+        }
+        for t in m.indices.chunks_exact(3) {
+            let a = root(&mut parent, t[0] as usize);
+            for &v in &t[1..] {
+                let b = root(&mut parent, v as usize);
+                parent[b] = a;
+            }
+        }
+        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+        for i in 0..n {
+            let r = root(&mut parent, i);
+            groups.entry(r).or_default().push(i);
+        }
+        let mut local = vec![0u32; n];
+        for verts in groups.values() {
+            for (k, &v) in verts.iter().enumerate() {
+                local[v] = k as u32;
+            }
+        }
+        let mut tris: std::collections::HashMap<usize, Vec<[u32; 3]>> = Default::default();
+        for t in m.indices.chunks_exact(3) {
+            let c = [local[t[0] as usize], local[t[1] as usize], local[t[2] as usize]];
+            let first = (0..3).min_by_key(|&k| c[k]).unwrap();
+            tris.entry(root(&mut parent, t[0] as usize)).or_default().push([c[first], c[(first + 1) % 3], c[(first + 2) % 3]]);
+        }
+        for (r, verts) in groups {
+            let mut t = tris.remove(&r).unwrap_or_default();
+            t.sort_unstable();
+            pieces.push((mi, verts, t));
+        }
+    }
+    let size = |mi: usize, v: &[usize]| {
+        let ps = &l.meshes[mi].positions;
+        let (lo, hi) = v.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), &i| (lo.min(ps[i]), hi.max(ps[i])));
+        (hi - lo).length()
+    };
+    let mut by_shape: std::collections::HashMap<(usize, usize), Vec<usize>> = Default::default();
+    for (k, (mi, v, t)) in pieces.iter().enumerate() {
+        if !t.is_empty() && v.len() >= 8 && size(*mi, v) >= 0.03 {
+            by_shape.entry((v.len(), t.len())).or_default().push(k);
+        }
+    }
+    let mut found: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for group in by_shape.values() {
+        for (x, &a) in group.iter().enumerate() {
+            for &b in &group[x + 1..] {
+                let ((ma, va, ta), (mb, vb, tb)) = (&pieces[a], &pieces[b]);
+                // Wound the same way: the inner face of a sheet with thickness is wound the other.
+                if ta != tb {
+                    continue;
+                }
+                let (pa, pb) = (&l.meshes[*ma].positions, &l.meshes[*mb].positions);
+                let shift = pb[vb[0]] - pa[va[0]];
+                if !va.iter().zip(vb).all(|(&i, &j)| (pb[j] - pa[i] - shift).length() < 0.001) {
+                    continue;
+                }
+                // The copy overlaps where the piece itself lies along the shift: fingers side by
+                // side, or the two faces of a thin sheet, do not.
+                let dir = shift.normalize_or_zero();
+                let (lo, hi) = va.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &i| (lo.min(pa[i].dot(dir)), hi.max(pa[i].dot(dir))));
+                let extent = size(*ma, va);
+                if shift.length() < 0.5 * extent && shift.length() < hi - lo && seen.insert((*ma, *mb)) {
+                    let names = if ma == mb { format!("`{}`", l.meshes[*ma].name) } else { format!("`{}` and `{}`", l.meshes[*ma].name, l.meshes[*mb].name) };
+                    found.push(format!("{names}: a {:.0} cm piece is there twice, {:.0} mm apart", extent * 100.0, shift.length() * 1000.0));
+                }
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().map(|f| error("doubled_mesh", format!("{f}; a copy of a piece shows as a ghost beside it or flickers through it. Write it once"))).collect()
+}
+
 /// Is `p` inside the closed mesh `tris`: an odd number of crossings of a ray going up.
 fn inside(p: Vec3, tris: &[[Vec3; 3]]) -> bool {
     let d = Vec3::new(0.0123, 1.0, 0.0071).normalize();
@@ -287,7 +386,7 @@ fn inside(p: Vec3, tris: &[[Vec3; 3]]) -> bool {
 
 /// The body's triangles hung on a grid over the ground plane, so a vertical ray meets only the
 /// few above or below it, and its vertices on a grid for the nearest.
-struct BodyGrid {
+pub(crate) struct BodyGrid {
     cell: f32,
     tris: Vec<[Vec3; 3]>,
     columns: std::collections::HashMap<(i32, i32), Vec<u32>>,
@@ -296,7 +395,7 @@ struct BodyGrid {
 }
 
 impl BodyGrid {
-    fn new(positions: &[Vec3], indices: &[u32]) -> BodyGrid {
+    pub(crate) fn new(positions: &[Vec3], indices: &[u32]) -> BodyGrid {
         let cell = 0.03;
         let tris: Vec<[Vec3; 3]> = indices.chunks(3).map(|t| [positions[t[0] as usize], positions[t[1] as usize], positions[t[2] as usize]]).collect();
         let at = |v: f32| (v / cell).floor() as i32;
@@ -317,15 +416,39 @@ impl BodyGrid {
         BodyGrid { cell, tris, columns, points: positions.to_vec(), nearby }
     }
 
-    fn inside(&self, p: Vec3) -> bool {
+    pub(crate) fn inside(&self, p: Vec3) -> bool {
         let key = ((p.x / self.cell).floor() as i32, (p.z / self.cell).floor() as i32);
         let Some(list) = self.columns.get(&key) else { return false };
         let tris: Vec<[Vec3; 3]> = list.iter().map(|&n| self.tris[n as usize]).collect();
         inside(p, &tris)
     }
 
+    /// The nearest body vertex.
+    pub(crate) fn nearest(&self, p: Vec3) -> Vec3 {
+        let at = |v: f32| (v / self.cell).floor() as i32;
+        let mut best = (f32::MAX, p);
+        for ring in 1..=4 {
+            for x in at(p.x) - ring..=at(p.x) + ring {
+                for y in at(p.y) - ring..=at(p.y) + ring {
+                    for z in at(p.z) - ring..=at(p.z) + ring {
+                        for &i in self.nearby.get(&(x, y, z)).into_iter().flatten() {
+                            let q = self.points[i as usize];
+                            if q.distance(p) < best.0 {
+                                best = (q.distance(p), q);
+                            }
+                        }
+                    }
+                }
+            }
+            if best.0 <= ring as f32 * self.cell {
+                break;
+            }
+        }
+        best.1
+    }
+
     /// Distance to the nearest body vertex: how deep a point inside is, to within a vertex spacing.
-    fn depth(&self, p: Vec3) -> f32 {
+    pub(crate) fn depth(&self, p: Vec3) -> f32 {
         let at = |v: f32| (v / self.cell).floor() as i32;
         let mut best = f32::MAX;
         for ring in 1..=4 {
@@ -357,14 +480,27 @@ pub fn clash(l: &Loaded, rest: &[Vec3; COUNT], clip: &Clip) -> (Vec<Issue>, Valu
     // (inside, depth, frame) at the worst frame of each part.
     let mut worst = vec![(0usize, 0.0f32, 0usize); parts.len()];
     let frames = clip.rotations.len();
+    // Scabbards and the like swing as the game's spring bones would.
+    let track = super::swing::track(l, clip);
     for frame in (0..frames).step_by(4).chain([frames - 1]) {
         let pose = forward(rest, clip, frame);
         let (placed, _) = skin_mesh(rest, &pose, body);
         let grid = BodyGrid::new(&placed, &body.indices);
-        for (slot, part) in worst.iter_mut().zip(&parts) {
-            let (at, _) = skin_mesh(rest, &pose, part);
+        let all = super::pose::posed_meshes(l, rest, &pose, &track, frame);
+        let posed: Vec<&Vec<Vec3>> = l.meshes.iter().zip(&all).filter(|(m, _)| PART_KINDS.iter().any(|k| m.name.starts_with(k))).map(|(_, p)| &p.0).collect();
+        // A held weapon lies in the closing hand: its grip inside the fingers is the grip, not a clash.
+        let hands = [(body::L_HAND, body::finger(0, 2, 2)), (body::R_HAND, body::finger(1, 2, 2))].map(|(a, b)| (pose.position[a], pose.position[b]));
+        let in_hand = |p: Vec3| hands.iter().any(|&(a, b)| {
+            let t = (p - a).dot(b - a) / (b - a).length_squared().max(1e-6);
+            p.distance(a + (b - a) * t.clamp(0.0, 1.0)) < 0.05
+        });
+        for ((slot, at), part) in worst.iter_mut().zip(posed).zip(&parts) {
+            let held = part.name.starts_with("weapon_") && part.swing.is_none() && !part.name.contains("_worn");
             let (mut count, mut deepest) = (0usize, 0.0f32);
-            for p in at {
+            for &p in at {
+                if held && in_hand(p) {
+                    continue;
+                }
                 if grid.inside(p) {
                     let depth = grid.depth(p);
                     if depth > CLASH_DEPTH {
@@ -441,6 +577,8 @@ pub fn at_rest(l: &Loaded) -> Vec<Issue> {
     issues.extend(weights(l));
     issues.extend(cracks(l));
     issues.extend(loose_skin(l));
+    issues.extend(doubled(l));
+    issues.extend(gizmos(l));
     if issues.iter().all(|i| i.code != "missing_bone") {
         issues.extend(neck_gap(l, None, "at rest"));
     }
@@ -702,6 +840,138 @@ fn near_bone(rest: &[Vec3; COUNT], p: Vec3) -> String {
     format!("{:.0} cm from {}, y = {:.2} m", d * 100.0, NAMES[i].trim_start_matches("J_Bip_"), p.y)
 }
 
+/// The drawn edge may face this far, degrees, from where the clip turns the weapon's edge.
+pub const EDGE_MOUNT_MAX: f32 = 10.0;
+
+/// A blade as written in the file: its rest tip and the way its cutting side faces at rest, read
+/// from the mesh (the convex side of a curve, else the edge band's side of the blade). `None`
+/// without a blade on the right hand.
+pub fn drawn_blade(l: &Loaded) -> Option<(Vec3, Vec3)> {
+    let rest = l.rest()?;
+    let meshes: Vec<(&LoadedMesh, Vec<Vec3>)> = blade_meshes(l).into_iter().map(|m| (m, m.positions.clone())).collect();
+    let (tip, bow, band) = blade_sides(&meshes, rest[body::R_HAND])?;
+    Some((tip, bow.or(band)?))
+}
+
+pub(crate) fn blade_meshes(l: &Loaded) -> Vec<&LoadedMesh> {
+    l.meshes.iter().filter(|m| m.name.starts_with("weapon_") && m.name.contains("_blade_") && m.joints.first().is_some_and(|j| j[0] == body::R_HAND)).collect()
+}
+
+/// A blade's tip, and the way its edge faces read two ways from where its vertices are: the
+/// side its curve bows to (a curved blade's edge is its convex side; none if it is straight)
+/// and the side its edge band lies on (opposite the spine, the mune).
+pub(crate) fn blade_sides(meshes: &[(&LoadedMesh, Vec<Vec3>)], hand: Vec3) -> Option<(Vec3, Option<Vec3>, Option<Vec3>)> {
+    let points: Vec<Vec3> = meshes.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+    if points.is_empty() {
+        return None;
+    }
+    let far = |a: &&Vec3, b: &&Vec3| a.distance(hand).total_cmp(&b.distance(hand));
+    let tip = *points.iter().max_by(far)?;
+    let mean = |p: &[Vec3]| p.iter().copied().sum::<Vec3>() / p.len().max(1) as f32;
+    // The middle of the blade's first section, not one corner of it.
+    let rough = (tip - hand).normalize_or_zero();
+    let first = points.iter().map(|p| (*p - hand).dot(rough)).fold(f32::MAX, f32::min);
+    let ring: Vec<Vec3> = points.iter().copied().filter(|p| (*p - hand).dot(rough) < first + 0.01).collect();
+    let base = mean(&ring);
+    let axis = (tip - base).normalize_or_zero();
+    let across = |v: Vec3| Some((v - axis * v.dot(axis)).normalize_or_zero()).filter(|v| *v != Vec3::ZERO);
+    // The point turns toward the spine; the body of the blade says where the edge faces.
+    let long = (tip - base).length();
+    let body_of = |p: &Vec3| (*p - base).dot(axis) < 0.8 * long;
+    let body: Vec<Vec3> = points.iter().copied().filter(body_of).collect();
+    let band: Vec<Vec3> = meshes.iter().filter(|(m, _)| m.name.ends_with("_edge")).flat_map(|(_, p)| p.iter().copied()).filter(body_of).collect();
+    let bow = mean(&points) - (tip + base) / 2.0;
+    let bow = bow - axis * bow.dot(axis);
+    let bowed = if bow.length() > 0.004 { across(bow) } else { None };
+    let banded = if band.is_empty() { None } else { across(mean(&band) - mean(&body)) };
+    Some((tip, bowed, banded))
+}
+
+/// The weapon's edge as the file draws it, frame by frame: how far it is from the clip's own
+/// edge, and from the way the tip travels (the edge should lead a cut).
+pub fn weapon_edge(l: &Loaded, clip: &Clip) -> (Vec<Issue>, Value) {
+    let (Some(rest), Some((tip, edge))) = (l.rest(), drawn_blade(l)) else { return (Vec::new(), json!(null)) };
+    let hand = rest[body::R_HAND];
+    let poses: Vec<Pose> = (0..clip.rotations.len()).map(|f| forward(&rest, clip, f)).collect();
+    let drawn = |f: usize| poses[f].rotation[body::R_HAND] * edge;
+    let tip_at = |f: usize| poses[f].position[body::R_HAND] + poses[f].rotation[body::R_HAND] * (tip - hand);
+    let base_at = |f: usize| poses[f].position[body::R_HAND];
+    // Against the tip's travel, where it moves across the blade fast enough to cut.
+    let travel = |f: usize| -> Option<(f32, f32)> {
+        let moved = tip_at(f) - tip_at(f.checked_sub(1)?);
+        let blade = (tip_at(f) - base_at(f)).normalize_or_zero();
+        let cross = moved - blade * moved.dot(blade);
+        if cross.length() < 0.6 * moved.length() || moved.length() * clip.fps < 8.0 {
+            return None;
+        }
+        let e = drawn(f) - blade * drawn(f).dot(blade);
+        Some((moved.length(), e.angle_between(cross).to_degrees()))
+    };
+    // Each frame, from the skinned blade itself: its convex side and its edge band against the
+    // clip's edge, both taken across the blade (a curved blade's chord leans a few degrees off
+    // the grip toward its spine).
+    let blades = blade_meshes(l);
+    let sides: Vec<(Option<f32>, Option<f32>)> = (0..poses.len())
+        .map(|f| {
+            let Some(e) = clip.edge.get(f) else { return (None, None) };
+            let posed: Vec<(&LoadedMesh, Vec<Vec3>)> = blades.iter().map(|m| (*m, skin_mesh(&rest, &poses[f], m).0)).collect();
+            let Some((tip, bow, band)) = blade_sides(&posed, poses[f].position[body::R_HAND]) else { return (None, None) };
+            let blade = (tip - poses[f].position[body::R_HAND]).normalize_or_zero();
+            let want = *e - blade * e.dot(blade);
+            (bow.map(|b| b.angle_between(want).to_degrees()), band.map(|b| b.angle_between(want).to_degrees()))
+        })
+        .collect();
+    let off_clip: Vec<f32> = sides.iter().map(|(bow, band)| bow.or(*band).unwrap_or(0.0)).collect();
+    let band_off: Vec<f32> = sides.iter().map(|(_, band)| band.unwrap_or(0.0)).collect();
+    let most = |v: &[f32]| v.iter().copied().enumerate().fold((0usize, 0.0f32), |w, (f, d)| if d > w.1 { (f, d) } else { w });
+    let worst = most(&off_clip);
+    let band_worst = most(&band_off);
+    let hits: Vec<Value> = clip.hits.iter().map(|&t| {
+        let at = (t * clip.fps).round() as usize;
+        let swing: Vec<(f32, f32)> = (at.saturating_sub(6).max(1)..=(at + 3).min(poses.len() - 1)).filter_map(travel).collect();
+        let fastest = swing.iter().map(|s| s.0).fold(0.0f32, f32::max);
+        let (sum, weight) = swing.iter().filter(|s| s.0 >= 0.6 * fastest).fold((0.0, 0.0), |(a, b), s| (a + s.0 * s.1, b + s.0));
+        json!({ "t": t, "edge_to_travel_deg": (weight > 0.0).then(|| (sum / weight).round()) })
+    }).collect();
+    let mut issues = Vec::new();
+    let (frame, off) = if band_worst.1 > worst.1 { band_worst } else { worst };
+    if !clip.edge.is_empty() && off > EDGE_MOUNT_MAX {
+        issues.push(error("edge_mount", format!("`{}` frame {frame}: the weapon's drawn edge faces {off:.0} degrees from where the clip turns its edge, so a cut leads with the flat or the back; mount it on the clip's `grip`", clip.name)));
+    }
+    let measures = json!({
+        "edge_off_clip_max_deg": { "degrees": worst.1, "frame": worst.0 },
+        "edge_band_off_clip_max_deg": { "degrees": band_worst.1, "frame": band_worst.0 },
+        "frames_measured": sides.iter().filter(|s| s.0.is_some() || s.1.is_some()).count(),
+        "hits": hits,
+        "per_frame_edge_to_travel_deg": (0..poses.len()).map(|f| travel(f).map(|t| t.1.round())).collect::<Vec<_>>(),
+    });
+    (issues, measures)
+}
+
+/// How far a held weapon's butt or tip may sit from where the clip put them before the
+/// motion's hands and body no longer fit it, metres.
+pub const WEAPON_SIZE_OFF: f32 = 0.05;
+
+/// The weapon drawn in the right hand against the one the clip was compiled for: a longer
+/// handle than the motion knew drives its butt into the belly, a longer blade into the floor.
+pub fn weapon_size(l: &Loaded, clip: &Clip) -> (Vec<Issue>, Value) {
+    let (Some(rest), Some((tip, _)), Some((length, handle))) = (l.rest(), drawn_blade(l), clip.held) else { return (Vec::new(), json!(null)) };
+    // The grip: the middle of the palm, where the motion tool holds a weapon.
+    let grip = rest[body::R_HAND].lerp(rest[body::finger(1, 2, 0)], 0.6);
+    let axis = (tip - grip).normalize_or_zero();
+    let held: Vec<Vec3> = l.meshes.iter().filter(|m| m.name.starts_with("weapon_") && m.swing.is_none() && m.joints.first().is_some_and(|j| j[0] == body::R_HAND)).flat_map(|m| m.positions.iter().copied()).collect();
+    let butt = held.iter().map(|p| -(*p - grip).dot(axis)).fold(0.0f32, f32::max);
+    let drawn = ((tip - grip).dot(axis), butt);
+    let mut issues = Vec::new();
+    if (drawn.1 - handle).abs() > WEAPON_SIZE_OFF || (drawn.0 - length).abs() > 2.0 * WEAPON_SIZE_OFF {
+        issues.push(Issue { level: "warning", code: "weapon_size", message: format!(
+            "`{}` was compiled for a weapon {:.0} cm to the tip and {:.0} cm to the butt; this model's is {:.0} and {:.0}, so its hands and body make room for the wrong one (a longer handle ends in the belly). Compile the motion with `--weapon <name>.weapon.toml`",
+            clip.name, length * 100.0, handle * 100.0, drawn.0 * 100.0, drawn.1 * 100.0
+        ) });
+    }
+    (issues, json!({ "clip_m": [length, handle], "model_m": [drawn.0, drawn.1] }))
+}
+
 /// Pose the file by a clip and judge it.
 pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
     let Some(rest) = l.rest() else { return Posed { issues: Vec::new(), measures: json!(null) } };
@@ -801,9 +1071,17 @@ pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
     }
     let (clashes, clash_table) = clash(l, &rest, clip);
     issues.extend(clashes);
+    let (edge_issues, edge_table) = weapon_edge(l, clip);
+    issues.extend(edge_issues);
+    let (size_issues, size_table) = weapon_size(l, clip);
+    issues.extend(size_issues);
+    let swinging = super::swing::measures(l, clip, &super::swing::track(l, clip));
     let measures = json!({
         "frames": clip.rotations.len(),
         "part_clash": clash_table,
+        "weapon_edge": edge_table,
+        "weapon_size": size_table,
+        "swinging": swinging,
         "edge_stretch_max": { "ratio": worst_stretch.0, "frame": worst_stretch.1, "at": near_bone(&rest, stretch_at) },
         "edge_squeeze_min": { "ratio": worst_squeeze.0, "frame": worst_squeeze.1, "at": near_bone(&rest, squeeze_at) },
         "skin_kept_near_joint": REGIONS.iter().zip(&worst_kept).map(|(r, k)| json!({ "region": r.0, "share": k.0, "frame": k.1 })).collect::<Vec<_>>(),

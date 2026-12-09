@@ -61,14 +61,14 @@ pub fn load_table(path: &Path, table: toml::Table, skeleton: &skeleton::Skeleton
 
 fn load_parsed(path: &Path, mut table: toml::Table, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32, top: bool) -> Result<Loaded, String> {
     let fail = |e: String| format!("{}: {e}", path.display());
-    if !set.is_empty() {
-        let feel = table.entry("feel").or_insert(toml::Table::new().into());
-        let feel = feel.as_table_mut().ok_or_else(|| fail("`feel` must be a table".into()))?;
-        for (name, value) in set {
-            // `--set leads=0` turns a switch off.
-            let value: toml::Value = if name == "leads" { (*value != 0.0).into() } else { (*value as f64).into() };
-            feel.insert(name.clone(), value);
-        }
+    for (name, value) in set {
+        // `weapon.handle` and the like: the weapon the character really holds (`--weapon`).
+        let (section, name) = name.split_once('.').filter(|(s, _)| *s == "weapon").unwrap_or(("feel", name));
+        let table = table.entry(section).or_insert(toml::Table::new().into());
+        let table = table.as_table_mut().ok_or_else(|| fail(format!("`{section}` must be a table")))?;
+        // `--set leads=0` turns a switch off.
+        let value: toml::Value = if name == "leads" { (*value != 0.0).into() } else { (*value as f64).into() };
+        table.insert(name.to_string(), value);
     }
     let spec: spec::MotionSpec = table.clone().try_into().map_err(|e: toml::de::Error| fail(e.to_string()))?;
     let previous = match &spec.after {

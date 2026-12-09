@@ -510,7 +510,9 @@ fn every_type_has_a_right_handed_unit_frame_with_sockets() {
             }
             assert!(f["sockets"][socket].is_array(), "{kind}: {socket}");
         }
-        assert!(part.pieces.iter().any(|p| p.name == "frame_point"), "{kind}");
+        // The arrows are for the check sheet, not the model a game draws.
+        assert!(part.pieces.iter().all(|p| !p.name.starts_with("frame_")), "{kind}");
+        assert!(crate::weapon::sheet_marks(&part, &w).iter().any(|p| p.name == "frame_point"), "{kind}");
     }
     let gun = build(&weapon("pistol", ""), &w).unwrap();
     assert!(gun.meta["frame"]["sockets"]["muzzle"].is_array());
@@ -518,7 +520,9 @@ fn every_type_has_a_right_handed_unit_frame_with_sockets() {
     assert!(katana.meta["frame"]["sockets"]["sheath_mouth"].is_array());
     assert_eq!(katana.meta["frame"]["double_edge"], false);
     assert_eq!(build(&weapon("greatsword", ""), &w).unwrap().meta["frame"]["double_edge"], true);
-    assert!(build(&weapon("warhammer", "show_frame = false"), &w).unwrap().pieces.iter().all(|p| !p.name.starts_with("frame_")));
+    let shown = build(&weapon("warhammer", "show_frame = true"), &w).unwrap();
+    assert!(shown.pieces.iter().any(|p| p.name.starts_with("frame_")));
+    assert!(crate::weapon::sheet_marks(&shown, &w).is_empty(), "not drawn twice");
 }
 
 #[test]

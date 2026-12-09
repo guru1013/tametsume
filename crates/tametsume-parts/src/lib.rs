@@ -262,7 +262,10 @@ pub fn build_text(text: &str, out: &Path) -> Result<Built, String> {
     let path = |suffix: &str| out.join(format!("{name}{suffix}"));
     let write = |p: &Path, b: &[u8]| std::fs::write(p, b).map_err(|e| format!("{}: {e}", p.display()));
     write(&path(".glb"), &output::glb(&part, &wearer)?)?;
-    write(&path(".sheet.png"), &output::sheet(&part, &wearer).png()?)?;
+    // The sheet is for checking: a weapon's frame arrows are drawn there, not built into the model.
+    let marks = weapon::sheet_marks(&part, &wearer);
+    let shown = Part { pieces: part.pieces.iter().cloned().chain(marks).collect(), ..Part::default() };
+    write(&path(".sheet.png"), &output::sheet(&shown, &wearer).png()?)?;
     write(&path(".part.json"), part.meta.to_string().as_bytes())?;
     let ok = part.issues.iter().all(|i| i.level != "error");
     let report = json!({

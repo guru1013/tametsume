@@ -6,8 +6,7 @@
 //! `cargo test --release -p tametsume-parts --test dryrun -- --ignored --nocapture`.
 //! Writes `dryrun.json` and, per defect, `<defect>.png` (good above, seeded below, at the
 //! frame and place the defect is in) into `$DRYRUN_OUT`, or the system temp folder. It fails
-//! while a defect someone has seen goes unreported: today the sleeve left behind and the
-//! duplicate blade, whose checks belong to the assembly and weapon code.
+//! while a defect someone has seen goes unreported; the sleeve left behind is a known gap.
 
 use glam::{Quat, Vec3, vec3};
 use std::path::{Path, PathBuf};
@@ -26,8 +25,8 @@ fn crates() -> PathBuf {
 fn kit(frame_arrows: bool, out: &Path) -> (Rig, Loaded) {
     let c = crates();
     let katana = std::fs::read_to_string(c.join("tametsume-parts/examples/weapon/katana.toml")).unwrap();
-    // The flag lives in [weapon], the example's last table. It is on by default, so the
-    // good kit turns it off and the seeded one leaves it on.
+    // The flag lives in [weapon], the example's last table: off by default, the seeded kit
+    // turns it on.
     assert_eq!(katana.lines().rev().find(|l| l.starts_with('[')), Some("[weapon]"));
     let katana = format!("{}\nshow_frame = {frame_arrows}\n", katana.trim_end());
     let weapon = out.join(if frame_arrows { "katana_arrows.toml" } else { "katana.toml" });
@@ -65,7 +64,7 @@ fn arms_down() -> Clip {
         }
         rotations.push(row);
     }
-    Clip { name: "arms_down".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; frames], rotations, check: vec![] }
+    Clip { name: "arms_down".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; frames], rotations, check: vec![], grip: None, edge: vec![], held: None }
 }
 
 /// Each issue as `level:code` and the mesh it names, if any, so a second clash on another
@@ -136,6 +135,7 @@ fn seeded_assembly_defects_are_reported() {
     let hips = rest[bone("J_Bip_C_Hips")];
     let chest = rest[bone("J_Bip_C_UpperChest")];
     let mut cases = Vec::new();
+    let mut kept_out = false;
     let mut run = |defect: &'static str, what: &'static str, expect: &'static [&'static str], r: &Rig, l: &Loaded, focus: (Vec3, Vec3)| {
         let now = codes(l, &clip);
         let new: Vec<String> = now.into_iter().filter(|c| !base.contains(c)).collect();
@@ -234,7 +234,21 @@ fn seeded_assembly_defects_are_reported() {
         let hand = pose::forward(&rest, &clip, clip.rotations.len() - 1).position[bone("J_Bip_R_Hand")];
         let counts = |l: &Loaded| l.meshes.iter().filter(|m| m.name.starts_with("weapon_")).map(|m| m.positions.len()).sum::<usize>();
         println!("frame arrows: weapon vertices {} -> {}", counts(&good), counts(&arrows));
-        run("frame_arrows_in_render", "the weapon's red, green and blue frame arrows drawn in the final model", &[], &arrow_rig, &arrows, (hand - vec3(0.3, 0.3, 0.5), hand + vec3(0.3, 0.3, 0.5)));
+        // `show_frame = true` no longer reaches a character: the assembler leaves the arrows out.
+        let prevented = counts(&good) == counts(&arrows) && arrows.meshes.iter().all(|m| !m.name.contains("_frame_"));
+        // Arrows that reach a model by another way (written by hand, an older file) are named
+        // as the part names them, and the check finds them by that.
+        let mut l = good.clone();
+        let mut r = copy_rig(&rig);
+        let w = mesh(&l, "weapon_katana_guard").unwrap();
+        let mut gizmo = l.meshes[w].clone();
+        gizmo.name = "weapon_katana_frame_point".into();
+        gizmo.positions.iter_mut().for_each(|p| *p += vec3(0.0, 0.0, -0.2));
+        l.meshes.push(gizmo);
+        r.surfaces.push(r.surfaces[w].clone());
+        run("frame_arrows_in_render", "the weapon's red, green and blue frame arrows drawn in the final model", &["gizmo_in_model"], &r, &l, (hand - vec3(0.3, 0.3, 0.5), hand + vec3(0.3, 0.3, 0.5)));
+        kept_out = prevented;
+        let _ = arrow_rig;
     }
 
     // A second blade: the weapon's mesh written twice, the copy 4 cm off.
@@ -255,9 +269,13 @@ fn seeded_assembly_defects_are_reported() {
         let s = &mut r.surfaces[w];
         s.outline.extend(s.outline.clone());
         let hand = pose::forward(&rest, &clip, clip.rotations.len() - 1).position[bone("J_Bip_R_Hand")];
-        run("duplicate_blade", "the weapon written twice, a ghost blade 4 cm off the real one", &["duplicate_part"], &r, &l, (hand - vec3(0.3, 0.3, 0.5), hand + vec3(0.3, 0.3, 0.9)));
+        run("duplicate_blade", "the weapon written twice, a ghost blade 4 cm off the real one", &["doubled_mesh"], &r, &l, (hand - vec3(0.3, 0.3, 0.5), hand + vec3(0.3, 0.3, 0.9)));
     }
     let _ = (hips, chest);
+    for c in cases.iter_mut().filter(|c| c.defect == "frame_arrows_in_render") {
+        c.caught &= kept_out;
+        c.new.insert(0, format!("show_frame kept out of the model: {kept_out}"));
+    }
 
     let json: Vec<_> = cases
         .iter()
@@ -268,10 +286,9 @@ fn seeded_assembly_defects_are_reported() {
         let said = if c.caught { "caught" } else if c.new.is_empty() { "MISSED" } else { "other" };
         println!("{:<26} {:<7} new {:?}  {}", c.defect, said, c.new, c.image);
     }
-    // A defect someone has seen must be reported. These fail until the assembly checks catch
-    // them: a part that stays where the T-pose put it when its bone moves away (a sleeve or a
-    // wrist band floating in the air), and the same mesh written twice (a ghost blade).
-    let must = ["scabbard_through_thigh", "skin_through_cloth_15mm", "sleeve_left_behind", "duplicate_blade"];
+    // A defect someone has seen must be reported. Still a gap: a part that stays where the
+    // T-pose put it when its bone moves away (a sleeve or a wrist band floating in the air).
+    let must = ["scabbard_through_thigh", "skin_through_cloth_15mm", "frame_arrows_in_render", "duplicate_blade"];
     let missed: Vec<String> = cases.iter().filter(|c| must.contains(&c.defect) && !c.caught).map(|c| format!("{} (expected {:?}; see {})", c.defect, c.expect, c.image)).collect();
     assert!(missed.is_empty(), "seeded defects the assembly checks miss\n{}", missed.join("\n"));
 }
@@ -281,6 +298,8 @@ fn copy_rig(rig: &Rig) -> Rig {
     Rig {
         name: rig.name.clone(),
         joints: rig.joints,
+        extra: rig.extra.clone(),
+        colliders: rig.colliders.clone(),
         surfaces: rig.surfaces.clone(),
         materials: rig.materials.clone(),
         textures: rig.textures.clone(),

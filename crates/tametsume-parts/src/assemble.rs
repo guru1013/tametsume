@@ -19,6 +19,7 @@ pub mod contour;
 pub mod check;
 pub mod hand;
 pub mod pose;
+pub mod swing;
 pub mod vrm;
 
 use crate::{BONES, Part, Piece};
@@ -47,7 +48,9 @@ parts = [\"scarf.toml\"]    # optional part files; each is built on this body
 `assemble --check model.vrm [--clip a.clip.json]...` judges a file already written.
 
 Writes <name>.vrm (VRM 0.x, the motion tool's 52 bones, T-pose, smooth weights), <name>.report.json
-and <name>.sheet.png. `tametsume <motion.toml> --skeleton <name>.vrm` then compiles motion for it;
+and <name>.sheet.png, and with a weapon <name>.weapon.toml.
+`tametsume <motion.toml> --skeleton <name>.vrm --weapon <name>.weapon.toml` then compiles motion for
+her and the weapon she really holds;
 give the resulting clip with --clip to pose the model by it, check it and draw it.
 
 Issues (error unless noted):
@@ -61,10 +64,24 @@ Issues (error unless noted):
   collapse        a joint's skin shrinks toward its centre once posed (shoulders, elbows, hips, knees, neck);
                   or folds over itself across one edge at a shoulder or hip; or the arms drag the chest's skin
   crotch_contour  seen from the front, the gap between the thighs has a step or a kink, not one clean arch or V
-  part_clash      (warning for hair) a part's vertices are inside the posed body deeper than 10 mm
+  doubled_mesh    a piece is written twice, the copy wound the same way and overlapping it: a ghost beside it
+  part_clash      (warning for hair) a part's vertices are inside the posed body deeper than 10 mm; a held
+                  weapon's vertices within the closing hand are its grip, not a clash
   crotch_height   (warning) the crotch is outside 0.48 to 0.55 of the height; the preset's legs set it
   fk_mismatch     posing the file does not put the right wrist where the clip says
+  weapon_size     (warning) the clip was compiled for another weapon: its handle 5 cm or its blade 10 cm
+                  off this model's; compile with --weapon <name>.weapon.toml
+  edge_mount      in some frame the skinned blade's edge (its convex side, or its edge band opposite the
+                  mune) faces more than 10 degrees from the edge the clip turns (clip.json `edge`), so
+                  cuts would lead with the flat or the back; the mount follows clip.json `grip`
   part            a part built with errors
+
+A weapon is mounted in the hand by the first clip's `grip`. A scabbard hangs from a bone of its
+own (`J_Sec_L_Scabbard`, a VRM spring bone kept off the legs by colliders), pushed out until it
+clears this body's hip; the sheets, the film
+and the checks swing it the way a game would. The report's `swinging` gives each clip's widest
+swing, its nearest pass to the legs and its lowest end; `weapon_edge` the drawn edge against
+the clip's and against the tip's travel at each hit.
 ";
 
 /// What an assembly file says.
@@ -135,10 +152,25 @@ pub struct Feeling {
     pub opens_mouth: bool,
 }
 
+/// A bone beyond the motion tool's, which the clips do not turn: a scabbard's, hanging from
+/// `parent` at `at` toward `end`. A game swings it as a VRM spring bone; the sheets swing it the
+/// same way (`swing`). Its index in a surface's joints is `COUNT` plus its place in `Rig::extra`.
+#[derive(Clone, Debug)]
+pub struct Extra {
+    pub name: String,
+    pub parent: usize,
+    pub at: Vec3,
+    pub end: Vec3,
+    pub spring: swing::Spring,
+}
+
 /// The finished model before it is written.
 pub struct Rig {
     pub name: String,
     pub joints: [Vec3; COUNT],
+    /// Bones of its own beyond the motion tool's, and the colliders that keep them off the legs.
+    pub extra: Vec<Extra>,
+    pub colliders: Vec<swing::Collider>,
     pub surfaces: Vec<Surface>,
     pub materials: Vec<Material>,
     pub textures: Vec<(&'static str, Image)>,
@@ -484,6 +516,19 @@ fn hand_mount(rest: &[Vec3; COUNT], clip: &pose::Clip) -> Option<(Vec3, f32)> {
     Some((mean, spread))
 }
 
+/// Where the weapon's point and edge face in the right hand's own frame, as the motion tool
+/// holds it: the clip's `grip` when it says, else the blade as measured (`mean`) with the edge on
+/// the knuckle side. A fist's knuckles face the way its fingers point at rest, the hand's +X in
+/// the T-pose, not the back of the hand (+Y): taking the back of the hand turned the edge a
+/// quarter turn off the way the motion swings it, so the flat led every cut.
+pub fn mount_axes(clip: &pose::Clip, mean: Vec3) -> (Vec3, Vec3) {
+    if let Some((point, edge)) = clip.grip {
+        return (point, (edge - point * edge.dot(point)).normalize_or(Vec3::X));
+    }
+    // As the tool turns its default edge onto the blade: the arc from level (-Z) to the blade.
+    (mean, Quat::from_rotation_arc(Vec3::NEG_Z, mean) * Vec3::X)
+}
+
 /// The same, with the weapon turned about the palm to lie as the clip holds it: its point along
 /// the blade the motion tool writes, its edge toward the knuckles.
 pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: f32, mount: Option<&pose::Clip>) -> Result<Rig, String> {
@@ -536,6 +581,8 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
         shift: head.shift,
         height: preset.height,
         notes: json!({}),
+        extra: Vec::new(),
+        colliders: Vec::new(),
     };
 
     // The head's own meshes, on the Head bone.
@@ -575,18 +622,65 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
     let mut worn_stance = json!(null);
     for (kind, name, part) in &parts {
         let errors: Vec<String> = part.issues.iter().filter(|i| i.level == "error").map(|i| format!("{}: {}", i.code, i.message)).collect();
-        if !errors.is_empty() {
+        if std::env::var("TAMETSUME_LENIENT").is_err() && !errors.is_empty() {
             return Err(format!("part `{name}` ({kind}) has errors: {}", errors.join("; ")));
         }
-        for piece in part.pieces.iter().filter(|p| !p.indices.is_empty()) {
-            let (mut positions, mut normals, skin) = to_t_pose(piece, &wearer, &rig.joints);
+        // A scabbard gets a bone of its own at its mouth, so it can swing from the belt or cords.
+        let mut hung: Vec<usize> = Vec::new();
+        // Each worn unit's sideways push off the hip: the part was fitted to the mannequin, whose
+        // hanging hand hides the hip from it, so its bands and mouth can sink into this body.
+        let mut off_hip = [Vec3::ZERO; 2];
+        if kind == "weapon" {
+            let body = &rig.surfaces[0];
+            let grid = check::BodyGrid::new(&body.positions, &body.indices);
+            for (unit, end) in ["_worn", "_worn2"].into_iter().enumerate() {
+                let points: Vec<Vec3> = part.pieces.iter().filter(|p| p.name.ends_with(end)).flat_map(|p| to_t_pose(p, &wearer, &rig.joints).0).collect();
+                let Some(side) = points.first().map(|p| p.x.signum()) else { continue };
+                for _ in 0..40 {
+                    let (deepest, at) = points.iter().map(|&p| p + off_hip[unit]).filter(|&p| grid.inside(p)).map(|p| (grid.depth(p), p)).fold((0.0f32, Vec3::ZERO), |a, b| if b.0 > a.0 { b } else { a });
+                    if deepest == 0.0 {
+                        break;
+                    }
+                    // Off the belly forward, off the hip sideways: the way out nearest the skin.
+                    let away = (grid.nearest(at) - at).with_y(0.0).normalize_or(vec3(side, 0.0, 0.0));
+                    off_hip[unit] += away * (deepest + 0.004).min(0.02);
+                }
+            }
+        }
+        if kind == "weapon" {
+            let shift = rig.joints[body::HIPS] - wearer.joint("hips").unwrap_or(rig.joints[body::HIPS]);
+            let point = |v: &Value| -> Option<Vec3> { Some(Vec3::new(v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32) + shift) };
+            for s in part.meta["scabbards"].as_array().into_iter().flatten() {
+                let (Some(at), Some(end)) = (point(&s["mouth"]), point(&s["end"])) else { continue };
+                let unit = s["unit"].as_u64().unwrap_or(0);
+                let push = off_hip[(unit as usize).min(1)];
+                let (at, end) = (at + push, end + push);
+                let side = if at.x < 0.0 { "L" } else { "R" };
+                let name = format!("J_Sec_{side}_Scabbard{}", if unit == 0 { String::new() } else { (unit + 1).to_string() });
+                hung.push(rig.extra.len());
+                rig.extra.push(Extra { name, parent: body::HIPS, at, end, spring: swing::Spring::carried(s["carry"].as_str().unwrap_or("belt")) });
+            }
+            if !hung.is_empty() && rig.colliders.is_empty() {
+                rig.colliders = swing::leg_colliders(&rig.joints, &rig.surfaces[0]);
+            }
+        }
+        // A weapon's frame arrows (`show_frame`) are for its own sheet and model, never a character's.
+        for piece in part.pieces.iter().filter(|p| !p.indices.is_empty() && !p.name.starts_with("frame_")) {
+            let (mut positions, mut normals, mut skin) = to_t_pose(piece, &wearer, &rig.joints);
+            let worn = if piece.name.ends_with("_worn") { Some(0) } else if piece.name.ends_with("_worn2") { Some(1) } else { None };
+            if let Some(u) = worn {
+                positions.iter_mut().for_each(|p| *p += off_hip[u]);
+            }
+            if let Some(&extra) = worn.and_then(|u| hung.get(u)) {
+                skin.iter_mut().for_each(|w| *w = [((COUNT + extra) as u8, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
+            }
             if kind == "weapon" && piece.bone == BONES.iter().position(|b| b.0 == "rightHand").unwrap_or(usize::MAX) {
                 if let (Some(clip), Some(frame)) = (mount, part.meta.get("frame")) {
                     let direction = |key: &str| -> Option<Vec3> {
                         let a = frame.get(key)?.as_array()?;
                         Some(Vec3::new(a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32))
                     };
-                    if let (Some(point), Some(edge), Some((want, spread))) = (direction("point"), direction("edge"), hand_mount(&rig.joints, clip)) {
+                    if let (Some(point), Some(edge), Some((mean, spread))) = (direction("point"), direction("edge"), hand_mount(&rig.joints, clip)) {
                         // Where the weapon's axes stand in the T-pose hand now, and where they should.
                         let hand = rig.joints[body::R_HAND];
                         let palm = wearer.joint("rightHand").unwrap_or(Vec3::ZERO);
@@ -594,9 +688,7 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
                         let t_middle = rig.joints[body::finger(1, 2, 0)];
                         let turn = Quat::from_rotation_arc((middle - palm).normalize_or(Vec3::NEG_Y), (t_middle - hand).normalize_or(Vec3::NEG_X));
                         let (now_point, now_edge) = (turn * point, turn * edge);
-                        // Knuckles face up in the T-pose (palm down); keep the edge across the point.
-                        let knuckles = Vec3::Y;
-                        let want_edge = (knuckles - want * knuckles.dot(want)).normalize_or(Vec3::Y);
+                        let (want, want_edge) = mount_axes(clip, mean);
                         let first = Quat::from_rotation_arc(now_point.normalize_or(Vec3::NEG_Z), want);
                         let rolled = (first * now_edge).normalize_or(Vec3::Y);
                         let roll = Quat::from_axis_angle(want, rolled.cross(want_edge).dot(want).atan2(rolled.dot(want_edge)));
@@ -610,7 +702,7 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
                             *n = q * *n;
                         }
                         mount_notes.retain(|n| n["part"] != json!(name));
-                        mount_notes.push(json!({ "part": name, "blade_spread_deg": spread, "blade_in_hand": want.to_array() }));
+                        mount_notes.push(json!({ "part": name, "blade_spread_deg": spread, "blade_in_hand": want.to_array(), "edge_in_hand": want_edge.to_array(), "from_clip_grip": clip.grip.is_some() }));
                     }
                 }
             }
@@ -648,6 +740,8 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
         "parts": part_notes,
         "weapon_mount": mount_notes,
         "stance": worn_stance,
+        "weapon_toml": parts.iter().find(|p| p.0 == "weapon").and_then(|p| p.2.meta["motion"]["weapon_toml"].as_str()),
+        "swinging": rig.extra.iter().map(|e| json!({ "bone": e.name, "at": e.at.to_array(), "end": e.end.to_array(), "spring": e.spring.to_json() })).collect::<Vec<_>>(),
         "triangles": rig.surfaces.iter().map(|s| s.indices.len() / 3).sum::<usize>(),
     });
     let _ = NAMES;
@@ -676,6 +770,12 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
     let file = |suffix: &str| out.join(format!("{}{suffix}", spec.name));
     let write = |p: &Path, b: &[u8]| std::fs::write(p, b).map_err(|e| format!("{}: {e}", p.display()));
     write(&file(".vrm"), &vrm::write(&rig)?)?;
+    // The weapon she holds, as a `[weapon]` block for `tametsume --weapon`, so her motions are
+    // compiled for its real length and handle.
+    let weapon_toml = rig.notes["weapon_toml"].as_str().map(str::to_string);
+    if let Some(block) = &weapon_toml {
+        write(&file(".weapon.toml"), block.as_bytes())?;
+    }
     let loaded = vrm::read(&file(".vrm"))?;
     let mut issues = check::at_rest(&loaded);
     let mut posed = Vec::new();
@@ -686,6 +786,16 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
         posed.push(json!({ "clip": clip.name, "frames": clip.rotations.len(), "measures": found.measures }));
         issues.extend(found.issues);
         all_clips.push(clip);
+    }
+    // Every frame of every clip as pictures into that folder; with TAMETSUME_FILM_MARKS also
+    // arrows for the way the blade's edge faces and the way it travels.
+    if let Ok(dir) = std::env::var("TAMETSUME_FILM") {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut n = 0;
+        for clip in &all_clips {
+            n += pose::film(&rig, &loaded, clip, &dir, n)?;
+        }
     }
     let sheet = pose::sheet(&rig, &loaded, &all_clips)?;
     write(&file(".sheet.png"), &sheet.png()?)?;
@@ -699,6 +809,7 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
         "posed": posed,
         "model": file(".vrm").display().to_string(),
         "sheet": file(".sheet.png").display().to_string(),
+        "weapon": weapon_toml.is_some().then(|| file(".weapon.toml").display().to_string()),
         "ms": start.elapsed().as_millis() as u64,
     });
     write(&file(".report.json"), report.to_string().as_bytes())?;

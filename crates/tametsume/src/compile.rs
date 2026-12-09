@@ -520,6 +520,16 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
             let d = (f.tip - f.grip).normalize();
             [round(w.x), round(w.y), round(w.z), round(d.x), round(d.y), round(d.z)]
         }).collect::<Vec<_>>(),
+        // How the weapon sits in the right hand, in that hand's own frame (its turn in
+        // `rotations` carries these into each frame): the way the point and the edge face. An
+        // importer mounting a weapon mesh turns it so its own point and edge lie on these.
+        "grip": clip.frames.first().filter(|f| f.kind != crate::spec::Kind::Empty).map(|f| {
+            let hand = f.rotation[Bone::RHand as usize].inverse();
+            let (point, edge) = ((hand * (f.tip - f.grip)).normalize_or_zero(), hand * f.edge);
+            serde_json::json!({ "point": [round(point.x), round(point.y), round(point.z)], "edge": [round(edge.x), round(edge.y), round(edge.z)] })
+        }),
+        // The way the edge faces in each frame, in the space of `check`.
+        "edge": clip.frames.iter().map(|f| [round(f.edge.x), round(f.edge.y), round(f.edge.z)]).collect::<Vec<_>>(),
         "rotations": clip.frames.iter().map(|f| f.rotation.iter()
             .map(|q| [round(q.x), round(q.y), round(q.z), round(q.w)])
             .collect::<Vec<_>>()).collect::<Vec<_>>(),

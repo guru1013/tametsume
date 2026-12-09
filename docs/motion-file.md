@@ -159,6 +159,8 @@ At least two `[[keys]]`, in time order.
 
 clip.json lists each hit and release under `events`: the time and frame, both hands, the point between them, the weapon tip, and the velocities of the hands and the tip, all `[right, up, forward]` in metres of the target body. A game launches a thrown object or spawns a hit effect from these, so it does not hard-code times.
 
+clip.json's `grip` says how the weapon sits in the right hand, in that hand's own frame: `point` (grip to tip) and `edge` (the way the cutting side faces). A game or importer that hangs a weapon mesh on the hand turns it once so the mesh's own point and edge lie on these; the hand's rotation then carries the edge where the motion meant it in every frame. `edge` lists that direction per frame, to check against.
+
 A strike is usually wind-up `out` → the same pose held → impact `in` → follow-through `snap` →
 zanshin → recover.
 

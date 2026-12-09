@@ -61,7 +61,7 @@ fn clip_of(l: &vrm::Loaded, frames: &[&[(usize, Quat)]]) -> Clip {
             row
         })
         .collect();
-    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![] };
+    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None };
     clip.check = (0..clip.rotations.len())
         .map(|f| {
             let p = forward(&rest, &clip, f).position[body::R_HAND];
@@ -755,7 +755,7 @@ fn cut_clip() -> Clip {
             row
         })
         .collect();
-    Clip { name: "cut".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![] }
+    Clip { name: "cut".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None }
 }
 
 fn body_mesh(l: &mut vrm::Loaded) -> &mut vrm::LoadedMesh {
@@ -1166,3 +1166,245 @@ fn hand_pictures() {
     let text = judged.issues.iter().map(|i| format!("{}: {}\n", i.code, i.message)).collect::<String>();
     std::fs::write(out.join(format!("{body}_issues.txt")), text + &serde_json::to_string_pretty(&judged.measures).unwrap()).unwrap();
 }
+
+// ---- The weapon in the hand -------------------------------------------------------------------
+
+/// The long katana example, built for the standard body.
+fn katana_part() -> (String, String, Part) {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/weapon/long_katana.toml")).unwrap();
+    crate::make_part(&text, "standard").unwrap()
+}
+
+/// A level cut: the right arm sweeps from the right across to the front-left, the blade held
+/// forward from the fist at 15 degrees of lean, as the motion tool holds one, its edge on the
+/// knuckle side, written into the clip the way the tool writes it.
+fn level_cut(l: &vrm::Loaded) -> Clip {
+    let point = vec3(15f32.to_radians().sin(), 0.0, -15f32.to_radians().cos());
+    let edge = Quat::from_rotation_arc(Vec3::NEG_Z, point) * Vec3::X;
+    let frames: Vec<Vec<(usize, Quat)>> = (0..13)
+        .map(|i| {
+            let q = Quat::from_rotation_y(0.9 - 0.15 * i as f32);
+            let mut turns = vec![(body::R_UPPER_ARM, q), (body::R_LOWER_ARM, q), (body::R_HAND, q)];
+            turns.extend((0..5).flat_map(|d| (0..3).map(move |j| (body::finger(1, d, j), q))));
+            turns
+        })
+        .collect();
+    let refs: Vec<&[(usize, Quat)]> = frames.iter().map(|f| &f[..]).collect();
+    let mut clip = clip_of(l, &refs);
+    for (f, c) in clip.check.iter_mut().enumerate() {
+        let along = clip.rotations[f][body::R_HAND] * point;
+        c[3..].copy_from_slice(&along.to_array());
+    }
+    clip.edge = clip.rotations.iter().map(|r| r[body::R_HAND] * edge).collect();
+    clip.grip = Some((point, edge));
+    clip.hits = vec![6.0 / 60.0];
+    clip
+}
+
+#[test]
+fn the_katana_is_mounted_with_its_edge_where_the_clip_turns_it() {
+    // Mounted by the clip's own account of the grip, the drawn edge (the convex side of the
+    // curve) faces where the motion tool's edge does in every frame, and leads the cut. The
+    // mount once took the back of the hand for the knuckles: a quarter turn off, the flat led.
+    let base = &fixture().loaded;
+    let clip = level_cut(base);
+    let rig = build_rig_mounted(&spec("standard"), vec![katana_part()], 0.012, Some(&clip)).unwrap();
+    let loaded = through_file(&rig, "katana_mount");
+    let (_, edge) = check::drawn_blade(&loaded).expect("a blade on the right hand");
+    let (issues, m) = check::weapon_edge(&loaded, &clip);
+    assert!(issues.is_empty(), "{:?} {m}", codes(&issues));
+    // Measured on the skinned blade in every frame: its convex side and its edge band (the
+    // side opposite the mune) both face the clip's edge.
+    assert_eq!(m["frames_measured"].as_u64().unwrap() as usize, clip.rotations.len(), "{m}");
+    assert!(m["edge_off_clip_max_deg"]["degrees"].as_f64().unwrap() < 5.0, "{m}");
+    assert!(m["edge_band_off_clip_max_deg"]["degrees"].as_f64().unwrap() < 10.0, "{m}");
+    let lead = m["hits"][0]["edge_to_travel_deg"].as_f64().unwrap();
+    assert!(lead < 25.0, "the edge is {lead} degrees off the travel: {m}");
+    // At rest the edge faces the knuckles, the hand's +X, nearly across the blade.
+    assert!(edge.x > 0.9, "{edge}");
+    // The stand-in bar is for models without a weapon: this one draws its own.
+    assert!(pose::holds_weapon(&loaded) && !pose::holds_weapon(base));
+    // And the check finds a weapon turned a quarter round in the hand.
+    let mut turned = clip.clone();
+    turned.edge = clip.rotations.iter().map(|r| r[body::R_HAND] * Vec3::Y).collect();
+    let (issues, _) = check::weapon_edge(&loaded, &turned);
+    assert_eq!(codes(&issues), ["edge_mount"]);
+    // And one rolled half round, the mune leading.
+    let mut rolled = clip.clone();
+    rolled.edge = clip.edge.iter().map(|e| -*e).collect();
+    let (issues, _) = check::weapon_edge(&loaded, &rolled);
+    assert_eq!(codes(&issues), ["edge_mount"]);
+}
+
+#[test]
+fn the_drawn_edge_of_a_curved_blade_is_its_convex_side() {
+    let rig = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
+    let mut loaded = through_file(&rig, "katana_edge");
+    let (tip, band) = check::drawn_blade(&loaded).unwrap();
+    // Without the edge band, the curve alone says the same.
+    loaded.meshes.retain(|m| !(m.name.contains("_blade_") && m.name.ends_with("_edge")));
+    let (_, curve) = check::drawn_blade(&loaded).unwrap();
+    assert!(band.angle_between(curve).to_degrees() < 10.0, "{band} {curve}");
+    assert!(tip.distance(rig.joints[body::R_HAND]) > 0.9);
+}
+
+#[test]
+fn a_character_never_carries_the_weapons_frame_arrows() {
+    // `show_frame` puts the point, edge and flat arrows into the weapon part's own model; the
+    // character built from it is drawn in the game, so they stay out of it.
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/weapon/long_katana.toml")).unwrap();
+    let shown = crate::make_part(&text.replacen("[weapon]", "[weapon]\nshow_frame = true", 1), "standard").unwrap();
+    assert!(shown.2.pieces.iter().any(|p| p.name.starts_with("frame_")), "the part's own model has them");
+    let count = |rig: &Rig| rig.surfaces.iter().filter(|s| s.name.starts_with("weapon_")).map(|s| s.positions.len()).sum::<usize>();
+    let plain = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
+    let with = build_rig_with(&spec("standard"), vec![shown], 0.012).unwrap();
+    assert_eq!(count(&with), count(&plain));
+    assert!(with.surfaces.iter().all(|s| !s.name.contains("frame_")));
+}
+
+#[test]
+fn a_piece_written_twice_beside_itself_is_found_and_repeats_are_not() {
+    // A ghost blade 4 cm off the real one. Fingers side by side, the two faces of a sheet and
+    // bands spaced along a scabbard are copies too, and are not reported.
+    let rig = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
+    let mut loaded = through_file(&rig, "doubled");
+    assert!(!codes(&check::at_rest(&loaded)).contains(&"doubled_mesh"), "{:?}", errors(&check::at_rest(&loaded)));
+    let w = loaded.meshes.iter().position(|m| m.name.contains("_blade_blade")).unwrap();
+    let m = &mut loaded.meshes[w];
+    let n = m.positions.len() as u32;
+    let copy: Vec<Vec3> = m.positions.iter().map(|p| *p + vec3(0.0, 0.04, 0.0)).collect();
+    m.positions.extend(copy);
+    m.normals.extend(m.normals.clone());
+    m.uvs.extend(m.uvs.clone());
+    m.joints.extend(m.joints.clone());
+    m.weights.extend(m.weights.clone());
+    let more: Vec<u32> = m.indices.iter().map(|i| i + n).collect();
+    m.indices.extend(more);
+    let issues = check::at_rest(&loaded);
+    assert!(issues.iter().any(|i| i.code == "doubled_mesh" && i.message.contains("_blade_blade")), "{:?}", errors(&issues));
+}
+
+#[test]
+fn the_worn_scabbard_and_the_held_grip_stay_out_of_the_body_with_the_arms_down() {
+    // The scabbard was fitted to the mannequin with its hand hanging at the hip, which hid the
+    // hip: its mouth band sank 15 mm into this body. And with straight fingers round it, the
+    // grip in the hand was called a clash.
+    let rig = build_rig_with(&spec("standard"), vec![crate::make_part(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/weapon/katana.toml")).unwrap(), "standard").unwrap()], 0.012).unwrap();
+    let loaded = through_file(&rig, "arms_down");
+    let frames: Vec<Vec<(usize, Quat)>> = (0..30)
+        .map(|f| {
+            let k = (f as f32 / 29.0) * 72f32.to_radians();
+            let mut t = left_arm(Quat::from_rotation_z(k));
+            t.extend([body::R_UPPER_ARM, body::R_LOWER_ARM, body::R_HAND].map(|b| (b, Quat::from_rotation_z(-k))));
+            t.extend((0..15).map(|i| (body::finger(1, i / 3, i % 3), Quat::from_rotation_z(-k))));
+            t
+        })
+        .collect();
+    let refs: Vec<&[(usize, Quat)]> = frames.iter().map(|f| &f[..]).collect();
+    let clip = clip_of(&loaded, &refs);
+    let (issues, table) = check::clash(&loaded, &loaded.rest().unwrap(), &clip);
+    let weapon: Vec<_> = issues.iter().filter(|i| i.message.contains("`weapon_")).map(|i| &i.message).collect();
+    assert!(weapon.is_empty(), "{weapon:?} {table}");
+}
+
+#[test]
+fn a_clip_compiled_for_a_shorter_handle_is_told_to_use_the_weapon_she_holds() {
+    // The long katana's handle is about 32 cm; a clip compiled with the motion tool's default
+    // 16 cm leaves its pommel in her belly while its own checks see nothing.
+    let rig = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
+    let block = rig.notes["weapon_toml"].as_str().expect("the weapon's block for the motion tool");
+    let table: toml::Table = block.parse().unwrap();
+    let handle = table["weapon"]["handle"].as_float().unwrap() as f32;
+    let length = table["weapon"]["length"].as_float().unwrap() as f32;
+    assert!(handle > 0.28 && length > 0.95, "{block}");
+    let loaded = through_file(&rig, "weapon_size");
+    let mut clip = level_cut(&loaded);
+    clip.held = Some((0.82, 0.16));
+    let (issues, m) = check::weapon_size(&loaded, &clip);
+    assert_eq!(codes(&issues), ["weapon_size"], "{m}");
+    clip.held = Some((length, handle));
+    let (issues, m) = check::weapon_size(&loaded, &clip);
+    assert!(issues.is_empty(), "the drawn weapon is the one the part says: {m}");
+}
+
+// ---- The scabbard -----------------------------------------------------------------------------
+
+#[test]
+fn the_saya_mouth_stays_out_of_the_fold_of_a_raised_thigh_and_inside_the_hanging_arm() {
+    // In a tucked jump or a deep lunge the left thigh comes up to the belly. A mouth low at the
+    // front of the waist sat in that fold, where no spring can move it (a spring turns about its
+    // root): its bands went 50 to 70 mm into the thigh in the aerial, iai and launcher clips.
+    // Pushed out beside the hip instead, the hanging arm went through it. High at the front of the
+    // waist it clears both.
+    for part in [katana_part(), crate::make_part(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/weapon/katana.toml")).unwrap(), "standard").unwrap()] {
+        let rig = build_rig_with(&spec("standard"), vec![part], 0.012).unwrap();
+        let loaded = through_file(&rig, "tuck");
+        let s = &loaded.swinging[0];
+        let hip = loaded.rest().unwrap()[body::L_UPPER_LEG];
+        assert!(s.at.y > hip.y + 0.15 && s.at.x > -0.15 && s.at.z < -0.1, "mouth {} hip joint {hip}", s.at);
+        let tuck: Vec<Vec<(usize, Quat)>> = (0..30)
+            .map(|i| {
+                let k = (i as f32 / 20.0).min(1.0);
+                vec![(body::L_UPPER_LEG, Quat::from_rotation_x(1.9 * k)), (body::L_LOWER_LEG, Quat::from_rotation_x(1.9 * k) * Quat::from_rotation_x(-2.2 * k))]
+            })
+            .collect();
+        let refs: Vec<&[(usize, Quat)]> = tuck.iter().map(|f| &f[..]).collect();
+        let (issues, table) = check::clash(&loaded, &loaded.rest().unwrap(), &clip_of(&loaded, &refs));
+        assert!(!issues.iter().any(|i| i.message.contains("_worn")), "{table}");
+    }
+}
+
+#[test]
+fn the_scabbard_swings_from_the_hip_and_out_of_the_way_of_a_back_kick() {
+    // Once it rode the hips rigidly: a leg kicked back went through it, and a crouch raised it
+    // behind like a pole. Now it hangs from a bone of its own, a VRM spring bone, kept off the legs.
+    let rig = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
+    let loaded = through_file(&rig, "scabbard");
+    assert_eq!(loaded.swinging.len(), 1);
+    let s = &loaded.swinging[0];
+    assert_eq!((s.name.as_str(), s.parent), ("J_Sec_L_Scabbard", body::HIPS));
+    assert!(s.colliders.len() >= 6 && s.spring.stiffness > 0.0);
+    // A katana through the belt: the mouth in front at the left of the waist, the saya down and
+    // back at about 45 degrees past the left hip.
+    let way = (s.end - s.at).normalize();
+    assert!(s.at.x < -0.05 && s.at.x > -0.2 && s.at.z < -0.02, "{s:?}");
+    assert!(way.y < -0.55 && way.y > -0.85 && way.z > 0.45 && way.x < 0.0, "{way} {s:?}");
+    let worn: Vec<_> = loaded.meshes.iter().filter(|m| m.name.ends_with("_worn")).collect();
+    assert!(!worn.is_empty() && worn.iter().all(|m| m.swing == Some(0)));
+    assert!(check::weights(&loaded).is_empty());
+    // The left leg kicked back and out across the saya, then the hips pitched forward into a crouch.
+    let frames: Vec<Vec<(usize, Quat)>> = (0..40)
+        .map(|i| {
+            let k = (i as f32 / 20.0).min(1.0);
+            let kick = Quat::from_rotation_x(-1.0 * k) * Quat::from_rotation_z(-0.7 * k);
+            let mut turns = vec![(body::L_UPPER_LEG, kick), (body::L_LOWER_LEG, kick), (body::L_FOOT, kick), (body::L_TOE, kick)];
+            if i >= 30 {
+                turns = vec![(body::HIPS, Quat::from_rotation_x(-0.6))];
+            }
+            turns
+        })
+        .collect();
+    let refs: Vec<&[(usize, Quat)]> = frames.iter().map(|f| &f[..]).collect();
+    let clip = clip_of(&loaded, &refs);
+    let swung = swing::track(&loaded, &clip);
+    let rigid = vec![vec![Quat::IDENTITY; clip.rotations.len()]];
+    let cm = |track: &[Vec<Quat>], key: &str| swing::measures(&loaded, &clip, track)[0][key]["cm"].as_f64().unwrap();
+    assert!(cm(&rigid, "leg_clearance_cm") < -3.0, "the kick goes through a rigid scabbard: {}", swing::measures(&loaded, &clip, &rigid));
+    assert!(cm(&swung, "leg_clearance_cm") > -1.0, "{}", swing::measures(&loaded, &clip, &swung));
+    assert!(cm(&swung, "lowest_end_cm") > 0.0, "never under the floor: {}", swing::measures(&loaded, &clip, &swung));
+    // Crouched, it hangs: its end is lower than if it had pitched up with the hips.
+    let end_at = |track: &[Vec<Quat>], f: usize| {
+        let rest = loaded.rest().unwrap();
+        let pose = forward(&rest, &clip, f);
+        let mut all: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(&rest, &pose, m)).collect();
+        let turns: Vec<Quat> = track.iter().map(|t| t[f]).collect();
+        swing::apply(&loaded, &rest, &pose, &turns, &mut all);
+        let k = loaded.meshes.iter().position(|m| m.name == worn[0].name).unwrap();
+        all[k].0.iter().map(|p| p.y).fold(f32::MAX, f32::min)
+    };
+    assert!(end_at(&swung, 39) < end_at(&rigid, 39) - 0.05, "{} {}", end_at(&swung, 39), end_at(&rigid, 39));
+    // The sheet draws it swung, and the check reports it.
+    let found = check::posed(&loaded, &clip);
+    assert!(found.measures["swinging"][0]["swing_max_deg"]["degrees"].as_f64().unwrap() > 5.0, "{}", found.measures["swinging"]);
+}
+

@@ -1624,6 +1624,50 @@ fn anime_spacing_lingers_on_the_poses_and_hands_the_crossing_to_the_game() {
 }
 
 #[test]
+fn the_clip_says_how_the_weapon_sits_in_the_hand_so_an_importer_can_mount_its_edge() {
+    use glam::Vec3;
+    let motion = "name = \"cut\"
+[weapon]
+lean = 15
+[poses.up]
+right_hand = [0.25, 1.5, 0.1]
+right_elbow = [0.9, 0.1, 0.2]
+blade = [0.1, 0.9, -0.3]
+        [poses.down]
+right_hand = [0.05, 0.9, 0.5]
+right_elbow = [0.5, -0.85, 0.0]
+blade = [0.0, 0.2, 1.0]
+        [[keys]]
+t = 0
+pose = \"up\"
+[[keys]]
+t = 0.4
+pose = \"down\"
+hit = true
+";
+    let spec: crate::spec::MotionSpec = toml::from_str(motion).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let json = crate::compile::export(&clip, &Skeleton::default());
+    let v = |a: &serde_json::Value| Vec3::new(a[0].as_f64().unwrap() as f32, a[1].as_f64().unwrap() as f32, a[2].as_f64().unwrap() as f32);
+    let (point, edge) = (v(&json["grip"]["point"]), v(&json["grip"]["edge"]));
+    // Fixed in the hand: in every frame the hand's turn carries them onto the blade and edge.
+    assert!(point.dot(edge).abs() < 0.01, "{point} {edge}");
+    for (i, f) in clip.frames.iter().enumerate() {
+        let hand = f.rotation[Bone::RHand as usize];
+        assert!((hand * point).angle_between(f.tip - f.grip).to_degrees() < 1.0, "frame {i}");
+        assert!((hand * edge).angle_between(f.edge).to_degrees() < 1.0, "frame {i}");
+        assert!(v(&json["edge"][i]).angle_between(f.edge).to_degrees() < 1.0, "frame {i}");
+    }
+    // The knuckle side, which faces along the hand's own +X (the fingers' rest direction).
+    assert!(edge.x > 0.9, "{edge}");
+    // Nothing held, nothing to mount.
+    let bare = motion.replace("lean = 15", "kind = \"empty\"");
+    let spec: crate::spec::MotionSpec = toml::from_str(&bare).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    assert!(crate::compile::export(&clip, &Skeleton::default())["grip"].is_null());
+}
+
+#[test]
 fn a_floating_body_trails_its_legs_and_turns_back_against_a_blow() {
     let motion = |float: &str| format!(
         "name = \"f\"\n[weapon]\nkind = \"empty\"\n{float}\n[poses.a]\nchest_turn = [-30, 0, 0]\n\
@@ -2099,4 +2143,46 @@ fn the_edge_is_judged_only_while_the_blade_cuts() {
     assert!(report.edge.is_some() && !report.issues.iter().any(|i| i.code == "edge_trails"));
     // A parry beats on the flat on purpose.
     assert!(!crate::profile::resolve("parry", &[]).unwrap().judges("edge_trails"));
+}
+
+#[test]
+fn a_motion_is_compiled_for_the_weapon_the_character_really_holds() {
+    // `--weapon` (and `--length`, `--handle`) put the real weapon's sizes over the motion's own
+    // [weapon], so a long katana's handle is not mistaken for the default one: its butt would end
+    // in the belly while every check thought it clear.
+    let motion = "name = \"held\"
+[weapon]
+lean = 15
+[poses.up]
+right_hand = [0.25, 1.5, 0.1]
+right_elbow = [0.9, 0.1, 0.2]
+blade = [0.1, 0.9, -0.3]
+[poses.down]
+right_hand = [0.05, 0.9, 0.5]
+right_elbow = [0.5, -0.85, 0.0]
+blade = [0.0, 0.2, 1.0]
+[[keys]]
+t = 0
+pose = \"up\"
+[[keys]]
+t = 0.4
+pose = \"down\"
+hit = true
+";
+    let dir = std::env::temp_dir().join(format!("tametsume-weapon-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("held.toml");
+    std::fs::write(&path, motion).unwrap();
+    let held = |set: &[(String, f32)]| {
+        let clip = crate::load(&path, &Skeleton::default(), set).unwrap().clip;
+        let json = crate::compile::export(&clip, &Skeleton::default());
+        (json["weapon"]["length"].as_f64().unwrap(), json["weapon"]["handle"].as_f64().unwrap(), clip.tsume)
+    };
+    let own = held(&[]);
+    let real = held(&[("weapon.length".into(), 1.0), ("weapon.handle".into(), 0.34), ("tsume".into(), 1.0)]);
+    assert!((own.1 - 0.16).abs() < 0.01, "{own:?}");
+    assert!((real.0 - 1.0).abs() < 0.01 && (real.1 - 0.34).abs() < 0.01, "{real:?}");
+    // The feel still takes plain names.
+    assert_eq!(real.2, 1.0);
+    let _ = std::fs::remove_dir_all(&dir);
 }
