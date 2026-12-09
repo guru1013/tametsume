@@ -125,12 +125,12 @@ hips = [-0.06, -0.39, 0.22]
 
 [poses.recover]
 from = "hold"
-hips = [-0.02, -0.22, 0.10]
-right_foot = [0.22, 0.20, -0.25]
+hips = [-0.04, -0.22, 0.16]
+right_foot = [0.18, 0.24, -0.32]
 right_foot_turn = [30, 30]
 right_hand = [0.02, 0.96, 0.32]
 right_elbow = [0.8, -0.6, -0.3]
-blade = [-0.6, 0.35, 0.7]
+blade = [-0.45, 0.4, 0.8]
 two_handed = true
 left_elbow = [-0.8, -0.6, -0.3]
 
@@ -156,7 +156,7 @@ ease = "out"
 [[keys]]
 t = 0.52
 pose = "turn"
-ease = "linear"
+ease = "in"
 [[keys]]
 t = 0.62
 pose = "impact"
