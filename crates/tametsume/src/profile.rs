@@ -40,6 +40,10 @@ pub struct Profile {
     pub kind: String,
     /// Codes not judged at all for this kind.
     pub off: Vec<String>,
+    /// Codes this kind raises from a hint to a warning: what is a matter of taste elsewhere is
+    /// a fault here (`swing_scoop` in a sword cut).
+    #[serde(default)]
+    pub warn: Vec<String>,
     /// How a sword may sit in the fist in each phase of a cut (`grip_off`), by the names in
     /// `measure::PHASES`: `[grip.impact] angle = [10, 80]`.
     pub grip: BTreeMap<String, Band>,
@@ -113,6 +117,11 @@ impl Profile {
     pub fn judges(&self, code: &str) -> bool {
         !self.off.iter().any(|c| c == code)
     }
+
+    /// The level an issue is reported at under this kind.
+    pub fn level(&self, level: &'static str, code: &str) -> &'static str {
+        if level == "hint" && self.warn.iter().any(|c| c == code) { "warning" } else { level }
+    }
 }
 
 /// The names of the built-in kinds.
@@ -143,20 +152,20 @@ fn names(v: Option<&toml::Value>) -> Vec<String> {
     v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-/// Lay `over` on `table`: `off` adds codes, `on` takes them out again, `basis` merges, and
-/// every other value replaces.
+/// Lay `over` on `table`: `off` and `warn` add codes, `on` takes codes out of `off` again,
+/// tables (`basis`, `joints`, `grip`) merge entry by entry, and every other value replaces.
 pub fn lay(table: &mut toml::Table, over: &toml::Table) {
     for (key, value) in over {
         match key.as_str() {
             "base" | "kind" => {}
-            "off" => {
-                let mut off = names(table.get("off"));
+            "off" | "warn" => {
+                let mut list = names(table.get(key));
                 for code in names(Some(value)) {
-                    if !off.contains(&code) {
-                        off.push(code);
+                    if !list.contains(&code) {
+                        list.push(code);
                     }
                 }
-                table.insert("off".into(), off.into());
+                table.insert(key.clone(), list.into());
             }
             "on" => {
                 let on = names(Some(value));

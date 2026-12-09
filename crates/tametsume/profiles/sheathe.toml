@@ -1,2 +1,10 @@
 # Returning the blade to the scabbard (noto): the same harness as the draw.
 base = "iai_draw"
+
+# Putting the blade back turns the hand palm-out over the left hip, toward the thumb.
+[grip.guard]
+angle = [10.0, 130.0]
+deviation = [-55.0, 50.0]
+
+[basis]
+grip = "noto: the blade is laid across the body to the scabbard at the left hip with the back of the hand turned up; the study sheathe holds +40 there for 21 frames and reads (images) [ref]. The research note's whole-clip radial limit 50 (CARSON 24+-13 +2SD) [S -> D]"

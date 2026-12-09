@@ -18,6 +18,20 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
+/// Corpus motions made for a body other than the built-in one, by their path under `motions/`,
+/// with that body's file beside them: each is judged on the body it was written for, as its
+/// own header says to compile it. Everything else is judged on the skeleton given.
+pub const MADE_FOR: &[(&str, &str)] = &[("hammer/smash.toml", "hammer/small.skel.json")];
+
+/// The body a corpus motion was made for, if it names one in `MADE_FOR`.
+pub fn made_for(path: &Path) -> Result<Option<Skeleton>, String> {
+    let name = short(path);
+    let Some((_, body)) = MADE_FOR.iter().find(|m| m.0 == name) else { return Ok(None) };
+    let motions = path.to_string_lossy().replace('\\', "/");
+    let base = motions.strip_suffix(name.as_str()).unwrap_or("");
+    Skeleton::open(&PathBuf::from(format!("{base}{body}"))).map(Some)
+}
+
 /// Shipped motions that warn under their own kind, each looked at and judged a real defect
 /// of the clip, not of the check. A warning on a corpus motion that is not listed here is a
 /// false warning: a defect of the tool.
@@ -27,7 +41,9 @@ pub const KNOWN_DEFECTS: &[(&str, &[&str], &str)] = &[
     ("anime/air/front_flip.toml", &["foot_slide"], "the feet slide 8 cm as she rises onto the toes to take off"),
     ("anime/air/landing_roll.toml", &["foot_slide"], "the feet slide 5-8 cm on landing"),
     ("anime/air/cartwheel.toml", &["foot_slide", "joint_limit", "weapon_in_floor"], "upside down the right hip rolls 97 degrees and the planted foot drags 29 cm: the legs read broken"),
-    ("anime/air/super_jump.toml", &["foot_slide", "limb_snap", "out_of_reach", "weak_impact"], "the hero landing's fist is out of reach and snaps the elbow 83 degrees in a frame; the landing hit is timed on a blade the clip does not swing"),
+    ("anime/air/super_jump.toml", &["foot_slide", "limb_pop", "limb_snap", "out_of_reach", "weak_impact"], "the hero landing's fist is out of reach and snaps the elbow 83 degrees in a frame; the landing hit is timed on a blade the clip does not swing; landing, the raised left elbow rolls 24 degrees out and back in one frame"),
+    ("anime/attack/aerial.toml", &["grip_off"], "in the wind-up the wrist cranks 36-40 degrees toward the thumb for 4 frames and the blade hangs down behind the head"),
+    ("anime/attack/combo_3.toml", &["raised_elbow"], "in the pose-stop the right elbow stands 22 degrees over the shoulder with the hand at the sternum (a wing, seen from the ground)"),
     ("anime/study/cut_rising.toml", &["blade_close"], "the blade passes 3 cm from the head at the impact"),
     ("anime/study/cut_side.toml", &["limb_pop"], "the left shoulder flips 68 degrees for one frame at the burst"),
     ("anime/study/jump_attack.toml", &["blade_adjusted"], "the first pose asks for a blade no arm can hold (33 degrees off)"),
@@ -213,7 +229,10 @@ fn edge(j: &Judged) -> Option<f32> {
 }
 
 fn grip_at(j: &Judged, s: &Seeded) -> Option<(f32, f32)> {
-    let f = &j.clip.frames[frame_of(s.frame_t, &j.clip)];
+    // A hit lands on the next whole frame after its key (`compile`): measure the frame the
+    // game freezes on, not the one before it.
+    let t = j.clip.hits.iter().copied().find(|h| (h - s.frame_t).abs() < 1.5 / FPS as f32).unwrap_or(s.frame_t);
+    let f = &j.clip.frames[frame_of(t, &j.clip)];
     crate::measure::grip(f).map(|(angle, wrist)| (angle, wrist.y))
 }
 
@@ -401,7 +420,12 @@ pub const DEFECTS: &[Defect] = &[
             ])?;
             Some(Seeded { change: "gather: hand at the sternum, point forward and up".into(), frame_t: at })
         },
-        measure: always,
+        // The arm may not hold the blade that way: the solver turns it (`blade_adjusted`) and
+        // the handle never reaches the chest.
+        measure: |b, s, _| Some((
+            format!("handle {:.1} -> {:.1} cm into the body", b.report.handle_depth_cm, s.report.handle_depth_cm),
+            s.report.handle_depth_cm > 3.0,
+        )),
     },
     Defect {
         id: "upward_scoop",
@@ -848,6 +872,8 @@ pub fn run(files: &[PathBuf], only: &[String], skeleton: &Skeleton, harness: &Ha
     for path in files {
         let table = read(path)?;
         let name = short(path);
+        let own = made_for(path)?;
+        let skeleton = own.as_ref().unwrap_or(skeleton);
         let base = judge(path, table.clone(), skeleton, harness, false)?;
         let kind = base.clip.profile.kind.clone();
         let listed = KNOWN_DEFECTS.iter().find(|d| d.0 == name).map_or(&[][..], |d| d.1);

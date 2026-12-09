@@ -243,7 +243,7 @@ pub fn pops<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
             }
             // `windows` starts one step early and a step ends on the next frame.
             let frame = at + 2;
-            match found.iter_mut().find(|v| v.joint == joint) {
+            match found.iter_mut().find(|v| v.joint == joint && v.frame.abs_diff(frame) <= 4) {
                 Some(v) => {
                     v.frames += 1;
                     if w[1] > v.angle {
@@ -251,6 +251,35 @@ pub fn pops<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
                     }
                 }
                 None => found.push(Violation { joint: joint.into(), angle: w[1], limit: beside, frame, frames: 1 }),
+            }
+        }
+        // A limb that flips out for one frame and straight back jumps twice in a row, so the
+        // test above (one jump among still steps) never sees it: two jumps among still steps
+        // that end where they began, the hand or foot staying put.
+        for (at, w) in steps.windows(4).enumerate() {
+            let (jump, beside) = (w[1].min(w[2]), w[0].max(w[3]));
+            if jump <= 4.0 || jump <= beside * 4.0 + 1.0 {
+                continue;
+            }
+            let back = 2.0 * local[at + 1][i].dot(local[at + 3][i]).abs().min(1.0).acos().to_degrees();
+            if back > jump * 0.5 {
+                continue;
+            }
+            let travelled = limb_of[i].map_or(0.0, |l: usize| {
+                ends[at + 1][l].distance(ends[at + 2][l]).max(ends[at + 2][l].distance(ends[at + 3][l]))
+            });
+            if travelled > jump * 0.004 {
+                continue;
+            }
+            let frame = at + 2;
+            match found.iter_mut().find(|v| v.joint == joint && v.frame.abs_diff(frame) <= 4) {
+                Some(v) => {
+                    v.frames += 1;
+                    if jump > v.angle {
+                        (v.angle, v.limit, v.frame) = (jump, beside, frame);
+                    }
+                }
+                None => found.push(Violation { joint: joint.into(), angle: jump, limit: beside, frame, frames: 1 }),
             }
         }
     }
@@ -316,8 +345,9 @@ pub(crate) fn winged(upper: Vec3, forearm: Vec3) -> f32 {
     (elevation - allowed).max(0.0)
 }
 
-/// Arms held like that for three frames or more.
-pub fn wings<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
+/// Arms held like that for three frames or more. `ground[frame]` also judges the arm as seen
+/// from the ground on that frame (frames past its end are not).
+pub fn wings<'a>(frames: impl Iterator<Item = &'a [Quat]>, ground: &[bool]) -> Vec<Violation> {
     use Bone::*;
     let sides = [("left raised elbow", -1.0, LUpperArm, LLowerArm), ("right raised elbow", 1.0, RUpperArm, RLowerArm)];
     let mut found: Vec<Violation> = Vec::new();
@@ -329,11 +359,23 @@ pub fn wings<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
         for (joint, side, upper, lower) in sides {
             let along = Vec3::X * side;
             let u = chest * (r[upper as usize] * along);
-            let over = winged(u, chest * (r[lower as usize] * along));
+            let mut over = winged(u, chest * (r[lower as usize] * along));
+            let mut angle = u.y.clamp(-1.0, 1.0).asin().to_degrees();
+            // Seen from the ground too: a trunk pitched far into a lunge tilts the chest's up
+            // with it, and an elbow over the shoulder with the hand hanging below reads as a
+            // wing whatever the chest does. Not while the body is upside down, and not while a
+            // weapon is racing through a cut: an elbow leads the draw and the sweep (an iai draw
+            // raises it 61 degrees over the shoulder for 4 frames, and reads).
+            if ground.get(frame).copied().unwrap_or(false) && (r[UpperChest as usize] * Vec3::Y).y > 0.5 {
+                let world = r[upper as usize] * along;
+                let ground = winged(world, r[lower as usize] * along);
+                if ground > over {
+                    (over, angle) = (ground, world.y.clamp(-1.0, 1.0).asin().to_degrees());
+                }
+            }
             if over <= 0.0 {
                 continue;
             }
-            let angle = u.y.clamp(-1.0, 1.0).asin().to_degrees();
             let limit = angle - over;
             match found.iter_mut().find(|v| v.joint == joint) {
                 Some(v) => {

@@ -1,8 +1,11 @@
 # A sword cut: wind-up, one blow, follow-through. The default harness is already a sword's:
 # the grip band rests on kendo film and sword mocap, the tuck and scoop on reference clips.
+warn = ["swing_scoop"]
+
 [joints]
 "hip spread" = [-35.0, 75.0]
 
 [basis]
 about = "UEDA92 kendo men strikes (n=10) and three CC0 one-handed mocap cuts (UAL Sword_Regular A/B/C): chest/hips turn over the whole cut [180, 131], [178, 133], [179, 144] degrees, trunk_share 0.37 to 0.67 [ref]"
 joints = "hip spread 75: no measured athlete hip abduction was found (research gap); a roundhouse kick reaches 50-58 at impact (GAVAGAN, KIM) [S]; the UAL B lunge spreads the back hip 70 and reads as a deep lunge in images [ref]"
+warn = "swing_scoop is a fault in a sword cut, not taste: kendo strikes land with the tip still falling (MURASE17) [S], the three mocap cuts rise at most 33 and every accepted cut of the kind at most 37 [ref]; a scoop seeded at 51-69 reads as a ladle (dry run images) [ref]. Rising cuts say so with `plane` or are `launcher_rise`"

@@ -12,7 +12,9 @@ use crate::skeleton::Skeleton;
 use crate::spec::MotionSpec;
 use glam::Vec3;
 
-/// The band of the trunk's share of the hand's speed that captured real strikes fall in.
+/// The band of the trunk's share of the hand's speed the advice aims for. No published figure for a
+/// sword cut exists; the three CC0 mocap cuts give 0.37 to 0.67, and an overhead cut reads well
+/// near either end.
 pub const SHARE: [f32; 2] = [0.25, 0.45];
 
 /// Outside this the advice is given. Wider than `SHARE`: the captured strikes are punches and
@@ -186,7 +188,7 @@ pub fn advise(table: &toml::Table, skeleton: &Skeleton, previous: Option<&Clip>,
                     }
                 }
                 format!(
-                    "the trunk carries {:.0}% of the hand's speed into this hit{} (captured real strikes {:.0} to {:.0}%). Tried on a copy, keeping `{hit}` as written: {} gives {:.0}%, hips peaking {} ms and chest {} ms from the hand's fastest moment, {}% of the weight on the front foot (now {}%)",
+                    "the trunk carries {:.0}% of the hand's speed into this hit{} (aimed for: {:.0} to {:.0}%; the sword mocap gives 37 to 67). Tried on a copy, keeping `{hit}` as written: {} gives {:.0}%, hips peaking {} ms and chest {} ms from the hand's fastest moment, {}% of the weight on the front foot (now {}%)",
                     now.trunk_share * 100.0,
                     if reversed { ", and the trunk peaks after the weapon" } else { "" },
                     SHARE[0] * 100.0,
@@ -213,7 +215,7 @@ pub fn advise(table: &toml::Table, skeleton: &Skeleton, previous: Option<&Clip>,
                         fields(t, wind, &a).join(", "), t.chain.trunk_share * 100.0, p[0], p[1], p[4])
                 });
                 format!(
-                    "the trunk carries {:.0}% of the hand's speed into this hit (captured real strikes {:.0} to {:.0}%). Turning `{wind}` 0.6 to 1.3 times as far from `{hit}`, winding the hand up to 1.5 times as far and 15 cm further back, gives {:.0} to {:.0}%, but none lands in the band with the hips leading and nothing else broken.{near} {}",
+                    "the trunk carries {:.0}% of the hand's speed into this hit (aimed for: {:.0} to {:.0}%; the sword mocap gives 37 to 67). Turning `{wind}` 0.6 to 1.3 times as far from `{hit}`, winding the hand up to 1.5 times as far and 15 cm further back, gives {:.0} to {:.0}%, but none lands in the band with the hips leading and nothing else broken.{near} {}",
                     now.trunk_share * 100.0,
                     SHARE[0] * 100.0,
                     SHARE[1] * 100.0,

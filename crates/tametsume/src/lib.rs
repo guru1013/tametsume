@@ -166,6 +166,9 @@ pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: 
     }
     report.issues.extend(next.and_then(|n| check::handover(&clip, &n)));
     report.issues.retain(|i| clip.profile.judges(i.code));
+    for i in &mut report.issues {
+        i.level = clip.profile.level(i.level, i.code);
+    }
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));
     std::fs::write(file(".clip.json"), compile::export(&clip, skeleton).to_string()).map_err(|e| e.to_string())?;
@@ -214,7 +217,7 @@ pub fn judge(text: &str, body: &skeleton::Skeleton) -> Result<Vec<limits::Violat
         v.joint.push_str(" pop");
         v
     }));
-    found.extend(limits::wings(frames.iter().map(Vec::as_slice)));
+    found.extend(limits::wings(frames.iter().map(Vec::as_slice), &[]));
     let places: Vec<_> = frames.iter().map(|f| limits::pose(body, f)).collect();
     found.extend(limits::buried(body, places.iter().map(Vec::as_slice).zip(frames.iter().map(Vec::as_slice))));
     Ok(found)
