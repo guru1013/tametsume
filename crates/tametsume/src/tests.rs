@@ -2062,7 +2062,6 @@ const KNOWN_DEFECTS: &[(&str, &[&str], &str)] = &[
     ("anime/air/cartwheel.toml", &["foot_slide", "joint_limit", "weapon_in_floor"], "upside down the right hip rolls 97 degrees and the planted foot drags 29 cm: the legs read broken"),
     ("anime/air/super_jump.toml", &["foot_slide", "limb_snap", "out_of_reach", "weak_impact"], "the hero landing's fist is out of reach and snaps the elbow 83 degrees in a frame; the landing hit is timed on a blade the clip does not swing"),
     ("anime/attack/back_kick.toml", &["foot_slide"], "the standing foot drags 12 cm as the kick turns"),
-    ("anime/float/palm_blast.toml", &["limb_pop"], "the right shoulder pops 5 degrees for one frame"),
     ("anime/study/cut_rising.toml", &["blade_close"], "the blade passes 3 cm from the head at the impact"),
     ("anime/study/cut_side.toml", &["limb_pop"], "the left shoulder flips 68 degrees for one frame at the burst"),
     ("anime/study/jump_attack.toml", &["blade_adjusted"], "the first pose asks for a blade no arm can hold (33 degrees off)"),
