@@ -59,7 +59,8 @@ fn render_with(outfit: &garments::Outfit, wearer: &Wearer, pose: &checks::Pose, 
         model.primitives.push(Primitive { part: Surface::Outfit, group: "part", mesh, material: model.materials.len() - 1 });
     };
     let mut body = Mesh::default();
-    for (positions, normals) in wearer.body.mesh(0.007).0 {
+    let skin_faces = if wearer.cage.is_some() { wearer.faces() } else { wearer.body.mesh(0.007).0 };
+    for (positions, normals) in skin_faces {
         for k in 0..3 {
             let w = outfit.form.skin_weights(positions[k]);
             let (p, n) = checks::skin(&m, &w, positions[k], normals[k]);
@@ -737,5 +738,57 @@ fn field_speed() {
         let t = std::time::Instant::now();
         let s: f32 = points.iter().map(|&p| form.arm(p)).sum();
         eprintln!("form arm round {round} {:.2} us each ({s})", t.elapsed().as_secs_f32() / points.len() as f32 * 1e6);
+    }
+}
+
+/// The skin samples `bare_skin` counts, printed (`PART_FILE=... cargo test --release -p
+/// tametsume-parts bare_debug -- --ignored --nocapture`).
+#[test]
+#[ignore = "prints what to look at"]
+fn bare_debug() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let (outfit, w) = outfit_of(&text, &body);
+    let form = &outfit.form;
+    eprintln!("neck {:?} chest {:?} hips {:?} crotch {:.3} arm {:?}", form.neck, form.chest_joint, form.hips, form.crotch, form.arm_line);
+    let b = checks::Body::new(&w, form);
+    let all = checks::cloth_tris(&outfit, None, |_| true);
+    for s in &b.samples {
+        let Some((area, _)) = s.area else { continue };
+        let r = checks::probe(&all, s.p, s.n, 0.03, 0.15);
+        if r.above.is_some() {
+            continue;
+        }
+        let limb = area.contains("Arm") || area.contains("Hand");
+        if let Some(l) = outfit.layers.iter().find(|l| !l.hangs && l.arm == limb && (l.field)(s.p) < -0.0008 && (l.cover)(s.p) > 0.004) {
+            eprintln!(
+                "bare g{} {area} p {:.3} {:.3} {:.3} n {:.2} {:.2} {:.2} field {:.4} cover {:.4} body {:.4} arm {:.4} below {:?}",
+                l.garment + 1, s.p.x, s.p.y, s.p.z, s.n.x, s.n.y, s.n.z, (l.field)(s.p), (l.cover)(s.p), form.body(s.p), form.arm(s.p), r.below
+            );
+        }
+    }
+}
+
+/// Cloth corners that lie inside the skin at rest, printed (`PART_FILE=... cargo test --release
+/// -p tametsume-parts cloth_debug -- --ignored --nocapture`).
+#[test]
+#[ignore = "prints what to look at"]
+fn cloth_debug() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let (outfit, _w) = outfit_of(&text, &body);
+    let form = &outfit.form;
+    for s in outfit.sheets.iter().filter(|s| s.role != Role::Fold && !s.drape) {
+        let mut shown = 0;
+        for &p in &s.mesh.positions {
+            if (s.arm && form.body(p) < 0.003) || (!s.arm && form.arm(p) < 0.003) {
+                continue;
+            }
+            let d = if s.arm { form.arm(p) } else { form.body(p) };
+            if d < -0.0012 && shown < 12 {
+                shown += 1;
+                eprintln!("{} p {:.3} {:.3} {:.3} d {:.4} body {:.4} arm {:.4} area {:?}", s.name, p.x, p.y, p.z, d, form.body(p), form.arm(p), form.area(p));
+            }
+        }
     }
 }

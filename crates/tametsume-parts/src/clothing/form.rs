@@ -154,7 +154,8 @@ impl Sampled {
 
 /// The cage's skin as the garments read it.
 struct CageFields {
-    /// Trunk, legs, head and toes: the skin without the arms.
+    skin: std::sync::Arc<tametsume_character::cage::Skin>,
+    /// Trunk, legs, head and toes: the skin without the arms (`Skin::trunk_skin_distance`).
     body: Sampled,
     /// The left arm and hand.
     arm: Sampled,
@@ -175,7 +176,8 @@ fn cage_fields(skin: std::sync::Arc<tametsume_character::cage::Skin>, h: f32) ->
     let arm_skin = skin.clone();
     let near_skin = skin.clone();
     let made = Arc::new(CageFields {
-        body: Sampled::new(low, high, move |p| skin.bare_toes_distance(p, REACH)),
+        skin: skin.clone(),
+        body: Sampled::new(low, high, move |p| skin.trunk_skin_distance(p, REACH)),
         arm: Sampled::new(low, vec3(0.0, high.y, high.z) + Vec3::X * 0.02, move |p| arm_skin.left_arm_distance(p, REACH)),
     });
     // A block's corners are within half its diagonal of its middle.
@@ -284,6 +286,25 @@ impl Form {
         let mut crotch = hips.y;
         while crotch > leg_line[1].y && wearer.distance(vec3(0.0, crotch - 0.004, 0.0)) < 0.0 {
             crotch -= 0.004;
+        }
+        if wearer.cage.is_some() {
+            // The cage's crotch is not lowest straight below the hips: take the lowest skin on
+            // the middle line, front to back, to the millimetre.
+            let first = crotch;
+            for k in -9..=9 {
+                let z = k as f32 * 0.005;
+                let mut y = crotch + 0.03;
+                if wearer.distance(vec3(0.0, y, z)) >= 0.0 {
+                    continue;
+                }
+                while y > leg_line[1].y && wearer.distance(vec3(0.0, y - 0.001, z)) < 0.0 {
+                    y -= 0.001;
+                }
+                // Not the fold under the buttocks, should it reach the middle line.
+                if y > first - 0.015 {
+                    crotch = crotch.min(y);
+                }
+            }
         }
         Ok(Form {
             cage: wearer.cage.clone().map(|skin| cage_fields(skin, wearer.height())),
@@ -451,6 +472,21 @@ impl Form {
 
     /// The point of the skin nearest `p`, on the arm or on the trunk and legs.
     pub fn skin_point(&self, p: Vec3, arm: bool) -> Vec3 {
+        if let Some(cage) = &self.cage {
+            // The cage's own surface: the nearest point of its mesh.
+            let found = if arm {
+                let q = left(p);
+                cage.skin.closest_on_left_arm(q, 0.25).map(|c| if p.x > 0.0 { vec3(-c.x, c.y, c.z) } else { c })
+            } else {
+                cage.skin.closest_on_trunk_skin(p, 0.25)
+            };
+            if let Some(mut q) = found {
+                if (q.x < 0.0) != (p.x < 0.0) {
+                    q.x = p.x;
+                }
+                return q;
+            }
+        }
         let mut q = p;
         for _ in 0..4 {
             let f = |v: Vec3| if arm { self.arm(v) } else { self.body(v) };

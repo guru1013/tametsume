@@ -1346,6 +1346,11 @@ impl MeshField {
         None
     }
 
+    /// The point of the mesh nearest `p`, if any is within `reach`, and how far it is.
+    pub fn closest_point(&self, p: Vec3, reach: f32) -> Option<(Vec3, f32)> {
+        self.nearest(p, reach).map(|(t, d)| (closest(p, self.tris[t]), d))
+    }
+
     pub fn triangles(&self) -> &[[Vec3; 3]] {
         &self.tris
     }
@@ -2299,6 +2304,8 @@ pub struct Skin {
     arm: Vec<[f32; 2]>,
     /// The triangles of `full` the left arm and hand carry more than half of.
     left_arm: MeshField,
+    /// The triangles of `full` neither arm carries most of that stand off the armless body.
+    shoulders: MeshField,
     /// The left leg and foot with its toes, as faces: what a shoe is made over.
     pub left_leg: Vec<Face>,
     /// The whole surface as drawn.
@@ -2315,6 +2322,10 @@ impl Skin {
         let arm: Vec<[f32; 2]> = corners.iter().map(|t| [share(t, UPPER_ARM), share(t, UPPER_ARM + 6)]).collect();
         let bare_field = MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect());
         let left_arm = MeshField::new(made.full.triangles().iter().zip(&arm).filter(|(_, a)| a[0] > 0.5).map(|(f, _)| f.0).collect());
+        // The skin neither arm carries most of where it stands off the armless body: under the
+        // arms and at the front and back of the shoulders.
+        let middle = |t: &[Vec3; 3]| (t[0] + t[1] + t[2]) / 3.0;
+        let shoulders = MeshField::new(made.full.triangles().iter().zip(&arm).filter(|(f, a)| a[0] < 0.5 && a[1] < 0.5 && bare_field.distance(middle(&f.0)) > 3e-4).map(|(f, _)| f.0).collect());
         let height = made.body.spec.height;
         let toes = &made.drawn[corners.len()..];
         let mut left_leg: Vec<Face> = corners.iter().zip(made.full.triangles()).filter(|(t, _)| share(t, UPPER_LEG) > 0.5).map(|(_, f)| f).collect();
@@ -2325,6 +2336,7 @@ impl Skin {
             full,
             arm,
             left_arm,
+            shoulders,
             left_leg,
             drawn: made.drawn.clone(),
             height,
@@ -2378,6 +2390,32 @@ impl Skin {
     /// A lower bound of the distance to the skin without the arms (toes included).
     pub fn bare_toes_lower_bound(&self, p: Vec3) -> f32 {
         self.bare.lower_bound(p).min(self.toes.lower_bound(p))
+    }
+
+    /// The body without the arms as what is worn over it sees it: the armless body with the
+    /// toes, and the skin itself wherever neither arm carries most of it (the armpit and the
+    /// front and back of the shoulder, which the armless body cuts through). Signed; past
+    /// `reach` a rough distance.
+    pub fn trunk_skin_distance(&self, p: Vec3, reach: f32) -> f32 {
+        let bare = self.bare_toes_distance(p, reach);
+        match self.shoulders.nearest(p, reach) {
+            Some((_, d)) => {
+                let inside = self.full.inside(p) && self.full.nearest(p, d + 1e-4).is_some_and(|(t, _)| self.arm[t][0] < 0.5 && self.arm[t][1] < 0.5);
+                bare.min(if inside { -d } else { d })
+            }
+            None => bare,
+        }
+    }
+
+    /// The point of the left arm's skin nearest `p` (on the left), within `reach`.
+    pub fn closest_on_left_arm(&self, p: Vec3, reach: f32) -> Option<Vec3> {
+        self.left_arm.closest_point(p, reach).map(|c| c.0)
+    }
+
+    /// The point nearest `p` of the skin `trunk_skin_distance` measures, within `reach`.
+    pub fn closest_on_trunk_skin(&self, p: Vec3, reach: f32) -> Option<Vec3> {
+        let found = [self.bare.closest_point(p, reach), self.toes.closest_point(p, reach), self.shoulders.closest_point(p, reach)];
+        found.into_iter().flatten().min_by(|a, b| a.1.total_cmp(&b.1)).map(|c| c.0)
     }
 
     /// The body without the arms (trunk, legs, head and toes), signed; past `reach` a rough

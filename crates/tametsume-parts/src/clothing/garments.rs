@@ -665,10 +665,18 @@ impl Tailor<'_> {
         });
 
         let (line, drop) = self.neckline();
-        let neck_cut: Cut = Arc::new(move |p| {
-            let front = smooth(0.1, 1.0, -p.z / (p.x * p.x + p.z * p.z).sqrt().max(1e-4));
-            line - drop * front - p.y
-        });
+        let neck_cut: Cut = {
+            let form = form.clone();
+            Arc::new(move |p| {
+                // Measured at the skin under the cloth: where the shoulder slopes up into the
+                // neck, cloth lifted off it along its normal would otherwise be cut above skin
+                // that is still below the line.
+                let d = form.body(p);
+                let q = if d > 0.0 && d < 0.04 { p - gradient(&|v| form.body(v), p).normalize_or(Vec3::ZERO) * d } else { p };
+                let front = smooth(0.1, 1.0, -q.z / (q.x * q.x + q.z * q.z).sqrt().max(1e-4));
+                line - drop * front - q.y
+            })
+        };
         let hem_cut: Cut = Arc::new(move |p| p.y - hem);
         let mut cuts = vec![neck_cut.clone()];
         let width = self.front_width();
