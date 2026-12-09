@@ -1372,6 +1372,7 @@ fn brows_do_not_fold_in_any_expression() {
         ("worried".to_string(), extreme(&[("brow_inner", 1.0), ("brow_outer", -1.0)])),
         ("flat".to_string(), extreme(&[("brow_arch", -1.0), ("brow_y", -1.0)])),
         ("shut".to_string(), extreme(&[("brow_y", -1.0), ("eye_close", 1.0)])),
+        ("bold".to_string(), extreme(&[("brow_bold", 1.0), ("brow_inner", 1.0)])),
     ];
     let mut worst = Vec::new();
     for path in examples() {
@@ -1438,4 +1439,30 @@ fn raised_lids_keep_a_thin_lash() {
         let thick: Vec<(String, f32)> = check::lash_spread(&c, &model::build_expressive(&c)).into_iter().filter(|x| x.1 > 1.15).collect();
         assert!(thick.is_empty(), "{} lash clumps: {thick:?}", c.name);
     }
+}
+
+/// A one-second change of face as a game plays it (neutral, angry, stretch_hit, neutral): no
+/// frame in between draws a stroke over an open eye, and at game size no single frame jumps
+/// against the eased frames either side of it.
+#[test]
+fn expressions_change_smoothly_in_play() {
+    for path in examples() {
+        let c = crate::load(&path).unwrap();
+        let model = model::build_expressive(&c);
+        let models = check::clip_models(&model, &check::expression_clip());
+        let over: Vec<(usize, usize)> = models.iter().map(|m| check::strokes_over_eyes(&c, m)).enumerate().filter(|x| x.1 > 0).collect();
+        assert!(over.is_empty(), "{} strokes over open eyes in the clip (frame, pixels): {over:?}", c.name);
+        let changes = check::frame_changes(&check::clip_at_game_size(&c, &models));
+        let pops = check::clip_pops(&changes);
+        assert!(pops.is_empty(), "{} frames jump in the clip: {pops:?} of changes {changes:?}", c.name);
+    }
+}
+
+/// `clip_pops` finds a frame that jumps alone and leaves an eased change alone.
+#[test]
+fn clip_pops_finds_a_single_frame_jump() {
+    let eased = [0, 10, 60, 140, 150, 90, 20, 0];
+    assert!(check::clip_pops(&eased).is_empty());
+    let popped = [0, 10, 12, 200, 11, 9, 0];
+    assert_eq!(check::clip_pops(&popped), vec![4]);
 }

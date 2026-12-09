@@ -114,14 +114,21 @@ pub fn worn(model: &Model, e: &crate::expressions::Expression) -> Model {
 
 /// The same at part weight, as a player blends it in.
 pub fn worn_at(model: &Model, e: &crate::expressions::Expression, weight: f32) -> Model {
+    worn_mix(model, &[(e, weight)])
+}
+
+/// Several expressions at once, each at its weight, added as a game adds morph targets.
+pub fn worn_mix(model: &Model, mix: &[(&crate::expressions::Expression, f32)]) -> Model {
     let mut primitives: Vec<Primitive> = model
         .primitives
         .iter()
         .map(|p| Primitive { part: p.part, group: p.group, mesh: p.mesh.clone(), material: p.material })
         .collect();
-    for (index, offsets) in &e.targets {
-        for (p, d) in primitives[*index].mesh.positions.iter_mut().zip(offsets) {
-            *p += *d * weight;
+    for (e, weight) in mix {
+        for (index, offsets) in &e.targets {
+            for (p, d) in primitives[*index].mesh.positions.iter_mut().zip(offsets) {
+                *p += *d * *weight;
+            }
         }
     }
     Model {

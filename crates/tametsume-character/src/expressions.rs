@@ -26,11 +26,13 @@ pub const PARTS: &[(&str, f32, f32, bool, &str)] = &[
     ("brow_outer", -1.0, 1.0, true, "outer end up (+) or down"),
     ("brow_arch", -1.0, 1.0, true, "middle bowed up (+) or flattened"),
     ("brow_pinch", 0.0, 1.0, true, "inner ends drawn together"),
+    ("brow_bold", 0.0, 1.0, true, "brows drawn heavier, so a slant still reads on a small face"),
     ("eye_close", 0.0, 1.0, true, "upper lid down; 1 is shut"),
     ("eye_curve", 0.0, 1.0, true, "the shut line arches upward, as smiling eyes do"),
     ("eye_wide", 0.0, 1.0, true, "upper lid raised"),
     ("eye_lower", 0.0, 1.0, true, "lower lid raised"),
     ("eye_slant", -1.0, 1.0, true, "the upper lid lowered toward the nose (+, a glare) or toward the temple (-, sorrow)"),
+    ("eye_gloss", 0.0, 1.0, true, "eyes wet with tears: a larger highlight low in the iris"),
     ("eye_squeeze", 0.0, 1.0, true, "a shut eye squeezed into a > < shape: the lid line slants down to the nose over a second stroke"),
     ("iris_size", -1.0, 1.0, true, "iris larger or smaller (shock)"),
     ("gaze_x", -1.0, 1.0, true, "look toward the character's left (+) or right"),
@@ -417,7 +419,9 @@ impl Face {
         let away = p.y - by_x;
         // Raised, the skin below stretches after it only down to the lash: reaching further
         // under a low brow, it stretched the lash itself into a thick dark clump.
-        let under = if up > 0.0 { down.min(gap + self.brow_weight * 0.8).max(PLATEAU + 0.006) } else { down };
+        // The stretch is kept just under the brow, on bare skin: spread down to the lash it drew
+        // the shade painted on the lid up into a grey smudge.
+        let under = if up > 0.0 { (PLATEAU + 0.008 + 1.2 * up).min(down).min(gap + self.brow_weight * 0.8).max(PLATEAU + 0.006) } else { down };
         let reach = if away < 0.0 { under } else { top };
         // Sideways the same: the pinch squeezes the skin past the inner end.
         let pinch = 0.022 * s.n("brow_pinch");
@@ -565,21 +569,31 @@ fn mouth_points(face: &Face, head: &Head, parts: &Parts) -> Vec<Vec3> {
 
 /// The strokes after the mouth, as the points along each: the lower stroke of each squeezed
 /// eye, two creases on the nose, a line along each shut lid, a ring of white round each shrunk
-/// iris, then the clenched teeth.
-const STROKES: [usize; 9] = [3, 3, 5, 5, 9, 9, RING, RING, 9];
+/// iris, a wet highlight on each iris, a heavier line along each brow, then the clenched teeth.
+const STROKES: [usize; 13] = [3, 3, 5, 5, 9, 9, RING, RING, GLOSS, GLOSS, BOLD, BOLD, 17];
 /// Points round an iris ring, the first repeated last to close it.
 const RING: usize = 25;
 /// Where the rings start among the strokes.
 const RINGS_AT: usize = 6;
+/// Points round a wet highlight, the first repeated last, and where they start.
+const GLOSS: usize = 17;
+const GLOSS_AT: usize = 8;
+/// Points along a heavier brow, and where they start.
+const BOLD: usize = 15;
+const BOLD_AT: usize = 10;
 /// The mouth texture: the mouth's bands, the lash colour, the clenched teeth across, then the
 /// white of a shrunk iris's ring.
-const MOUTH_TEXELS: usize = 88;
+const MOUTH_TEXELS: usize = 120;
 const MOUTH_U: f32 = 4.0 / MOUTH_TEXELS as f32;
 pub const LASH_U: f32 = 12.0 / MOUTH_TEXELS as f32;
 /// The teeth run across texels 16 to 80, from one corner of the mouth to the other.
 const TEETH_FROM: f32 = 16.5 / MOUTH_TEXELS as f32;
 const TEETH_TO: f32 = 79.5 / MOUTH_TEXELS as f32;
-const RING_U: f32 = 84.0 / MOUTH_TEXELS as f32;
+/// The ring runs round texels 80 to 104, its shading by the angle round the iris.
+const RING_FROM: f32 = 80.5 / MOUTH_TEXELS as f32;
+const RING_TO: f32 = 103.5 / MOUTH_TEXELS as f32;
+const GLOSS_U: f32 = 108.0 / MOUTH_TEXELS as f32;
+const BROW_U: f32 = 116.0 / MOUTH_TEXELS as f32;
 /// Texture v of the lines along shut lids, and of the other strokes.
 pub const LID_LINE_V: f32 = 0.3;
 pub const STROKE_V: f32 = 0.7;
@@ -667,6 +681,47 @@ fn strokes(face: &Face, head: &Head, parts: &Parts) -> Vec<Vec3> {
             vec2(x, p.y.clamp(o.lower + 0.003, (o.upper - 0.002).max(o.lower + 0.003)))
         });
     }
+    // Wet eyes, as sorrow draws them: a larger highlight low in the iris, where tears gather.
+    // Its edge, then its middle; at rest both rows are the middle.
+    let wet = out.len();
+    for i in 0..2 {
+        let (eye, lids) = (&face.eyes[i], &face.lids[i]);
+        let s = Side(parts, i);
+        let gloss = s.n("eye_gloss");
+        let gaze = vec2(0.13 * eye.width * s.n("gaze_x"), 0.10 * eye.height * s.n("gaze_y"));
+        let side = if eye.centre.x > 0.0 { 1.0 } else { -1.0 };
+        let centre = eye.iris_centre + gaze + eye.iris_radius * vec2(0.12 * side, -0.42);
+        rows(&mut out, &|u, row| {
+            let turn = u * std::f32::consts::TAU;
+            let size = if row == 0 { gloss } else { 0.0 };
+            let p = centre + vec2(turn.cos(), turn.sin()) * eye.iris_radius * vec2(0.30, 0.17) * size;
+            let x = p.x.clamp(lids.from.min(lids.to), lids.from.max(lids.to));
+            let o = face.open(i, x, &s);
+            vec2(x, p.y.clamp(o.lower + 0.004, (o.upper - 0.004).max(o.lower + 0.004)))
+        });
+    }
+    // Over the ring, should the iris be shrunk too.
+    for p in &mut out[wet..] {
+        p.z += 0.001;
+    }
+    // Heavier brows: a line of the brow's colour drawn along the brow wherever the expression
+    // moves it, thickest at the inner end. Thin brows (most female ones) all but vanish on a
+    // 50-pixel face, and with them the slant that says sad or angry; stretching the skin across
+    // the brow thickens it little, the face's rows being coarser than the brow is thin. A brow
+    // already heavy (most male ones) gets none.
+    for i in 0..2 {
+        let (inner, outer, by_x) = &face.brows[i];
+        let s = Side(parts, i);
+        let bold = s.n("brow_bold") * ((0.016 - face.brow_weight) / 0.006).clamp(0.0, 1.0);
+        rows(&mut out, &|u, row| {
+            let x = lerp(inner.x, outer.x, lerp(0.02, 0.97, u));
+            let y = height_at(by_x, x);
+            let q = face.point(head, vec3(x, y, head.depth_at(x, y)), parts);
+            let taper = (1.0 - u).powf(0.5) * smooth(0.0, 0.12, u) + 0.25 * (1.0 - smooth(0.85, 1.0, u)) * smooth(0.0, 0.12, u);
+            let thick = face.brow_weight * 1.25 * bold * taper.min(1.0);
+            band(vec2(q.x, q.y), (thick, thick), row)
+        });
+    }
     // Clenched teeth, the whole picture (lip, upper teeth, bite, lower teeth, lip) drawn across
     // one strip in front of the mouth.
     let grit = Side(parts, 0).n("mouth_grit");
@@ -695,6 +750,8 @@ pub fn mouth_texture(c: &Character, shaded: bool) -> Image {
     let lash = dim(crate::paint::rgb(c.color("eyes.lash.color")));
     let rim = crate::paint::scale(crate::paint::rgb(c.color("eyes.iris.top_color")), 0.32);
     let white = [0.995, 0.98, 0.955];
+    let brow = dim(crate::paint::rgb(c.color("brows.color")));
+    let mix = crate::paint::mix;
     let mut image = Image::new(MOUTH_TEXELS, 64, [0; 3]);
     for y in 0..64 {
         let v = (y as f32 + 0.5) / 64.0;
@@ -723,6 +780,9 @@ pub fn mouth_texture(c: &Character, shaded: bool) -> Image {
             let at = if upper { across } else { across + 1.0 / 16.0 };
             let in_gap = ((at * 8.0).fract() - 0.5).abs() > 0.43 && (0.12..0.88).contains(&across);
             let color = match v {
+                // The ends close in ink, a corner of the mouth: open, the white ran past the
+                // lips' outline at each end in a stepped wedge.
+                _ if across.min(1.0 - across) < 0.045 => ink,
                 v if v < 0.13 => ink,
                 v if v < 0.47 => {
                     let lit = if v < 0.20 { shade } else { tooth };
@@ -737,10 +797,20 @@ pub fn mouth_texture(c: &Character, shaded: bool) -> Image {
             };
             image.put(16 + x, y, crate::paint::bytes(dim(color)));
         }
-        // A shrunk iris's ring: its dark rim round the dot (v 0), then the white.
-        let color = if v < 0.16 { rim } else { white };
-        for x in 80..88 {
+        // A shrunk iris's ring, round the dot (v 0) out to the iris's edge (v 0.9): its dark rim,
+        // then the white. Kept hard: blind judges preferred it to a fade through the iris's
+        // colour (read as blurred), to a coloured band (read as a target) and to a lid shadow
+        // across its top (read as a pasted patch). The texel's place round the iris is unused.
+        for x in 80..104 {
+            let color = if v < 0.16 { rim } else { white };
             image.put(x, y, crate::paint::bytes(dim(color)));
+        }
+        // A wet highlight: white with a soft blue edge.
+        for x in 104..112 {
+            image.put(x, y, crate::paint::bytes(dim(mix([1.0, 1.0, 1.0], [0.80, 0.90, 1.0], smooth(0.6, 0.95, v)))));
+        }
+        for x in 112..120 {
+            image.put(x, y, crate::paint::bytes(brow));
         }
     }
     image
@@ -758,13 +828,20 @@ pub fn mouth_mesh(c: &Character, head: &Head) -> Mesh {
     let grit = points.len() - 2 * STROKES[STROKES.len() - 1];
     let last = STROKES[STROKES.len() - 1];
     let rings = ROWS * COLUMNS + 2 * STROKES[..RINGS_AT].iter().sum::<usize>();
+    let glosses = ROWS * COLUMNS + 2 * STROKES[..GLOSS_AT].iter().sum::<usize>();
+    let bolds = ROWS * COLUMNS + 2 * STROKES[..BOLD_AT].iter().sum::<usize>();
     for (i, p) in points.into_iter().enumerate() {
         let uv = if i < ROWS * COLUMNS {
             vec2(MOUTH_U, ROW_V[ROWS - 1 - i / COLUMNS])
         } else if (rings..rings + 4 * RING).contains(&i) {
-            // Outer row (white) then inner (the rim), per eye.
-            let row = (i - rings) / RING % 2;
-            vec2(RING_U, if row == 0 { 0.9 } else { 0.02 })
+            // Outer row (white) then inner (the rim), per eye, round from the outer side.
+            let (row, k) = ((i - rings) / RING % 2, (i - rings) % RING);
+            vec2(lerp(RING_FROM, RING_TO, k as f32 / (RING - 1) as f32), if row == 0 { 0.9 } else { 0.02 })
+        } else if (bolds..bolds + 4 * BOLD).contains(&i) {
+            vec2(BROW_U, 0.5)
+        } else if (glosses..glosses + 4 * GLOSS).contains(&i) {
+            // The edge, then the middle.
+            vec2(GLOSS_U, if (i - glosses) / GLOSS % 2 == 0 { 0.98 } else { 0.02 })
         } else if i >= grit {
             // Bottom row, then top, each from one corner to the other.
             let k = (i - grit) % last;
