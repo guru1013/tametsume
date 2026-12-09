@@ -272,6 +272,13 @@ pub fn decimate(s: &mut Soup, edge: f32) {
 /// Keep what lies below the plane `y`; the cut is closed by nothing and returned as the loop
 /// of vertices that now stands open, in the order the surface runs along it.
 pub fn cut_above(s: &Soup, y: f32) -> (Soup, Vec<u32>) {
+    cut_beyond(s, Vec3::Y, y)
+}
+
+/// Keep what lies on the near side of the plane `p . n = d`; as `cut_above`.
+pub fn cut_beyond(s: &Soup, n: Vec3, d: f32) -> (Soup, Vec<u32>) {
+    let y = d;
+    let height = |p: Vec3| p.dot(n);
     let mut out = Soup::default();
     let mut kept: HashMap<u32, u32> = HashMap::new();
     let mut crossing: HashMap<(u32, u32), u32> = HashMap::new();
@@ -282,7 +289,7 @@ pub fn cut_above(s: &Soup, y: f32) -> (Soup, Vec<u32>) {
         })
     };
     for t in &s.t {
-        let below = t.map(|v| s.p[v as usize].y <= y);
+        let below = t.map(|v| height(s.p[v as usize]) <= y);
         if below.iter().all(|b| !b) {
             continue;
         }
@@ -297,9 +304,9 @@ pub fn cut_above(s: &Soup, y: f32) -> (Soup, Vec<u32>) {
                 let ordered = if a < b { (a, b) } else { (b, a) };
                 let id = *crossing.entry(ordered).or_insert_with(|| {
                     let (pa, pb) = (s.p[ordered.0 as usize], s.p[ordered.1 as usize]);
-                    let f = (y - pa.y) / (pb.y - pa.y);
-                    let mut p = pa.lerp(pb, f);
-                    p.y = y;
+                    let f = (y - height(pa)) / (height(pb) - height(pa));
+                    let p = pa.lerp(pb, f);
+                    let p = p + n * (y - height(p));
                     out.p.push(p);
                     out.p.len() as u32 - 1
                 });
@@ -443,6 +450,8 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
 }
 
 const EXTRA: usize = 40;
+/// Rounds more at the hips alone.
+const HIP_EXTRA: usize = 60;
 /// Half the width, metres, over which the skin between the thighs goes from one leg to the other.
 const SPLIT: f32 = 0.035;
 
@@ -474,10 +483,13 @@ pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, 
         .iter()
         .map(|p| [L_UPPER_ARM, R_UPPER_ARM, L_UPPER_LEG, R_UPPER_LEG].iter().any(|&b| p.distance(j[b]) < 0.16))
         .collect();
-    for round in 0..16 + EXTRA {
+    // The hips turn furthest of all: a knee raised to the chest folds the groin past a right
+    // angle, and the skin there folds over itself unless the change of bone is spread wider still.
+    let hip: Vec<bool> = soup.p.iter().map(|p| [L_UPPER_LEG, R_UPPER_LEG].iter().any(|&b| p.distance(j[b]) < 0.16)).collect();
+    for round in 0..16 + EXTRA + HIP_EXTRA {
         let old = w.clone();
         for (i, row) in w.iter_mut().enumerate() {
-            if near[i].is_empty() || (round >= 16 && !wide[i]) {
+            if near[i].is_empty() || (round >= 16 && !wide[i]) || (round >= 16 + EXTRA && !hip[i]) {
                 continue;
             }
             for (k, v) in row.iter_mut().enumerate() {

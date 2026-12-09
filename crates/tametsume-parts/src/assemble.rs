@@ -24,7 +24,7 @@ use crate::{BONES, Part, Piece};
 use body::{COUNT, NAMES};
 use glam::{Quat, Vec2, Vec3, vec2, vec3};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use tametsume_character::curve::smooth;
 use tametsume_character::figure;
@@ -42,6 +42,8 @@ name  = \"kaede_standard\"
 head  = \"kaede.toml\"      # a generated head (not a [base] avatar); relative to this file
 body  = \"standard\"        # a body preset of tametsume-character
 parts = [\"scarf.toml\"]    # optional part files; each is built on this body
+height = 1.6               # optional, metres: the whole figure and what it wears scaled to it
+                           # (weapons keep their size); the preset's own height if left out
 
 `assemble --check model.vrm [--clip a.clip.json]...` judges a file already written.
 
@@ -60,7 +62,12 @@ Issues (error unless noted):
   collapse        a joint's skin shrinks toward its centre once posed (shoulders, elbows, hips, knees, neck);
                   or folds over itself across one edge at a shoulder or hip; or the arms drag the chest's skin
   crotch_contour  seen from the front, the gap between the thighs has a step or a kink, not one clean arch or V
+                  (a turn under a knee and 4 cm below the crotch, where a lunge's level thigh meets its
+                  shin, is the knee's)
   part_clash      (warning for hair) a part's vertices are inside the posed body deeper than 10 mm
+  skin_showing    at rest or posed, skin comes out through the clothing or shoes fitted over it (cloth
+                  that lay within 6 cm of it at rest under the skin along its normal, no part over it
+                  within 8 cm) in a patch of 4 or more vertices
   crotch_height   (warning) the crotch is outside 0.48 to 0.55 of the height; the preset's legs set it
   fk_mismatch     posing the file does not put the right wrist where the clip says
   part            a part built with errors
@@ -73,13 +80,25 @@ pub struct Spec {
     pub head: PathBuf,
     pub body: String,
     pub parts: Vec<PathBuf>,
+    /// The figure's height, metres; `None` keeps the preset's.
+    pub height: Option<f32>,
 }
 
 pub fn parse_spec(text: &str, base: &Path) -> Result<Spec, String> {
     let file: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
-    if let Some(key) = file.keys().find(|k| !["name", "head", "body", "parts"].contains(&k.as_str())) {
-        return Err(format!("unknown key `{key}`; the keys are name, head, body, parts"));
+    if let Some(key) = file.keys().find(|k| !["name", "head", "body", "parts", "height"].contains(&k.as_str())) {
+        return Err(format!("unknown key `{key}`; the keys are name, head, body, parts, height"));
     }
+    let height = match file.get("height") {
+        None => None,
+        Some(v) => {
+            let h = v.as_float().or(v.as_integer().map(|i| i as f64)).ok_or("`height` is a number of metres")? as f32;
+            if !(1.2..=2.2).contains(&h) {
+                return Err(format!("`height` = {h} is outside 1.2 to 2.2 metres"));
+            }
+            Some(h)
+        }
+    };
     let string = |key: &str| file.get(key).and_then(|v| v.as_str()).ok_or(format!("give `{key}`"));
     let name = string("name")?.to_string();
     if name.is_empty() || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) || name.contains("..") {
@@ -94,7 +113,7 @@ pub fn parse_spec(text: &str, base: &Path) -> Result<Spec, String> {
             .map(|p| p.as_str().map(|s| base.join(s)).ok_or("`parts` is a list of part file names"))
             .collect::<Result<_, _>>()?,
     };
-    Ok(Spec { name, head: base.join(string("head")?), body: string("body")?.to_string(), parts })
+    Ok(Spec { name, head: base.join(string("head")?), body: string("body")?.to_string(), parts, height })
 }
 
 /// One mesh of the model with its skin.
@@ -213,11 +232,16 @@ fn body_surface(
     neck: &NeckGrid,
     placement: &Placement,
     step: f32,
+    wearer: &crate::Wearer,
 ) -> Result<Surface, String> {
     let (m, _points, joints) = body::t_pose(preset, points);
     *joints_out = joints;
     let j = &joints;
-    let (faces, _) = m.mesh(step);
+    let cage = wearer.made.as_deref();
+    let faces = match cage {
+        Some(made) => cage_faces(made, wearer, &joints)?,
+        None => m.mesh(step).0,
+    };
     let mut soup = body::weld(&faces);
     if soup.t.is_empty() {
         return Err("the body preset produced no surface".into());
@@ -233,15 +257,32 @@ fn body_surface(
     if rim.len() < 8 {
         return Err("the body has no single opening at the neck; this preset cannot take a head".into());
     }
-    let weights = body::body_weights(&m, j, &soup);
+    let mut weights = body::body_weights(&m, j, &soup);
+    if cage.is_some() {
+        for (w, &p) in weights.iter_mut().zip(&soup.p) {
+            *w = finger_weights(p, *w, j);
+        }
+    }
     let mut s = Surface { name: "body".into(), material: placement.skin_material, ..Surface::default() };
     let normal = |p: Vec3| {
         let h = 0.0015;
         let d = |v: Vec3| m.distance(p + v) - m.distance(p - v);
         vec3(d(Vec3::X * h), d(Vec3::Y * h), d(Vec3::Z * h)).normalize_or(Vec3::Y)
     };
-    for (&p, w) in soup.p.iter().zip(&weights) {
-        s.push(p, normal(p), vec2(0.75, 0.95), *w);
+    // A cage's normals are its own faces': the mannequin is only near it.
+    let mut faced = vec![Vec3::ZERO; soup.p.len()];
+    if cage.is_some() {
+        for t in &soup.t {
+            let [a, b, c] = t.map(|v| soup.p[v as usize]);
+            let n = (b - a).cross(c - a);
+            for &v in t {
+                faced[v as usize] += n;
+            }
+        }
+    }
+    for ((&p, w), f) in soup.p.iter().zip(&weights).zip(&faced) {
+        let n = if cage.is_some() { f.normalize_or(Vec3::Y) } else { normal(p) };
+        s.push(p, n, vec2(0.75, 0.95), *w);
     }
     for t in &soup.t {
         s.indices.extend(t);
@@ -314,7 +355,10 @@ fn body_surface(
         s.normals[v] = sums[v].normalize_or(Vec3::Y);
     }
 
-    // Fingers.
+    // Fingers: a cage's hand has its own, weighted to the finger bones above.
+    if cage.is_some() {
+        return Ok(s);
+    }
     let (fp, fn_, fi, fw) = body::fingers(j);
     let base = s.positions.len() as u32;
     for ((p, n), w) in fp.iter().zip(&fn_).zip(&fw) {
@@ -322,6 +366,154 @@ fn body_surface(
     }
     s.indices.extend(fi.iter().map(|i| i + base));
     Ok(s)
+}
+
+/// A point and its weights.
+type Sample = (Vec3, [(u8, f32); 4]);
+
+/// The cage the parts were fitted on, lifted into the T-pose as clothing fitted on it is
+/// (`clothing::skin_weigher`), so the body and its cloth go up as one. The faces.
+fn cage_faces(made: &tametsume_character::cage::Made, wearer: &crate::Wearer, joints: &[Vec3; COUNT]) -> Result<Vec<tametsume_character::figure::Face>, String> {
+    let mesh = &made.full.mesh;
+    let weigh = crate::clothing::skin_weigher(wearer)?;
+    let mut piece = Piece {
+        name: "body".into(),
+        color: [0; 3],
+        positions: mesh.positions.clone(),
+        normals: made.full.normals.clone(),
+        indices: made.full.corners().into_iter().flatten().collect(),
+        weights: mesh.positions.iter().map(|&p| weigh(p)).collect(),
+        bone: 0,
+        shade: None,
+    };
+    // The toes, closed pieces of their own on the ball of each foot.
+    let toes = &made.drawn[mesh.faces.len() * 2..];
+    let toe_bone = |x: f32| BONES.iter().position(|b| b.0 == if x < 0.0 { "leftToes" } else { "rightToes" }).unwrap() as u8;
+    for (corners, normals) in toes {
+        for k in 0..3 {
+            piece.indices.push(piece.positions.len() as u32);
+            piece.positions.push(corners[k]);
+            piece.normals.push(normals[k]);
+            piece.weights.push([(toe_bone(corners[k].x), 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
+        }
+    }
+    let (positions, normals, _) = to_t_pose(&piece, wearer, joints);
+    Ok(piece.indices.chunks(3).map(|t| ([0, 1, 2].map(|k| positions[t[k] as usize]), [0, 1, 2].map(|k| normals[t[k] as usize]))).collect())
+}
+
+/// Cloth close over the skin moves as the skin under it does: within 2.5 cm it takes the
+/// weights of the nearest body vertex, going over to its own (a hanging hem's) by 6 cm.
+fn follow_skin(body: &Surface, positions: &[Vec3], skin: &mut [[(u8, f32); 4]]) {
+    let samples: Vec<Sample> = body.positions.iter().zip(body.joints.iter().zip(&body.weights)).map(|(&p, (j, w))| (p, [0, 1, 2, 3].map(|k| (j[k], w[k])))).collect();
+    let near = nearest(positions, &samples);
+    for ((w, &p), &i) in skin.iter_mut().zip(positions).zip(&near) {
+        let (at, under) = samples[i];
+        let own = smooth(0.025, 0.06, p.distance(at));
+        let mut row = [0.0f32; COUNT];
+        for &(b, v) in &under {
+            row[b as usize] += v * (1.0 - own);
+        }
+        for &(b, v) in w.iter() {
+            row[b as usize] += v * own;
+        }
+        *w = body::top_four(&row);
+    }
+}
+
+/// The weights of the sample nearest each point.
+fn nearest(points: &[Vec3], samples: &[Sample]) -> Vec<usize> {
+    let cell = 0.01;
+    let key = |p: Vec3| ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32, (p.z / cell).floor() as i32);
+    let mut grid: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+    for (i, s) in samples.iter().enumerate() {
+        grid.entry(key(s.0)).or_default().push(i as u32);
+    }
+    points
+        .iter()
+        .map(|&p| {
+            let (x, y, z) = key(p);
+            let mut best = (f32::MAX, 0u32);
+            for ring in 1..10 {
+                for a in x - ring..=x + ring {
+                    for b in y - ring..=y + ring {
+                        for c in z - ring..=z + ring {
+                            for &i in grid.get(&(a, b, c)).into_iter().flatten() {
+                                let d = samples[i as usize].0.distance_squared(p);
+                                if d < best.0 {
+                                    best = (d, i);
+                                }
+                            }
+                        }
+                    }
+                }
+                if best.0 < (ring as f32 * cell).powi(2) {
+                    break;
+                }
+            }
+            best.1 as usize
+        })
+        .collect()
+}
+
+/// Weights of a point of a hand to the finger bones: past the knuckles the hand's share goes
+/// to the fingers whose bones it lies near, blended softly between neighbours and along each
+/// finger, so a hand made in one piece (the cage's) bends with the skeleton's fingers without
+/// tearing between them. Apart, so a better hand can bring its own.
+pub fn finger_weights(p: Vec3, w: [(u8, f32); 4], j: &[Vec3; COUNT]) -> [(u8, f32); 4] {
+    /// Over this distance, metres, the skin goes from one finger (or the palm) to the next.
+    const SOFT: f32 = 0.009;
+    let segment = |p: Vec3, a: Vec3, b: Vec3| {
+        let ab = b - a;
+        let t = ((p - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+        (p.distance(a + ab * t), t)
+    };
+    let mut row = [0.0f32; COUNT];
+    for &(b, v) in &w {
+        row[b as usize] += v;
+    }
+    for side in 0..2 {
+        let hand = body::L_HAND + side * 4;
+        let h = row[hand];
+        if h <= 0.0 {
+            continue;
+        }
+        let wrist = j[hand];
+        // The palm: from the wrist to each finger's root.
+        let palm = (0..5).map(|d| segment(p, wrist, j[body::finger(side, d, 0)]).0).fold(f32::MAX, f32::min);
+        // Per finger: how near, and the share of each of its three bones by how far along.
+        let fingers: Vec<(f32, [f32; 3])> = (0..5)
+            .map(|d| {
+                let c = [0, 1, 2].map(|k| j[body::finger(side, d, k)]);
+                let tip = c[2] + (c[2] - c[1]);
+                let ends = [(c[0], c[1]), (c[1], c[2]), (c[2], tip)];
+                let (k, (dist, t)) = ends.iter().map(|&(a, b)| segment(p, a, b)).enumerate().min_by(|x, y| x.1.0.total_cmp(&y.1.0)).unwrap();
+                // Across a joint the two bones share the skin.
+                let mut bones = [0.0f32; 3];
+                let back = if k > 0 { 0.5 * smooth(0.25, 0.0, t) } else { 0.0 };
+                let on = if k < 2 { 0.5 * smooth(0.75, 1.0, t) } else { 0.0 };
+                bones[k] = 1.0 - back - on;
+                if k > 0 {
+                    bones[k - 1] += back;
+                }
+                if k < 2 {
+                    bones[k + 1] += on;
+                }
+                (dist, bones)
+            })
+            .collect();
+        let nearest = fingers.iter().map(|f| f.0).fold(palm, f32::min);
+        let pull = |d: f32| (-(d - nearest) / SOFT).exp();
+        let palm_pull = pull(palm);
+        let total = palm_pull + fingers.iter().map(|f| pull(f.0)).sum::<f32>();
+        row[hand] = row[hand] - h + h * palm_pull / total;
+        for (d, (dist, bones)) in fingers.iter().enumerate() {
+            let share = h * pull(*dist) / total;
+            for (k, b) in bones.iter().enumerate() {
+                row[body::finger(side, d, k)] += share * b;
+            }
+        }
+    }
+    body::top_four(&row)
 }
 
 fn bust_top() -> f32 {
@@ -482,10 +674,12 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
         let known: Vec<&str> = figure::presets().iter().map(|p| p.0.as_str()).collect();
         format!("no body preset `{}`; one of {}", spec.body, known.join(", "))
     })?;
-    let points = figure::resolve(preset, &BTreeMap::new())?;
     let mut parts = make_parts(spec)?;
     parts.extend(extra);
     let wearer = crate::Wearer::new(&spec.body)?;
+    // The body written is the one the parts were fitted on: the cage, with its own skeleton.
+    let preset = if wearer.made.is_some() { wearer.preset } else { preset };
+    let points = if wearer.made.is_some() { wearer.points.clone() } else { figure::resolve(preset, &BTreeMap::new())? };
 
     let character = tametsume_character::load(&spec.head)?;
     if character.base.is_some() {
@@ -510,7 +704,7 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
     let ratio = (body_half / own.max(1e-4)).clamp(1.0, 2.0);
     placement.neck = (1.0 + 0.7 * (ratio - 1.0)).min(1.45);
     let mut joints = [Vec3::ZERO; COUNT];
-    let body = body_surface(preset, &points, &mut joints, &neck, &placement, step)?;
+    let body = body_surface(preset, &points, &mut joints, &neck, &placement, step, &wearer)?;
 
     let mut rig = Rig {
         name: spec.name.clone(),
@@ -570,7 +764,13 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
             return Err(format!("part `{name}` ({kind}) has errors: {}", errors.join("; ")));
         }
         for piece in part.pieces.iter().filter(|p| !p.indices.is_empty()) {
-            let (mut positions, mut normals, skin) = to_t_pose(piece, &wearer, &rig.joints);
+            let (mut positions, mut normals, mut skin) = to_t_pose(piece, &wearer, &rig.joints);
+            if kind == "clothing" && wearer.made.is_some() {
+                follow_skin(&rig.surfaces[0], &positions, &mut skin);
+                for (w, &p) in skin.iter_mut().zip(&positions) {
+                    *w = finger_weights(p, *w, &rig.joints);
+                }
+            }
             if kind == "weapon" && piece.bone == BONES.iter().position(|b| b.0 == "rightHand").unwrap_or(usize::MAX) {
                 if let (Some(clip), Some(frame)) = (mount, part.meta.get("frame")) {
                     let direction = |key: &str| -> Option<Vec3> {
@@ -632,8 +832,13 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
         }
         part_notes.push(json!({ "kind": kind, "name": name, "metrics": part.metrics }));
     }
+    let tucked = tuck_under_cover(&mut rig);
+    if let Some(h) = spec.height {
+        rescale(&mut rig, h);
+    }
     rig.notes = json!({
         "body_preset": spec.body,
+        "skin_under_clothing": tucked,
         "head_scale": scale,
         "neck_widened_by": placement.neck,
         "parts": part_notes,
@@ -643,6 +848,84 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
     });
     let _ = NAMES;
     Ok(rig)
+}
+
+/// How far under the clothing over it the skin is kept, metres.
+const TUCK: f32 = 0.003;
+/// The most skin is drawn in: a safety net for small gaps, not a fit.
+const TUCK_MAX: f32 = 0.006;
+
+/// Parts are fitted to the body written here, but cloth lies over the skin within a few
+/// millimetres and a seam may dip under it: there the skin is drawn back under the cloth, as
+/// a game model's body is under its clothes. Only skin with cloth over it, or just under it,
+/// moves, by at most `TUCK_MAX`. `TAMETSUME_COVER=none` leaves it as it is. What it did.
+fn tuck_under_cover(rig: &mut Rig) -> Value {
+    if std::env::var("TAMETSUME_COVER").ok().as_deref() == Some("none") {
+        return json!({ "mode": "none" });
+    }
+    let mut tris = Vec::new();
+    for s in rig.surfaces.iter().filter(|s| check::COVER_KINDS.iter().any(|k| s.name.starts_with(k))) {
+        tris.extend(s.indices.chunks(3).map(|t| [s.positions[t[0] as usize], s.positions[t[1] as usize], s.positions[t[2] as usize]]));
+    }
+    if tris.is_empty() {
+        return json!({ "mode": "tuck", "vertices": 0 });
+    }
+    let grid = check::ClothGrid::new(tris);
+    let body = &mut rig.surfaces[0];
+    let (mut moved, mut most, mut left) = (0usize, 0.0f32, 0usize);
+    for (p, n) in body.positions.iter_mut().zip(&body.normals) {
+        let n = n.normalize_or(Vec3::ZERO);
+        if n == Vec3::ZERO {
+            continue;
+        }
+        let hits = grid.hits(*p, n, -check::SHOW_REACH.0, check::SHOW_REACH.1);
+        // The cloth just over the skin, or else the nearest under it (skin come through).
+        // Not the far side of a thin limb: a finger's glove is over it as well as across it.
+        let over = hits.iter().copied().filter(|&t| t > -check::SHOW_DEPTH).reduce(f32::min);
+        let under = hits.iter().copied().filter(|&t| t <= -check::SHOW_DEPTH).reduce(f32::max);
+        if let Some(cloth) = over.or(under) {
+            let by = TUCK - cloth;
+            if by > TUCK_MAX {
+                left += 1;
+            } else if by > 0.0 {
+                *p -= n * by;
+                moved += 1;
+                most = most.max(by);
+            }
+        }
+    }
+    json!({ "mode": "tuck", "vertices": moved, "most_mm": most * 1000.0, "too_far_to_tuck": left })
+}
+
+/// The figure and what it wears scaled about the floor's centre to `height`. A weapon keeps
+/// its size and only follows the bone that carries it.
+fn rescale(rig: &mut Rig, height: f32) {
+    let k = height / rig.height;
+    let old = rig.joints;
+    for j in rig.joints.iter_mut() {
+        *j *= k;
+    }
+    for s in rig.surfaces.iter_mut() {
+        if s.name.starts_with("weapon_") {
+            for (p, b) in s.positions.iter_mut().zip(&s.joints) {
+                let at = old[b[0] as usize];
+                *p += at * (k - 1.0);
+            }
+        } else {
+            for p in s.positions.iter_mut() {
+                *p *= k;
+            }
+            for (_, offsets) in s.morphs.iter_mut() {
+                for d in offsets.iter_mut() {
+                    *d *= k;
+                }
+            }
+        }
+    }
+    for m in rig.materials.iter_mut().filter(|m| m.name != "part") {
+        m.outline_width *= k;
+    }
+    rig.height = height;
 }
 
 /// What `assemble` returns.

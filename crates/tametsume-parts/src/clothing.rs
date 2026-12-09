@@ -91,6 +91,13 @@ fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
+/// The weights clothing gives the skin at a point of the wearer's skin: how cloth fitted there
+/// is lifted into the T-pose, so the body under it can be lifted the same way.
+pub fn skin_weigher(wearer: &Wearer) -> Result<impl Fn(glam::Vec3) -> [(u8, f32); 4], String> {
+    let form = form::Form::new(wearer)?;
+    Ok(move |p| form.skin_weights(p))
+}
+
 /// The outfit and its judgement, for the harness and for tests.
 pub fn design(spec: &toml::Table, wearer: &Wearer) -> Result<garments::Outfit, String> {
     let parsed = spec::parse(spec)?;
