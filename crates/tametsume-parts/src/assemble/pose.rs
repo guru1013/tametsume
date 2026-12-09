@@ -3,7 +3,7 @@
 use super::body::{self, COUNT, NAMES, PARENTS};
 use super::vrm::{Loaded, LoadedMesh};
 use super::Rig;
-use glam::{Quat, Vec3, vec3};
+use glam::{Quat, Vec2, Vec3, vec2, vec3};
 use tametsume_character::mesh::{Image, Material, Mesh, Model, Part, Primitive, Surface as Look};
 use tametsume_character::render::{Renderer, View};
 
@@ -186,6 +186,42 @@ pub(super) fn look(low: Vec3, high: Vec3, yaw: f32, width: usize, height: usize)
     let across = size.x * cos.abs() + size.z * sin.abs();
     let half = (size.y / 2.0).max(across / 2.0 * height as f32 / width as f32) * 1.08;
     View { target: centre, half, light: (-55.0, 25.0), ..View::face(yaw, width, height) }
+}
+
+/// Where a model-space point falls in a picture drawn with `view` (as the renderer projects).
+fn on_screen(view: &View, p: Vec3) -> Vec2 {
+    let camera = glam::Mat3::from_rotation_x(view.pitch.to_radians()) * glam::Mat3::from_rotation_y(-view.yaw.to_radians());
+    let q = camera * (turned(p) - view.target);
+    let distance = 8.0;
+    let focal = view.height as f32 / 2.0 / view.half * distance;
+    let depth = (distance - q.z).max(0.1);
+    vec2(view.width as f32 / 2.0 + q.x * focal / depth, view.height as f32 / 2.0 - q.y * focal / depth)
+}
+
+/// A thick arrow from `from` to `to`, drawn over a picture placed at `x0`.
+fn arrow(image: &mut Image, view: &View, x0: usize, from: Vec3, to: Vec3, color: [u8; 3]) {
+    let (a, b) = (on_screen(view, from), on_screen(view, to));
+    let side = (b - a).perp().normalize_or_zero();
+    let back = (a - b).normalize_or_zero();
+    let mut put = |p: Vec2| {
+        for dx in -2..=2 {
+            for dy in -2..=2 {
+                let (x, y) = (p.x as i32 + dx, p.y as i32 + dy);
+                if x >= 0 && y >= 0 && (x as usize) < view.width && (y as usize) < image.height {
+                    image.put(x0 + x as usize, y as usize, color);
+                }
+            }
+        }
+    };
+    let line = |put: &mut dyn FnMut(Vec2), p: Vec2, q: Vec2| {
+        let n = (p.distance(q) as usize).max(1);
+        for i in 0..=n {
+            put(p.lerp(q, i as f32 / n as f32));
+        }
+    };
+    line(&mut put, a, b);
+    line(&mut put, b, b + (back + side * 0.6) * 18.0);
+    line(&mut put, b, b + (back - side * 0.6) * 18.0);
 }
 
 /// Frames worth looking at: the start, the run-up, the hit, what follows and the end.
@@ -381,6 +417,30 @@ pub fn film(rig: &Rig, loaded: &Loaded, clip: &Clip, dir: &std::path::Path, firs
         let mut game = look(box_.0 - vec3(0.6, 0.0, 0.6), box_.1 + vec3(0.6, 0.0, 0.6), -35.0, 560, 720);
         game.pitch = 35.0;
         still.blit(&renderer.picture(&game), 720, 0);
+        if std::env::var("TAMETSUME_FILM_MARKS").is_ok() {
+            // The blade's cutting edge (green, from the skinned edge band) and the way its middle
+            // travels across the blade (yellow), on both views.
+            let posed = |f: usize| -> Option<(Vec3, Vec3, Vec3)> {
+                let pose = forward(&rest, clip, f);
+                let blades: Vec<(&LoadedMesh, Vec<Vec3>)> = super::check::blade_meshes(loaded).into_iter().map(|m| (m, skin_mesh(&rest, &pose, m).0)).collect();
+                let (tip, bow, band) = super::check::blade_sides(&blades, pose.position[body::R_HAND])?;
+                let hand = pose.position[body::R_HAND];
+                Some((hand.lerp(tip, 0.6), (tip - hand).normalize_or_zero(), band.or(bow)?))
+            };
+            if let Some((mid, axis, edge)) = posed(frame) {
+                let travel = frame.checked_sub(1).and_then(posed).map(|(before, _, _)| mid - before).map(|m| m - axis * m.dot(axis)).filter(|m| m.length() > 0.004);
+                let views = [(look(box_.0, box_.1, 30.0, 720, 720), 0usize), (game, 720usize)];
+                for (view, x0) in views {
+                    let mut marks = vec![(edge, [40u8, 220, 60])];
+                    if let Some(t) = travel {
+                        marks.push((t.normalize(), [250, 210, 30]));
+                    }
+                    for (way, color) in marks {
+                        arrow(&mut still, &view, x0, mid, mid + way * 0.3, color);
+                    }
+                }
+            }
+        }
         std::fs::write(dir.join(format!("{:05}.png", first + frame)), still.png()?).map_err(|e| e.to_string())?;
     }
     Ok(frames)

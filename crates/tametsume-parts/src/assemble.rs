@@ -66,8 +66,9 @@ Issues (error unless noted):
                   weapon's vertices within the closing hand are its grip, not a clash
   crotch_height   (warning) the crotch is outside 0.48 to 0.55 of the height; the preset's legs set it
   fk_mismatch     posing the file does not put the right wrist where the clip says
-  edge_mount      the weapon's drawn edge (a curved blade's convex side) faces more than 10 degrees from
-                  the edge the clip turns (clip.json `grip`), so cuts would lead with the flat
+  edge_mount      in some frame the skinned blade's edge (its convex side, or its edge band opposite the
+                  mune) faces more than 10 degrees from the edge the clip turns (clip.json `edge`), so
+                  cuts would lead with the flat or the back; the mount follows clip.json `grip`
   part            a part built with errors
 
 A weapon is mounted in the hand by the first clip's `grip`. A scabbard hangs from a bone of its
@@ -766,6 +767,8 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
         issues.extend(found.issues);
         all_clips.push(clip);
     }
+    // Every frame of every clip as pictures into that folder; with TAMETSUME_FILM_MARKS also
+    // arrows for the way the blade's edge faces and the way it travels.
     if let Ok(dir) = std::env::var("TAMETSUME_FILM") {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

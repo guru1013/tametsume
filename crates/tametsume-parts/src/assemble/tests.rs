@@ -1060,7 +1060,11 @@ fn the_katana_is_mounted_with_its_edge_where_the_clip_turns_it() {
     let (_, edge) = check::drawn_blade(&loaded).expect("a blade on the right hand");
     let (issues, m) = check::weapon_edge(&loaded, &clip);
     assert!(issues.is_empty(), "{:?} {m}", codes(&issues));
+    // Measured on the skinned blade in every frame: its convex side and its edge band (the
+    // side opposite the mune) both face the clip's edge.
+    assert_eq!(m["frames_measured"].as_u64().unwrap() as usize, clip.rotations.len(), "{m}");
     assert!(m["edge_off_clip_max_deg"]["degrees"].as_f64().unwrap() < 5.0, "{m}");
+    assert!(m["edge_band_off_clip_max_deg"]["degrees"].as_f64().unwrap() < 10.0, "{m}");
     let lead = m["hits"][0]["edge_to_travel_deg"].as_f64().unwrap();
     assert!(lead < 25.0, "the edge is {lead} degrees off the travel: {m}");
     // At rest the edge faces the knuckles, the hand's +X, nearly across the blade.
@@ -1071,6 +1075,11 @@ fn the_katana_is_mounted_with_its_edge_where_the_clip_turns_it() {
     let mut turned = clip.clone();
     turned.edge = clip.rotations.iter().map(|r| r[body::R_HAND] * Vec3::Y).collect();
     let (issues, _) = check::weapon_edge(&loaded, &turned);
+    assert_eq!(codes(&issues), ["edge_mount"]);
+    // And one rolled half round, the mune leading.
+    let mut rolled = clip.clone();
+    rolled.edge = clip.edge.iter().map(|e| -*e).collect();
+    let (issues, _) = check::weapon_edge(&loaded, &rolled);
     assert_eq!(codes(&issues), ["edge_mount"]);
 }
 
