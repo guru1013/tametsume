@@ -274,6 +274,7 @@ impl Body {
         count
     }
 
+    #[cfg(test)]
     pub(super) fn posed_tris(&self, m: &[Mat4]) -> Tris {
         self.posed(m)
     }
@@ -366,6 +367,7 @@ fn pokes(outfit: &Outfit, body: &Body, covered: &[bool], m: Option<&[Mat4]>, cre
 /// Skin covered at rest that a pose leaves with no cloth over it or under it: a gap opened
 /// between garments or between the pieces of one (a sleeve pulled off the shoulder). Each with
 /// the garment that covered it at rest.
+#[cfg(test)]
 pub(super) fn opened(outfit: &Outfit, body: &Body, m: &[Mat4], creased: &Tris) -> Vec<(usize, u32)> {
     let rest = cloth_tris(outfit, None, |_| true);
     let cloth = cloth_tris(outfit, Some(m), |_| true);
