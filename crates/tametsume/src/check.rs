@@ -364,6 +364,47 @@ pub struct Staging {
     pub bend_deg: [f32; 2],
     /// Whether the curve reverses between the gather and the hit: a coil away that whips through.
     pub bend_flips: bool,
+    /// The line of action through the legs: degrees the line from the head to the pelvis bends
+    /// against the line from the pelvis to the far foot (0 is one straight line from the head
+    /// to that heel), gathered and at the hit.
+    pub line_deg: [f32; 2],
+    /// Shoulder line against hip line, gathered and at the hit: `[twist, tilt]` in degrees.
+    /// Twist is how far the shoulders are turned past the hips seen from above (positive to the
+    /// right); tilt is how much more one line slopes out of level than the other (contrapposto).
+    pub contrapposto_deg: [[f32; 2]; 2],
+    /// How far the pelvis is below standing, as a fraction of the leg's length, gathered and
+    /// at the hit. Off the ground the game moves the body, so it says little there.
+    pub hip_drop: [f32; 2],
+}
+
+/// Degrees the line from the head through the pelvis bends on its way to the foot furthest
+/// from the head: 0 when head, pelvis and that foot are in one line.
+pub fn line_of_action(f: &Solved) -> f32 {
+    use Bone::*;
+    let [head, hips] = [Head, Hips].map(|b| f.position[b as usize]);
+    let foot = [LFoot, RFoot]
+        .map(|b| f.position[b as usize])
+        .into_iter()
+        .max_by(|a, b| a.distance(head).total_cmp(&b.distance(head)))
+        .unwrap_or(hips);
+    (hips - head).angle_between(foot - hips).to_degrees()
+}
+
+/// `[twist, tilt]` of the shoulder line against the hip line, in degrees. Twist is signed
+/// (positive: shoulders turned further right than the hips, seen from above); tilt is how far
+/// the slopes of the two lines out of level differ, unsigned: shoulders dropping one way while
+/// the hips drop the other (contrapposto), or one line tipped while the other stays level.
+pub fn contrapposto(f: &Solved) -> [f32; 2] {
+    use Bone::*;
+    let line = |l: Bone, r: Bone| f.position[r as usize] - f.position[l as usize];
+    let (shoulders, hips) = (line(LUpperArm, RUpperArm), line(LUpperLeg, RUpperLeg));
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    // In (x, z) the angle from the hip line to the shoulder line is positive when the chest
+    // is turned further right than the pelvis (`chest_turn` yaw positive).
+    let twist = flat(hips).angle_to(flat(shoulders)).to_degrees();
+    // Slope of each line out of the floor plane, so a body bent forward does not read as tilt.
+    let slope = |v: Vec3| (v.y / v.length().max(1e-6)).clamp(-1.0, 1.0).asin().to_degrees();
+    [twist, (slope(shoulders) - slope(hips)).abs()]
 }
 
 fn staging(clip: &Clip) -> Vec<Staging> {
@@ -395,6 +436,9 @@ fn staging(clip: &Clip) -> Vec<Staging> {
         Vec3::Y.cross(b).normalize_or_zero() * Vec3::Y.angle_between(b)
     };
     let lean = |f: &Solved| (f.position[Neck as usize] - f.position[Hips as usize]).angle_between(Vec3::Y).to_degrees();
+    let rest = &clip.skeleton.rest;
+    let leg = rest[LUpperLeg as usize].distance(rest[LFoot as usize]).max(0.1);
+    let drop = |f: &Solved| (rest[Hips as usize].y - f.position[Hips as usize].y) / leg;
     clip.hits
         .iter()
         .filter_map(|&hit| {
@@ -424,6 +468,9 @@ fn staging(clip: &Clip) -> Vec<Staging> {
                 held_frames: held,
                 bend_deg: [bend(&frames[gather]).length().to_degrees().round(), bend(&frames[at]).length().to_degrees().round()],
                 bend_flips: bend(&frames[gather]).dot(bend(&frames[at])) < 0.0,
+                line_deg: [line_of_action(&frames[gather]).round(), line_of_action(&frames[at]).round()],
+                contrapposto_deg: [gather, at].map(|i| contrapposto(&frames[i]).map(f32::round)),
+                hip_drop: [gather, at].map(|i| round(drop(&frames[i]), 100.0)),
             })
         })
         .collect()
@@ -952,9 +999,10 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             format!("{what}, {:.0} cm deep, for {} frames; {remedy}", v.angle, v.frames));
     }
 
-    // A sword cuts with its edge, which faces the way the knuckles do.
+    // A sword cuts with its edge, which faces the way the knuckles do. A kick or a punch with
+    // the free hand, sword in the other, is not a cut: the blade's edge is moot there.
     if matches!(frames[0].kind, Kind::Sword | Kind::Dual) {
-        for &hit in &clip.hits {
+        for (_, &hit) in clip.hits.iter().enumerate().filter(|(n, _)| clip.strike(*n) == crate::spec::Strike::Weapon) {
             if let Some((off, t)) = edge_off(frames, hit) {
                 if off > 35.0 {
                     issue("warning", "flat_cut", t, format!(
@@ -1043,6 +1091,10 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     // gathered pose (溜め) and a long release, with the body leaning into it.
     if clip.tsume >= 0.5 && clip.windup {
         for st in staging(clip) {
+            // 3 frames (50 ms) is kept against the evidence gathered for it: an anime-look
+            // fighting game holds its key poses 1 to 4 frames at 60 fps, while a drawing on
+            // twos would argue for 5. Raising it would flag four of the shipped anime clips
+            // (3 to 4 frames) on the less direct of the two for a game.
             if st.held_frames < 3 {
                 issue("hint", "no_tame", st.gather_t, format!(
                     "the body holds still for {} frames before the burst; anime action holds the gathered pose for 3 or more (0.05 s): key the wind-up pose a second time with `hold`",
@@ -1059,6 +1111,9 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
                     "the spine curves {:.0} degrees gathered and {:.0} at the hit, which reads as a straight post; coil it 30 or more away from the target in the gather (`chest_turn` pitch or roll against `hips_turn`) and let it whip through the other way into the hit",
                     st.bend_deg[0], st.bend_deg[1]));
             }
+            // A measured fencing lunge leans 17.5 degrees on average: 20 asks for no more than
+            // just past a real strike. Spins stand near upright by nature (the study spin cut
+            // leans 20 to 21), so a higher floor would flag them.
             if st.lean_deg[0].max(st.lean_deg[1]) < 20.0 {
                 issue("hint", "upright_trunk", st.t, format!(
                     "the trunk leans {:.0} degrees gathered and {:.0} at the hit, which reads as standing up; lean the pelvis and chest 30 degrees or more into the gather or the blow (`hips_turn` and `chest_turn` pitch)",

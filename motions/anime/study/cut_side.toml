@@ -1,0 +1,124 @@
+# Study: horizontal cut (横薙ぎ), right to left at chest height. 溜め: the trunk winds right
+# and leans back over the rear leg, the blade drawn back level behind the right shoulder,
+# the free hand reaching at the target. 詰め: the hips drive round first, the arm whips long
+# across the body, the free fist snaps back to the hip.
+name = "study_cut_side"
+cancel = 0.5
+then = "../attack/idle.toml"
+
+[weapon]
+lean = 15
+
+[feel]
+tsume = 1
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.gather]
+from = "stance"
+hips = [0.10, -0.26, -0.10]
+hips_turn = [45, -4, 6]
+waist_turn = [8, -8, 12]
+chest_turn = [18, -16, 22]
+head_turn = [0, -4, 0]
+left_foot = [-0.18, 0.101, 0.34]
+left_foot_turn = [-8, -10]
+right_foot_turn = [35, 10]
+right_hand = [0.38, 1.12, -0.16]
+right_elbow = [0.6, -0.7, -0.4]
+blade = [0.2, -0.2, -0.95]
+two_handed = false
+left_hand = [-0.02, 1.12, 0.36]
+left_elbow = [-0.6, -0.7, 0.2]
+left_fingers = "claw"
+
+[poses.gather_deep]
+from = "gather"
+hips = [0.11, -0.28, -0.11]
+hips_turn = [47, -5, 7]
+chest_turn = [20, -18, 24]
+
+[poses.impact]
+from = "stance"
+hips = [-0.04, -0.26, 0.32]
+hips_turn = [-16, 18, -6]
+waist_turn = [-10, 10, -6]
+chest_turn = [-28, 18, -12]
+head_turn = [-6, 8, -4]
+left_foot = [-0.18, 0.101, 0.62]
+left_foot_turn = [-12, 0]
+right_foot_turn = [30, 35]
+right_hand = [0.06, 1.10, 0.62]
+right_elbow = [0.5, -0.8, 0.3]
+blade = [-0.55, -0.1, 0.8]
+two_handed = false
+left_hand = [-0.30, 0.92, -0.08]
+left_elbow = [-0.5, -0.5, -0.7]
+left_fingers = "fist"
+
+[poses.follow]
+from = "impact"
+hips = [-0.05, -0.28, 0.33]
+hips_turn = [-24, 20, -6]
+chest_turn = [-36, 20, -14]
+right_hand = [-0.26, 1.06, 0.50]
+right_elbow = [0.5, -0.8, 0.3]
+blade = [-0.95, 0.05, 0.2]
+
+# Step back into the guard the attack started from.
+
+[poses.recover]
+from = "stance"
+hips = [0.0, -0.14, 0.12]
+right_hand = [-0.02, 0.92, 0.28]
+blade = [-0.35, 0.25, 0.9]
+right_elbow = [0.9, -0.4, -0.2]
+left_elbow = [-1.0, -0.3, -0.1]
+
+[poses.home]
+from = "stance"
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.14
+pose = "gather"
+ease = "out"
+[[keys]]
+t = 0.19
+pose = "gather_deep"
+ease = "out"
+hold = 0.07
+[[keys]]
+t = 0.32
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.06
+[[keys]]
+t = 0.38
+pose = "follow"
+ease = "snap"
+follow = 0.1
+hold = 0.12
+[[keys]]
+t = 0.68
+pose = "recover"
+[[keys]]
+t = 0.90
+pose = "home"
+ease = "out"

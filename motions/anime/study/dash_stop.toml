@@ -1,0 +1,124 @@
+# Study: dash and skid to a stop (急停止). Sink, burst forward with the trunk pitched low
+# and the sword trailing, then brake: the front leg thrust out ahead with the toes up, the
+# trunk thrown back over the back knee, the free hand flung forward for balance, held, then
+# up into the guard where the dash ended. No blow, so no staging entry.
+name = "study_dash_stop"
+then = "../attack/idle.toml"
+
+[weapon]
+lean = 15
+
+[feel]
+tsume = 1
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.sink]
+from = "stance"
+hips = [0.0, -0.28, 0.02]
+hips_turn = [10, 24, 0]
+chest_turn = [-4, 16, 0]
+head_turn = [0, -4, 0]
+right_foot_turn = [35, 30]
+right_hand = [0.26, 0.86, -0.06]
+right_elbow = [0.6, -0.7, -0.4]
+blade = [0.02, 0.65, -0.76]
+two_handed = false
+left_hand = [-0.20, 0.92, 0.22]
+left_elbow = [-0.7, -0.6, 0.0]
+left_fingers = "spread"
+
+# Mid-dash: pitched low, one foot just pushed off behind, the other swinging through.
+
+[poses.dash]
+from = "sink"
+hips = [0.0, -0.22, 0.70]
+hips_turn = [4, 34, 0]
+chest_turn = [-4, 22, 0]
+head_turn = [0, -4, 0]
+left_foot = [-0.14, 0.26, 0.86]
+left_foot_turn = [-8, -10]
+right_foot = [0.16, 0.45, 0.50]
+right_foot_turn = [20, 50]
+right_hand = [0.28, 0.80, -0.20]
+left_hand = [-0.24, 0.84, -0.06]
+
+# Braking: front leg out ahead, heel down and toes up, trunk thrown back.
+
+[poses.brake]
+from = "stance"
+hips = [0.0, -0.36, 1.20]
+hips_turn = [18, -16, 0]
+waist_turn = [0, -6, 0]
+chest_turn = [-8, -10, 0]
+head_turn = [0, 14, 0]
+left_foot = [-0.18, 0.101, 1.74]
+left_foot_turn = [-8, -30]
+right_foot = [0.20, 0.101, 0.96]
+right_foot_turn = [35, 30]
+right_hand = [0.32, 0.84, -0.20]
+right_elbow = [0.6, -0.7, -0.4]
+blade = [0.2, -0.05, -0.98]
+two_handed = false
+left_hand = [-0.17, 1.05, 0.23]
+left_elbow = [-0.7, -0.6, 0.0]
+left_fingers = "spread"
+
+[poses.brake_hold]
+from = "brake"
+hips = [0.0, -0.37, 1.21]
+
+[poses.rise]
+from = "stance"
+hips = [0.0, -0.16, 1.38]
+left_foot = [-0.16, 0.101, 1.74]
+right_foot = [0.18, 0.20, 1.20]
+right_foot_turn = [35, 20]
+
+[poses.home]
+from = "stance"
+hips = [0.0, -0.09, 1.50]
+left_foot = [-0.16, 0.101, 1.74]
+right_foot = [0.18, 0.101, 1.30]
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.10
+pose = "sink"
+ease = "out"
+hold = 0.06
+[[keys]]
+t = 0.28
+pose = "dash"
+ease = "snap"
+[[keys]]
+t = 0.40
+pose = "brake"
+ease = "linear"
+follow = 0.1
+[[keys]]
+t = 0.48
+pose = "brake_hold"
+hold = 0.14
+[[keys]]
+t = 0.80
+pose = "rise"
+[[keys]]
+t = 1.00
+pose = "home"
+ease = "out"
