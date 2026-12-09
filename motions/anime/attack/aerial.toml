@@ -2,6 +2,7 @@
 # jump, the blade comes out of it overhead, one straight downward cut on the way down,
 # and a hard landing that buckles the knees and drives the point into the floor line.
 name = "anime_aerial"
+kind = "aerial"
 after = "launcher.toml"
 then = "idle.toml"
 
@@ -106,7 +107,7 @@ left_foot_turn = [-12, 0]
 right_foot = [0.24, 0.101, -0.24]
 right_foot_turn = [35, 40]
 right_hand = [0.40, 0.64, 0.32]
-right_elbow = [0.6, -0.8, -0.1]
+right_elbow = [0.8, -0.6, -0.1]
 blade = [0.2, -0.2, 0.96]
 two_handed = false
 left_hand = [-0.44, 0.64, 0.16]

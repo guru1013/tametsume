@@ -4,6 +4,7 @@
 # long. The line of action goes from a C bowed back to a straight line from the back heel
 # through the head.
 name = "study_cut_down"
+kind = "katana_cut"
 cancel = 0.5
 then = "../attack/idle.toml"
 

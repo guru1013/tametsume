@@ -3,6 +3,7 @@
 # uncoils and rises, the right arm carried long and high, the trunk arching back at the end so
 # the line of action runs from the planted front foot to the blade tip.
 name = "study_cut_rising"
+kind = "katana_cut"
 cancel = 0.5
 then = "../attack/idle.toml"
 

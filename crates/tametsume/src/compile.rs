@@ -49,6 +49,14 @@ pub struct Clip {
     pub tsume: f32,
     /// `[float]`: weightless the whole motion, so ground-driven measures do not apply.
     pub floating: bool,
+    /// Seconds between which a key with `tuck_ok` lets the weapon lie against the body.
+    pub tuck_ok: Vec<[f32; 2]>,
+    /// The plane asked for each of `hits`, if any.
+    pub planes: Vec<Option<crate::spec::Plane>>,
+    /// The harness this motion is judged by: its `kind`, laid over with its `[checks]`.
+    pub profile: crate::profile::Profile,
+    /// The motion's own `[checks]`, kept so a clip can be judged again under another kind.
+    pub checks: toml::Table,
 }
 
 pub const TAIL: usize = 7;
@@ -188,6 +196,20 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         },
         tsume: spec.feel.tsume,
         floating: spec.float.is_some(),
+        tuck_ok: spec
+            .keys
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| k.tuck_ok)
+            .map(|(i, _)| {
+                // From the key before to the key after: the way into the pose and out of it.
+                let t = |j: usize| (spec.keys[j].t - spec.keys[0].t).clamp(0.0, end - start);
+                [t(i.saturating_sub(1)), t((i + 1).min(spec.keys.len() - 1))]
+            })
+            .collect(),
+        planes: spec.keys.iter().filter(|k| k.hit).map(|k| k.plane).collect(),
+        profile: crate::profile::resolve(spec.kind.as_deref().unwrap_or("default"), std::slice::from_ref(&spec.checks))?,
+        checks: spec.checks.clone(),
     })
 }
 
@@ -221,6 +243,54 @@ pub fn smears(clip: &Clip) -> serde_json::Value {
     serde_json::Value::Array(list)
 }
 
+/// Degrees between the weapon hand's forearm and the weapon over the clip: the 5th, 50th and
+/// 95th percentile. Captured katana cuts hold 71 / 79 / 107. Empty when nothing is held.
+pub fn grip_band(clip: &Clip) -> Vec<f32> {
+    if matches!(clip.frames.first().map(|f| f.kind), None | Some(crate::spec::Kind::Empty)) {
+        return Vec::new();
+    }
+    let mut all: Vec<f32> = clip.frames.iter().map(|f| f.grip_deg).collect();
+    all.sort_by(f32::total_cmp);
+    let at = |p: f32| all[((all.len() - 1) as f32 * p).round() as usize].round();
+    vec![at(0.05), at(0.5), at(0.95)]
+}
+
+/// Each key as solved: which way the chest faces in the world (degrees, positive to the right),
+/// where each hand sits seen from the chest (`[right, up, forward]` metres, as `arms = "chest"`
+/// writes them, in the authored body's size) and the blade's angle to the forearm.
+pub fn key_report(clip: &Clip) -> serde_json::Value {
+    let last = clip.frames.len() - 1;
+    let scale = 0.91 / clip.skeleton.rest[Bone::Hips as usize].y;
+    let round = |v: f32| (v * 100.0).round() / 100.0;
+    let side = |v: Vec3| [round(v.x), round(v.y), round(-v.z)];
+    let list: Vec<_> = clip
+        .key_times
+        .iter()
+        .zip(&clip.key_poses)
+        .map(|(&t, name)| {
+            let i = ((t * FPS as f32).round() as usize).min(last);
+            let (pose, frame) = (&clip.poses[i], &clip.frames[i]);
+            let facing = frame.rotation[Bone::UpperChest as usize] * Vec3::NEG_Z;
+            let carry = Vec3::new(pose.hips.x, 0.0, pose.hips.z);
+            let seen = |bone: Bone| {
+                let floor = frame.position[bone as usize] - carry;
+                let mut scaled = *pose;
+                scaled.hips *= scale;
+                crate::pose::to_chest(&scaled, floor * scale)
+            };
+            serde_json::json!({
+                "t": round(t),
+                "pose": name,
+                "chest_yaw_deg": facing.x.atan2(-facing.z).to_degrees().round(),
+                "right_hand_from_chest": side(seen(Bone::RHand)),
+                "left_hand_from_chest": side(seen(Bone::LHand)),
+                "grip_deg": frame.grip_deg.round(),
+            })
+        })
+        .collect();
+    serde_json::Value::Array(list)
+}
+
 /// Scale authored positions to the target body. Weapons keep their real size.
 fn fit(keys: &mut [Key], skeleton: &Skeleton, authored_hips: Option<f32>) {
     let reference = Skeleton::default();
@@ -229,6 +299,7 @@ fn fit(keys: &mut [Key], skeleton: &Skeleton, authored_hips: Option<f32>) {
     let ankle = Bone::LFoot as usize;
     let (from, to) = (reference.rest[ankle].y, skeleton.rest[ankle].y);
     for key in keys {
+        key.via = key.via.map(|v| v * scale);
         let p = &mut key.pose;
         p.hips *= scale;
         p.right_hand *= scale;
@@ -269,6 +340,10 @@ pub fn join(clips: &[Clip]) -> Clip {
         weapon_mass: clips.first().map_or(1.1, |c| c.weapon_mass),
         tsume: clips.iter().map(|c| c.tsume).fold(0.0, f32::max),
         floating: clips.iter().all(|c| c.floating),
+        tuck_ok: Vec::new(),
+        planes: Vec::new(),
+        profile: clips.first().map(|c| c.profile.clone()).unwrap_or_default(),
+        checks: toml::Table::new(),
     };
     for (i, clip) in clips.iter().enumerate() {
         // The cancel frame itself is dropped: it is the next clip's first frame.
@@ -282,7 +357,9 @@ pub fn join(clips: &[Clip]) -> Clip {
             out.hits.push(t + offset);
             out.stops.push(*stop);
             out.strikes.push(clip.strike(i));
+            out.planes.push(clip.planes.get(i).copied().flatten());
         }
+        out.tuck_ok.extend(clip.tuck_ok.iter().map(|[a, b]| [a + offset, b + offset]));
         out.key_times.extend(clip.key_times.iter().filter(kept).map(|t| t + offset));
         let named = clip.key_times.iter().zip(&clip.key_poses).filter(|(t, _)| kept(t));
         out.key_poses.extend(named.map(|(_, pose)| pose.clone()));
@@ -294,7 +371,7 @@ pub fn join(clips: &[Clip]) -> Clip {
 }
 
 /// A hanging chain driven by the head: shows drag and whip the way hair will behave.
-fn ponytail(frames: &[Solved]) -> Vec<[Vec3; TAIL]> {
+pub(crate) fn ponytail(frames: &[Solved]) -> Vec<[Vec3; TAIL]> {
     const SEGMENT: f32 = 0.07;
     let root = |f: &Solved| {
         f.position[Bone::Head as usize]
@@ -366,6 +443,18 @@ fn events(clip: &Clip) -> Vec<serde_json::Value> {
         .collect()
 }
 
+fn kind_name(kind: crate::spec::Kind) -> &'static str {
+    use crate::spec::Kind::*;
+    match kind {
+        Sword => "sword",
+        Dual => "dual",
+        Hammer => "hammer",
+        Staff => "staff",
+        Pistol => "pistol",
+        Empty => "empty",
+    }
+}
+
 /// The file the game imports: every bone's rotation away from the T-pose, per frame.
 pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
     let hips = Bone::Hips as usize;
@@ -385,6 +474,19 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         "smears": smears(clip),
         "stepped": clip.stepped,
         "loop": clip.looping,
+        // What the right hand holds, so a reader of the file can put it back: grip to tip and
+        // grip to butt, metres.
+        "weapon": clip.frames.first().map(|f| serde_json::json!({
+            "kind": kind_name(f.kind),
+            "length": round(f.tip.distance(f.grip)),
+            "handle": round(f.pommel.distance(f.grip)),
+        })),
+        // What the motion is meant to be and the harness it was judged by, so `tametsume
+        // clip.json` judges it the same way: the kind, the motion's own `[checks]`, and the
+        // resolved profile with what each value rests on.
+        "kind": clip.profile.kind,
+        "checks": clip.checks,
+        "profile": clip.profile,
         "bones": NAMES,
         // Weights per frame of each expression the motion uses.
         "face": clip.face.iter().map(|(name, w)| (name.clone(), serde_json::json!(w.iter().map(|v| round(*v)).collect::<Vec<_>>())))

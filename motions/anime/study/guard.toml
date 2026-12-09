@@ -2,6 +2,7 @@
 # laid across above the head, the body sunk and braced, the trunk leaning into the block.
 # There is no blow, so no staging entry: this clip pins the guard pose itself.
 name = "study_guard"
+kind = "guard"
 then = "../attack/idle.toml"
 
 [weapon]

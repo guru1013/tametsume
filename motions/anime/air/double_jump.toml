@@ -2,6 +2,7 @@
 # stamping down, both arms thrown up), a forward tuck somersault on the second rise, and a
 # landing. Both rises are the game's to carry; the hips stay at standing height in the air.
 name = "double_jump"
+kind = "acrobatics"
 
 [weapon]
 kind = "empty"

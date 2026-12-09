@@ -5,6 +5,7 @@
 # is held long as zanshin with the arm straight out to the side, then the blade comes back
 # and a step closes the feet into the guard.
 name = "anime_iai"
+kind = "iai_draw"
 then = "idle.toml"
 
 [weapon]

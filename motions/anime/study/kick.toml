@@ -3,6 +3,7 @@
 # driven straight out at chest height while the trunk tips back the other way, so the line
 # runs from the standing foot through the hips to the heel, the sword arm thrown back.
 name = "study_kick"
+kind = "kick"
 cancel = 0.5
 then = "../attack/idle.toml"
 

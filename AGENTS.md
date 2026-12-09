@@ -35,19 +35,23 @@ it keeps creeping (`drift`).
 - Compared with idle, acting poses sit lower, step wider and lean more. Otherwise the move
   reads weightless however fast it is (the `stiff_hit` hint).
 - Twist the chest against the hips in the wind-up and let it pass through in the follow-through.
-  The report's `swing_turn_deg` is [chest, hips]; professional full cuts turn about [180, 130].
-  A cut that turns half that tends to read as arms only.
+  The report's `swing_turn_deg` is [chest, hips] over the whole cut, wind-up to finish; the three
+  CC0 mocap cuts turn [180, 131], [178, 133] and [179, 144]. (Golf measures only the backswing:
+  torso 99, pelvis 46.) A cut that turns half that tends to read as arms only.
 - Write the trunk into the keys and leave the timing to the tool: around each hit the hips start
   first and brake into the blow, the chest follows and the arm arrives fastest (`[feel] chain`).
   The report's `chain` says whether it worked: `peak_ms` should run from negative (hips) to about
-  0 (weapon), `trunk_share` near 0.2 to 0.5. A share over 1 means the trunk turns far more than the
+  0 (weapon), `trunk_share` near 0.2 to 0.7 (the mocap cuts 0.37 to 0.67; no published sword
+  figure exists). Baseball swings peak the pelvis 70 to 90 ms before contact, the trunk 57 to 65,
+  the bat 10 to 15. A share over 1 means the trunk turns far more than the
   hand travels: the arm is being carried, not swinging.
 - The hit is the picture the game freezes on: the blade should already be at the target there,
   arm long. Check that frame on the sheet. If `blade_adjusted` names the hit, the hand is too
   high or too close for that blade; lower it or reach further.
 - For anime action set `[feel] tsume = 1`: the body lingers on each key pose and crosses in a few frames, and the game draws the crossing from clip.json `smears`. That spacing only pays off with strong key poses: a pose that does not read held still will not read faster. The report's `staging` gives, for each hit, the frames held still before the burst (`held_frames`, `no_tame` under 3), how far the trunk leans gathered and at the hit (`lean_deg`, `upright_trunk` under 20), how far the spine itself curves (`bend_deg`, `stiff_spine` under 30) and whether that curve reverses into the blow (`bend_flips`) and how far the limbs spread from the pelvis (`extent_m`). A raised overhead wind-up is as open as the hit; the spread is for comparing, not a target. It also gives the line of action through the legs (`line_deg`, how far head, pelvis and the far foot bend off one line: a lunge pitched along its back leg is 10 to 30 at the hit), the shoulder line against the hip line (`contrapposto_deg`, `[twist, tilt]`) and how far the pelvis sits below standing as a share of the leg (`hip_drop`: a real fencing lunge drops about 0.15; grounded anime hits here drop 0.25 to 0.5). These three are for comparing with the motion you replace; nothing is judged on them.
 - Heavier blows hold longer: `stop` about 0.13 light, 0.2 heavy, 0.27 finisher, the 8, 12 and
-  16 frames at 60 fps that fighting games freeze for by strength. `stop` does not lengthen the
+  16 frames at 60 fps that fighting games freeze for by strength (measured ranges: light 0.08 to
+  0.15, heavy 0.15 to 0.22, finisher 0.25 to 0.5; a parry on success 0.15 to 0.25). `stop` does not lengthen the
   clip: it goes to clip.json `stops` for the game to freeze on at run time. Do not also bake
   hit-stop into the poses.
 - An idle or hover is a `loop = true` motion: start and end on one pose, two to four seconds,
@@ -86,6 +90,72 @@ it keeps creeping (`drift`).
   `spread` releasing it, `seal` along a blade, `fist` tucked back). A relaxed hand in a big
   pose looks unfinished. Check the close-up row at the bottom of the sheet.
 - A long weapon has two ends: the butt points opposite the head. Check where it goes.
+
+## Say what the motion is: `kind`
+
+Every motion file names its kind right under `name`, and is judged by that kind's profile
+(`crates/tametsume/profiles/<kind>.toml`): which checks apply and with what limits. A warning on
+a motion that does what its kind is for is a fault of the tool, so pick the kind honestly and do
+not switch kinds to silence a warning.
+
+| kind | for | differs from a plain cut |
+|---|---|---|
+| `katana_cut` | a sword cut: wind-up, one blow, follow-through | the reference kind; hip spread to 75 for a deep lunge |
+| `finisher` | the last, heaviest blow of a combo | the gathered hold before it is 10 frames (`no_tame`) |
+| `iai_draw`, `sheathe` | a cut drawn from the scabbard, the blade put back | key `tuck_ok = true` where the blade is in the scabbard |
+| `parry` | a short beat that knocks a blow aside | `flat_cut` and `swing_scoop` off; the hit must land by 0.17 s (`late_hit`) |
+| `launcher_rise` | a cut that rises through the foe, any rising cut | `swing_scoop` off; 8-frame tame |
+| `thrust` | a straight stab | `swing_scoop` off |
+| `spin`, `aerial` | a cut carried round by a turn, an attack in the air | aerial: a tucked hip to 150 |
+| `kick`, `punch` | blows with a foot or a fist | kick: a straight-leg hip to 150 |
+| `acrobatics` | jumps, flips, cartwheels, rolls | a tucked hip to 150 |
+| `guard`, `hit_react`, `dash` | guarding, being hit, travelling | the general harness |
+| `idle` | the loop the game returns to | `loop_length` hint outside 1.5 to 8 s |
+| `dance` | wide, high legs on purpose | hip to 180, spread to 80 |
+| `hammer_smash` | a heavy hammer | the general harness; the sword grip bands do not apply |
+
+`tametsume my.toml --kind parry` judges as another kind for a look, and `--profile file.toml`
+lays a profile file over the kind (its `base = "..."` names the kind it starts from). A motion
+that does one thing its kind does not, on purpose, says so in its own `[checks]` table with a
+comment saying why: `off = ["foot_slide"]`, `on = [...]`, or any profile value such as
+`[checks.grip.impact]`. clip.json records `kind`, `checks` and the resolved `profile`, so
+`tametsume clip.json` judges a finished clip the same way.
+
+A new kind is a new file in `profiles/` and a line in `profile::KINDS`. Change only what that
+kind does differently, and write in `[basis]`, for every value you set, what it rests on: a
+measurement with its source (the research notes in `research_notes/warning thresholds/`), or
+reference clips of that kind (`[ref]`). Never set a value to silence one clip: when a clip warns
+under its kind, look at the frames (`tametsume look`) and decide whether the clip or the limit is
+wrong.
+
+## How a katana is held and swung
+
+Measured on three CC0 one-handed mocap cuts (`ual:sword_a/b/c`; `tametsume compare
+mine.clip.json ual:sword_b`) and on kendo film (UEDA92, n=10):
+
+- The grip changes with the phase of the cut, and `grip_off` judges each phase by its own band
+  (the report's `grip.by_phase`; `look` captions each frame with its phase). `guard` before and
+  after; `windup`, the top and a held gather, where the wrist cocks toward the thumb (golf pros
+  24 ± 13 degrees); `swing`, racing into the blow, where it rolls through; `impact`, the hit and
+  the two frames after, where the blade leaves the fist 20 to 70 degrees off the forearm (kendo
+  30 to 50) and the wrist turns toward the little finger (golf 24 ± 9); `follow`, the follow-through
+  and zanshin. The bands and what each rests on are in `profiles/default.toml`.
+- The blade and handle stay outside the body line: never along the flank or under the arm
+  (`blade_tucked`).
+- The tip crosses the contact in one plane, between 31 degrees down and 33 up (`swings`,
+  `swing_scoop`); a kendo strike lands with the tip still falling.
+- Pelvis 28 to 39 cm below standing, feet 0.8 to 1.0 m apart at the widest.
+- Chest yaw range 225 to 250 degrees over a cut, chest-against-hips twist peaking at 60 to 77.
+- Blade span 155 to 175 degrees through the hit, in 0.1 to 0.17 s, tip 60 to 83 m/s (real kendo
+  strikes reach 20 to 30 m/s; the mocap is game motion). Put the keys inside the swing, not only
+  at its ends.
+- Shaping the swing: `arc = "front"` on a key sends the hand and blade round in front of the
+  body into it, `long` the other way round; `via` names a point the hand passes half way. `grip = <deg>`
+  sets the angle the blade leaves the fist at, off the forearm. `right_knee` and
+  `left_knee` aim a lunge's knees (the back knee down and in), which keeps the hips inside their
+  range. `arms = "chest"` writes the hands as seen from the chest, so a deeper drop or turn
+  carries them along. Keys copied from capture every frame or two play as written; set
+  `[feel] leads = false` for sparser copies.
 
 ## Weight and strength
 
@@ -149,7 +219,7 @@ The sheet cannot show a face; check it on the character.
 | `stiff_hit` | drop the hips, widen the stance or step |
 | `seam_gap` | the first pose does not match the previous attack's cancel pose |
 | `trunk_against` | the chest and hips turn the opposite way to the blade at the hit, taking force out of the blow. Twist them against the blow in the wind-up and with it into the hit |
-| `arms_only` | the trunk adds almost nothing to the hand's speed (`chain.trunk_share`; real strikes 0.23 to 0.43). Put more `chest_turn` and `hips_turn` between the wind-up and the hit, and step in |
+| `arms_only` | the trunk adds almost nothing to the hand's speed (`chain.trunk_share`; the mocap cuts 0.37 to 0.67). Put more `chest_turn` and `hips_turn` between the wind-up and the hit, and step in |
 | `chain_reversed` | the hips or chest are still speeding up after the weapon has peaked. Move hip and chest turn out of the follow-through pose into the stretch before the hit |
 | `whole_body` | the trunk carries too much or too little of the blow, or turns after the weapon. The tool tried changes on a copy and prints the values that worked (`pose`: field [now] -> [try]); write those, compile and look. If nothing worked it says what to move by hand: usually the wind-up hand further back against the chest and the follow-through's chest turn carried on less |
 | `wrist_edge` | the edge leads only because the wrist is cranked round (`chain.edge_deg` second number large). Turn `blade` toward where the forearm already faces, or aim `right_elbow` so the forearm faces the travel |
@@ -159,6 +229,11 @@ The sheet cannot show a face; check it on the character.
 | `stiff_spine` | under `tsume` the spine stays straight: the trunk may tilt from the hips, but it reads as a post. Coil `chest_turn` (pitch and roll) 30 degrees or more away from the target in the gather and through the other way at the hit. Trunk changes move the shoulders, so re-check `out_of_reach` and the elbow hints after |
 | `upright_trunk` | under `tsume` the trunk stays within 20 degrees of upright gathered and at the hit, which reads as standing. Pitch `hips_turn` and `chest_turn` forward into the blow or back into the gather |
 | `end_gap` | the last frame is not where the motion named in `then` begins. Key that motion's first pose last; if it already is, the arm or blade still differs: check the elbow hint and `blade` of that key |
+| `blade_tucked` | 15 cm or more of the blade or handle lies in the pocket the arms close over the trunk (beside the ribs, under the armpit, along the flank), for 2 frames or at a hit. A game owner rejected a parry for exactly this although every other check passed. Hold `right_hand` out from the body or turn `blade` away from it. Only a sheath draw keys `tuck_ok = true` |
+| `grip_off` | in one phase of the cut (named first: `impact: the wrist bent 57 degrees ulnar, 2 past ...`) the blade leaves the fist at an angle to the forearm, or with a wrist bend, outside that phase's band, for 3 frames or at a hit. Turn `blade` more across the forearm or move `right_elbow`; a motion held another way on purpose says so in `[checks.grip.<phase>]` |
+| `late_hit` | (parry) the hit lands after the kind's `hit_by_s` (0.17 s, the latest game parry windows open): move the hit key earlier |
+| `loop_length` | (hint, idle) the loop is shorter than 1.5 s (reads as panting) or longer than 8 |
+| `swing_scoop` | (hint) the tip travels more than 45 degrees upward through the hit, so the cut reads as a scoop; mocap cuts cross between 31 down and 33 up. Bring the blade in level or from above, or write `plane = "diagonal_up"` on the hit key if a rising cut is meant |
 
 ## Finishing
 
@@ -166,8 +241,14 @@ Passing the checks means nothing is broken, not that it looks good. `silhouette_
 particular is easy to raise by splaying limbs; never tune a pose to a number. Have someone who
 does not know which clip is yours compare it with the motion it replaces.
 
-`tametsume other.clip.json` runs the joint-limit check on any clip in this format, which is how
-to test a new check against motion made by professionals before believing it.
+`tametsume other.clip.json` runs the joint-limit check and the whole report on any clip in this
+format (`--length` and `--handle` say what it holds if the file does not), which is how to test a
+new check against motion made by professionals before believing it. `ual:sword_a`, `ual:sword_b`
+and `ual:sword_c` name three built-in CC0 mocap sword cuts.
+
+`tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a
+tuck by eye: the game camera, then the weapon hand up close from the front and from her right,
+each frame captioned `HIT`, `TUCK` or `GRIP` where those apply.
 
 Measurements and a mannequin are not the final check. Play the clip on the real character,
 next to the motion it replaces, at the same moments, and say honestly which ones are better.

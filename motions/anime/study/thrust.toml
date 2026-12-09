@@ -3,6 +3,7 @@
 # turned side-on and low on the rear leg. 詰め: the hips and front foot drive, the arm goes
 # fully long, the free hand snaps back: one straight line from the back heel to the point.
 name = "study_thrust"
+kind = "thrust"
 cancel = 0.5
 then = "../attack/idle.toml"
 

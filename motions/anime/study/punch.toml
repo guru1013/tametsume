@@ -3,6 +3,7 @@
 # counterweight. 詰め: the hips drive left, the left arm goes fully long at head height, the
 # sword hand snaps back the other way: one line from the back foot to the fist.
 name = "study_punch"
+kind = "punch"
 cancel = 0.45
 then = "../attack/idle.toml"
 

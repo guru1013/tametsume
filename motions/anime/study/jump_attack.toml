@@ -3,6 +3,7 @@
 # the knees tucked and the trunk folded over them; land deep and hold. The game moves the
 # body through the air, so the hips stay at standing height while `air` is on.
 name = "study_jump_attack"
+kind = "aerial"
 cancel = 0.95
 then = "../attack/idle.toml"
 

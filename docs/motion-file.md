@@ -107,6 +107,9 @@ the default: standing straight, arms down, sword in the right hand.
 | `right_hand`, `left_hand` | wrist position. `left_hand` is ignored while `two_handed` |
 | `right_elbow`, `left_elbow` | direction the elbow points: `[0.8, -0.6, -0.4]` is out, down and back. For the left arm "out" is a negative first number |
 | `blade` | direction the weapon points from the grip |
+| `grip` | degrees between the weapon hand's forearm and the weapon, 30 to 150. The solver swings the elbow and rolls the forearm to reach it instead of bending the wrist. Left out, the solver picks the grip itself: 30 to 50 in a guard or at the hit, as a kendo guard holds it. Captured katana cuts swing through 45 to 108 (median 78); write about 80 where the handle would otherwise point back along the forearm into the body |
+| `arms` | `"floor"` (default) or `"chest"`. With `"chest"` this pose's `right_hand`, `left_hand`, elbow hints and `blade` are written as seen from the chest of a body standing straight (the chest is 1.22 m up; a hand at `[0.3, 1.1, 0.4]` is out to the right and in front of it): dropping `hips` or turning `hips_turn` and `chest_turn` then carries the arms along instead of leaving the hands where they were over the floor. The report's `keys` gives every key's hands seen from the chest, so a floor-written pose can be copied over |
+| `left_knee`, `right_knee` | direction a knee points, as the elbow hints do. Left out, the knee points forward and a little toward its foot; a deep lunge's back knee wants down and in, `[-0.2, -0.8, 0.3]` for the right |
 | `left_blade` | the second sword (`kind = "dual"`) |
 | `two_handed` | `true` or `false`: the left hand holds the grip below the right |
 | `left_foot`, `right_foot` | ankle position |
@@ -129,6 +132,10 @@ At least two `[[keys]]`, in time order.
 | `stop` | suggested hit-stop for the game, seconds: about 0.13 light, 0.2 heavy, 0.27 finisher (8, 12, 16 frames at 60 fps). Written to clip.json `stops` for the game to freeze on; the clip itself is not lengthened |
 | `hold` | seconds to stay on this pose before moving on, so a game frame lands on it (an aim, a contact); the same as a second key on the same pose, but drift leaves it still. The trunk may stir a few millimetres at its end, leading into the next move |
 | `release` | `true` where the hands let go of something thrown |
+| `tuck_ok` | `true` where the weapon is meant to lie against the body, from the key before this one to the key after: a draw from or return to a sheath. Silences `blade_tucked` there |
+| `plane` | at a `hit`, the plane the cut is meant to travel in: `level`, `diagonal_down`, `diagonal_up` or `vertical`. A rising one (`diagonal_up`, `vertical`) silences `swing_scoop` |
+| `arc` | which way round the weapon hand and the blade swing into this key: `short` (default), `long` (the other way round: a cut that passes over or behind), `front` or `back` (whichever passes in front of or behind the body). On a key with `arc` or `via` the weapon hand swings about the chest of the moment, carried by the hips and chest, so a dropping, turning trunk takes the arc with it; on other keys it swings about a fixed point at chest height |
+| `via` | a point the weapon hand passes through on its way into this key, written as `right_hand` is, reached half way there in time. Widens a cut that the plain arc between two keys would cut short |
 
 clip.json lists each hit and release under `events`: the time and frame, both hands, the point between them, the weapon tip, and the velocities of the hands and the tip, all `[right, up, forward]` in metres of the target body. A game launches a thrown object or spawns a hit effect from these, so it does not hard-code times.
 
@@ -150,6 +157,25 @@ kilograms and matters only with `[physics]` (by kind if left out: sword 1.1, ham
 pistol 0.9). `edge` is the way the cutting side or a hammer's face points, in the weapon's own frame: `[0, 0, 1]` runs from the grip to the tip and `[0, -1, 0]`, the default, is the side the knuckles face; a weapon file gives it as `frame.edge`, and `flat_cut` judges the blow by it. For a pistol, `fires` is the fixed way a game sends the shot, `[right, up, forward]` in the body's frame, for a game that fires straight ahead (say) rather than down the barrel; left out, the shot is taken to go where `blade` aims at the hit. The report's `shots` gives the muzzle and barrel at each hit, and `muzzle_off` warns when the barrel misses the shot's direction by more than 5 degrees. `empty` (or `none`) is a bare hand for punches, slaps and swats: the hand follows the
 forearm, `blade`, `length` and `handle` are ignored, and `two_handed` is refused. Shape it with
 `right_fingers` (relaxed unless set).
+
+`kind`, at the top under `name`: what the motion is meant to be (`katana_cut`, `finisher`,
+`iai_draw`, `sheathe`, `parry`, `launcher_rise`, `thrust`, `spin`, `aerial`, `acrobatics`, `kick`,
+`punch`, `guard`, `hit_react`, `dash`, `idle`, `dance`, `hammer_smash`; left out, `default`). It
+picks the profile in `crates/tametsume/profiles/` the motion is judged by: which checks apply and
+their limits, each with what it rests on. `--kind` and `--profile file.toml` override it from the
+command line.
+
+`[checks]`: this motion's own changes to its profile, with a comment saying why. `off = [codes]`
+stops judging those codes, `on = [codes]` brings back ones the kind turned off, and any profile
+value can be set: `tuck_cm`, `scoop_deg`, `foot_slide_cm`, `[checks.joints] "hip flex" = [-45, 160]`,
+or a phase's grip band, `[checks.grip.impact] angle = [10, 90]` and `deviation = [-55, 10]`
+(degrees between forearm and blade, 0 in line; wrist bend, negative toward the little finger).
+The phases are `guard`, `windup`, `swing`, `impact` (the hit and two frames after) and `follow`.
+
+```toml
+[checks]
+off = ["foot_slide"]   # the front foot glides on purpose (a slide-step)
+```
 
 `[physics]`: leave it out and the motion is played as drawn. With it, the written poses become the
 goal of a body with limited strength, carrying real masses under gravity. A body strong enough
@@ -197,7 +223,9 @@ advice. An empty `[float]` table takes all the defaults.
 
 `[feel]`: `tsume` (0 to 1, anime spacing, 溜め・詰め: the in-betweens are packed toward the keys, so the body lingers on each strong pose and crosses to the next in a few frames; a move eased `in` still arrives at speed, and a move under about 0.1 s is left as written so its crossing keeps two or three frames. From 0.5 up the fast crossings are hints rather than `limb_snap`, `blink_swing` and `hand_jump` warnings, and clip.json's `smears` lists each frame where a hand, foot or the weapon tip crosses more than 10 cm, with where it was before and after, for the game to draw a smear or speed lines), `weight` (0 anime, 1 physical), `punch` (exaggerate wind-up and follow-through),
 `drift` (how much a held pose keeps creeping), `step_fps` (12 for "on twos"), `breath`,
-`hips_lead`, `chest_lead`, `blade_drag`, `head_drag`, `follow_hz`, `follow_decay`, and `chain`
+`hips_lead`, `chest_lead`, `blade_drag`, `head_drag`, `follow_hz`, `follow_decay`, `leads` (`true`;
+`false` turns the leads, drags and the chain off, for keys copied from capture that carry their own;
+they also fade out by themselves where keys sit two frames apart or closer), and `chain`
 (1, the default, to 0): around each hit the hips and chest start the blow first and are already
 braking when it lands, while the arm arrives at full speed, as in a real strike (pelvis, chest,
 arm, weapon); on the hit frame every part is exactly on its authored pose. 0 keeps the old even

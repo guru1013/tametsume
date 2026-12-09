@@ -4,6 +4,7 @@
 # and carried forward along the ground. While balled, `air = true` frees the feet from the
 # floor rules: the body is on the floor, but on its back, which nothing else can say.
 name = "landing_roll"
+kind = "acrobatics"
 
 [weapon]
 kind = "empty"

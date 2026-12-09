@@ -4,6 +4,7 @@
 # gathers itself back into the guard. The reverse of a strike: the head leads backward and
 # the limbs drag.
 name = "study_hit_react"
+kind = "hit_react"
 then = "../attack/idle.toml"
 
 [weapon]

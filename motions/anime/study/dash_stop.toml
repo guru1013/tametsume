@@ -3,6 +3,7 @@
 # trunk thrown back over the back knee, the free hand flung forward for balance, held, then
 # up into the guard where the dash ended. No blow, so no staging entry.
 name = "study_dash_stop"
+kind = "dash"
 then = "../attack/idle.toml"
 
 [weapon]

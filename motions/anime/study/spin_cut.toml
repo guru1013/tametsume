@@ -5,6 +5,7 @@
 # carried on into a held pose-stop. The pivot foot sits nearly under the pelvis and is written
 # turned back by the spin, so it stays on its spot.
 name = "study_spin_cut"
+kind = "spin"
 cancel = 0.75
 then = "../attack/idle.toml"
 

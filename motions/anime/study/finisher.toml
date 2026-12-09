@@ -3,6 +3,7 @@
 # held a long beat. 詰め: the whole body drops and folds forward over a deep front knee, the
 # blade driven down past level, the free hand flung back. Long zanshin on the hit pose.
 name = "study_finisher"
+kind = "finisher"
 cancel = 0.75
 then = "../attack/idle.toml"
 

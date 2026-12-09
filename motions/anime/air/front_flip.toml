@@ -2,6 +2,7 @@
 # drive the chest down and the hips up, ball up tight, open out late and land.
 # `flip` turns the whole body about the pelvis; the game carries the pelvis up and back down.
 name = "front_flip"
+kind = "acrobatics"
 
 [weapon]
 kind = "empty"
