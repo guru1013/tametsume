@@ -245,7 +245,9 @@ from where the trunk carried the shoulder, so the weapon, its edge and every num
 as compiled; and the springs stiffen into every hit, held pose, the `cancel` frame and the last
 frame, which come out exactly as compiled; after a hit they loosen (by `loosen` of their
 frequency) for about a fifth of a second, so the weight carries through the follow-through, then
-take hold again. The keys' own one-frame snaps are drawn, not felt:
+take hold again. Once the `cancel` frame has passed the springs are damped near critically and
+the trunk and head may stray only about a third as far (about 10 degrees over the whole trunk),
+so the way back to the guard does not swing past it if the game plays the clip to its end. The keys' own one-frame snaps are drawn, not felt:
 the body responds to the motion's broad strokes (smoothed at 5 Hz), so `tsume` spacing survives.
 Where the result would bend a joint further past its range, push an arm deeper into the body or
 take a held hand out of reach than the compiled frame does, or move a hand faster against the
@@ -264,6 +266,7 @@ arms = 1.0       # arms with a hand on the weapon (only their elbows show it)
 free = 1.0       # an arm holding nothing
 loosen = 0.6     # how far the springs loosen after a hit, 0 to 0.9
 root = 2.0       # how much of each blow's push the knees take; 0 keeps the pelvis as compiled
+                 # (unset: the kind's `track_root`, 2, or 0 for launcher_rise and aerial)
 ```
 
 The values shown are the defaults. On a sword cut the knees give 2 to 4 cm (the arms, held to

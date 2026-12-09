@@ -470,13 +470,13 @@ pub struct Track {
     pub loosen: f32,
     /// How much of each blow's push the knees take: the pelvis sinks and tips into the blow
     /// after the hit and comes back up, the feet staying where they were. 0 keeps the pelvis
-    /// as compiled.
-    pub root: f32,
+    /// as compiled. Unset, the kind's profile says (`track_root`).
+    pub root: Option<f32>,
 }
 
 impl Default for Track {
     fn default() -> Self {
-        Self { trunk: 0.35, head: 1.0, arms: 1.0, free: 1.0, loosen: 0.6, root: 2.0 }
+        Self { trunk: 0.35, head: 1.0, arms: 1.0, free: 1.0, loosen: 0.6, root: None }
     }
 }
 

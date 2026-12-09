@@ -218,6 +218,19 @@ fn relaxed(hits: &[(usize, Strike)], x: f32) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// The damping ratio every joint has once the cancel has passed: the body goes back to its
+/// guard without swinging past it, which a game that does not cut the clip there would show.
+const SETTLE_ZETA: f32 = 0.9;
+/// How far the trunk and head may stray after the cancel, as a share of their `stray`: the
+/// three trunk joints together then stay within about 10 degrees.
+const SETTLE_STRAY: f32 = 0.3;
+
+/// The damping ratio at least, at frame `x`: none before the cancel, `SETTLE_ZETA` from two
+/// frames after it.
+fn settled(cancel: Option<usize>, x: f32) -> f32 {
+    cancel.map_or(0.0, |c| SETTLE_ZETA * ((x - c as f32) / 2.0).clamp(0.0, 1.0))
+}
+
 /// What the simulation is told, per motion.
 pub struct Setup<'a> {
     pub skeleton: &'a Skeleton,
@@ -230,6 +243,10 @@ pub struct Setup<'a> {
     /// 0..1, how much of the simulation is kept.
     pub amount: f32,
     pub gains: Track,
+    /// How much of each blow's push the knees take (`[track] root`, or the kind's).
+    pub root: f32,
+    /// The cancel frame: after it the body settles into what follows without swinging past it.
+    pub cancel: Option<usize>,
 }
 
 /// What the simulation did on one frame: each joint's world rotation, in the order of
@@ -285,7 +302,21 @@ pub fn apply(frames: &mut [Solved], setup: &Setup) {
         Group::Head => (1.0 / setup.gains.head.max(0.01).sqrt()).clamp(1.0, 2.0),
         Group::Arm => 1.0,
     });
-    let run: Run = joints.into_iter().zip(root).map(|(q, (drop, tilt))| Step { q, drop, tilt, slack }).collect();
+    // Once the cancel has passed the trunk and head may stray only a third as far: whatever the
+    // body still carries, it goes back to its guard without swinging far past it.
+    let run: Run = joints
+        .into_iter()
+        .zip(root)
+        .enumerate()
+        .map(|(i, (q, (drop, tilt)))| {
+            let calm = settled(setup.cancel, i as f32) / SETTLE_ZETA;
+            let slack = std::array::from_fn(|k| match JOINTS[k].group {
+                Group::Arm => slack[k],
+                _ => slack[k] * (1.0 - calm) + SETTLE_STRAY * calm,
+            });
+            Step { q, drop, tilt, slack }
+        })
+        .collect();
     let share = |i: usize| amount * (1.0 - pin_out(&pins, i));
     let lowered = |i: usize| amount * (1.0 - pin_out(&grounded, i));
     // How much of the simulation a frame can keep, found by halving: `ok(i, f)` says whether
@@ -594,6 +625,7 @@ fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<[Qu
             let s = x - i as f32;
             let pin = pinned(pins, x);
             let loose = relaxed(setup.hits, x);
+            let after_cancel = settled(setup.cancel, x);
             let mut push = [Vec3::ZERO; JOINTS.len()];
             for (k, j) in JOINTS.iter().enumerate() {
                 // The keys' own snaps are drawn, not felt: only the motion's broad strokes move
@@ -601,9 +633,12 @@ fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<[Qu
                 let wanted = drive[i][k].lerp(drive[i + 1][k], s);
                 felt[k] += (wanted - felt[k]) * (smooth * h).min(1.0);
                 let (stiff, strong, hold) = gains_of(j, setup, i, x);
+                // After the cancel a soft part is soft no longer.
+                let calm = after_cancel / SETTLE_ZETA;
+                let stiff = stiff + (stiff.max(1.0) - stiff) * calm;
                 let blend = |a: f32, f: f32| if j.free == NONE { a } else { f + (a - f) * hold };
                 let hz = blend(j.hz, j.free[0]) * stiff.sqrt() * (1.0 + (PIN_STIFF - 1.0) * pin) * (1.0 - setup.gains.loosen.clamp(0.0, 0.9) * loose * (1.0 - pin));
-                let zeta = blend(j.zeta, j.free[1]);
+                let zeta = blend(j.zeta, j.free[1]).max(after_cancel);
                 let most = blend(j.torque, j.free[2]) * strong * (1.0 + 9.0 * pin);
                 let w = std::f32::consts::TAU * hz;
                 let (from, from_speed) = match up[k] {
@@ -628,7 +663,7 @@ fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<[Qu
 /// damped spring that the pins of the cancel, the last frame and the holds hold to nothing.
 fn settle(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<(f32, Vec3)> {
     let n = frames.len();
-    let take = setup.gains.root.max(0.0);
+    let take = setup.root.max(0.0);
     let mut out = vec![(0.0, Vec3::ZERO); n];
     if take <= 0.0 {
         return out;
@@ -675,7 +710,7 @@ fn settle(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<(f32,
             // A pin holds the pelvis to the compiled one and takes the bounce out of it.
             let still = pinned(&calm, x);
             let w = std::f32::consts::TAU * ROOT_HZ * (1.0 + (PIN_STIFF - 1.0) * still);
-            let zeta = ROOT_ZETA + (1.0 - ROOT_ZETA) * still;
+            let zeta = (ROOT_ZETA + (1.0 - ROOT_ZETA) * still).max(settled(setup.cancel, x));
             let a = -w * w * d - 2.0 * zeta * w * dv;
             dv += a * h;
             d += dv * h;
@@ -1061,5 +1096,22 @@ mod tests {
             sank = sank.max(down);
         }
         assert!(sank > 0.03, "the knees did not give: {sank} m");
+    }
+
+    #[test]
+    fn a_rising_cut_keeps_its_pelvis_and_the_way_back_swings_little() {
+        let (plain, tracked) = (compiled("launcher", None), compiled("launcher", Some(1.0)));
+        let hips = Bone::Hips as usize;
+        for (i, (a, b)) in plain.frames.iter().zip(&tracked.frames).enumerate() {
+            assert!(a.position[hips].distance(b.position[hips]) < 1e-6, "frame {i}: the launcher's pelvis moved");
+        }
+        let (plain, tracked) = (compiled("combo_1", None), compiled("combo_1", Some(1.0)));
+        let cancel = plain.cancel_frame().unwrap();
+        let chest = Bone::UpperChest as usize;
+        for i in cancel..plain.frames.len() {
+            let (a, b) = (&plain.frames[i], &tracked.frames[i]);
+            let off = (a.rotation[hips].inverse() * a.rotation[chest]).angle_between(b.rotation[hips].inverse() * b.rotation[chest]);
+            assert!(off.to_degrees() < 12.0, "frame {i}: the chest swings {} degrees off its way back", off.to_degrees());
+        }
     }
 }

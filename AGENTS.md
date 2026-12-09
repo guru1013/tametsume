@@ -115,9 +115,9 @@ not switch kinds to silence a warning.
 | `finisher` | the last, heaviest blow of a combo | the gathered hold before it is 10 frames (`no_tame`) |
 | `iai_draw`, `sheathe` | a cut drawn from the scabbard, the blade put back | key `tuck_ok = true` where the blade is in the scabbard |
 | `parry` | a short beat that knocks a blow aside | `flat_cut` and `swing_scoop` off; the hit must land by 0.17 s (`late_hit`) |
-| `launcher_rise` | a cut that rises through the foe, any rising cut | `swing_scoop` off; 8-frame tame |
+| `launcher_rise` | a cut that rises through the foe, any rising cut | `swing_scoop` off; 8-frame tame; under `track` the knees do not sink |
 | `thrust` | a straight stab | `swing_scoop` off |
-| `spin`, `aerial` | a cut carried round by a turn, an attack in the air | aerial: a tucked hip to 150 |
+| `spin`, `aerial` | a cut carried round by a turn, an attack in the air | aerial: a tucked hip to 150, and under `track` the knees do not sink |
 | `kick`, `punch` | blows with a foot or a fist | kick: a straight-leg hip to 150 |
 | `acrobatics` | jumps, flips, cartwheels, rolls | a tucked hip to 150 |
 | `guard`, `hit_react`, `dash` | guarding, being hit, travelling | the general harness |

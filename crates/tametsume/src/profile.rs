@@ -78,6 +78,10 @@ pub struct Profile {
     pub hit_by_s: Option<f32>,
     /// Seconds a loop may run, shortest and longest (`loop_length`).
     pub loop_s: [f32; 2],
+    /// How much of each blow's push the knees take under `[feel] track` when the motion's
+    /// `[track] root` does not say: 0 keeps the pelvis as compiled.
+    #[serde(default = "knees_give")]
+    pub track_root: f32,
     /// Joint ranges in place of the general body's, by joint name without its side
     /// (`"hip flex" = [-45, 160]`), for kinds a trained body does (`joint_limit`).
     #[serde(default)]
@@ -85,6 +89,10 @@ pub struct Profile {
     /// What each value rests on, by field name.
     #[serde(default)]
     pub basis: BTreeMap<String, String>,
+}
+
+fn knees_give() -> f32 {
+    2.0
 }
 
 /// The grip one phase of a cut accepts.
