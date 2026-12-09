@@ -256,6 +256,16 @@ pub fn loose_skin(l: &Loaded) -> Vec<Issue> {
     ))]
 }
 
+/// A weapon's frame arrows (point, edge, flat: `show_frame`) are drawn for its own sheet, never
+/// worn by a character in the game.
+pub fn gizmos(l: &Loaded) -> Vec<Issue> {
+    let found: Vec<String> = l.meshes.iter().filter(|m| ["_frame_point", "_frame_edge", "_frame_flat"].iter().any(|k| m.name.contains(k))).map(|m| m.name.clone()).collect();
+    if found.is_empty() {
+        return Vec::new();
+    }
+    vec![error("gizmo_in_model", format!("{} are a weapon's frame arrows, drawn for checking it, and show in the game as coloured sticks at the hand; leave them out", list(&found)))]
+}
+
 /// A piece written twice, the copy shifted by less than half its own size: a ghost of it shows
 /// beside it (a second blade a few centimetres off the real one), or the two flicker where they
 /// overlap. Repeats spaced further apart (bands, rivets, wraps) are a design, not a copy.
@@ -568,6 +578,7 @@ pub fn at_rest(l: &Loaded) -> Vec<Issue> {
     issues.extend(cracks(l));
     issues.extend(loose_skin(l));
     issues.extend(doubled(l));
+    issues.extend(gizmos(l));
     if issues.iter().all(|i| i.code != "missing_bone") {
         issues.extend(neck_gap(l, None, "at rest"));
     }
@@ -937,6 +948,30 @@ pub fn weapon_edge(l: &Loaded, clip: &Clip) -> (Vec<Issue>, Value) {
     (issues, measures)
 }
 
+/// How far a held weapon's butt or tip may sit from where the clip put them before the
+/// motion's hands and body no longer fit it, metres.
+pub const WEAPON_SIZE_OFF: f32 = 0.05;
+
+/// The weapon drawn in the right hand against the one the clip was compiled for: a longer
+/// handle than the motion knew drives its butt into the belly, a longer blade into the floor.
+pub fn weapon_size(l: &Loaded, clip: &Clip) -> (Vec<Issue>, Value) {
+    let (Some(rest), Some((tip, _)), Some((length, handle))) = (l.rest(), drawn_blade(l), clip.held) else { return (Vec::new(), json!(null)) };
+    // The grip: the middle of the palm, where the motion tool holds a weapon.
+    let grip = rest[body::R_HAND].lerp(rest[body::finger(1, 2, 0)], 0.6);
+    let axis = (tip - grip).normalize_or_zero();
+    let held: Vec<Vec3> = l.meshes.iter().filter(|m| m.name.starts_with("weapon_") && m.swing.is_none() && m.joints.first().is_some_and(|j| j[0] == body::R_HAND)).flat_map(|m| m.positions.iter().copied()).collect();
+    let butt = held.iter().map(|p| -(*p - grip).dot(axis)).fold(0.0f32, f32::max);
+    let drawn = ((tip - grip).dot(axis), butt);
+    let mut issues = Vec::new();
+    if (drawn.1 - handle).abs() > WEAPON_SIZE_OFF || (drawn.0 - length).abs() > 2.0 * WEAPON_SIZE_OFF {
+        issues.push(Issue { level: "warning", code: "weapon_size", message: format!(
+            "`{}` was compiled for a weapon {:.0} cm to the tip and {:.0} cm to the butt; this model's is {:.0} and {:.0}, so its hands and body make room for the wrong one (a longer handle ends in the belly). Compile the motion with `--weapon <name>.weapon.toml`",
+            clip.name, length * 100.0, handle * 100.0, drawn.0 * 100.0, drawn.1 * 100.0
+        ) });
+    }
+    (issues, json!({ "clip_m": [length, handle], "model_m": [drawn.0, drawn.1] }))
+}
+
 /// Pose the file by a clip and judge it.
 pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
     let Some(rest) = l.rest() else { return Posed { issues: Vec::new(), measures: json!(null) } };
@@ -1038,11 +1073,14 @@ pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
     issues.extend(clashes);
     let (edge_issues, edge_table) = weapon_edge(l, clip);
     issues.extend(edge_issues);
+    let (size_issues, size_table) = weapon_size(l, clip);
+    issues.extend(size_issues);
     let swinging = super::swing::measures(l, clip, &super::swing::track(l, clip));
     let measures = json!({
         "frames": clip.rotations.len(),
         "part_clash": clash_table,
         "weapon_edge": edge_table,
+        "weapon_size": size_table,
         "swinging": swinging,
         "edge_stretch_max": { "ratio": worst_stretch.0, "frame": worst_stretch.1, "at": near_bone(&rest, stretch_at) },
         "edge_squeeze_min": { "ratio": worst_squeeze.0, "frame": worst_squeeze.1, "at": near_bone(&rest, squeeze_at) },

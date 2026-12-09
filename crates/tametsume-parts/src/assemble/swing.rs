@@ -12,7 +12,7 @@ use glam::{Quat, Vec3, vec3};
 use serde_json::{Value, json};
 
 /// The share of a scabbard's length from the mouth that the belt or cords hold against the hip.
-const HELD: f32 = 0.2;
+const HELD: f32 = 0.1;
 
 /// A spring bone's settings, in the VRM 0.x spring bone's own units.
 #[derive(Clone, Copy, Debug, PartialEq)]

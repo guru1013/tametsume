@@ -132,7 +132,7 @@ fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> (Vec<Soli
     let spine = (if edge_up { -Vec3::Y } else { Vec3::Y }).reject_from_normalized(down).normalize();
     let across = down.cross(spine);
     let place = |mouth: Vec3, p: Vec3| mouth + down * -p.z + spine * p.y + across * p.x;
-    let mut mouth = if cords || spec.kind == "daggers" { vec3(side * 0.15, hips.y + 0.02, -0.06) } else { vec3(side * 0.08, hips.y + 0.12, -0.11) };
+    let mut mouth = if cords || spec.kind == "daggers" { vec3(side * 0.15, hips.y + 0.02, -0.06) } else { vec3(side * 0.11, hips.y + 0.14, -0.09) };
     let hand = wearer.joint(if side < 0.0 { "leftHand" } else { "rightHand" }).unwrap_or_default();
     for _ in 0..30 {
         let (clearance, worst) = solids

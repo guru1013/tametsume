@@ -23,6 +23,8 @@ pub struct Clip {
     pub grip: Option<(Vec3, Vec3)>,
     /// The way the edge faces in each frame, as the tool means it.
     pub edge: Vec<Vec3>,
+    /// The weapon the clip was compiled for: grip to tip and grip to butt, metres.
+    pub held: Option<(f32, f32)>,
 }
 
 impl Clip {
@@ -50,6 +52,7 @@ impl Clip {
         let edge = triple(&v["edge"]);
         let one = |value: &serde_json::Value| { let t = numbers(value); (t.len() == 3).then(|| Vec3::new(t[0], t[1], t[2]).normalize_or_zero()).filter(|d| *d != Vec3::ZERO) };
         let grip = one(&v["grip"]["point"]).zip(one(&v["grip"]["edge"]));
+        let held = v["weapon"]["length"].as_f64().zip(v["weapon"]["handle"].as_f64()).map(|(a, b)| (a as f32, b as f32));
         let check: Vec<[f32; 6]> = v["check"].as_array().map_or(Vec::new(), |a| a.iter().map(|c| { let c = numbers(c); std::array::from_fn(|k| c.get(k).copied().unwrap_or(0.0)) }).collect());
         if rotations.is_empty() || hips.len() != rotations.len() {
             return Err("the clip has no frames, or `hips` and `rotations` differ in length".into());
@@ -63,6 +66,7 @@ impl Clip {
             check,
             grip,
             edge,
+            held,
         })
     }
 }

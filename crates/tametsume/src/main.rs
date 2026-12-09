@@ -9,7 +9,7 @@ use tametsume::skeleton::Skeleton;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--kind name] [--profile file.toml] [--check]
+const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--weapon weapon.toml] [--kind name] [--profile file.toml] [--check]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--skeleton ...] [--length m] [--handle m]
        tametsume look <motion.toml | clip.json> <frame>... [--out dir] [--skeleton ...]
        tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
@@ -108,10 +108,26 @@ fn run() -> Result<bool, String> {
             // Judge as another kind of motion, or with a profile file laid over last.
             "--kind" => kind = Some(args.next().ok_or(USAGE)?),
             "--profile" => profile = Some(args.next().ok_or(USAGE)?.into()),
-            // The weapon a finished clip held, when the file does not say.
+            // The weapon a finished clip held, when the file does not say; for a motion file,
+            // the weapon it is compiled for in place of its own `[weapon]` sizes.
             "--length" | "--handle" => {
                 let value: f32 = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("{arg}: {e}"))?;
                 if arg == "--length" { length = Some(value) } else { handle = Some(value) }
+                set.push((format!("weapon.{}", &arg[2..]), value));
+            }
+            // The weapon the character really holds: a `[weapon]` block as a weapon part writes it
+            // (`<character>.weapon.toml` from `tametsume-parts assemble`). Its sizes and mass
+            // replace the motion's; how the motion holds it (`tilt`, `lean`, `edge`) stays.
+            "--weapon" => {
+                let path = args.next().ok_or(USAGE)?;
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+                let table: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("{path}: {e}"))?;
+                let weapon = table.get("weapon").and_then(|w| w.as_table()).ok_or_else(|| format!("{path}: no [weapon] table"))?;
+                for key in ["length", "handle", "gap", "head", "mass"] {
+                    if let Some(v) = weapon.get(key).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64))) {
+                        set.push((format!("weapon.{key}"), v as f32));
+                    }
+                }
             }
             // One more video: the given motions in order, each cut at its `cancel`.
             "--combo" => combo = true,

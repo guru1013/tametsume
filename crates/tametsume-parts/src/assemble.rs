@@ -47,7 +47,9 @@ parts = [\"scarf.toml\"]    # optional part files; each is built on this body
 `assemble --check model.vrm [--clip a.clip.json]...` judges a file already written.
 
 Writes <name>.vrm (VRM 0.x, the motion tool's 52 bones, T-pose, smooth weights), <name>.report.json
-and <name>.sheet.png. `tametsume <motion.toml> --skeleton <name>.vrm` then compiles motion for it;
+and <name>.sheet.png, and with a weapon <name>.weapon.toml.
+`tametsume <motion.toml> --skeleton <name>.vrm --weapon <name>.weapon.toml` then compiles motion for
+her and the weapon she really holds;
 give the resulting clip with --clip to pose the model by it, check it and draw it.
 
 Issues (error unless noted):
@@ -66,6 +68,8 @@ Issues (error unless noted):
                   weapon's vertices within the closing hand are its grip, not a clash
   crotch_height   (warning) the crotch is outside 0.48 to 0.55 of the height; the preset's legs set it
   fk_mismatch     posing the file does not put the right wrist where the clip says
+  weapon_size     (warning) the clip was compiled for another weapon: its handle 5 cm or its blade 10 cm
+                  off this model's; compile with --weapon <name>.weapon.toml
   edge_mount      in some frame the skinned blade's edge (its convex side, or its edge band opposite the
                   mune) faces more than 10 degrees from the edge the clip turns (clip.json `edge`), so
                   cuts would lead with the flat or the back; the mount follows clip.json `grip`
@@ -727,6 +731,7 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
         "parts": part_notes,
         "weapon_mount": mount_notes,
         "stance": worn_stance,
+        "weapon_toml": parts.iter().find(|p| p.0 == "weapon").and_then(|p| p.2.meta["motion"]["weapon_toml"].as_str()),
         "swinging": rig.extra.iter().map(|e| json!({ "bone": e.name, "at": e.at.to_array(), "end": e.end.to_array(), "spring": e.spring.to_json() })).collect::<Vec<_>>(),
         "triangles": rig.surfaces.iter().map(|s| s.indices.len() / 3).sum::<usize>(),
     });
@@ -756,6 +761,12 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
     let file = |suffix: &str| out.join(format!("{}{suffix}", spec.name));
     let write = |p: &Path, b: &[u8]| std::fs::write(p, b).map_err(|e| format!("{}: {e}", p.display()));
     write(&file(".vrm"), &vrm::write(&rig)?)?;
+    // The weapon she holds, as a `[weapon]` block for `tametsume --weapon`, so her motions are
+    // compiled for its real length and handle.
+    let weapon_toml = rig.notes["weapon_toml"].as_str().map(str::to_string);
+    if let Some(block) = &weapon_toml {
+        write(&file(".weapon.toml"), block.as_bytes())?;
+    }
     let loaded = vrm::read(&file(".vrm"))?;
     let mut issues = check::at_rest(&loaded);
     let mut posed = Vec::new();
@@ -789,6 +800,7 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
         "posed": posed,
         "model": file(".vrm").display().to_string(),
         "sheet": file(".sheet.png").display().to_string(),
+        "weapon": weapon_toml.is_some().then(|| file(".weapon.toml").display().to_string()),
         "ms": start.elapsed().as_millis() as u64,
     });
     write(&file(".report.json"), report.to_string().as_bytes())?;

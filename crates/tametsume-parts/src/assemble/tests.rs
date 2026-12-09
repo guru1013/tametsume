@@ -61,7 +61,7 @@ fn clip_of(l: &vrm::Loaded, frames: &[&[(usize, Quat)]]) -> Clip {
             row
         })
         .collect();
-    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![] };
+    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None };
     clip.check = (0..clip.rotations.len())
         .map(|f| {
             let p = forward(&rest, &clip, f).position[body::R_HAND];
@@ -755,7 +755,7 @@ fn cut_clip() -> Clip {
             row
         })
         .collect();
-    Clip { name: "cut".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![] }
+    Clip { name: "cut".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None }
 }
 
 fn body_mesh(l: &mut vrm::Loaded) -> &mut vrm::LoadedMesh {
@@ -1154,7 +1154,41 @@ fn the_worn_scabbard_and_the_held_grip_stay_out_of_the_body_with_the_arms_down()
     assert!(weapon.is_empty(), "{weapon:?} {table}");
 }
 
+#[test]
+fn a_clip_compiled_for_a_shorter_handle_is_told_to_use_the_weapon_she_holds() {
+    // The long katana's handle is about 32 cm; a clip compiled with the motion tool's default
+    // 16 cm leaves its pommel in her belly while its own checks see nothing.
+    let rig = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
+    let block = rig.notes["weapon_toml"].as_str().expect("the weapon's block for the motion tool");
+    let table: toml::Table = block.parse().unwrap();
+    let handle = table["weapon"]["handle"].as_float().unwrap() as f32;
+    let length = table["weapon"]["length"].as_float().unwrap() as f32;
+    assert!(handle > 0.28 && length > 0.95, "{block}");
+    let loaded = through_file(&rig, "weapon_size");
+    let mut clip = level_cut(&loaded);
+    clip.held = Some((0.82, 0.16));
+    let (issues, m) = check::weapon_size(&loaded, &clip);
+    assert_eq!(codes(&issues), ["weapon_size"], "{m}");
+    clip.held = Some((length, handle));
+    let (issues, m) = check::weapon_size(&loaded, &clip);
+    assert!(issues.is_empty(), "the drawn weapon is the one the part says: {m}");
+}
+
 // ---- The scabbard -----------------------------------------------------------------------------
+
+#[test]
+fn the_saya_mouth_stays_out_of_the_fold_of_a_tucked_hip() {
+    // In a tucked jump or a deep lunge the left thigh comes up to the belly. A mouth in front of
+    // the hip joint sat in that fold, where no spring can move it (a spring turns about its
+    // root): its bands went 50 to 70 mm into the thigh in the aerial, iai and launcher clips. At
+    // the side of the waist, outside the hip joint, the thigh rises inside it.
+    let rig = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
+    let loaded = through_file(&rig, "tuck");
+    let rest = loaded.rest().unwrap();
+    let s = &loaded.swinging[0];
+    let hip = rest[body::L_UPPER_LEG];
+    assert!(s.at.x < hip.x - 0.06 && s.at.y > hip.y + 0.1 && s.at.z < 0.0, "mouth {} hip joint {hip}", s.at);
+}
 
 #[test]
 fn the_scabbard_swings_from_the_hip_and_out_of_the_way_of_a_back_kick() {
@@ -1169,7 +1203,7 @@ fn the_scabbard_swings_from_the_hip_and_out_of_the_way_of_a_back_kick() {
     // A katana through the belt: the mouth in front at the left of the waist, the saya down and
     // back at about 45 degrees past the left hip.
     let way = (s.end - s.at).normalize();
-    assert!(s.at.x < -0.03 && s.at.x > -0.15 && s.at.z < -0.05, "{s:?}");
+    assert!(s.at.x < -0.05 && s.at.x > -0.2 && s.at.z < -0.02, "{s:?}");
     assert!(way.y < -0.55 && way.y > -0.85 && way.z > 0.45 && way.x < 0.0, "{way} {s:?}");
     let worn: Vec<_> = loaded.meshes.iter().filter(|m| m.name.ends_with("_worn")).collect();
     assert!(!worn.is_empty() && worn.iter().all(|m| m.swing == Some(0)));

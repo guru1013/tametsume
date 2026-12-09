@@ -2119,3 +2119,45 @@ fn a_wrist_cocked_toward_the_thumb_in_a_held_pose_is_out_but_not_in_the_swing() 
     // Putting the blade away turns the hand over.
     assert_eq!(crate::profile::resolve("sheathe", &[]).unwrap().grip["guard"].outside(115.0, 40.0).0, 0.0);
 }
+
+#[test]
+fn a_motion_is_compiled_for_the_weapon_the_character_really_holds() {
+    // `--weapon` (and `--length`, `--handle`) put the real weapon's sizes over the motion's own
+    // [weapon], so a long katana's handle is not mistaken for the default one: its butt would end
+    // in the belly while every check thought it clear.
+    let motion = "name = \"held\"
+[weapon]
+lean = 15
+[poses.up]
+right_hand = [0.25, 1.5, 0.1]
+right_elbow = [0.9, 0.1, 0.2]
+blade = [0.1, 0.9, -0.3]
+[poses.down]
+right_hand = [0.05, 0.9, 0.5]
+right_elbow = [0.5, -0.85, 0.0]
+blade = [0.0, 0.2, 1.0]
+[[keys]]
+t = 0
+pose = \"up\"
+[[keys]]
+t = 0.4
+pose = \"down\"
+hit = true
+";
+    let dir = std::env::temp_dir().join(format!("tametsume-weapon-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("held.toml");
+    std::fs::write(&path, motion).unwrap();
+    let held = |set: &[(String, f32)]| {
+        let clip = crate::load(&path, &Skeleton::default(), set).unwrap().clip;
+        let json = crate::compile::export(&clip, &Skeleton::default());
+        (json["weapon"]["length"].as_f64().unwrap(), json["weapon"]["handle"].as_f64().unwrap(), clip.tsume)
+    };
+    let own = held(&[]);
+    let real = held(&[("weapon.length".into(), 1.0), ("weapon.handle".into(), 0.34), ("tsume".into(), 1.0)]);
+    assert!((own.1 - 0.16).abs() < 0.01, "{own:?}");
+    assert!((real.0 - 1.0).abs() < 0.01 && (real.1 - 0.34).abs() < 0.01, "{real:?}");
+    // The feel still takes plain names.
+    assert_eq!(real.2, 1.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
