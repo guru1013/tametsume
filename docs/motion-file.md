@@ -231,6 +231,33 @@ not a ragdoll: it moves the hips, chest, hands and weapon, and the solver keeps 
 anatomical. It does not model balance or falling, and momentum does not carry into an `after`
 attack.
 
+`[feel] track` (0 to 1, off by default): tracked physics, a hand-held ragdoll laid over the
+finished motion. The trunk (spine, chest), neck, head and arms are rigid masses on joints; each
+joint is a damped spring with a limited pull, chasing the compiled pose, and the body feels the
+motion's turns, the shove of the pelvis and the arms' and weapon's own weight through the
+shoulders. What it does is kept at `track` of its size: the trunk and head lag a little behind a
+big move, carry past where it stops and settle; a hand holding nothing swings after the body; the
+elbows trail. The pelvis is pinned to the compiled path (the body cannot fall, the legs and feet
+are untouched); a hand on the weapon is put back exactly where it was by solving the arm again
+from where the trunk carried the shoulder, so the weapon, its edge and every number about it are
+as compiled; and the springs stiffen into every hit, held pose, the `cancel` frame and the last
+frame, which come out exactly as compiled; after a hit they loosen for about a fifth of a second, so the weight carries through the follow-through, then take hold again. The keys' own one-frame snaps are drawn, not felt:
+the body responds to the motion's broad strokes (smoothed at 5 Hz), so `tsume` spacing survives.
+Where the result would bend a joint further past its range, push an arm deeper into the body or
+take a held hand out of reach than the compiled frame does, less of it is kept there. Fixed step
+(1200 Hz), no randomness: the same file gives the same clip.
+
+```toml
+[feel]
+track = 1
+
+[track]          # stiffness per part, a multiple of the built-in (1); stiffer lags less
+trunk = 1.0      # spine and chest
+head = 1.0       # neck and head
+arms = 1.0       # arms with a hand on the weapon (only their elbows show it)
+free = 1.0       # an arm holding nothing
+```
+
 `[float]`: the character hovers, floats or drifts weightless for the whole motion (a flying
 caster, a ghost, a fighter in zero gravity). Every pose is off the ground unless it says
 `air = false`. Legs left unwritten hang relaxed (knees soft, toes pointed, one higher than the

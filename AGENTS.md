@@ -176,6 +176,12 @@ For a heavy weapon, a tired or small fighter or a robot's burden, add `[physics]
 `[weapon] mass` (docs/motion-file.md) rather than faking the lag in the poses. Write the poses as
 the motion intends; the simulation takes away what the body cannot do.
 
+For a body that reads as having mass without giving up anime timing, add `[feel] track = 1`
+(docs/motion-file.md): the trunk, head and a free arm lag, overshoot and settle as jointed masses
+on springs, while the pelvis, feet, the hands on the weapon, every hit and every held pose stay
+exactly as compiled. Write the poses as before; compare the clip with `track = 0` at the same
+frames. If it reads floaty or mushy, lower it or stiffen a part in `[track]`.
+
 ## The face
 
 `[[face]]` keys sit beside `[[keys]]`, on the same clock, and write an expression onto the

@@ -331,6 +331,11 @@ pub struct Feel {
     /// `head_drag`) and the chain built from them: for keys copied from capture, which carry
     /// their own. They also fade out by themselves where keys sit two frames apart or closer.
     pub leads: bool,
+    /// Tracked physics, 0..1: the body is simulated as jointed masses, each joint a spring
+    /// chasing the compiled pose, and this much of what the simulation does is kept for the
+    /// trunk, head, elbows and a free arm. The pelvis, the feet, the hands on the weapon and every
+    /// hit stay exactly as compiled. 0 is off. Stiffness per part: `[track]`.
+    pub track: f32,
 }
 
 impl Default for Feel {
@@ -350,6 +355,7 @@ impl Default for Feel {
             breath: 0.006,
             tsume: 0.0,
             leads: true,
+            track: 0.0,
         }
     }
 }
@@ -403,6 +409,9 @@ pub struct MotionSpec {
     /// the feet are measured from the pelvis and trail it, and a blow turns the hips and legs
     /// back against it, since nothing pushes from the ground.
     pub float: Option<Float>,
+    /// How stiff each part is under `[feel] track`, as a multiple of the built-in stiffness.
+    #[serde(default)]
+    pub track: Track,
     /// Expressions over time.
     #[serde(default)]
     pub face: Vec<FaceKey>,
@@ -441,6 +450,27 @@ pub struct Float {
     /// How far the hips and legs turn back against the chest's turn, 0..1. With nothing to
     /// push from, a swing one way turns the rest of the body the other.
     pub reaction: f32,
+}
+
+/// Stiffness of the tracked-physics joints, each a multiple of the built-in value: 2 is twice
+/// as stiff (it lags and overshoots less), 0.5 half as stiff. The torque limits scale with it.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Track {
+    /// Spine and chest.
+    pub trunk: f32,
+    /// Neck and head.
+    pub head: f32,
+    /// Arms whose hands hold the weapon: only their elbows show it.
+    pub arms: f32,
+    /// An arm holding nothing.
+    pub free: f32,
+}
+
+impl Default for Track {
+    fn default() -> Self {
+        Self { trunk: 1.0, head: 1.0, arms: 1.0, free: 1.0 }
+    }
 }
 
 impl Default for Float {
