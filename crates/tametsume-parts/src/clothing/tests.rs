@@ -702,3 +702,40 @@ fn the_wall_holds_only_skinned_garments_so_a_hanging_one_over_a_skirt_is_said_al
     let v = verdict(&outfit, &w, &["walk"]);
     assert!(v.issues.iter().any(|i| i.code == "layer_order_motion" && i.level == "warning"), "{:?}", v.issues.iter().map(|i| (&i.code, &i.message)).collect::<Vec<_>>());
 }
+
+/// How long the skin's fields take (`cargo test --release -p tametsume-parts field_speed -- --ignored --nocapture`).
+#[test]
+#[ignore = "a timing, not a check"]
+fn field_speed() {
+    let t = std::time::Instant::now();
+    let w = wearer("standard");
+    eprintln!("wearer {:.2} s", t.elapsed().as_secs_f32());
+    let t = std::time::Instant::now();
+    let form = form::Form::new(&w).unwrap();
+    eprintln!("form {:.2} s", t.elapsed().as_secs_f32());
+    let mut seed = 1u32;
+    let mut rnd = move || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / (1u32 << 24) as f32
+    };
+    let points: Vec<Vec3> = (0..20000).map(|_| vec3(rnd() * 0.8 - 0.4, rnd() * 1.7, rnd() * 0.5 - 0.25)).collect();
+    if let Some(skin) = &w.cage {
+        let t = std::time::Instant::now();
+        let s: f32 = points.iter().map(|&p| skin.bare_toes_distance(p, 0.06)).sum();
+        eprintln!("exact body {:.2} us each ({s})", t.elapsed().as_secs_f32() / points.len() as f32 * 1e6);
+        let t = std::time::Instant::now();
+        let s: f32 = points.iter().map(|&p| skin.left_arm_distance(form::left(p), 0.06)).sum();
+        eprintln!("exact arm {:.2} us each ({s})", t.elapsed().as_secs_f32() / points.len() as f32 * 1e6);
+        let t = std::time::Instant::now();
+        let s: f32 = points.iter().map(|&p| w.distance(p)).sum();
+        eprintln!("wearer distance {:.2} us each ({s})", t.elapsed().as_secs_f32() / points.len() as f32 * 1e6);
+    }
+    for round in 0..2 {
+        let t = std::time::Instant::now();
+        let s: f32 = points.iter().map(|&p| form.body(p)).sum();
+        eprintln!("form body round {round} {:.2} us each ({s})", t.elapsed().as_secs_f32() / points.len() as f32 * 1e6);
+        let t = std::time::Instant::now();
+        let s: f32 = points.iter().map(|&p| form.arm(p)).sum();
+        eprintln!("form arm round {round} {:.2} us each ({s})", t.elapsed().as_secs_f32() / points.len() as f32 * 1e6);
+    }
+}

@@ -67,7 +67,130 @@ pub fn pack(list: &[(u8, f32)]) -> Weights {
     out
 }
 
+/// How far the cage's own triangles are searched before a rough distance is taken.
+const REACH: f32 = 0.045;
+
+/// A field read off a mesh, sampled on a grid the first time a block of it is asked for and
+/// blended between the samples after: the garments ask for the same skin over and over.
+struct Sampled {
+    exact: Box<dyn Fn(Vec3) -> f32 + Send + Sync>,
+    low: Vec3,
+    /// Blocks along each axis.
+    blocks: [usize; 3],
+    cells: Vec<std::sync::OnceLock<Box<[f32]>>>,
+}
+
+/// Grid step, metres, and nodes along a block's edge.
+const STEP: f32 = 0.0035;
+const B: usize = 8;
+
+impl Sampled {
+    fn new(low: Vec3, high: Vec3, exact: impl Fn(Vec3) -> f32 + Send + Sync + 'static) -> Sampled {
+        let span = B as f32 * STEP;
+        let blocks = ((high - low) / span).ceil().as_uvec3().to_array().map(|v| v as usize + 1);
+        let cells = (0..blocks[0] * blocks[1] * blocks[2]).map(|_| std::sync::OnceLock::new()).collect();
+        Sampled { exact: Box::new(exact), low, blocks, cells }
+    }
+
+    /// Fill, on every core, the blocks whose middle `near` says is close to the skin: those are
+    /// the slow ones (every sample a search of the mesh), and the garments ask for most of them.
+    fn fill_near(&self, near: impl Fn(Vec3) -> bool + Sync) {
+        let span = B as f32 * STEP;
+        let wanted: Vec<usize> = (0..self.cells.len())
+            .filter(|&i| {
+                let b = [i % self.blocks[0], i / self.blocks[0] % self.blocks[1], i / (self.blocks[0] * self.blocks[1])];
+                near(self.low + (Vec3::new(b[0] as f32, b[1] as f32, b[2] as f32) + Vec3::splat(0.5)) * span)
+            })
+            .collect();
+        if std::env::var_os("TAMETSUME_TIMING").is_some() {
+            eprintln!("clothing: sampling {} of {} blocks of the skin", wanted.len(), self.cells.len());
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&i) = wanted.get(k) else { break };
+                    let b = [i % self.blocks[0], i / self.blocks[0] % self.blocks[1], i / (self.blocks[0] * self.blocks[1])];
+                    self.node([b[0] as i64 * B as i64, b[1] as i64 * B as i64, b[2] as i64 * B as i64]);
+                });
+            }
+        });
+    }
+
+    /// The sample at a grid node, if the node is in the grid.
+    fn node(&self, n: [i64; 3]) -> Option<f32> {
+        if n.iter().any(|&v| v < 0) {
+            return None;
+        }
+        let b = n.map(|v| v as usize / B);
+        if (0..3).any(|k| b[k] >= self.blocks[k]) {
+            return None;
+        }
+        let block = self.cells[(b[2] * self.blocks[1] + b[1]) * self.blocks[0] + b[0]].get_or_init(|| {
+            let origin = self.low + Vec3::new(b[0] as f32, b[1] as f32, b[2] as f32) * (B as f32 * STEP);
+            (0..B * B * B).map(|i| (self.exact)(origin + Vec3::new((i % B) as f32, (i / B % B) as f32, (i / (B * B)) as f32) * STEP)).collect()
+        });
+        let r = n.map(|v| v as usize % B);
+        Some(block[(r[2] * B + r[1]) * B + r[0]])
+    }
+
+    fn at(&self, p: Vec3) -> f32 {
+        let g = (p - self.low) / STEP;
+        let base = g.floor();
+        let t = g - base;
+        let b = [base.x as i64, base.y as i64, base.z as i64];
+        let mut sum = 0.0;
+        for k in 0..8 {
+            let o = [(k & 1) as i64, (k >> 1 & 1) as i64, (k >> 2 & 1) as i64];
+            let Some(v) = self.node([b[0] + o[0], b[1] + o[1], b[2] + o[2]]) else { return (self.exact)(p) };
+            let w = (if o[0] == 1 { t.x } else { 1.0 - t.x }) * (if o[1] == 1 { t.y } else { 1.0 - t.y }) * (if o[2] == 1 { t.z } else { 1.0 - t.z });
+            sum += w * v;
+        }
+        sum
+    }
+}
+
+/// The cage's skin as the garments read it.
+struct CageFields {
+    /// Trunk, legs, head and toes: the skin without the arms.
+    body: Sampled,
+    /// The left arm and hand.
+    arm: Sampled,
+}
+
+/// The sampled fields of a cage, made once per cage: every outfit on it shares the samples.
+fn cage_fields(skin: std::sync::Arc<tametsume_character::cage::Skin>, h: f32) -> std::sync::Arc<CageFields> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static MADE: OnceLock<Mutex<Vec<(usize, Arc<CageFields>)>>> = OnceLock::new();
+    let key = Arc::as_ptr(&skin) as usize;
+    let mut all = MADE.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, f)) = all.iter().find(|(k, _)| *k == key) {
+        return f.clone();
+    }
+    let margin = Vec3::splat(0.2);
+    let s = h / 1.6;
+    let (low, high) = (vec3(-0.6 * s, 0.0, -0.4 * s) - margin, vec3(0.6 * s, h, 0.4 * s) + margin);
+    let arm_skin = skin.clone();
+    let near_skin = skin.clone();
+    let made = Arc::new(CageFields {
+        body: Sampled::new(low, high, move |p| skin.bare_toes_distance(p, REACH)),
+        arm: Sampled::new(low, vec3(0.0, high.y, high.z) + Vec3::X * 0.02, move |p| arm_skin.left_arm_distance(p, REACH)),
+    });
+    // A block's corners are within half its diagonal of its middle.
+    let reach = REACH + (B as f32 * STEP) * 0.87 + 0.01;
+    made.body.fill_near(|c| near_skin.bare_toes_lower_bound(c) < reach);
+    made.arm.fill_near(|c| near_skin.left_arm_lower_bound(c) < reach);
+    // The skins live for the whole run (they are made once each), so the key stays theirs.
+    all.push((key, made.clone()));
+    made
+}
+
 pub struct Form {
+    /// The wearer's skin, when it is a cage: then every field below is read off it, and the
+    /// lofts are not used.
+    cage: Option<std::sync::Arc<CageFields>>,
     trunk: Loft,
     arm: Loft,
     leg: Loft,
@@ -163,6 +286,7 @@ impl Form {
             crotch -= 0.004;
         }
         Ok(Form {
+            cage: wearer.cage.clone().map(|skin| cage_fields(skin, wearer.height())),
             trunk,
             arm,
             leg,
@@ -182,6 +306,10 @@ impl Form {
     }
 
     pub fn trunk(&self, p: Vec3) -> f32 {
+        if self.cage.is_some() {
+            // The body without the legs: cut just under the crotch, so the pelvis stays whole.
+            return self.body(p).max(self.crotch - 0.02 - p.y);
+        }
         // The lofts are only near enough close to the body; far from it they can dip towards
         // nothing. No part of the body is further from its bones than these.
         let d = self.trunk.distance(p).max(line_distance(&[vec3(0.0, self.hips.y - 0.1, 0.0), vec3(0.0, self.head.y + 0.2, 0.0)], p) - 0.28);
@@ -194,17 +322,27 @@ impl Form {
     /// The left leg and foot; the right ones through `left`.
     pub fn leg(&self, p: Vec3) -> f32 {
         let q = left(p);
+        if let Some(cage) = &self.cage {
+            // The left half of the armless body, from a little above the hip joint down.
+            return cage.body.at(q).max(q.x).max(q.y - self.leg_line[0].y - 0.02);
+        }
         smin(self.leg.distance(q).max(line_distance(&self.leg_line, q) - 0.2), self.foot.distance(q).max(-q.y).max(line_distance(&self.leg_line[2..], q) - 0.16), self.join.min(0.022))
     }
 
     /// The left arm and hand.
     pub fn arm(&self, p: Vec3) -> f32 {
         let q = left(p);
+        if let Some(cage) = &self.cage {
+            return cage.arm.at(q);
+        }
         self.arm.distance(q).max(line_distance(&self.arm_line, q) - 0.14)
     }
 
     /// Trunk and both legs: what shirts, trousers and skirts go over.
     pub fn body(&self, p: Vec3) -> f32 {
+        if let Some(cage) = &self.cage {
+            return cage.body.at(p);
+        }
         smin(self.trunk(p), self.leg(p), self.join.min(0.030))
     }
 

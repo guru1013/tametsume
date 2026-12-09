@@ -1428,7 +1428,9 @@ pub fn make(form: Form, garments: Vec<Garment>, detail: f32) -> Outfit {
     let mut layers = Vec::new();
     let mut sheets = Vec::new();
     let mut springs = Vec::new();
+    let timing = std::env::var_os("TAMETSUME_TIMING").is_some();
     for (garment, spec) in garments.iter().enumerate() {
+        let start = std::time::Instant::now();
         let under = layers.len();
         let mut tailor = Tailor { form: form.clone(), layers, sheets, garment, spec, detail };
         let mut chains = Vec::new();
@@ -1450,6 +1452,9 @@ pub fn make(form: Form, garments: Vec<Garment>, detail: f32) -> Outfit {
                 let (old, delta) = (l.field.clone(), delta.clone());
                 l.field = Arc::new(move |p| old(p) - delta(p).max(0.0) * 1.0 - 0.004);
             }
+        }
+        if timing {
+            eprintln!("clothing: garment {} ({}) in {:.1} s", garment + 1, spec.kind.name(), start.elapsed().as_secs_f32());
         }
     }
     let _ = mirrored_bone;

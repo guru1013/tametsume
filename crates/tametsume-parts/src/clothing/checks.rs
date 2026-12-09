@@ -225,7 +225,8 @@ pub struct Body {
 
 impl Body {
     pub fn new(wearer: &Wearer, form: &Form) -> Body {
-        let (faces, _) = wearer.body.mesh(0.009);
+        // The skin as drawn: the cage's when the wearer has one.
+        let faces = if wearer.cage.is_some() { wearer.faces() } else { wearer.body.mesh(0.009).0 };
         let mut found: HashMap<[i64; 3], u32> = HashMap::new();
         let mut corners: Vec<(Vec3, Vec3, Weights)> = Vec::new();
         let mut out = Vec::new();

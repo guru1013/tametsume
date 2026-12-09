@@ -115,8 +115,17 @@ pub fn design(spec: &toml::Table, wearer: &Wearer) -> Result<garments::Outfit, S
 }
 
 pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
+    let timing = std::env::var_os("TAMETSUME_TIMING").is_some();
+    let start = std::time::Instant::now();
     let outfit = design(spec, wearer)?;
-    Ok(finish(&outfit, wearer)?)
+    if timing {
+        eprintln!("clothing: designed in {:.1} s", start.elapsed().as_secs_f32());
+    }
+    let part = finish(&outfit, wearer)?;
+    if timing {
+        eprintln!("clothing: judged by {:.1} s", start.elapsed().as_secs_f32());
+    }
+    Ok(part)
 }
 
 fn collider(wearer: &Wearer, bone: &str, to: &str) -> Value {
