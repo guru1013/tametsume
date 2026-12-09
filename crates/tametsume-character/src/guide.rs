@@ -107,6 +107,87 @@ what bending each joint does; `<name>.body.json` lists the volumes and masses.
 `tametsume-character body <character.toml> --out dir` draws the layers, one upper arm on a
 checker and in two tones, and volume comparisons.
 
+## Colours of a `[base]` avatar
+
+```toml
+[base]
+model = "avatar.vrm"
+bake = true                   # brow and lash colours into their textures, not only the factor
+[base.material."Tops"]        # every material whose name contains "Tops"
+color = "#f6f6f8"             # the texture's main colour; trims of other colours stay
+shade_color = "#c8cad4"       # that colour in shade
+[base.material."Shoes"]
+color = "#151515"
+[outfit.legwear]              # stockings painted into the body skin
+color = "#6e6e76"
+shade_color = "#505056"
+```
+
+- A `shade_color` is the colour the texture's median takes in shade. MToon multiplies, so what
+  is written as `_ShadeColor` is a multiplier: shade over lit, per channel in linear light. The
+  report's `colours` prints it (`shade_multiplier`, `_ShadeColor`) beside the median lit and
+  shade colours in sRGB, so a game with its own shader can compare numbers, not pictures.
+- Choose a shade of the lit colour's own hue, darker (warmer for skin and brown hair). A
+  multiplier whose hue is off by more than about 15 degrees warns `shade_hue_shift`: a brown
+  with a shade bluer than its green turns mauve wherever it is in shadow.
+- Default VRoid clothes have a lavender `_ShadeColor`; a white top then reads lavender in a game
+  that shades most of it. Give the top a neutral or warm grey `shade_color`.
+- `[outfit.legwear]` repaints only texels on the legs clearly darker than the skin (`top` and
+  `bottom` bound the band, as fractions of the hip height); skin and anything outside the band
+  stay. Their shade goes into a shade texture of the body skin's own, so the skin's rose shade
+  does not turn them brown; a shader that reads only the main texture gets
+  `shade_if_only_the_main_texture_is_read`. For such a shader set `shade_in = "material"`: the
+  stocking triangles move into a cloth material of their own (`..._Legwear_CLOTH`) whose
+  `_ShadeColor` gives the shade from the main texture.
+- A game with its own shader may read `_ShadeColor` differently from MToon. One that builds
+  cloth's lit side from the shade tone takes the shade multiplier as the lit brightness too: a
+  neutral grey of about 0.8 then comes out mid grey there, and about 0.95 is needed. Give such a
+  game the report's `shade_multiplier`, and check the lit side in the game, not only the shade.
+- A material given a `shade_color` is shaded from its main texture from then on (VRoid's own
+  shade textures are bluer), so MToon and a main-texture-only shader agree.
+- Which material is which: the report's `materials` numbers every material with its texture's
+  median colour and where it sits (`height_from`, `height_to` as fractions of the figure's height,
+  `side`). `--flat` also writes `<name>.materials.png`, the figure once per material with only
+  that one in colour, labelled with the number and the end of its name. Look there before
+  naming a material in `[base.material]`: four `Tops` materials can be a dress, a blouse and frills.
+- A colour of its own inside a cloth's texture (a turtleneck in the sweater's texture, a collar)
+  is a trim, which `color` leaves alone. `[base.material."Tops".trim] color = "#141416"` moves the
+  trims, keeping their painting; `like = "#1c2244"` picks only the trim near that colour.
+- `hair.tip_color` grades each lock from its root to its tip.
+- `--flat` writes `<name>.flat.png`: the figure and face with no light at all, all lit and all in
+  shade, with swatches of every material changed.
+- `drop_hair = [3, 4]` drops the locks numbered on the sheet's lower row (`hair_strands` in the
+  report): VRoid's merged hair is split by the bone chain each lock swings on. Numbers do not
+  change when others are dropped.
+- A face whose mouth is not painted clearly enough to find is placed by its `FaceMouth`
+  material, or by `[base] mouth_y` (metres, as the file has it).
+
+## Face strokes of a `[base]` avatar
+
+```toml
+[base]
+lash_weight = 1.0       # upper lid line grown upward, thickest past the middle of the eye
+lash_flick = 1.0        # a tapering stroke out and up from the outer corner
+iris_ring = 1.0         # a dark band inside the iris outline
+brow_thickness = 0.55   # brow strokes thinner across, as long as before
+mouth_length = 0.6      # the mouth line painted on the face skin, shorter
+mouth_thickness = 0.8   # and thinner
+nose_size = 0.5         # the nose mark smaller
+[eyes.highlight]
+scale = 1.0             # catch lights repainted: one soft blob high on each iris
+second = 0.4            # and a smaller one low across it; 0 for none
+```
+
+- These paint VRoid's own face textures (FaceEyeline, FaceEyelash, EyeIris, EyeHighlight,
+  FaceBrow and the face skin), found by name; each changes its own texture only. The report's
+  `face_paint` says what was done in texels; a part the avatar lacks warns `face_part_missing`.
+- VRoid's highlight is often a speckle of small dots that no scaling makes clean, so
+  `[eyes.highlight]` replaces it with drawn blobs in its brightest colour, on the side it sat.
+- With `bake` and a dark `eyes.lash.color` the line reads black; without, the line keeps the
+  material's brown and the weight shows less.
+- Close up these read clearly. At play size (a figure about 70 pixels tall) a face is a few
+  pixels and none of them is visible; judge them in the close-up and the cast shots.
+
 ## Reading the report
 
 `issues` has `level` (`error`: do not ship; `warning`: usually looks wrong; `hint`: differs
@@ -143,6 +224,11 @@ read from anime drawings.
 | `slider_ignored` | a slider is set that does nothing on this model |
 | `body_ignored` | `[body]` on a model that has no body |
 | `expressions_ignored` | `[expressions]` on a `[base]` avatar, which keeps its own |
+| `shade_hue_shift` | a shade multiplier turns the hue of a lit colour by more than about 15 degrees: the shaded part changes colour |
+| `bake_shared` | `bake` asked for, but the brow or lash texture is shared with other materials; only the factor was set |
+| `face_part_missing` | a face key names a part the avatar has no texture for (or no painted mouth or nose mark); nothing was painted |
+| `face_paint_shared` | a face key's texture is shared with other materials, so it was left as it is |
+| `mouth_not_painted` | no painted mouth found on a `[base]` face; it was placed by the FaceMouth material or `mouth_y` |
 
 The checks find measurable faults only. No issues does not mean the character looks good or
 looks like anyone in particular: open the sheet.

@@ -8,6 +8,7 @@ use glam::{Vec2, Vec3};
 use serde_json::{Value, json};
 use std::path::Path;
 use tametsume_character::glb::Glb;
+use tametsume_character::mesh::Image;
 
 const FLOAT: u32 = 5126;
 const UNSIGNED_BYTE: u32 = 5121;
@@ -84,6 +85,48 @@ fn linear(c: [u8; 3]) -> [f32; 3] {
         let c = v as f32 / 255.0;
         if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
     })
+}
+
+fn srgb_byte(v: f32) -> u8 {
+    let v = v.clamp(0.0, 1.0);
+    let s = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0 + 0.5) as u8
+}
+
+/// The median of each channel over the opaque texels.
+fn median(image: &Image) -> [u8; 3] {
+    std::array::from_fn(|c| {
+        let mut list: Vec<u8> = image.pixels.chunks(4).filter(|p| p[3] > 128).map(|p| p[c]).collect();
+        if list.is_empty() {
+            return 255;
+        }
+        list.sort_unstable();
+        list[list.len() / 2]
+    })
+}
+
+/// A material's name as VRoid writes it, `<Part>_<nn>_<ROLE>`, so that a consumer that dresses
+/// VRoid models by name (`_SKIN`, `Face_`, `HAIR`, `_CLOTH`) lights each the way it is meant;
+/// and its role in one word.
+fn vroid_name(material: &str, index: usize, surface: Option<&str>) -> (String, &'static str) {
+    let (stem, role) = match material {
+        "face" => ("Face".to_string(), "SKIN"),
+        "skin" => ("Body".to_string(), "SKIN"),
+        "hair" => ("Hair".to_string(), "HAIR"),
+        "outfit" => ("Tops".to_string(), "CLOTH"),
+        "mouth" => ("FaceMouth".to_string(), "FACE"),
+        _ => {
+            // A part's surface is `<kind>_<name>_<piece>`.
+            let surface = surface.unwrap_or(material);
+            let role = if surface.starts_with("hair_") { "HAIR" } else { "CLOTH" };
+            let mut stem: String = surface.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+            if let Some(first) = stem.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            (stem, role)
+        }
+    };
+    (format!("{stem}_{index:02}_{role}"), role)
 }
 
 /// The VRM preset an expression name maps to; custom ones keep their own name.
@@ -176,9 +219,38 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
         }
     }
 
+    // Each material's designed shade as a `_ShadeColor`, for a toon shader that reads only the
+    // main texture: the shade texture's median over the lit one's. The shade texture is divided
+    // by it, so that MToon (shade texture times `_ShadeColor`) still draws the painted shade.
+    let mut images_out: Vec<Image> = rig.textures.iter().map(|t| t.1.clone()).collect();
+    let mut multipliers = vec![[1.0f32; 3]; rig.materials.len()];
+    // A shade texture two materials share is divided once, by the first one's.
+    let mut divided: std::collections::HashMap<usize, [f32; 3]> = Default::default();
+    for (i, m) in rig.materials.iter().enumerate() {
+        let (Some(lit), Some(shade)) = (rig.textures.get(m.lit), rig.textures.get(m.shade)) else { continue };
+        if m.shade == m.lit {
+            continue;
+        }
+        if let Some(k) = divided.get(&m.shade) {
+            multipliers[i] = *k;
+            continue;
+        }
+        let (l, s) = (linear(median(&lit.1)), linear(median(&shade.1)));
+        let k: [f32; 3] = std::array::from_fn(|c| (s[c] / l[c].max(0.002)).clamp(0.05, 1.0));
+        multipliers[i] = k;
+        divided.insert(m.shade, k);
+        {
+            let out = &mut images_out[m.shade];
+            for p in out.pixels.chunks_mut(4) {
+                for c in 0..3 {
+                    p[c] = srgb_byte(linear([p[c]; 3])[0] / k[c]);
+                }
+            }
+        }
+    }
     let mut images = Vec::new();
     let mut textures = Vec::new();
-    for (label, image) in &rig.textures {
+    for ((label, _), image) in rig.textures.iter().zip(&images_out) {
         let view = bin.view(&image.png()?, None);
         images.push(json!({ "name": label, "bufferView": view, "mimeType": "image/png" }));
         textures.push(json!({ "source": images.len() - 1, "sampler": usize::from(!label.starts_with("hair")) }));
@@ -186,9 +258,14 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
     let mut materials = Vec::new();
     let mut properties = Vec::new();
     for (i, m) in rig.materials.iter().enumerate() {
-        let name = format!("{}_{i}", m.name);
+        let surface = rig.surfaces.iter().find(|s| s.material == i).map(|s| s.name.as_str());
+        let (name, role) = vroid_name(m.name, i, surface);
+        let k = multipliers[i];
+        // Written as the `[base]` route writes it (the multiplier's sRGB value), as VRoid does.
+        let shade = |c: usize| srgb_byte(k[c]) as f32 / 255.0;
         materials.push(json!({
             "name": name,
+            "extras": { "role": role },
             "pbrMetallicRoughness": { "baseColorTexture": { "index": m.lit }, "metallicFactor": 0.0, "roughnessFactor": 1.0 },
             "doubleSided": m.double_sided,
             "extensions": { "KHR_materials_unlit": {} },
@@ -209,7 +286,7 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
                 "_DebugMode": 0, "_SrcBlend": 1, "_DstBlend": 0, "_ZWrite": 1,
             },
             "vectorProperties": {
-                "_Color": [1.0, 1.0, 1.0, 1.0], "_ShadeColor": [1.0, 1.0, 1.0, 1.0],
+                "_Color": [1.0, 1.0, 1.0, 1.0], "_ShadeColor": [shade(0), shade(1), shade(2), 1.0],
                 "_OutlineColor": [colour[0], colour[1], colour[2], 1.0],
                 "_MainTex": [0.0, 0.0, 1.0, 1.0], "_ShadeTexture": [0.0, 0.0, 1.0, 1.0],
             },

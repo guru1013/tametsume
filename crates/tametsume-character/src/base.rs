@@ -28,9 +28,14 @@ pub struct Files {
     pub model: PathBuf,
     /// Take the hair from this file instead.
     pub hair: Option<PathBuf>,
-    /// Hair strands (primitive numbers of the hair mesh) to leave out.
+    /// Hair strands to leave out, numbered as `hair_strands` in the report and on the sheet.
     pub drop_hair: Vec<usize>,
+    /// Height of the mouth in metres, as the file has it, for a face whose mouth is not painted
+    /// so that it can be found.
+    pub mouth_y: Option<f32>,
 }
+
+pub use crate::basepaint::{MaterialPaint, Paint, parse_materials};
 
 /// Parameters `fit` may move on a base character. Nose depth is set from the nose estimate.
 pub const FITTED: &[&str] = &[
@@ -44,22 +49,22 @@ pub const FITTED: &[&str] = &[
     "base.hair_length",
 ];
 
-fn int(v: &Value) -> usize {
+pub(crate) fn int(v: &Value) -> usize {
     v.as_u64().unwrap_or(0) as usize
 }
 
-fn indices_of(v: &Value) -> Vec<usize> {
+pub(crate) fn indices_of(v: &Value) -> Vec<usize> {
     v.as_array().into_iter().flatten().map(int).collect()
 }
 
-fn smooth(from: f32, to: f32, x: f32) -> f32 {
+pub(crate) fn smooth(from: f32, to: f32, x: f32) -> f32 {
     let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 // ---- The skeleton ----------------------------------------------------------------------------
 
-fn parents(glb: &Glb) -> Vec<Option<usize>> {
+pub(crate) fn parents(glb: &Glb) -> Vec<Option<usize>> {
     let mut out = vec![None; glb.list("nodes").len()];
     for (i, node) in glb.list("nodes").iter().enumerate() {
         for child in indices_of(&node["children"]) {
@@ -75,7 +80,7 @@ fn translation(node: &Value) -> Vec3 {
 }
 
 /// World positions of all nodes; VRoid skeletons have no rotation or scale at rest.
-fn worlds(glb: &Glb) -> Vec<Vec3> {
+pub(crate) fn worlds(glb: &Glb) -> Vec<Vec3> {
     let parents = parents(glb);
     (0..parents.len())
         .map(|mut i| {
@@ -91,7 +96,7 @@ fn worlds(glb: &Glb) -> Vec<Vec3> {
         .collect()
 }
 
-fn named(glb: &Glb, name: &str) -> Option<usize> {
+pub(crate) fn named(glb: &Glb, name: &str) -> Option<usize> {
     glb.list("nodes").iter().position(|n| n["name"] == name)
 }
 
@@ -130,33 +135,36 @@ fn move_bones(glb: &mut Glb, moved: &BTreeMap<usize, Vec3>) {
 // ---- Primitives ------------------------------------------------------------------------------
 
 #[derive(Clone)]
-struct Prim {
-    mesh: usize,
-    material: usize,
-    name: String,
-    position: usize,
-    normal: usize,
-    uv: usize,
-    indices: usize,
-    targets: Vec<usize>,
+pub(crate) struct Prim {
+    pub(crate) mesh: usize,
+    /// Its place among the primitives of its mesh.
+    pub(crate) number: usize,
+    pub(crate) material: usize,
+    pub(crate) name: String,
+    pub(crate) position: usize,
+    pub(crate) normal: usize,
+    pub(crate) uv: usize,
+    pub(crate) indices: usize,
+    pub(crate) targets: Vec<usize>,
 }
 
 impl Prim {
-    fn hair(&self) -> bool {
+    pub(crate) fn hair(&self) -> bool {
         self.name.contains("HAIR")
     }
-    fn face_skin(&self) -> bool {
+    pub(crate) fn face_skin(&self) -> bool {
         self.name.contains("_Face_00_SKIN")
     }
 }
 
-fn primitives(glb: &Glb) -> Vec<Prim> {
+pub(crate) fn primitives(glb: &Glb) -> Vec<Prim> {
     let mut out = Vec::new();
     for (mesh, m) in glb.list("meshes").iter().enumerate() {
-        for p in m["primitives"].as_array().into_iter().flatten() {
+        for (number, p) in m["primitives"].as_array().into_iter().flatten().enumerate() {
             let material = int(&p["material"]);
             out.push(Prim {
                 mesh,
+                number,
                 material,
                 name: glb.json["materials"][material]["name"].as_str().unwrap_or("").to_string(),
                 position: int(&p["attributes"]["POSITION"]),
@@ -170,11 +178,11 @@ fn primitives(glb: &Glb) -> Vec<Prim> {
     out
 }
 
-fn triples(flat: &[f32]) -> Vec<Vec3> {
+pub(crate) fn triples(flat: &[f32]) -> Vec<Vec3> {
     flat.chunks(3).map(|c| vec3(c[0], c[1], c[2])).collect()
 }
 
-fn indices(glb: &Glb, accessor: usize) -> Vec<usize> {
+pub(crate) fn indices(glb: &Glb, accessor: usize) -> Vec<usize> {
     glb.numbers(accessor).iter().map(|v| *v as usize).collect()
 }
 
@@ -271,7 +279,7 @@ fn add_child(glb: &mut Glb, parent: usize, child: usize) {
 }
 
 /// A mesh whose hair was all it had must go: glTF does not allow one without primitives.
-fn remove_empty_meshes(glb: &mut Glb) {
+pub(crate) fn remove_empty_meshes(glb: &mut Glb) {
     let keep: Vec<bool> = glb.list("meshes").iter().map(|m| m["primitives"].as_array().is_some_and(|p| !p.is_empty())).collect();
     let new: Vec<usize> = keep.iter().scan(0, |n, k| {
         let at = *n;
@@ -297,8 +305,8 @@ fn remove_empty_meshes(glb: &mut Glb) {
 }
 
 /// Take the hair of `from` (mesh, materials, textures, bones and springs) into `to`, whose own
-/// hair is removed. The strands numbered in `drop` stay behind.
-fn graft(to: &mut Glb, from: &Glb, drop: &[usize]) -> Result<(), String> {
+/// hair is removed.
+fn graft(to: &mut Glb, from: &Glb) -> Result<(), String> {
     if licence(to) != licence(from) {
         return Err("the two files carry different licence terms; the result could not state one honestly".into());
     }
@@ -371,10 +379,7 @@ fn graft(to: &mut Glb, from: &Glb, drop: &[usize]) -> Result<(), String> {
     let (mut accessors, mut textures, mut materials) = (HashMap::new(), HashMap::new(), HashMap::new());
     let mut mesh_value = from.json["meshes"][mesh].clone();
     let mut kept = Vec::new();
-    for (k, p) in mesh_value["primitives"].as_array().into_iter().flatten().enumerate() {
-        if drop.contains(&k) {
-            continue;
-        }
+    for p in mesh_value["primitives"].as_array().into_iter().flatten() {
         let mut p = p.clone();
         for (_, a) in p["attributes"].as_object_mut().expect("attributes").iter_mut() {
             *a = copy_accessor(to, from, int(a), &mut accessors).into();
@@ -490,6 +495,10 @@ pub struct Source {
     skin_triangles: Vec<[usize; 3]>,
     spots: BTreeMap<&'static str, Spot>,
     hair: Vec<Vec3>,
+    /// How the mouth was found: `painted`, `FaceMouth` or `mouth_y`.
+    pub mouth_from: &'static str,
+    /// The number each strand of the hair had before `drop_hair` left some out.
+    pub strand_numbers: Vec<usize>,
 }
 
 fn at(spot: &Spot, positions: &[Vec3]) -> Vec3 {
@@ -534,32 +543,16 @@ impl Source {
         if !glb.json["extensions"]["VRM"].is_object() {
             return Err(format!("{}: only VRM 0.x is handled", files.model.display()));
         }
-        match &files.hair {
-            Some(hair) => graft(&mut glb, &Glb::read(hair)?, &files.drop_hair)?,
-            None if !files.drop_hair.is_empty() => {
-                // Leaving strands out of the base's own hair.
-                // The body mesh carries hair-coloured pieces too; the hair is the mesh that
-                // holds nothing else.
-                let prims = primitives(&glb);
-                let count = |m: usize| prims.iter().filter(|p| p.mesh == m).count();
-                let mesh = prims
-                    .iter()
-                    .map(|p| p.mesh)
-                    .filter(|&m| prims.iter().all(|p| p.mesh != m || p.hair()))
-                    .max_by_key(|&m| count(m))
-                    .ok_or("no hair mesh to drop from")?;
-                if let Some(&k) = files.drop_hair.iter().find(|&&k| k >= count(mesh)) {
-                    return Err(format!("`base.drop_hair`: no strand {k}; the hair has {}", count(mesh)));
-                }
-                if let Some(list) = glb.json["meshes"][mesh]["primitives"].as_array_mut() {
-                    let mut k = 0;
-                    list.retain(|_| {
-                        k += 1;
-                        !files.drop_hair.contains(&(k - 1))
-                    });
-                }
-            }
-            None => {}
+        if let Some(hair) = &files.hair {
+            graft(&mut glb, &Glb::read(hair)?)?;
+        }
+        // Strands keep the numbers they had before any were dropped.
+        let total = crate::strands::strands(&glb).len();
+        let strand_numbers = (0..total).filter(|k| !files.drop_hair.contains(k)).collect();
+        if !files.drop_hair.is_empty() {
+            // Strands as the report numbers them: locks of a merged VRoid hair mesh by the
+            // bone chain they swing on, or by the pieces they are made of.
+            crate::strands::drop(&mut glb, &files.drop_hair)?;
         }
 
         let prims = primitives(&glb);
@@ -623,21 +616,61 @@ impl Source {
             .cloned()
             .collect();
         let redness = |c: [u8; 3]| c[0] as i32 - c[1] as i32;
-        let mut reds: Vec<i32> = front.iter().map(|s| redness(s.2)).collect();
-        reds.sort_unstable();
-        let usual = reds.get(reds.len() / 2).copied().unwrap_or(0);
-        let lips: Vec<_> = front.iter().filter(|s| redness(s.2) > usual + 45).cloned().collect();
-        let central: Vec<f32> = lips.iter().filter(|s| s.1.x.abs() < 0.03).map(|s| s.1.y).collect();
-        if central.is_empty() {
-            return Err("cannot find the painted mouth".into());
-        }
-        let mouth_y = central.iter().sum::<f32>() / central.len() as f32;
+        let middle_of = |mut v: Vec<f32>| {
+            v.sort_by(f32::total_cmp);
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        };
+        let usual = middle_of(front.iter().map(|s| redness(s.2) as f32).collect()) as i32;
+        let red: Vec<_> = front.iter().filter(|s| redness(s.2) > usual + 45).cloned().collect();
+        // A mouth painted as a thin grey-brown line is no redder than the skin, only darker.
+        let bright = middle_of(front.iter().map(|s| light(&s.2)).collect());
+        let dark: Vec<_> = front.iter().filter(|s| s.1.x.abs() < 0.09 && light(&s.2) < bright - 40.0).cloned().collect();
+        let central = |list: &[(Spot, Vec3, [u8; 3])]| list.iter().filter(|s| s.1.x.abs() < 0.03).cloned().collect::<Vec<_>>();
+        let (red_middle, dark_middle) = (central(&red), central(&dark));
+        // The faces of the parts that are no skin: the inside of the mouth.
+        let inside: Vec<Vec3> = prims
+            .iter()
+            .filter(|p| p.name.contains("FaceMouth"))
+            .flat_map(|p| {
+                let own = if p.position == skin.position { face.clone() } else { triples(&glb.numbers(p.position)).iter().map(|q| frame.to(*q)).collect() };
+                indices(&glb, p.indices).into_iter().map(move |i| own[i])
+            })
+            .collect();
+        let mean_y = |list: &[(Spot, Vec3, [u8; 3])]| list.iter().map(|s| s.1.y).sum::<f32>() / list.len() as f32;
+        let (mouth_y, lips, mouth_from) = if let Some(y) = files.mouth_y {
+            let y = frame.to(vec3(0.0, y, 0.0)).y;
+            let near: Vec<_> = red.iter().chain(&dark).filter(|s| (s.1.y - y).abs() < 0.02).cloned().collect();
+            (y, near, "mouth_y")
+        } else if !red_middle.is_empty() {
+            (mean_y(&red_middle), red, "painted")
+        } else if !dark_middle.is_empty() {
+            // The darkest of the line, and what lies with it.
+            let darkest = dark_middle.iter().map(|s| (light(&s.2), s.1.y)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0.0, |d| d.1);
+            let line: Vec<_> = dark_middle.iter().filter(|s| (s.1.y - darkest).abs() < 0.02).cloned().collect();
+            (mean_y(&line), dark, "painted")
+        } else if !inside.is_empty() {
+            (inside.iter().map(|p| p.y).sum::<f32>() / inside.len() as f32, Vec::new(), "FaceMouth")
+        } else {
+            return Err("cannot find the painted mouth: nothing on the lower face is redder or darker than the skin, and there \
+                is no FaceMouth material. Give its height in metres as the file has it: `[base] mouth_y = 1.38`"
+                .into());
+        };
         let on_midline: Vec<_> = dense.iter().filter(|s| s.1.x.abs() < 0.006).cloned().collect();
         let nearest = |list: &[(Spot, Vec3, [u8; 3])], y: f32| best(list, |p| p.z - 40.0 * (p.y - y).abs()).ok_or("no midline");
         spots.insert("mouth", nearest(&on_midline, mouth_y)?.0);
         let level: Vec<_> = lips.iter().filter(|s| (s.1.y - mouth_y).abs() < 0.02).cloned().collect();
-        spots.insert("mouth_l", best(&level, |p| -p.x).ok_or("no mouth corner")?.0);
-        spots.insert("mouth_r", best(&level, |p| p.x).ok_or("no mouth corner")?.0);
+        if level.len() >= 2 {
+            spots.insert("mouth_l", best(&level, |p| -p.x).ok_or("no mouth corner")?.0);
+            spots.insert("mouth_r", best(&level, |p| p.x).ok_or("no mouth corner")?.0);
+        } else {
+            // No painted corners: as wide as the inside of the mouth, or a usual anime mouth.
+            let half = inside.iter().map(|p| p.x.abs()).fold(0.0f32, f32::max).max(0.03);
+            let close: Vec<_> = dense.iter().filter(|s| (s.1.y - mouth_y).abs() < 0.03 && s.1.z > eye_z - 0.1).cloned().collect();
+            for (name, side) in [("mouth_l", -1.0f32), ("mouth_r", 1.0)] {
+                let corner = best(&close, |p| -vec2(p.x - side * half, p.y - mouth_y).length()).ok_or("no mouth corner")?;
+                spots.insert(name, corner.0);
+            }
+        }
         let band: Vec<_> =
             on_midline.iter().filter(|s| s.1.y > mouth_y + 0.05 && s.1.y < eye_y - 0.08).cloned().collect();
         // The tip stands furthest out of the line from lip to bridge.
@@ -676,7 +709,7 @@ impl Source {
             mouth_y,
             nose: tip.1,
         };
-        Ok(Source { glb, frame, sizes, face, seam, skin_triangles, spots, hair })
+        Ok(Source { glb, frame, sizes, face, seam, skin_triangles, spots, hair, mouth_from, strand_numbers })
     }
 
     /// Where a point of the face goes. `seam` is 0 where the face joins the neck.
@@ -760,6 +793,21 @@ impl Source {
 
     fn deformed_face(&self, s: &Shape) -> Vec<Vec3> {
         self.face.iter().zip(&self.seam).map(|(p, w)| self.face_point(s, *p, *w)).collect()
+    }
+
+    /// Where the mouth was taken to be, and from what.
+    pub fn mouth(&self) -> Value {
+        let y = self.frame.from(vec3(0.0, self.sizes.mouth_y, 0.0)).y;
+        json!({ "found_by": self.mouth_from, "y_m": (y as f64 * 10_000.0).round() / 10_000.0 })
+    }
+
+    /// Where a found spot of the face (`mouth_l`, `mouth_r`, `nose`, ...) lies in the face skin's
+    /// texture, in uv.
+    pub(crate) fn skin_uv(&self, name: &str) -> Option<Vec2> {
+        let spot = self.spots.get(name)?;
+        let skin = primitives(&self.glb).into_iter().find(|p| p.name.contains("_Face_00_SKIN"))?;
+        let uvs: Vec<Vec2> = self.glb.numbers(skin.uv).chunks(2).map(|c| vec2(c[0], c[1])).collect();
+        Some((0..3).map(|k| uvs[spot.vertices[k]] * spot.weights[k]).sum())
     }
 
     /// Eye centre to chin, in head heights.
@@ -904,26 +952,26 @@ pub fn anchors(c: &Character, view: Kindview, facing: f32) -> Anchors {
 
 // ---- Colour ----------------------------------------------------------------------------------
 
-fn linear(v: f32) -> f32 {
+pub(crate) fn linear(v: f32) -> f32 {
     if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
 }
 
-fn srgb(c: f32) -> f32 {
+pub(crate) fn srgb(c: f32) -> f32 {
     let c = c.clamp(0.0, 1.0);
     if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
-fn light(p: &[u8]) -> f32 {
+pub(crate) fn light(p: &[u8]) -> f32 {
     0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32
 }
 
-fn median(mut v: Vec<f32>) -> f32 {
+pub(crate) fn median(mut v: Vec<f32>) -> f32 {
     v.sort_by(f32::total_cmp);
     v.get(v.len() / 2).copied().unwrap_or(128.0).max(1.0)
 }
 
 /// Repaint to `target`, keeping the painted light and dark (softened) and the alpha.
-fn tinted(image: &Image, target: [u8; 3]) -> Image {
+pub(crate) fn tinted(image: &Image, target: [u8; 3]) -> Image {
     let typical = median(image.pixels.chunks(4).step_by(7).filter(|p| p[3] > 128).map(light).collect());
     let mut out = image.clone();
     for p in out.pixels.chunks_mut(4) {
@@ -936,7 +984,7 @@ fn tinted(image: &Image, target: [u8; 3]) -> Image {
 }
 
 /// Shift the whole picture so that its usual colour becomes `target`.
-fn shifted(image: &Image, target: [u8; 3]) -> Image {
+pub(crate) fn shifted(image: &Image, target: [u8; 3]) -> Image {
     let usual: [f32; 3] =
         std::array::from_fn(|i| linear(median(image.pixels.chunks(4).step_by(7).filter(|p| p[3] > 128).map(|p| p[i] as f32).collect()) / 255.0));
     let gain: [f32; 3] = std::array::from_fn(|i| linear(target[i] as f32 / 255.0) / usual[i].max(0.003));
@@ -950,7 +998,7 @@ fn shifted(image: &Image, target: [u8; 3]) -> Image {
 }
 
 /// A new iris colour, from `top` to `bottom`, with the dark pupil and rim kept.
-fn iris_painted(image: &Image, top: [u8; 3], bottom: [u8; 3]) -> Image {
+pub(crate) fn iris_painted(image: &Image, top: [u8; 3], bottom: [u8; 3]) -> Image {
     let rows: Vec<usize> = (0..image.height).filter(|&y| (0..image.width).any(|x| image.pixels[(y * image.width + x) * 4 + 3] > 128)).collect();
     let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else { return image.clone() };
     let mut lights: Vec<f32> = image.pixels.chunks(4).filter(|p| p[3] > 128).map(light).collect();
@@ -970,89 +1018,23 @@ fn iris_painted(image: &Image, top: [u8; 3], bottom: [u8; 3]) -> Image {
     out
 }
 
-fn image_of(glb: &Glb, texture: usize) -> usize {
+pub(crate) fn image_of(glb: &Glb, texture: usize) -> usize {
     int(&glb.json["textures"][texture]["source"])
 }
 
-fn main_texture(glb: &Glb, material: usize) -> Option<usize> {
+pub(crate) fn main_texture(glb: &Glb, material: usize) -> Option<usize> {
     glb.json["materials"][material]["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64().map(|i| i as usize)
-}
-
-type Repaint = Box<dyn Fn(&Image) -> Image>;
-
-/// Repaint textures and material colours for whatever colours the file gives.
-fn recolour(glb: &mut Glb, c: &Character) -> Result<(), String> {
-    let prims = primitives(glb);
-    let given = |key: &str| c.given.contains(&key).then(|| c.color(key));
-    let mut done = HashSet::new();
-    let mut materials = HashSet::new();
-    for prim in &prims {
-        let m = prim.material;
-        if !materials.insert(m) {
-            continue;
-        }
-        let flat = |glb: &mut Glb, color: [u8; 3], shade: [u8; 3]| {
-            let rgb = |c: [u8; 3]| c.map(|v| v as f32 / 255.0);
-            let (a, b) = (rgb(color), rgb(shade));
-            let props = &mut glb.json["extensions"]["VRM"]["materialProperties"][m]["vectorProperties"];
-            props["_Color"] = json!([a[0], a[1], a[2], 1.0]);
-            props["_ShadeColor"] = json!([b[0], b[1], b[2], 1.0]);
-            glb.json["materials"][m]["pbrMetallicRoughness"]["baseColorFactor"] = json!([linear(a[0]), linear(a[1]), linear(a[2]), 1.0]);
-        };
-        if prim.name.contains("FaceBrow") {
-            if let Some(color) = given("brows.color") {
-                flat(glb, color, color);
-            }
-            continue;
-        }
-        if prim.name.contains("FaceEyeline") || prim.name.contains("FaceEyelash") {
-            if let Some(color) = given("eyes.lash.color") {
-                flat(glb, color, color);
-            }
-            continue;
-        }
-        let Some(texture) = main_texture(glb, m) else { continue };
-        let source = image_of(glb, texture);
-        let repaint: Option<Repaint> = if prim.name.contains("EyeIris") {
-            let (top, bottom) = (given("eyes.iris.top_color"), given("eyes.iris.bottom_color"));
-            (top.is_some() || bottom.is_some()).then(|| {
-                let top = top.unwrap_or_else(|| c.color("eyes.iris.top_color"));
-                let bottom = bottom.unwrap_or_else(|| c.color("eyes.iris.bottom_color"));
-                Box::new(move |i: &Image| iris_painted(i, top, bottom)) as Repaint
-            })
-        } else if prim.hair() {
-            given("hair.color").map(|color| Box::new(move |i: &Image| tinted(i, color)) as Repaint)
-        } else if prim.name.contains("_SKIN") {
-            given("skin.color").map(|color| Box::new(move |i: &Image| shifted(i, color)) as Repaint)
-        } else if prim.name.contains("Tops") {
-            given("outfit.color").map(|color| Box::new(move |i: &Image| shifted(i, color)) as Repaint)
-        } else {
-            None
-        };
-        if let Some(repaint) = repaint {
-            if done.insert(source) {
-                let painted = repaint(&decode_png(glb.image(source))?);
-                glb.set_image(source, painted.png()?);
-            }
-            // Hair and iris textures carry their own colour; the material must not tint it again.
-            if prim.hair() || prim.name.contains("EyeIris") {
-                let shade = match (prim.hair(), given("hair.shade_color"), given("hair.color")) {
-                    (true, Some(shade), Some(color)) => std::array::from_fn(|i| {
-                        (srgb(linear(shade[i] as f32 / 255.0) / linear(color[i] as f32 / 255.0).max(0.003)) * 255.0) as u8
-                    }),
-                    _ => [214, 208, 232],
-                };
-                flat(glb, [255; 3], if prim.hair() { shade } else { [255; 3] });
-            }
-        }
-    }
-    Ok(())
 }
 
 // ---- Assembling ------------------------------------------------------------------------------
 
 /// The corrected VRM, ready to write.
 pub fn assemble(c: &Character) -> Result<Glb, String> {
+    Ok(assemble_painted(c)?.0)
+}
+
+/// The corrected VRM, with what its colours came to.
+pub fn assemble_painted(c: &Character) -> Result<(Glb, crate::basepaint::Painted), String> {
     let s = source(c)?;
     let shape = Shape::new(c);
     let mut glb = s.glb.clone();
@@ -1106,8 +1088,9 @@ pub fn assemble(c: &Character) -> Result<Glb, String> {
         }
     }
     move_bones(&mut glb, &moved);
-    recolour(&mut glb, c)?;
-    Ok(glb)
+    let mut painted = crate::basepaint::recolour(&mut glb, c)?;
+    painted.face = crate::basepaint::face_ink(&mut glb, c, &s, &mut painted.issues)?;
+    Ok((glb, painted))
 }
 
 /// The assembled VRM as something the toon renderer draws.

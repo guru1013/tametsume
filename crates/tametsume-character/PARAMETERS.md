@@ -61,6 +61,8 @@ the character's own.
 | key | default | safe | limits | meaning |
 |---|---|---|---|---|
 | `size` | 0.55 | 0.2..0.8 | 0..1 | Size of the main catch light. |
+| `scale` | 1 | 0.6..1.8 | 0.3..2.5 | With `[base]`: the EyeHighlight texture repainted as one soft blob high on each iris, 1 about a third of the iris across, and a second below (`second`). |
+| `second` | 0.4 | 0..0.6 | 0..1 | With `[base]` and `scale`: the second catch light, low across the iris, this times the first; 0 none. |
 | `count` | 2 | 1..3 | 0..3 | Number of catch lights. |
 
 ## [eyes.lash]
@@ -106,6 +108,13 @@ the character's own.
 | `chin_length` | 0 | -1..1 | -1.5..1.5 | With `[base]`: shorter to longer chin. |
 | `jaw_width` | 0 | -1..1 | -1.5..1.5 | With `[base]`: narrower to wider jaw. |
 | `nose_depth` | 0 | -1..1 | -1.5..1.5 | With `[base]`: flatter to more prominent nose. |
+| `lash_weight` | 0 | 0..1 | 0..1.6 | With `[base]`: the upper lid line grown upward in its texture, most in the middle of the eye; 1 about twice as thick there. |
+| `lash_flick` | 0 | 0..1 | 0..1.6 | With `[base]`: a tapering stroke out and up from the lid line's outer end; 1 about a quarter of the eye's width. |
+| `iris_ring` | 0 | 0..1 | 0..1 | With `[base]`: a dark band inside the iris outline; 1 takes it to about a sixth of its brightness. |
+| `brow_thickness` | 1 | 0.4..1.2 | 0.25..1.6 | With `[base]`: brow strokes thinner or thicker across, keeping their length. |
+| `mouth_length` | 1 | 0.5..1.2 | 0.3..1.5 | With `[base]`: the mouth line painted on the face skin, shorter or longer. |
+| `mouth_thickness` | 1 | 0.5..1.2 | 0.3..1.5 | With `[base]`: the mouth line thinner or thicker. |
+| `nose_size` | 1 | 0.4..1.2 | 0.2..1.5 | With `[base]`: the nose mark painted on the face skin, smaller or larger. |
 | `hair_length` | 1 | 0.55..1.35 | 0.3..1.8 | With `[base]`: hair below the eyes, shorter to longer. |
 | `hair_volume` | 1 | 0.9..1.15 | 0.8..1.35 | With `[base]`: hair closer to the head or fuller. |
 
@@ -185,7 +194,18 @@ the character's own.
 
 | key | default | safe | limits | meaning |
 |---|---|---|---|---|
-| `color` | #39425e | #rrggbb |  | Colour of the collar shown under the neck. |
+| `color` | #39425e | #rrggbb |  | Colour of the collar shown under the neck. With `[base]`: the `Tops` texture is shifted to it. |
+| `shade_color` | #2a3048 | #rrggbb |  | With `[base]`: the `Tops` colour in shade. Written as the MToon `_ShadeColor`, a multiplier: this colour over the texture's median. |
+
+## [outfit.legwear]
+
+| key | default | safe | limits | meaning |
+|---|---|---|---|---|
+| `color` | #3c3c42 | #rrggbb |  | With `[base]`: stockings painted into the body skin, repainted to this; skin is left alone. |
+| `shade_color` | #2a2a30 | #rrggbb |  | With `[base]`: the stockings in shade; where it is written, `outfit.legwear.shade_in` says. |
+| `shade_in` | texture | texture, material |  | With `[base]`: `texture` writes the stockings' shade into a shade texture of the body skin's own (MToon reads it); `material` moves the stocking triangles into a material of their own, `<skin>_Legwear_CLOTH`, whose `_ShadeColor` makes their main texture the shade colour, for a shader that reads only the main texture. |
+| `top` | 1 | 0.2..1.1 | 0..1.4 | With `[base]`: the highest a stocking texel is looked for, over the height of the hip joints above the floor. |
+| `bottom` | 0 | 0..0.8 | 0..1.2 | With `[base]`: the lowest, in the same measure. |
 
 ## [shading]
 
@@ -430,10 +450,17 @@ Only a `[base]` avatar has a body; a generated head and shoulders takes none of 
 
 `model = "avatar.vrm"` (VRM 0.x from VRoid) switches to correcting that avatar; paths are
 relative to the character file. `hair = "other.vrm"` takes the hair of another file with the
-same licence terms, and `drop_hair = [0, 1]` leaves strands out. Only the `base.*` values change
-the shape then. Colours repaint the avatar only when written: `hair.color`, `hair.shade_color`,
+same licence terms, and `drop_hair = [0, 1]` leaves out the strands numbered on the sheet and in
+the report's `hair_strands`. Only the `base.*` values change the shape then. Colours repaint the
+avatar only when written: `hair.color`, `hair.tip_color`, `hair.shade_color`,
 `eyes.iris.top_color`, `eyes.iris.bottom_color`, `skin.color`, `brows.color`, `eyes.lash.color`,
-`outfit.color`; `shading.*` likewise.
+`outfit.color`, `outfit.shade_color`, `[outfit.legwear]`; `shading.*` likewise. A shade colour is
+written as the MToon `_ShadeColor`, a multiplier: the shade colour over the lit one.
+
+`[base.material."<name>"]` takes `color` and `shade_color` for every material whose name
+contains `<name>` (`Tops`, `Bottoms`, `Shoes`, ...). `bake = true` writes `brows.color` and
+`eyes.lash.color` into their textures. `mouth_y = 1.38` gives the mouth's height in metres for
+a face whose mouth cannot be found on the texture.
 
 ## [[hair.strand]]
 

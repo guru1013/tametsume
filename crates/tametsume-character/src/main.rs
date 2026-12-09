@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use tametsume_character::head::Head;
 use tametsume_character::render::{Renderer, View};
 
-const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir] [--log dir]\n       \
+const USAGE: &str = "usage: tametsume-character <character.toml>... [--out dir] [--log dir] [--flat]\n       \
     tametsume-character match <character.toml> <picture.ref.toml>... [--fit] [--out dir] [--log dir]\n       \
     tametsume-character marks <picture.ref.toml> <out.png>\n       \
     tametsume-character mcp | guide | params\n       \
@@ -159,11 +159,13 @@ fn run() -> Result<bool, String> {
     let mut out = PathBuf::from("out");
     let mut files = Vec::new();
     let mut log = None;
+    let mut flat = false;
     let mut rest = args.into_iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--out" => out = rest.next().ok_or(USAGE)?.into(),
             "--log" => log = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            "--flat" => flat = true,
             _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
             _ => files.push(arg),
         }
@@ -173,7 +175,7 @@ fn run() -> Result<bool, String> {
     }
     let mut ok = true;
     for file in &files {
-        let built = tametsume_character::build(Path::new(file), &out);
+        let built = tametsume_character::build_with(Path::new(file), &out, flat);
         if let Some(log) = &log {
             eprintln!("logged {}", tametsume_character::datalog::build(log, Path::new(file), &built)?);
         }
