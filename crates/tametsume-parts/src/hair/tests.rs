@@ -1552,6 +1552,10 @@ fn hair_inner_contrast_fires_on_one_flat_fill() {
     }
     let c = super::look::inner_contrast(&flat, &wearer).unwrap();
     assert!(super::look::issue(&c).is_some_and(|i| i.code == "hair_inner_contrast"), "{c:?}");
+    assert!(c.locks[0].is_some_and(|l| l < super::look::LOCKS_LEAST) && c.width[0].is_some_and(|w| w >= super::look::MASS_WIDE), "{c:?}");
+    // With the spread alone it would pass: a mass across the back that shows one lock fails.
+    let one = super::look::Contrast { spread: [Some(60.0), Some(40.0)], locks: [Some(1), Some(1)], width: [Some(0.8), Some(0.8)] };
+    assert!(super::look::issue(&one).is_some_and(|i| i.message.contains("lock")));
     // The lock count: three lit places with creases between them, and a flat row as one.
     assert_eq!(super::look::count_locks(&[60.0, 62.0, 40.0, 61.0, 63.0, 41.0, 64.0]), 3);
     assert_eq!(super::look::count_locks(&[50.0; 12]), 1);

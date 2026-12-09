@@ -108,8 +108,16 @@ hit radius, swing and inertia), the vertices that follow them, and capsule colli
 head, neck, trunk, arms and forearms (VRM 0.x gets them as rows of spheres).
 ";
 
-/// How far from the base colour toward the shade the lit surface turns out of the light.
-const MID_TONE: f32 = 0.7;
+/// How far from the base colour toward the shade the lit surface turns out of the light: a
+/// light base (luma 140 and up) only a little over halfway, so its shadow stays light; a dark
+/// one (70 and down) further, or its lit and turned sides read as one value.
+const MID_TONE: (f32, f32) = (0.55, 0.7);
+
+fn mid_tone(base: [u8; 3]) -> f32 {
+    let luma = 0.299 * base[0] as f32 + 0.587 * base[1] as f32 + 0.114 * base[2] as f32;
+    let t = ((140.0 - luma) / 70.0).clamp(0.0, 1.0);
+    MID_TONE.0 + (MID_TONE.1 - MID_TONE.0) * t * t * (3.0 - 2.0 * t)
+}
 
 /// How far (head heights) full hair (`volume = 1`) rises off the crown beyond the rest of the
 /// head's standoff: anime hair stands about an eye's height above the skull on top.
@@ -267,7 +275,7 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
             // of a lock that swings up reads as a black wedge).
             if !tie && kind != 2 {
                 let (base, shade) = (spec.color("color"), spec.color("shade"));
-                made.shade = Some(if kind == 1 { shade } else { std::array::from_fn(|i| (base[i] as f32 + (shade[i] as f32 - base[i] as f32) * MID_TONE).round() as u8) });
+                made.shade = Some(if kind == 1 { shade } else { std::array::from_fn(|i| (base[i] as f32 + (shade[i] as f32 - base[i] as f32) * mid_tone(base)).round() as u8) });
             }
             pieces.push(made);
         }

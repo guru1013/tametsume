@@ -377,8 +377,14 @@ pub struct Node {
 
 /// A closed lock: a rounded outer side and a flat inner one.
 pub fn lock(out: &mut Section, nodes: &[Node], soft: f32) {
-    ring_lock(out, nodes, soft, &LOCK_RING, 4, None);
+    ring_lock(out, nodes, soft, &LOCK_RING, 4, None, GROOVE);
 }
+
+/// How far the outer side of a lock falls back toward its seams, against its width (at most
+/// `GROOVE_MOST` head heights): the lock's middle stands proud and its flanks turn to the side,
+/// so the shading itself draws it as a rounded body with a crease where it meets the next.
+const GROOVE: f32 = 0.22;
+const GROOVE_MOST: f32 = 0.05;
 
 // (across, outward), counter-clockwise seen from the tip.
 const LOCK_RING: [(f32, f32); 6] = [(0.5, 0.0), (0.27, 0.75), (-0.08, 1.0), (-0.34, 0.65), (-0.5, 0.0), (0.0, -0.4)];
@@ -386,7 +392,7 @@ const LOCK_RING: [(f32, f32); 6] = [(0.5, 0.0), (0.27, 0.75), (-0.08, 1.0), (-0.
 /// A lock whose vertices follow several thin chains side by side: `splits[row]` holds one
 /// follow per chain, left to right across the lock, and each vertex takes the two nearest.
 pub fn lock_split(out: &mut Section, nodes: &[Node], splits: &[Vec<Follow>], soft: f32) {
-    ring_lock(out, nodes, soft, &LOCK_RING, 4, Some(splits));
+    ring_lock(out, nodes, soft, &LOCK_RING, 4, Some(splits), GROOVE);
 }
 
 /// A lock as thick as it is wide, like a cone: eight sides, the lower three in the shade tone.
@@ -395,10 +401,10 @@ pub fn cone(out: &mut Section, nodes: &[Node], soft: f32) {
         let a = std::f32::consts::TAU * k as f32 / 8.0;
         (0.5 * a.cos(), a.sin())
     }).collect();
-    ring_lock(out, nodes, soft, &ring, 5, None);
+    ring_lock(out, nodes, soft, &ring, 5, None, 0.0);
 }
 
-fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], shade_from: usize, splits: Option<&[Vec<Follow>]>) {
+fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], shade_from: usize, splits: Option<&[Vec<Follow>]>, groove: f32) {
     let sides = ring.len();
     let mut vertices = Vec::new();
     let mut across = Vec3::X;
@@ -417,7 +423,10 @@ fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], 
                 }
                 _ => n.follow,
             };
-            vertices.push(Vertex { at: n.at + across * (a * n.width) + way * (o * n.thickness), follow });
+            // The groove: the outer side falls back toward the seams on the mass that hangs below
+            // the chin; round the head, where locks lie on the cap, it stays full.
+            let fall = if o >= 0.0 { (a.abs() / 0.5).powi(2) * (groove * n.width).min(GROOVE_MOST) * smooth(-0.4, -0.65, n.at.y) } else { 0.0 };
+            vertices.push(Vertex { at: n.at + across * (a * n.width) + way * (o * n.thickness - fall), follow });
         }
     }
     // Class of each face: 0 lit, 1 shade, 2 highlight band along the crest, 3 dark line along the flow.

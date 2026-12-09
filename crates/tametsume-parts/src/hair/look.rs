@@ -22,6 +22,11 @@ const CREASE: f32 = 10.0;
 /// tenth of the range apart; one flat fill with its outlines spreads under 15. The dark presets
 /// before this read 8 to 14.
 pub const SPREAD_LEAST: [f32; 2] = [25.0, 15.0];
+/// Where the row across the back crosses a mass at least this wide (head heights), at sheet
+/// size its shading alone must show this many lit locks: anime long hair shows four to six
+/// across the back; one flat fill shows one. The presets before the grooves read 6.
+pub const MASS_WIDE: f32 = 0.5;
+pub const LOCKS_LEAST: usize = 4;
 
 /// The inside of the hair seen from behind.
 #[derive(Debug, Clone, Copy, Default)]
@@ -31,9 +36,11 @@ pub struct Contrast {
     /// on a broad back at game size).
     pub spread: [Option<f32>; 2],
     /// Lit locks with a darker crease between them along a level row across the middle of the
-    /// back (a head height below the middle of the head), at sheet size and game size; `None`
-    /// where no hair crosses that row.
+    /// back (a head height below the middle of the head), in the shading alone (no outlines), at
+    /// sheet size and game size; `None` where no hair crosses that row.
     pub locks: [Option<usize>; 2],
+    /// How wide (head heights) the hair is along that row.
+    pub width: [Option<f32>; 2],
 }
 
 fn luma(c: [u8; 3]) -> f32 {
@@ -68,8 +75,20 @@ pub fn count_locks(row: &[f32]) -> usize {
 /// Luma inside the hair at one view size, and the row across the middle of the back.
 fn sample(renderer: &Renderer, view: &View, row_y: usize) -> (Vec<f32>, Vec<f32>) {
     let big = View { width: view.width * 3, height: view.height * 3, ..*view };
-    let mask: Vec<bool> = renderer.draw(&big, |_| true, false).pixels.iter().map(|p| p.part.is_some()).collect();
+    let bare = renderer.draw(&big, |_| true, false);
+    let mask: Vec<bool> = bare.pixels.iter().map(|p| p.part.is_some()).collect();
     let image = renderer.picture(view);
+    // The shading alone, without the outline pass: the locks along the row are told by how the
+    // light falls across them, not by the lines drawn between them.
+    let shaded = |x: usize, y: usize| {
+        let mut sum = 0.0;
+        for dy in 0..3 {
+            for dx in 0..3 {
+                sum += luma(bare.image.get(x * 3 + dx, y * 3 + dy));
+            }
+        }
+        sum / 9.0
+    };
     let inside = |x: usize, y: usize| (0..3).all(|dy| (0..3).all(|dx| mask[(y * 3 + dy) * big.width + x * 3 + dx]));
     let mut all = Vec::new();
     for y in 0..view.height {
@@ -85,7 +104,7 @@ fn sample(renderer: &Renderer, view: &View, row_y: usize) -> (Vec<f32>, Vec<f32>
     if row_y < view.height {
         for x in 0..view.width {
             if inside(x, row_y) {
-                run.push(luma(image.get(x, row_y)));
+                run.push(shaded(x, row_y));
             } else {
                 if run.len() > best.len() {
                     best = std::mem::take(&mut run);
@@ -110,6 +129,12 @@ fn spread(values: &mut [f32]) -> Option<f32> {
 
 /// The warning for a hair whose inside is one flat value, if it is.
 pub fn issue(c: &Contrast) -> Option<crate::Issue> {
+    if let (Some(locks), Some(wide)) = (c.locks[0], c.width[0])
+        && wide >= MASS_WIDE
+        && locks < LOCKS_LEAST
+    {
+        return Some(crate::Issue { level: "warning", code: "hair_inner_contrast", message: format!("across the middle of the back the shading shows {locks} lock(s) over {wide:.2} head heights (want {LOCKS_LEAST}): one flat mass; give the back more `clumps` so lit lock bodies and creases alternate") });
+    }
     let (flat, spread) = (0..2).find_map(|k| c.spread[k].filter(|&s| s < SPREAD_LEAST[k]).map(|s| (k, s)))?;
     let at = ["sheet", "game"][flat];
     Some(crate::Issue { level: "warning", code: "hair_inner_contrast", message: format!("inside its outline the hair is one flat value from behind: its tones spread {spread:.0} of 255 at {at} size (want {:.0}): lift `color` off black keeping its hue, so the lit locks, the shade and the highlight read apart", SPREAD_LEAST[flat]) })
@@ -139,6 +164,7 @@ pub fn inner_contrast(part: &Part, wearer: &Wearer) -> Option<Contrast> {
         let (mut all, line) = sample(&renderer, &view, row);
         out.spread[k] = spread(&mut all);
         out.locks[k] = (line.len() >= 3).then(|| count_locks(&line));
+        out.width[k] = (line.len() >= 3).then(|| line.len() as f32 * 2.0 * half / size as f32 / head.size);
     }
     Some(out)
 }
