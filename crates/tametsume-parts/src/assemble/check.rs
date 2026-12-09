@@ -72,7 +72,8 @@ pub fn bones(l: &Loaded) -> Vec<Issue> {
     if !l.is_vrm0 {
         issues.push(error("missing_bone", "the file is not a VRM 0.x model (no `VRM` extension with a spec version)".into()));
     }
-    let missing: Vec<String> = (0..COUNT).filter(|&i| l.bone_node[i].is_none()).map(|i| NAMES[i].to_string()).collect();
+    // The hip helpers are optional: a file without them poses as one whose player ignores them.
+    let missing: Vec<String> = (0..body::SKELETON).filter(|&i| l.bone_node[i].is_none()).map(|i| NAMES[i].to_string()).collect();
     if !missing.is_empty() {
         issues.push(error("missing_bone", format!("the skeleton lacks {}; the motion tool refuses a model without its body bones", list(&missing))));
     }
@@ -88,7 +89,7 @@ pub fn bones(l: &Loaded) -> Vec<Issue> {
         issues.push(error("missing_bone", format!("bones with the wrong parent: {}", list(&wrong))));
     }
     let unnamed: Vec<String> = (0..COUNT)
-        .filter(|&i| l.bone_node[i].is_some_and(|n| !l.humanoid.iter().any(|(name, node)| *name == humanoid_name(NAMES[i]) && *node == n)))
+        .filter(|&i| !body::is_helper(i) && l.bone_node[i].is_some_and(|n| !l.humanoid.iter().any(|(name, node)| *name == humanoid_name(NAMES[i]) && *node == n)))
         .map(|i| humanoid_name(NAMES[i]))
         .collect();
     if !unnamed.is_empty() {

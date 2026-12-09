@@ -150,7 +150,7 @@ fn preset_of(name: &str) -> &'static str {
 
 pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
     let mut bin = Binary::default();
-    // Nodes: the root, the 52 bones, then one node per mesh.
+    // Nodes: the root, the bones (the 52, then the hip helpers), then one node per mesh.
     let mut nodes: Vec<Value> = vec![json!({ "name": rig.name, "children": [] })];
     let mut children: Vec<Vec<usize>> = vec![Vec::new()];
     for (i, name) in NAMES.iter().enumerate() {
@@ -299,6 +299,7 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
     let human_bones: Vec<Value> = NAMES
         .iter()
         .enumerate()
+        .filter(|(i, _)| !super::body::is_helper(*i))
         .map(|(i, name)| json!({ "bone": humanoid_name(name), "node": 1 + i, "useDefaultValues": true }))
         .collect();
     let mut shapes = vec![json!({ "name": "Neutral", "presetName": "neutral", "binds": [], "materialValues": [] })];
@@ -405,11 +406,21 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    /// Every bone's rest position, when all are there.
+    /// Every bone's rest position, when all are there. A file without the hip helpers (from
+    /// another tool, or written before them) has them at its thighs, where nothing is weighted.
     pub fn rest(&self) -> Option<[Vec3; COUNT]> {
         let mut out = [Vec3::ZERO; COUNT];
-        for (slot, node) in out.iter_mut().zip(&self.bone_node) {
-            *slot = self.nodes[(*node)?].world;
+        for (i, (slot, node)) in out.iter_mut().zip(&self.bone_node).enumerate() {
+            match node {
+                Some(n) => *slot = self.nodes[*n].world,
+                None if super::body::is_helper(i) => {}
+                None => return None,
+            }
+        }
+        for (helper, thigh) in super::body::HELPERS {
+            if self.bone_node[helper].is_none() {
+                out[helper] = out[thigh];
+            }
         }
         Some(out)
     }

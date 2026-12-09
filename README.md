@@ -148,6 +148,11 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
   `--skeleton model.vrm` reads a VRM 0.x or 1.0 file (or a VRoid `.glb`) directly.
   Clips are written facing -Z, as VRM 0.x does; the Godot scripts turn them for a model that
   faces +Z.
+- Clips also carry two hip helpers (`J_Sec_L_HipHelper`, `J_Sec_R_HipHelper`), each turned half
+  way from the hips to its thigh, after the 52 humanoid bones. A character assembled by
+  `tametsume-parts` weights the groin to them, so a raised knee keeps the thigh round instead of
+  creasing. They hang from the thighs; a player that ignores their tracks leaves them turned with
+  the thighs, and the groin then folds more than with the tracks.
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.
 - `spin` turns the whole character, feet and weapons included.
 

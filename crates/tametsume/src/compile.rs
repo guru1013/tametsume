@@ -1,7 +1,7 @@
 //! Motion file to baked frames.
 
 use crate::pose::Pose;
-use crate::skeleton::{Bone, NAMES, Skeleton};
+use crate::skeleton::{Bone, HELPERS, NAMES, Skeleton, helper_turns};
 use crate::solve::{Solved, solve};
 use crate::spec::MotionSpec;
 use crate::timeline::{Key, keys, sample};
@@ -487,7 +487,8 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         "kind": clip.profile.kind,
         "checks": clip.checks,
         "profile": clip.profile,
-        "bones": NAMES,
+        // The 52 bones, then the hip helpers (`skeleton::HELPERS`).
+        "bones": NAMES.iter().copied().chain(HELPERS.iter().map(|h| h.0)).collect::<Vec<_>>(),
         // Weights per frame of each expression the motion uses.
         "face": clip.face.iter().map(|(name, w)| (name.clone(), serde_json::json!(w.iter().map(|v| round(*v)).collect::<Vec<_>>())))
             .collect::<serde_json::Map<_, _>>(),
@@ -497,7 +498,7 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
             let d = (f.tip - f.grip).normalize();
             [round(w.x), round(w.y), round(w.z), round(d.x), round(d.y), round(d.z)]
         }).collect::<Vec<_>>(),
-        "rotations": clip.frames.iter().map(|f| f.rotation.iter()
+        "rotations": clip.frames.iter().map(|f| f.rotation.iter().copied().chain(helper_turns(&f.rotation))
             .map(|q| [round(q.x), round(q.y), round(q.z), round(q.w)])
             .collect::<Vec<_>>()).collect::<Vec<_>>(),
         // In units of the rest hips height, so it fits characters of other sizes.

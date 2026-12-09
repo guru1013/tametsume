@@ -76,6 +76,24 @@ bones! {
 pub const BODY: usize = 22;
 pub const COUNT: usize = 52;
 
+/// Bones the assembled character carries beside the humanoid ones, each turning half way from
+/// the hips to a thigh: a raised knee keeps the groin round instead of flattening it into a
+/// crease. Each hangs from its thigh, at the hip joint. Clips carry their tracks after the 52, so
+/// a game drives them as any other bone; a player that ignores them leaves them with the thigh.
+pub const HELPERS: [(&str, Bone); 2] = [("J_Sec_L_HipHelper", Bone::LUpperLeg), ("J_Sec_R_HipHelper", Bone::RUpperLeg)];
+
+/// The hip helpers' world turns from the T-pose, given every bone's.
+pub fn helper_turns(rotation: &[Quat; COUNT]) -> [Quat; 2] {
+    HELPERS.map(|(_, thigh)| {
+        let hips = rotation[Bone::Hips as usize];
+        let mut to = rotation[thigh as usize];
+        if hips.dot(to) < 0.0 {
+            to = -to;
+        }
+        hips.slerp(to, 0.5).normalize()
+    })
+}
+
 /// Index of a finger joint. `side` 0 is left; `finger` 0 is the thumb.
 pub fn finger(side: usize, finger: usize, joint: usize) -> usize {
     BODY + side * 15 + finger * 3 + joint

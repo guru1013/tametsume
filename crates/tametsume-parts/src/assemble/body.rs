@@ -8,11 +8,15 @@ use std::collections::HashMap;
 use tametsume_character::curve::smooth;
 use tametsume_character::figure::{Face, Loft, Mannequin, Point, Preset};
 
-pub const COUNT: usize = 52;
+/// The motion tool's own bones (`crates/tametsume/src/skeleton.rs`).
+pub const SKELETON: usize = 52;
+/// Those and the two hip helpers after them.
+pub const COUNT: usize = SKELETON + 2;
 /// Bones before the fingers.
 pub const BODY: usize = 22;
 
-/// The motion tool's bones, parents first (`crates/tametsume/src/skeleton.rs`).
+/// The motion tool's bones, parents first (`crates/tametsume/src/skeleton.rs`), then the hip
+/// helpers: not humanoid bones, each turning half way from the hips to its thigh.
 pub const NAMES: [&str; COUNT] = [
     "J_Bip_C_Hips", "J_Bip_C_Spine", "J_Bip_C_Chest", "J_Bip_C_UpperChest", "J_Bip_C_Neck", "J_Bip_C_Head",
     "J_Bip_L_Shoulder", "J_Bip_L_UpperArm", "J_Bip_L_LowerArm", "J_Bip_L_Hand",
@@ -25,12 +29,14 @@ pub const NAMES: [&str; COUNT] = [
     "J_Bip_R_Thumb1", "J_Bip_R_Thumb2", "J_Bip_R_Thumb3", "J_Bip_R_Index1", "J_Bip_R_Index2", "J_Bip_R_Index3",
     "J_Bip_R_Middle1", "J_Bip_R_Middle2", "J_Bip_R_Middle3", "J_Bip_R_Ring1", "J_Bip_R_Ring2", "J_Bip_R_Ring3",
     "J_Bip_R_Little1", "J_Bip_R_Little2", "J_Bip_R_Little3",
+    "J_Sec_L_HipHelper", "J_Sec_R_HipHelper",
 ];
 
 pub const PARENTS: [i32; COUNT] = [
     -1, 0, 1, 2, 3, 4, 3, 6, 7, 8, 3, 10, 11, 12, 0, 14, 15, 16, 0, 18, 19, 20,
     9, 22, 23, 9, 25, 26, 9, 28, 29, 9, 31, 32, 9, 34, 35,
     13, 37, 38, 13, 40, 41, 13, 43, 44, 13, 46, 47, 13, 49, 50,
+    L_UPPER_LEG as i32, R_UPPER_LEG as i32,
 ];
 
 pub const HIPS: usize = 0;
@@ -55,6 +61,29 @@ pub const R_UPPER_LEG: usize = 18;
 pub const R_LOWER_LEG: usize = 19;
 pub const R_FOOT: usize = 20;
 pub const R_TOE: usize = 21;
+pub const L_HIP_HELPER: usize = 52;
+pub const R_HIP_HELPER: usize = 53;
+
+/// Each hip helper and the thigh it follows half way. A linear blend of the hips and a thigh
+/// raised past a right angle flattens the groin into a straight line and a sharp crease; the
+/// skin the two share goes to a bone turned half way between them, which keeps it round.
+pub const HELPERS: [(usize, usize); 2] = [(L_HIP_HELPER, L_UPPER_LEG), (R_HIP_HELPER, R_UPPER_LEG)];
+// A helper hangs from its thigh, at the hip joint (`PARENTS`). A player that does not drive it
+// leaves it turned with the thigh, so the groin then leans to the thigh. Hung from the hips
+// instead, the undriven groin leaned to the hips; two blind judges each, sides swapped, on the
+// same frames of combo_1 preferred the thigh both times. The cost: a VRM 1.0 rotation constraint
+// cannot say "half way back to the hips" from under the thigh (its weight runs 0 to 1), so
+// the file carries none, and the clips' tracks are what drive the helpers.
+/// How much of the share the hips and a thigh hold in common goes to the helper. All of it: a
+/// part left with the hips keeps a fifth bone on the vertex, and the four-bone cut tears there.
+pub const HELPER_SHARE: f32 = 1.0;
+/// How far from the hip joint, metres, a helper carries skin at all.
+pub const HELPER_REACH: f32 = 0.2;
+
+/// Whether bone `i` is one of the hip helpers.
+pub fn is_helper(i: usize) -> bool {
+    i >= SKELETON
+}
 
 /// Index of a finger joint. `side` 0 is left; `digit` 0 is the thumb.
 pub fn finger(side: usize, digit: usize, joint: usize) -> usize {
@@ -126,6 +155,9 @@ pub fn t_pose(preset: &'static Preset, points: &[Point]) -> (Mannequin, Vec<Poin
         out[leg + 1] = flip(at("LowerLeg"));
         out[leg + 2] = flip(at("Foot"));
         out[leg + 3] = flip(at("Toes"));
+    }
+    for (helper, thigh) in HELPERS {
+        out[helper] = out[thigh];
     }
     (m, points, out)
 }
@@ -525,7 +557,38 @@ pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, 
             }
         }
     }
-    w.iter().map(|row| top_four(row)).collect()
+    w.iter().zip(&soup.p).map(|(row, &p)| top_four(&with_helpers(row, p, j))).collect()
+}
+
+/// A body vertex's weights with what the hips and each thigh hold in common given to that
+/// side's helper, twice over, as the helper turns half as far: where both bones hold half, the
+/// skin turns rigidly with the helper instead of being averaged between the two. Only round
+/// the hip joint: further off, the little the two still share is smoothing's tail.
+pub fn with_helpers(row: &[f32; BODY], p: Vec3, j: &[Vec3; COUNT]) -> [f32; COUNT] {
+    let mut full = [0.0f32; COUNT];
+    full[..BODY].copy_from_slice(row);
+    // The tests' pictures of the body before the helpers.
+    if cfg!(test) && std::env::var_os("ASSEMBLE_NO_HELPERS").is_some() {
+        return full;
+    }
+    // Where both thighs hold some of it (the crotch), the hips' weight is split between the two
+    // sides as they hold the thighs, so the two helpers take it over instead of adding to it:
+    // a vertex keeps no more bones than it had, and none is dropped by the four-bone limit.
+    let hips = full[HIPS];
+    let legs: f32 = HELPERS.iter().map(|&(_, thigh)| full[thigh]).sum();
+    for (helper, thigh) in HELPERS {
+        if legs <= 1e-6 {
+            break;
+        }
+        let near = smooth(HELPER_REACH, HELPER_REACH * 0.6, p.distance(j[thigh]));
+        let common = (hips * full[thigh] / legs).min(full[thigh]) * HELPER_SHARE * near;
+        if common > 1e-4 {
+            full[HIPS] -= common;
+            full[thigh] -= common;
+            full[helper] += 2.0 * common;
+        }
+    }
+    full
 }
 
 /// The four largest weights, renormalised.
@@ -642,7 +705,7 @@ mod tests {
                 Some((format!("J_Bip_{name}"), parent.trim().parse().ok()?, [numbers[0], numbers[1], numbers[2]]))
             })
             .collect();
-        assert_eq!(rows.len(), COUNT);
+        assert_eq!(rows.len(), SKELETON);
         for (i, (name, parent, _)) in rows.iter().enumerate() {
             assert_eq!(NAMES[i], name);
             assert_eq!(PARENTS[i], *parent, "{name}");

@@ -6,7 +6,7 @@
 
 use crate::compile::{Clip, FPS};
 use crate::face::PRESETS;
-use crate::skeleton::{vrm_name, Bone, Skeleton, COUNT, NAMES, PARENTS};
+use crate::skeleton::{helper_turns, vrm_name, Bone, Skeleton, COUNT, HELPERS, NAMES, PARENTS};
 use glam::{Quat, Vec3};
 use serde_json::{json, Map, Value};
 
@@ -76,6 +76,27 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> Vec<u8> {
         channel(output, i, "rotation");
     }
     let hips = Bone::Hips as usize;
+    // The hip helpers: nodes under the thighs, at their joints, not humanoid bones, with a track
+    // turning them half way back to the hips. A player that only retargets humanoid bones skips
+    // them; one that plays nodes by name drives them.
+    for (k, (name, thigh)) in HELPERS.iter().enumerate() {
+        let (node, thigh) = (nodes.len(), *thigh as usize);
+        nodes.push(json!({ "name": name, "translation": [0.0, 0.0, 0.0] }));
+        let children = nodes[thigh].as_object_mut().expect("a node").entry("children").or_insert(json!([]));
+        children.as_array_mut().expect("children").push(json!(node));
+        let mut values = Vec::with_capacity(frames * 4);
+        let mut last = Quat::IDENTITY;
+        for f in &clip.frames {
+            let mut q = turn_rotation((f.rotation[thigh].inverse() * helper_turns(&f.rotation)[k]).normalize());
+            if q.dot(last) < 0.0 {
+                q = -q;
+            }
+            last = q;
+            values.extend(q.to_array());
+        }
+        let output = push(&mut bin, &mut views, &mut accessors, "VEC4", frames, &values);
+        channel(output, node, "rotation");
+    }
     let values: Vec<f32> = clip.frames.iter().flat_map(|f| turn(f.position[hips]).to_array()).collect();
     let output = push(&mut bin, &mut views, &mut accessors, "VEC3", frames, &values);
     channel(output, hips, "translation");

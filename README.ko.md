@@ -41,3 +41,5 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 - `tametsume dryrun`은 정상 모션에 알려진 결함을 심어 어떤 검사가 잡는지 보여 준다. 놓치는 검사와 정상 모션에 거짓 경고를 내는 검사를 찾는 데 쓴다.
 - `tametsume-character`는 성인 애니 캐릭터를 만들거나 기존 VRoid 모델(`[base]`)의 색·의상·얼굴(속눈썹, 홍채 테두리, 하이라이트, 눈썹, 입)을 바꾼다.
 - `tametsume-parts`는 머리카락·옷·신발·장신구·무기를 만들고 `assemble`로 캐릭터에 입혀 VRM 하나로 쓴다.
+  고간은 엉덩이와 허벅지 사이를 반만 도는 보조 본(`J_Sec_L_HipHelper`, `J_Sec_R_HipHelper`)에 실려,
+  무릎을 들어도 허벅지가 둥글게 남는다. 클립에는 이 본의 트랙이 52개 본 뒤에 함께 들어간다.

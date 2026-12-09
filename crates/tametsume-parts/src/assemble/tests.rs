@@ -61,7 +61,8 @@ fn clip_of(l: &vrm::Loaded, frames: &[&[(usize, Quat)]]) -> Clip {
             row
         })
         .collect();
-    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![] };
+    // As the motion tool writes clips: with the hip helpers' tracks.
+    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], helper_tracks: true }.drive_helpers();
     clip.check = (0..clip.rotations.len())
         .map(|f| {
             let p = forward(&rest, &clip, f).position[body::R_HAND];
@@ -87,7 +88,7 @@ fn the_written_file_passes_every_check_at_rest() {
     assert!(f.loaded.is_vrm0);
     assert!(f.loaded.bone_node.iter().all(Option::is_some));
     // The motion tool reads this file by the VRM bone map: every one of its 52 names is there.
-    assert_eq!(f.loaded.humanoid.len(), COUNT);
+    assert_eq!(f.loaded.humanoid.len(), body::SKELETON);
 }
 
 #[test]
@@ -755,7 +756,7 @@ fn cut_clip() -> Clip {
             row
         })
         .collect();
-    Clip { name: "cut".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![] }
+    Clip { name: "cut".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], helper_tracks: true }.drive_helpers()
 }
 
 fn body_mesh(l: &mut vrm::Loaded) -> &mut vrm::LoadedMesh {
@@ -1009,6 +1010,160 @@ fn details() {
             for yaw in [0.0, 60.0] {
                 let image = pose::detail(&rig, &loaded, &clip, f, focus, yaw, 460, 480).unwrap();
                 std::fs::write(out.join(format!("{body}_f{f}_{name}_{yaw:.0}.png")), image.png().unwrap()).unwrap();
+            }
+        }
+    }
+}
+
+/// A knee raised step by step to 110 degrees in front, the shin hanging from it: the pose that
+/// folds the groin of a linear blend.
+fn raised_knee(l: &vrm::Loaded) -> Clip {
+    let frames: Vec<Vec<(usize, Quat)>> = [0.0f32, 40.0, 80.0, 110.0]
+        .iter()
+        .map(|&deg| {
+            let thigh = Quat::from_rotation_x(deg.to_radians());
+            let shin = Quat::from_rotation_x((deg - 90.0).max(0.0).to_radians());
+            vec![(body::L_UPPER_LEG, thigh), (body::L_LOWER_LEG, shin), (body::L_FOOT, shin)]
+        })
+        .collect();
+    let refs: Vec<&[(usize, Quat)]> = frames.iter().map(|f| &f[..]).collect();
+    clip_of(l, &refs)
+}
+
+fn left_hip(measures: &serde_json::Value, key: &str, field: &str) -> f64 {
+    measures[key].as_array().unwrap().iter().find(|r| r["region"] == "left hip").unwrap()[field].as_f64().unwrap()
+}
+
+#[test]
+fn the_hip_helpers_are_written_beside_the_humanoid() {
+    let l = &fixture().loaded;
+    let rest = l.rest().unwrap();
+    for (helper, thigh) in body::HELPERS {
+        let node = l.bone_node[helper].expect("the helper is written");
+        assert_eq!(l.nodes[node].parent.map(|p| l.nodes[p].name.as_str()), Some(NAMES[thigh]));
+        assert!(!l.humanoid.iter().any(|(_, n)| *n == node), "a helper is named a humanoid bone");
+        assert!(rest[helper].distance(rest[thigh]) < 1e-4);
+    }
+    // The groin's skin is carried by the helpers, and nothing far from the hips is.
+    let body = l.mesh("body").unwrap();
+    let on_helper: Vec<usize> = (0..body.positions.len()).filter(|&i| (0..4).any(|k| body::is_helper(body.joints[i][k] as usize) && body.weights[i][k] > 0.05)).collect();
+    assert!(on_helper.len() > 50, "{}", on_helper.len());
+    let far = on_helper.iter().map(|&i| body.positions[i].distance(rest[body::L_UPPER_LEG]).min(body.positions[i].distance(rest[body::R_UPPER_LEG]))).fold(0.0f32, f32::max);
+    assert!(far <= body::HELPER_REACH + 0.01, "skin {far} m from a hip joint follows a helper");
+    assert!(check::bones(l).is_empty(), "{:?}", codes(&check::bones(l)));
+}
+
+#[test]
+fn a_raised_knee_keeps_the_groin_and_a_player_without_the_helpers_does_not_tear() {
+    let l = &fixture().loaded;
+    let driven = raised_knee(l);
+    assert!(driven.helper_tracks);
+    let found = check::posed(l, &driven);
+    assert_eq!(errors(&found.issues), Vec::<String>::new(), "{}", found.measures);
+    // A player that does not drive the helpers leaves them turned with the thighs. The groin then
+    // folds as a plain blend does at a knee this high (`collapse` at the left hip, the
+    // degradation this branch reports), but nothing tears and nothing else breaks.
+    let left = check::posed(l, &raised_knee(l).leave_helpers());
+    let other: Vec<String> = errors(&left.issues).into_iter().filter(|e| !(e.starts_with("collapse:") && e.contains("left hip"))).collect();
+    assert_eq!(other, Vec::<String>::new(), "{}", left.measures);
+    // Driven, the groin folds less and keeps more of its depth.
+    let (fold, fold_left) = (left_hip(&found.measures, "crease_deg", "degrees"), left_hip(&left.measures, "crease_deg", "degrees"));
+    let (kept, kept_left) = (left_hip(&found.measures, "skin_kept_near_joint", "share"), left_hip(&left.measures, "skin_kept_near_joint", "share"));
+    assert!(fold < fold_left, "{fold} driven, {fold_left} left");
+    assert!(kept >= kept_left - 0.01, "{kept} driven, {kept_left} left");
+}
+
+#[test]
+fn a_clip_without_helper_tracks_poses_them_with_their_parent() {
+    let l = &fixture().loaded;
+    let clip = raised_knee(l);
+    let text = serde_json::json!({
+        "format": "tametsume-clip-1", "name": "old", "fps": 60.0,
+        "bones": &NAMES[..body::SKELETON],
+        "rotations": clip.rotations.iter().map(|r| r[..body::SKELETON].iter().map(|q| q.to_array()).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        "hips": clip.hips.iter().map(|h| h.to_array()).collect::<Vec<_>>(),
+    })
+    .to_string();
+    let old = Clip::parse(&text).unwrap();
+    assert!(!old.helper_tracks);
+    for row in &old.rotations {
+        for (helper, _) in body::HELPERS {
+            assert!(row[helper].dot(row[body::PARENTS[helper] as usize]).abs() > 0.9999);
+        }
+    }
+    let driven = old.drive_helpers();
+    let last = driven.rotations.last().unwrap();
+    let half = last[body::L_HIP_HELPER].angle_between(last[body::HIPS]);
+    let full = last[body::L_UPPER_LEG].angle_between(last[body::HIPS]);
+    assert!((half - full / 2.0).abs() < 0.01, "{half} of {full}");
+}
+
+#[test]
+#[ignore = "writes pictures of the hip helpers: ASSEMBLE_OUT=dir ASSEMBLE_CLIP=file ASSEMBLE_FRAMES=5,18 [ASSEMBLE_VIDEO=from,to] [ASSEMBLE_NO_HELPERS=1 for the body before them]"]
+fn hip_helper_views() {
+    let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let rig = build_rig(&spec("standard")).unwrap();
+    let loaded = through_file(&rig, "hip_helper_views");
+    let clip = Clip::parse(&std::fs::read_to_string(std::env::var("ASSEMBLE_CLIP").unwrap()).unwrap()).unwrap();
+    assert!(clip.helper_tracks, "compile the clip with this branch's motion tool");
+    let hips_led = {
+        let mut c = clip.clone();
+        for row in &mut c.rotations {
+            for (helper, _) in body::HELPERS {
+                row[helper] = row[body::HIPS];
+            }
+        }
+        c
+    };
+    // driven: the helpers turned half way (the clip's tracks). thigh: a player that does not
+    // drive them (they hang from the thighs). hips: the same, had they hung from the hips.
+    // With ASSEMBLE_NO_HELPERS the body carries no helper weight: the body before them.
+    let modes: Vec<(&str, &vrm::Loaded, Clip)> = if std::env::var_os("ASSEMBLE_NO_HELPERS").is_some() {
+        vec![("before", &loaded, clip.clone())]
+    } else {
+        vec![("driven", &loaded, clip.clone()), ("thigh", &loaded, clip.clone().leave_helpers()), ("hips", &loaded, hips_led)]
+    };
+    for (name, l, c) in &modes {
+        let found = check::posed(l, c);
+        let pick = |key: &str| found.measures[key].as_array().unwrap().iter().filter(|r| r["region"].as_str().unwrap_or("").contains("hip")).cloned().collect::<Vec<_>>();
+        println!("{name}: errors {:?}
+  crease {:?}
+  kept {:?}", errors(&found.issues), pick("crease_deg"), pick("skin_kept_near_joint"));
+    }
+    let rest = loaded.rest().unwrap();
+    for f in std::env::var("ASSEMBLE_FRAMES").unwrap_or_default().split(',').filter_map(|f| f.parse::<usize>().ok()) {
+        let hips = forward(&rest, &clip, f).position[body::HIPS];
+        let lower = (vec3(-0.30, hips.y - 0.45, hips.z - 0.4), vec3(0.30, hips.y + 0.10, hips.z + 0.4));
+        let lower = (lower.0 + vec3(hips.x, 0.0, 0.0), lower.1 + vec3(hips.x, 0.0, 0.0));
+        for (name, l, c) in &modes {
+            for yaw in [0.0, 60.0, -60.0] {
+                let image = pose::detail(&rig, l, c, f, lower, yaw, 460, 480).unwrap();
+                std::fs::write(out.join(format!("f{f}_{name}_{yaw:.0}.png")), image.png().unwrap()).unwrap();
+            }
+        }
+    }
+    if let Ok(range) = std::env::var("ASSEMBLE_VIDEO") {
+        let (from, to) = range.split_once(',').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
+        let to = to.min(clip.rotations.len() - 1);
+        let mut low = Vec3::MAX;
+        let mut high = Vec3::MIN;
+        for f in from..=to {
+            let pose = forward(&rest, &clip, f);
+            for m in &loaded.meshes {
+                for p in skin_mesh(&rest, &pose, m).0 {
+                    low = low.min(p);
+                    high = high.max(p);
+                }
+            }
+        }
+        let focus = (low - Vec3::splat(0.05), high + Vec3::splat(0.05));
+        let dir = out.join("video");
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in from..=to {
+            for (name, l, c) in modes.iter().take(2) {
+                let image = pose::game_view(&rig, l, c, f, focus, 20.0, 300, 420).unwrap();
+                std::fs::write(dir.join(format!("{name}_{:03}.png", f - from)), image.png().unwrap()).unwrap();
             }
         }
     }

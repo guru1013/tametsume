@@ -2075,3 +2075,39 @@ fn a_wrist_cocked_toward_the_thumb_in_a_held_pose_is_out_but_not_in_the_swing() 
     // Putting the blade away turns the hand over.
     assert_eq!(crate::profile::resolve("sheathe", &[]).unwrap().grip["guard"].outside(115.0, 40.0).0, 0.0);
 }
+
+#[test]
+fn every_clip_carries_the_hip_helpers_turned_half_way_to_their_thighs() {
+    let skeleton = Skeleton::default();
+    let clip = crate::load(&path("slash_a"), &skeleton, &[]).unwrap().clip;
+    let json = crate::compile::export(&clip, &skeleton);
+    let bones: Vec<&str> = json["bones"].as_array().unwrap().iter().map(|b| b.as_str().unwrap()).collect();
+    // The 52 keep their places; the helpers come after them.
+    assert_eq!(&bones[..crate::skeleton::COUNT], crate::skeleton::NAMES);
+    let quat = |frame: usize, bone: usize| {
+        let q = &json["rotations"][frame][bone];
+        glam::Quat::from_xyzw(q[0].as_f64().unwrap() as f32, q[1].as_f64().unwrap() as f32, q[2].as_f64().unwrap() as f32, q[3].as_f64().unwrap() as f32)
+    };
+    for (k, (name, thigh)) in crate::skeleton::HELPERS.iter().enumerate() {
+        let slot = crate::skeleton::COUNT + k;
+        assert_eq!(bones[slot], *name);
+        for frame in 0..clip.frames.len() {
+            let (hips, leg, helper) = (quat(frame, Bone::Hips as usize), quat(frame, *thigh as usize), quat(frame, slot));
+            let (half, full) = (hips.angle_between(helper), hips.angle_between(leg));
+            assert!((half - full / 2.0).abs() < 2e-3 && leg.angle_between(helper) <= full / 2.0 + 2e-3, "{name} frame {frame}: {half} of {full}");
+        }
+    }
+    // The vrma has each helper as a node under its thigh, outside the humanoid, with a track.
+    let bytes = crate::vrma::export(&clip, &skeleton);
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let gltf: serde_json::Value = serde_json::from_slice(&bytes[20..20 + word(12)]).unwrap();
+    let nodes = gltf["nodes"].as_array().unwrap();
+    for (name, _) in crate::skeleton::HELPERS {
+        let node = nodes.iter().position(|n| n["name"] == name).expect("helper node");
+        let thigh = crate::skeleton::HELPERS.iter().find(|h| h.0 == name).unwrap().1 as usize;
+        assert!(nodes[thigh]["children"].as_array().unwrap().contains(&serde_json::json!(node)));
+        assert!(gltf["animations"][0]["channels"].as_array().unwrap().iter().any(|c| c["target"]["node"] == node && c["target"]["path"] == "rotation"));
+        let humanoid = gltf["extensions"]["VRMC_vrm_animation"]["humanoid"]["humanBones"].as_object().unwrap();
+        assert!(!humanoid.values().any(|b| b["node"] == node));
+    }
+}

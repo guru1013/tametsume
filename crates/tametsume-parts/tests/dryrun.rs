@@ -65,7 +65,7 @@ fn arms_down() -> Clip {
         }
         rotations.push(row);
     }
-    Clip { name: "arms_down".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; frames], rotations, check: vec![] }
+    Clip { name: "arms_down".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; frames], rotations, check: vec![], helper_tracks: true }.drive_helpers()
 }
 
 /// Each issue as `level:code` and the mesh it names, if any, so a second clash on another

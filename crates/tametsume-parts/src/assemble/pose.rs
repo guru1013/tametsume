@@ -8,6 +8,7 @@ use tametsume_character::mesh::{Image, Material, Mesh, Model, Part, Primitive, S
 use tametsume_character::render::{Renderer, View};
 
 /// A `tametsume-clip-1` file.
+#[derive(Clone)]
 pub struct Clip {
     pub name: String,
     pub fps: f32,
@@ -18,6 +19,9 @@ pub struct Clip {
     pub hips: Vec<Vec3>,
     /// Right wrist and blade direction the tool computed.
     pub check: Vec<[f32; 6]>,
+    /// Whether the file carried the hip helpers' tracks. Without them the helpers turn with
+    /// their parent, as in a player that does not drive them.
+    pub helper_tracks: bool,
 }
 
 impl Clip {
@@ -40,6 +44,7 @@ impl Clip {
             }
             rotations.push(row);
         }
+        let helper_tracks = body::HELPERS.iter().all(|(h, _)| names.contains(&NAMES[*h]));
         let triple = |value: &serde_json::Value| -> Vec<Vec3> { value.as_array().map_or(Vec::new(), |a| a.iter().map(|t| { let t = numbers(t); Vec3::new(t[0], t[1], t[2]) }).collect()) };
         let hips = triple(&v["hips"]);
         let check: Vec<[f32; 6]> = v["check"].as_array().map_or(Vec::new(), |a| a.iter().map(|c| { let c = numbers(c); std::array::from_fn(|k| c.get(k).copied().unwrap_or(0.0)) }).collect());
@@ -53,8 +58,45 @@ impl Clip {
             rotations,
             hips,
             check,
-        })
+            helper_tracks,
+        }
+        .with_helpers_kept(helper_tracks))
     }
+
+    /// The hip helpers turned half way from the hips to their thighs, frame by frame: what the
+    /// motion tool bakes into a clip.
+    pub fn drive_helpers(mut self) -> Clip {
+        for row in &mut self.rotations {
+            for (helper, thigh) in body::HELPERS {
+                row[helper] = half_turn(row, thigh);
+            }
+        }
+        self
+    }
+
+    /// The hip helpers left with their parent, as a player that does not drive them leaves them.
+    pub fn leave_helpers(mut self) -> Clip {
+        for row in &mut self.rotations {
+            for (helper, _) in body::HELPERS {
+                row[helper] = row[PARENTS[helper] as usize];
+            }
+        }
+        self
+    }
+
+    fn with_helpers_kept(self, tracks: bool) -> Clip {
+        if tracks { self } else { self.leave_helpers() }
+    }
+}
+
+/// The turn half way from the hips to a thigh, both as world turns from the T-pose.
+pub fn half_turn(row: &[Quat; COUNT], thigh: usize) -> Quat {
+    let hips = row[body::HIPS];
+    let mut to = row[thigh];
+    if hips.dot(to) < 0.0 {
+        to = -to;
+    }
+    hips.slerp(to, 0.5).normalize()
 }
 
 /// Where each bone is in a frame.
@@ -196,6 +238,18 @@ pub fn detail(rig: &Rig, loaded: &Loaded, clip: &Clip, frame: usize, focus: (Vec
     let meshes: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(&rest, &pose, m)).collect();
     let model = render_model(rig, loaded, &meshes, blade_of(&rest, clip, frame, &pose));
     Ok(Renderer::new(&model).picture(&look(focus.0, focus.1, yaw, width, height)))
+}
+
+/// One frame seen as the game's camera sees it: from 35 degrees above and `yaw` round, the box
+/// `focus` filling `width` by `height` pixels.
+pub fn game_view(rig: &Rig, loaded: &Loaded, clip: &Clip, frame: usize, focus: (Vec3, Vec3), yaw: f32, width: usize, height: usize) -> Result<Image, String> {
+    let rest = loaded.rest().ok_or("the written model lacks bones; no picture")?;
+    let pose = forward(&rest, clip, frame);
+    let meshes: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(&rest, &pose, m)).collect();
+    let model = render_model(rig, loaded, &meshes, blade_of(&rest, clip, frame, &pose));
+    let mut view = look(focus.0, focus.1, yaw, width, height);
+    view.pitch = 35.0;
+    Ok(Renderer::new(&model).picture(&view))
 }
 
 /// The rest pose with the right hand closed: the four fingers curled by `curl` (0 open, 1 a
