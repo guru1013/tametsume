@@ -9,7 +9,10 @@ cargo run --release -- my_move.toml --skeleton character.vrm
 ```
 
 `out/<name>.sheet.png` shows every key and the moments between, from four views, with the hit
-marked. Open it and look; the numbers do not tell you whether a pose reads well.
+marked. Open it and look; the numbers do not tell you whether a pose reads well. In each view the
+yellow floor arrow is the way she faces; the orange `R` is her right side and the blue `L` her left.
+The bottom row shows her hands from one fixed camera, with the handle when a hand is near it. A
+red `OFF` there means the second hand has left the haft.
 
 ## Before writing anything
 

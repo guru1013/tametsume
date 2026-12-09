@@ -5,7 +5,9 @@
 //! Slow (two builds, about a minute and a half), so it is ignored by default:
 //! `cargo test --release -p tametsume-parts --test dryrun -- --ignored --nocapture`.
 //! Writes `dryrun.json` and, per defect, `<defect>.png` (good above, seeded below, at the
-//! frame and place the defect is in) into `$DRYRUN_OUT`, or the system temp folder.
+//! frame and place the defect is in) into `$DRYRUN_OUT`, or the system temp folder. It fails
+//! while a defect someone has seen goes unreported: today the sleeve left behind and the
+//! duplicate blade, whose checks belong to the assembly and weapon code.
 
 use glam::{Quat, Vec3, vec3};
 use std::path::{Path, PathBuf};
@@ -118,7 +120,7 @@ struct Case {
 
 #[test]
 #[ignore]
-fn seeded_assembly_defects() {
+fn seeded_assembly_defects_are_reported() {
     let out = std::env::var("DRYRUN_OUT").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir().join("tametsume-parts-dryrun"));
     std::fs::create_dir_all(&out).unwrap();
     let clip = arms_down();
@@ -223,7 +225,7 @@ fn seeded_assembly_defects() {
         }
         println!("sleeve: {moved} vertices rebound to the chest");
         let shoulder = rest[bone("J_Bip_L_UpperArm")];
-        run("sleeve_left_behind", "the arms drop and what they wear (wrist bands; no clothing part exists yet) stays up where the T-pose had it", &["collapse", "crack_posed", "part_clash"], &rig, &l, (shoulder - vec3(0.6, 0.65, 0.3), shoulder + vec3(0.3, 0.2, 0.3)));
+        run("sleeve_left_behind", "the arms drop and what they wear (wrist bands; no clothing part exists yet) stays up where the T-pose had it", &["part_left_behind", "part_clash"], &rig, &l, (shoulder - vec3(0.6, 0.65, 0.3), shoulder + vec3(0.3, 0.2, 0.3)));
     }
 
     // The weapon's frame arrows (point, edge, flat) left on in the final model.
@@ -253,7 +255,7 @@ fn seeded_assembly_defects() {
         let s = &mut r.surfaces[w];
         s.outline.extend(s.outline.clone());
         let hand = pose::forward(&rest, &clip, clip.rotations.len() - 1).position[bone("J_Bip_R_Hand")];
-        run("duplicate_blade", "the weapon written twice, a ghost blade 4 cm off the real one", &[], &r, &l, (hand - vec3(0.3, 0.3, 0.5), hand + vec3(0.3, 0.3, 0.9)));
+        run("duplicate_blade", "the weapon written twice, a ghost blade 4 cm off the real one", &["duplicate_part"], &r, &l, (hand - vec3(0.3, 0.3, 0.5), hand + vec3(0.3, 0.3, 0.9)));
     }
     let _ = (hips, chest);
 
@@ -266,6 +268,12 @@ fn seeded_assembly_defects() {
         let said = if c.caught { "caught" } else if c.new.is_empty() { "MISSED" } else { "other" };
         println!("{:<26} {:<7} new {:?}  {}", c.defect, said, c.new, c.image);
     }
+    // A defect someone has seen must be reported. These fail until the assembly checks catch
+    // them: a part that stays where the T-pose put it when its bone moves away (a sleeve or a
+    // wrist band floating in the air), and the same mesh written twice (a ghost blade).
+    let must = ["scabbard_through_thigh", "skin_through_cloth_15mm", "sleeve_left_behind", "duplicate_blade"];
+    let missed: Vec<String> = cases.iter().filter(|c| must.contains(&c.defect) && !c.caught).map(|c| format!("{} (expected {:?}; see {})", c.defect, c.expect, c.image)).collect();
+    assert!(missed.is_empty(), "seeded defects the assembly checks miss\n{}", missed.join("\n"));
 }
 
 /// The rig as built, for a seeded copy to be drawn with.

@@ -382,38 +382,67 @@ pub fn render(clip: &Clip, frame: usize, view: View, w: usize, h: usize) -> Imag
         }
     }
     paint(&mut img, &camera, primitives(clip, frame));
+    orientation(&mut img, &camera, &clip.frames[frame]);
     img
 }
 
-/// One hand held up to the camera: palm side, turned a little to the thumb, fingers upward.
+/// One hand up close, from a camera that keeps the character's three-quarter view in every
+/// frame (so a turning wrist shows as a turn, not as the same picture): the forearm, the hand,
+/// and the weapon's handle with the start of the blade whenever it is within reach of that
+/// hand. A second hand meant to hold the haft and off it by more than 3 cm says so in red.
 fn hand_closeup(clip: &Clip, frame: usize, side: usize, w: usize, h: usize) -> Image {
     let f = &clip.frames[frame];
     let hand = [Bone::LHand, Bone::RHand][side] as usize;
-    let (wrist, rotation) = (f.position[hand], f.rotation[hand]);
-    let up = rotation * if side == 0 { Vec3::NEG_X } else { Vec3::X };
-    let aside = (rotation * Vec3::new(0.0, -0.8, -0.6)).normalize();
-    let toward = (aside - up * aside.dot(up)).normalize();
+    let wrist = f.position[hand];
     let mut img = Image::new(w * 2, h * 2);
-    let camera = Camera {
-        right: up.cross(toward),
-        up,
-        toward,
-        scale: h as f32 * 2.0 / 0.23,
-        center: Vec2::new(w as f32, h as f32),
-        look: wrist + up * 0.07,
-    };
+    let mut camera = Camera::new(THREE_QUARTER, w * 2, h * 2, wrist);
+    camera.scale = h as f32 * 2.0 / 0.42;
+    // The palm a little above the middle: the handle runs out below or beside it.
+    camera.center = Vec2::new(w as f32, h as f32 * 0.9);
     let color = [[80, 150, 240], [245, 140, 70]][side];
     let elbow = f.position[[Bone::LLowerArm, Bone::RLowerArm][side] as usize];
-    let mut prims = vec![Prim::Capsule(wrist.lerp(elbow, 0.2), wrist, 0.018, color)];
+    let mut prims = vec![Prim::Capsule(wrist.lerp(elbow, 0.45), wrist, 0.02, color)];
     hand_shape(&mut prims, f, side, wrist, color);
-    // The handle it holds, if any.
-    let near = |p: Vec3| p.distance(wrist) < 0.2;
-    if side == 1 && f.kind != Kind::Empty && near(f.grip) {
+    // The handle, pommel to guard, then the first part of the blade, if near this hand.
+    if !matches!(f.kind, Kind::Empty) {
         let axis = (f.tip - f.grip).normalize_or(Vec3::Y);
-        prims.push(Prim::Capsule(f.grip - axis * 0.07, f.grip + axis * 0.07, 0.016, [110, 90, 80]));
+        let guard = f.grip + axis * 0.05;
+        let near = crate::check::segment_distance(f.pommel, guard, wrist, wrist) < 0.2;
+        if near {
+            prims.push(Prim::Capsule(f.pommel, guard, 0.015, [130, 100, 80]));
+            prims.push(Prim::Capsule(guard, guard + axis * 0.18, 0.006, [225, 235, 245]));
+        }
     }
     paint(&mut img, &camera, prims);
+    if side == 0 && f.haft_gap > 0.03 {
+        let scale = (h / 50).max(2);
+        img.text(6, img.h - 8 * scale, &format!("OFF {:.0}", f.haft_gap * 100.0), scale, [255, 110, 110]);
+    }
     img
+}
+
+/// Which way the character faces and which side is hers: an arrow on the floor from under the
+/// pelvis, `L` and `R` at her sides. Drawn over a view so no picture can be read mirrored.
+fn orientation(img: &mut Image, camera: &Camera, f: &Solved) {
+    let hips = f.position[Bone::Hips as usize];
+    let base = Vec3::new(hips.x, 0.0, hips.z);
+    let across = f.position[Bone::RUpperLeg as usize] - f.position[Bone::LUpperLeg as usize];
+    let right = Vec3::new(across.x, 0.0, across.z).normalize_or(Vec3::X);
+    let forward = Vec3::Y.cross(right);
+    let colour = [235, 215, 120];
+    let width = (img.h as f32 / 300.0).max(1.0);
+    let head = base + forward * 0.5;
+    for (a, b) in [(base, head), (head, head - forward * 0.12 + right * 0.07), (head, head - forward * 0.12 - right * 0.07)] {
+        img.capsule(camera.project(a).0, camera.project(b).0, width, colour);
+    }
+    // In the colours of her limbs: right orange, left blue.
+    let scale = (img.h / 110).max(1);
+    for (letter, at, c) in [("R", base + right * 0.5, [245, 140, 70]), ("L", base - right * 0.5, [80, 150, 240])] {
+        let p = camera.project(at).0 - Vec2::new(2.0, 3.0) * scale as f32;
+        if p.x >= 0.0 && p.y >= 0.0 {
+            img.text(p.x as usize, p.y as usize, letter, scale, c);
+        }
+    }
 }
 
 fn paint(img: &mut Image, camera: &Camera, prims: Vec<Prim>) {
@@ -546,3 +575,4 @@ pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
