@@ -120,29 +120,35 @@ fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> (Vec<Soli
     let cords = carried_by_cords(spec);
     let edge_up = !cords;
     let hips = wearer.joint("hips").unwrap_or_default();
-    // The longer the scabbard, the steeper it hangs; from cords it hangs nearly straight down.
+    // Through the belt a katana's saya runs down and back at about 45 degrees, its mouth (the
+    // tsuba, when sheathed) in front near the navel and the saya passing out past the hip; the
+    // longer it is, the steeper. From cords it hangs nearly straight down at the hip's side.
     let long = spec.num("blade", "length");
-    let degrees = if spec.kind == "daggers" { 35.0 } else if cords { 58.0 + 8.0 * ((long - 0.6) / 0.8).clamp(0.0, 1.0) } else { 28.0 + 8.0 * ((long - 0.6) / 0.8).clamp(0.0, 1.0) };
+    let degrees = if spec.kind == "daggers" { 35.0 } else if cords { 58.0 + 8.0 * ((long - 0.6) / 0.8).clamp(0.0, 1.0) } else { 42.0 + 8.0 * ((long - 0.6) / 0.8).clamp(0.0, 1.0) };
     let (sin, cos) = (degrees as f32).to_radians().sin_cos();
-    let down = vec3(side * 0.1 * cos, -sin, cos).normalize();
+    let outward = if cords || spec.kind == "daggers" { 0.1 } else { 0.45 };
+    let down = vec3(side * outward * cos, -sin, cos).normalize();
     // The blade's "up" (its spine) faces down for a katana, which is worn edge up.
     let spine = (if edge_up { -Vec3::Y } else { Vec3::Y }).reject_from_normalized(down).normalize();
     let across = down.cross(spine);
     let place = |mouth: Vec3, p: Vec3| mouth + down * -p.z + spine * p.y + across * p.x;
-    let mut mouth = if cords { vec3(side * 0.15, hips.y + 0.02, -0.06) } else { vec3(side * 0.15, hips.y + 0.04, -0.1) };
+    let mut mouth = if cords || spec.kind == "daggers" { vec3(side * 0.15, hips.y + 0.02, -0.06) } else { vec3(side * 0.08, hips.y + 0.12, -0.11) };
     let hand = wearer.joint(if side < 0.0 { "leftHand" } else { "rightHand" }).unwrap_or_default();
     for _ in 0..30 {
-        let clearance = solids
+        let (clearance, worst) = solids
             .iter()
             .flat_map(|s| s.points.iter())
             .map(|&p| place(mouth, p))
             .filter(|p| p.distance(hand) > 0.12)
-            .map(|p| wearer.distance(p))
-            .fold(f32::MAX, f32::min);
+            .map(|p| (wearer.distance(p), p))
+            .fold((f32::MAX, Vec3::ZERO), |a, b| if b.0 < a.0 { b } else { a });
         if clearance >= 0.012 {
             break;
         }
-        mouth.x += side * (0.012 - clearance).max(0.002);
+        // Out of the skin where it is nearest: off the belly forward, off the hip sideways.
+        let away = wearer.normal(worst);
+        let away = if away.x * side < 0.0 { vec3(0.0, 0.0, away.z.min(0.0)).normalize_or(vec3(side, 0.0, 0.0)) } else { away.with_y(0.0).normalize_or(vec3(side, 0.0, 0.0)) };
+        mouth += away * (0.012 - clearance).max(0.002);
     }
     for s in &mut solids {
         s.unit = unit;

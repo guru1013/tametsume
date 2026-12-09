@@ -30,7 +30,7 @@ impl Spring {
         if carry == "cords" {
             Spring { stiffness: 1.2, gravity: 1.0, drag: 0.3, radius: 0.025 }
         } else {
-            Spring { stiffness: 3.0, gravity: 0.8, drag: 0.4, radius: 0.025 }
+            Spring { stiffness: 6.0, gravity: 0.6, drag: 0.5, radius: 0.025 }
         }
     }
 

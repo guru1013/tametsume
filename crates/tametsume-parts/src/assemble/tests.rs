@@ -1157,16 +1157,19 @@ fn the_scabbard_swings_from_the_hip_and_out_of_the_way_of_a_back_kick() {
     let s = &loaded.swinging[0];
     assert_eq!((s.name.as_str(), s.parent), ("J_Sec_L_Scabbard", body::HIPS));
     assert!(s.colliders.len() >= 6 && s.spring.stiffness > 0.0);
-    // A katana through the belt: the mouth at the left hip, the end behind and below it.
-    assert!(s.at.x < -0.08 && s.end.z > s.at.z + 0.3 && s.end.y < s.at.y - 0.3, "{s:?}");
+    // A katana through the belt: the mouth in front at the left of the waist, the saya down and
+    // back at about 45 degrees past the left hip.
+    let way = (s.end - s.at).normalize();
+    assert!(s.at.x < -0.03 && s.at.x > -0.15 && s.at.z < -0.05, "{s:?}");
+    assert!(way.y < -0.55 && way.y > -0.85 && way.z > 0.45 && way.x < 0.0, "{way} {s:?}");
     let worn: Vec<_> = loaded.meshes.iter().filter(|m| m.name.ends_with("_worn")).collect();
     assert!(!worn.is_empty() && worn.iter().all(|m| m.swing == Some(0)));
     assert!(check::weights(&loaded).is_empty());
-    // The left leg kicked straight back, and the hips pitched forward into a crouch.
+    // The left leg kicked back and out across the saya, then the hips pitched forward into a crouch.
     let frames: Vec<Vec<(usize, Quat)>> = (0..40)
         .map(|i| {
             let k = (i as f32 / 20.0).min(1.0);
-            let kick = Quat::from_rotation_x(-1.0 * k) * Quat::from_rotation_z(-0.3 * k);
+            let kick = Quat::from_rotation_x(-1.0 * k) * Quat::from_rotation_z(-0.7 * k);
             let mut turns = vec![(body::L_UPPER_LEG, kick), (body::L_LOWER_LEG, kick), (body::L_FOOT, kick), (body::L_TOE, kick)];
             if i >= 30 {
                 turns = vec![(body::HIPS, Quat::from_rotation_x(-0.6))];

@@ -623,11 +623,13 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
                 let points: Vec<Vec3> = part.pieces.iter().filter(|p| p.name.ends_with(end)).flat_map(|p| to_t_pose(p, &wearer, &rig.joints).0).collect();
                 let Some(side) = points.first().map(|p| p.x.signum()) else { continue };
                 for _ in 0..40 {
-                    let deepest = points.iter().map(|&p| p + off_hip[unit]).filter(|&p| grid.inside(p)).map(|p| grid.depth(p)).fold(0.0f32, f32::max);
+                    let (deepest, at) = points.iter().map(|&p| p + off_hip[unit]).filter(|&p| grid.inside(p)).map(|p| (grid.depth(p), p)).fold((0.0f32, Vec3::ZERO), |a, b| if b.0 > a.0 { b } else { a });
                     if deepest == 0.0 {
                         break;
                     }
-                    off_hip[unit].x += side * (deepest + 0.004).min(0.02);
+                    // Off the belly forward, off the hip sideways: the way out nearest the skin.
+                    let away = (grid.nearest(at) - at).with_y(0.0).normalize_or(vec3(side, 0.0, 0.0));
+                    off_hip[unit] += away * (deepest + 0.004).min(0.02);
                 }
             }
         }

@@ -413,6 +413,30 @@ impl BodyGrid {
         inside(p, &tris)
     }
 
+    /// The nearest body vertex.
+    pub(crate) fn nearest(&self, p: Vec3) -> Vec3 {
+        let at = |v: f32| (v / self.cell).floor() as i32;
+        let mut best = (f32::MAX, p);
+        for ring in 1..=4 {
+            for x in at(p.x) - ring..=at(p.x) + ring {
+                for y in at(p.y) - ring..=at(p.y) + ring {
+                    for z in at(p.z) - ring..=at(p.z) + ring {
+                        for &i in self.nearby.get(&(x, y, z)).into_iter().flatten() {
+                            let q = self.points[i as usize];
+                            if q.distance(p) < best.0 {
+                                best = (q.distance(p), q);
+                            }
+                        }
+                    }
+                }
+            }
+            if best.0 <= ring as f32 * self.cell {
+                break;
+            }
+        }
+        best.1
+    }
+
     /// Distance to the nearest body vertex: how deep a point inside is, to within a vertex spacing.
     pub(crate) fn depth(&self, p: Vec3) -> f32 {
         let at = |v: f32| (v / self.cell).floor() as i32;
