@@ -25,7 +25,8 @@ blade = [-0.1, 0.45, 1.0]
 two_handed = true
 left_elbow = [-0.8, -0.6, -0.3]
 
-# Blade raised across the head, point to the left and a little forward; the left palm
+# Blade raised over the head, point forward and to the left: laid straight across (left), the
+# game camera sees it end-on and it reads as a sword held up, not a block. The left palm
 # braces the back of the blade.
 [poses.guard]
 from = "stance"
@@ -37,7 +38,7 @@ head_turn = [0, -4, 0]
 right_foot_turn = [35, 10]
 right_hand = [0.24, 1.40, 0.18]
 right_elbow = [0.9, -0.2, -0.2]
-blade = [-0.9, 0.12, 0.35]
+blade = [-0.6, 0.2, 0.77]
 two_handed = false
 left_hand = [-0.18, 1.38, 0.28]
 left_elbow = [-0.8, -0.4, 0.0]
