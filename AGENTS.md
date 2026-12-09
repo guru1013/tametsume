@@ -53,6 +53,12 @@ it keeps creeping (`drift`).
 - The hit is the picture the game freezes on: the blade should already be at the target there,
   arm long. Check that frame on the sheet. If `blade_adjusted` names the hit, the hand is too
   high or too close for that blade; lower it or reach further.
+- Two hands on the haft cannot drop the point below the forearms: in a downward two-handed cut,
+  write the hit with the hands at chest to navel height, in front of the body's middle, and
+  `blade` forward and at most a little below level (along the forearms or above them). A blade
+  written pointing at the floor from hands at the waist is turned back up (`blade_adjusted`) or
+  breaks the second hand's grip (`left_hand_adjusted`); cut lower by bending the knees and the
+  trunk, not the wrists.
 - For anime action set `[feel] tsume = 1`: the body lingers on each key pose and crosses in a few frames, and the game draws the crossing from clip.json `smears`. That spacing only pays off with strong key poses: a pose that does not read held still will not read faster. The report's `staging` gives, for each hit, the frames held still before the burst (`held_frames`, `no_tame` under 3), how far the trunk leans gathered and at the hit (`lean_deg`, `upright_trunk` under 20), how far the spine itself curves (`bend_deg`, `stiff_spine` under 30) and whether that curve reverses into the blow (`bend_flips`) and how far the limbs spread from the pelvis (`extent_m`). A raised overhead wind-up is as open as the hit; the spread is for comparing, not a target. It also gives the line of action through the legs (`line_deg`, how far head, pelvis and the far foot bend off one line: a lunge pitched along its back leg is 10 to 30 at the hit), the shoulder line against the hip line (`contrapposto_deg`, `[twist, tilt]`) and how far the pelvis sits below standing as a share of the leg (`hip_drop`: a real fencing lunge drops about 0.15; grounded anime hits here drop 0.25 to 0.5). These three are for comparing with the motion you replace; nothing is judged on them.
 - Heavier blows hold longer: `stop` about 0.13 light, 0.2 heavy, 0.27 finisher, the 8, 12 and
   16 frames at 60 fps that fighting games freeze for by strength (measured ranges: light 0.08 to
@@ -141,7 +147,9 @@ mine.clip.json ual:sword_b`) and on kendo film (UEDA92, n=10):
 - The grip changes with the phase of the cut, and `grip_off` judges each phase by its own band
   (the report's `grip.by_phase`; `look` captions each frame with its phase). `guard` before and
   after; `windup`, the top and a held gather, where the wrist cocks toward the thumb (golf pros
-  24 ± 13 degrees); `swing`, racing into the blow, where it rolls through; `impact`, the hit and
+  24 ± 13 degrees); `swing`, racing into the blow, where it rolls through. In the held phases (guard, wind-up,
+  follow-through) a wrist cocked more than 33 degrees toward the thumb tips the blade down behind
+  the head or the hip: `grip_off`; `impact`, the hit and
   the two frames after, where the blade leaves the fist 20 to 70 degrees off the forearm (kendo
   30 to 50) and the wrist turns toward the little finger (golf 24 ± 9); `follow`, the follow-through
   and zanshin. The bands and what each rests on are in `profiles/default.toml`.
@@ -194,15 +202,15 @@ The sheet cannot show a face; check it on the character.
 | `out_of_reach` | add the printed vector to that hand or foot, or move the hips |
 | `blade_off` | the blade is held a few degrees off what you wrote. Matters when the point must touch something; otherwise leave it |
 | `loop_seam` | the ends of a loop differ. Key the same pose at both ends |
-| `limb_pop` | one joint jumps for a single frame among still ones: the limb found another solution. Turn that elbow hint about 20 degrees or move the hand or foot. In the first frames after `after`, the cause is where the previous motion left the arm: move its `cancel` or turn its elbow hint. Very visible in a slow or held pose |
+| `limb_pop` | one joint jumps for a single frame among still ones, or flips out for one frame and straight back: the limb found another solution. Turn that elbow hint about 20 degrees or move the hand or foot. In the first frames after `after`, the cause is where the previous motion left the arm: move its `cancel` or turn its elbow hint. Very visible in a slow or held pose |
 | `weapon_in_floor` | the weapon goes under the ground. Raise the hand or turn `blade` up; weapons keep their size on a small body |
 | `too_heavy` | only with `[physics]`: the body cannot carry the weapon through the motion. Give the blow more time and a wider wind-up, lighten the load, or raise `strength`. If the heaviness is the point, keep it and check the hit frame still reads |
 | `blade_adjusted` | no arm can hold that `blade` there, so it was turned. Look at the direction printed: author it, or move the hand and elbow. A blade pointing below a level forearm is the usual cause |
-| `left_hand_adjusted` | the second hand cannot wrap the haft; bring the hands to the body's midline or let go |
+| `left_hand_adjusted` | the second hand cannot wrap the haft. The message says where the haft is from the chest (cm to the side, cm in front) and where the blade points: bring `right_hand` toward the middle and out in front, point `blade` less across the body, or let go |
 | `flat_cut` | the blade slaps with its side or back. The edge faces where the knuckles do: let the elbow trail the swing, or change the path the hand and `blade` take through the hit. Backhand cuts with both hands are the hardest |
 | `arm_in_body` | a forearm or hand passes through the head or trunk, usually while the hands cross the body. Aim that elbow hint outward, or move the hand further in front |
 | `arms_cross` | the forearms pass through each other, usually with both hands carried across the body. Point the elbow hints apart, or carry the hands less far to that side |
-| `raised_elbow` | an elbow above the shoulder over a low hand. Aim the elbow hint more downward, or raise the hand |
+| `raised_elbow` | an elbow above the shoulder over a low hand, judged against the chest and, outside the swing and the hit, against the ground too (a trunk pitched into a lunge hides it from the chest). Aim the elbow hint more downward, or raise the hand |
 | `blink_swing` | the weapon jumps round between two frames and the arc is lost. Start the swing earlier so it takes more frames; keep the hit time |
 | `hand_off_haft` | the second hand is not touching the weapon. Keep the right hand near the middle of the body and close enough for the left arm, or set `two_handed = false` there |
 | `wrist_snap` | the hand whips round in one frame: spread the change over more time, or turn `blade` less between the two keys |
@@ -217,7 +225,7 @@ The sheet cannot show a face; check it on the character.
 | `stiff_hit` | drop the hips, widen the stance or step |
 | `seam_gap` | the first pose does not match the previous attack's cancel pose |
 | `trunk_against` | the chest and hips turn the opposite way to the blade at the hit, taking force out of the blow. Twist them against the blow in the wind-up and with it into the hit |
-| `arms_only` | the trunk adds almost nothing to the hand's speed (`chain.trunk_share`; the mocap cuts 0.37 to 0.67). Put more `chest_turn` and `hips_turn` between the wind-up and the hit, and step in |
+| `arms_only` | the trunk adds under 10% of the hand's speed (`chain.trunk_share`; the mocap cuts 0.37 to 0.67, every accepted blow 0.18 or more). Not judged under `[float]`, where the body turns back against the blow. Put more `chest_turn` and `hips_turn` between the wind-up and the hit, and step in |
 | `chain_reversed` | the hips or chest are still speeding up after the weapon has peaked. Move hip and chest turn out of the follow-through pose into the stretch before the hit |
 | `whole_body` | the trunk carries too much or too little of the blow, or turns after the weapon. The tool tried changes on a copy and prints the values that worked (`pose`: field [now] -> [try]); write those, compile and look. If nothing worked it says what to move by hand: usually the wind-up hand further back against the chest and the follow-through's chest turn carried on less |
 | `wrist_edge` | the edge leads only because the wrist is cranked round (`chain.edge_deg` second number large). Turn `blade` toward where the forearm already faces, or aim `right_elbow` so the forearm faces the travel |
@@ -229,9 +237,10 @@ The sheet cannot show a face; check it on the character.
 | `end_gap` | the last frame is not where the motion named in `then` begins. Key that motion's first pose last; if it already is, the arm or blade still differs: check the elbow hint and `blade` of that key |
 | `blade_tucked` | 15 cm or more of the blade or handle lies in the pocket the arms close over the trunk (beside the ribs, under the armpit, along the flank), for 2 frames or at a hit. A game owner rejected a parry for exactly this although every other check passed. Hold `right_hand` out from the body or turn `blade` away from it. Only a sheath draw keys `tuck_ok = true` |
 | `grip_off` | in one phase of the cut (named first: `impact: the wrist bent 57 degrees ulnar, 2 past ...`) the blade leaves the fist at an angle to the forearm, or with a wrist bend, outside that phase's band, for 3 frames or at a hit. Turn `blade` more across the forearm or move `right_elbow`; a motion held another way on purpose says so in `[checks.grip.<phase>]` |
+| `blade_close` | the blade passes within 3 cm of the head, trunk or a leg without touching it: move `right_hand` away or turn `blade` off the body there. A cut that is meant to graze past the body (a sheathe) can keep it |
 | `late_hit` | (parry) the hit lands after the kind's `hit_by_s` (0.17 s, the latest game parry windows open): move the hit key earlier |
 | `loop_length` | (hint, idle) the loop is shorter than 1.5 s (reads as panting) or longer than 8 |
-| `swing_scoop` | (hint) the tip travels more than 45 degrees upward through the hit, so the cut reads as a scoop; mocap cuts cross between 31 down and 33 up. Bring the blade in level or from above, or write `plane = "diagonal_up"` on the hit key if a rising cut is meant |
+| `swing_scoop` | (a warning in `katana_cut` and the kinds built on it, a hint elsewhere) the tip travels more than 45 degrees upward through the hit, so the cut reads as a scoop; mocap cuts cross between 31 down and 33 up. Bring the blade in level or from above, or write `plane = "diagonal_up"` on the hit key if a rising cut is meant |
 
 ## Finishing
 

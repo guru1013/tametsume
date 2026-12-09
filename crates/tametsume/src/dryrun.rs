@@ -27,11 +27,11 @@ pub const KNOWN_DEFECTS: &[(&str, &[&str], &str)] = &[
     ("anime/air/front_flip.toml", &["foot_slide"], "the feet slide 8 cm as she rises onto the toes to take off"),
     ("anime/air/landing_roll.toml", &["foot_slide"], "the feet slide 5-8 cm on landing"),
     ("anime/air/cartwheel.toml", &["foot_slide", "joint_limit", "weapon_in_floor"], "upside down the right hip rolls 97 degrees and the planted foot drags 29 cm: the legs read broken"),
-    ("anime/air/super_jump.toml", &["foot_slide", "limb_snap", "out_of_reach", "weak_impact"], "the hero landing's fist is out of reach and snaps the elbow 83 degrees in a frame; the landing hit is timed on a blade the clip does not swing"),
-    ("anime/attack/aerial.toml", &["limb_pop"], "the right shoulder pops 9 degrees for one frame coming out of the flip"),
+    ("anime/air/super_jump.toml", &["foot_slide", "limb_pop", "limb_snap", "out_of_reach", "weak_impact"], "the hero landing's fist is out of reach and snaps the elbow 83 degrees in a frame; the landing hit is timed on a blade the clip does not swing; landing, the raised left elbow rolls 24 degrees out and back in one frame"),
+    ("anime/attack/aerial.toml", &["limb_pop", "grip_off"], "the right shoulder pops 9 degrees for one frame coming out of the flip; in the wind-up the wrist cranks 36-40 degrees toward the thumb for 4 frames and the blade hangs down behind the head"),
     ("anime/attack/back_kick.toml", &["foot_slide"], "the standing foot drags 12 cm as the kick turns"),
     ("anime/attack/combo_1.toml", &["limb_pop"], "the right elbow flips 40 degrees for one frame in the wind-up"),
-    ("anime/attack/combo_3.toml", &["arm_in_body", "foot_slide", "weak_impact"], "the left arm passes 5 cm into the trunk in the recovery and the blade peaks 8 frames before the hit"),
+    ("anime/attack/combo_3.toml", &["arm_in_body", "foot_slide", "raised_elbow", "weak_impact"], "the left arm passes 5 cm into the trunk in the recovery and the blade peaks 8 frames before the hit; in the pose-stop the right elbow stands 22 degrees over the shoulder with the hand at the sternum (a wing, seen from the ground)"),
     ("anime/float/palm_blast.toml", &["limb_pop"], "the right shoulder pops 5 degrees for one frame"),
     ("anime/study/cut_rising.toml", &["blade_close"], "the blade passes 3 cm from the head at the impact"),
     ("anime/study/cut_side.toml", &["limb_pop"], "the left shoulder flips 68 degrees for one frame at the burst"),
@@ -218,7 +218,10 @@ fn edge(j: &Judged) -> Option<f32> {
 }
 
 fn grip_at(j: &Judged, s: &Seeded) -> Option<(f32, f32)> {
-    let f = &j.clip.frames[frame_of(s.frame_t, &j.clip)];
+    // A hit lands on the next whole frame after its key (`compile`): measure the frame the
+    // game freezes on, not the one before it.
+    let t = j.clip.hits.iter().copied().find(|h| (h - s.frame_t).abs() < 1.5 / FPS as f32).unwrap_or(s.frame_t);
+    let f = &j.clip.frames[frame_of(t, &j.clip)];
     crate::measure::grip(f).map(|(angle, wrist)| (angle, wrist.y))
 }
 
@@ -406,7 +409,12 @@ pub const DEFECTS: &[Defect] = &[
             ])?;
             Some(Seeded { change: "gather: hand at the sternum, point forward and up".into(), frame_t: at })
         },
-        measure: always,
+        // The arm may not hold the blade that way: the solver turns it (`blade_adjusted`) and
+        // the handle never reaches the chest.
+        measure: |b, s, _| Some((
+            format!("handle {:.1} -> {:.1} cm into the body", b.report.handle_depth_cm, s.report.handle_depth_cm),
+            s.report.handle_depth_cm > 3.0,
+        )),
     },
     Defect {
         id: "upward_scoop",

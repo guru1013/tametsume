@@ -2051,3 +2051,28 @@ fn every_motion_fit_for_its_kind_passes_and_the_known_bad_are_still_caught() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+
+#[test]
+fn a_kind_can_make_a_hint_a_fault() {
+    let cut = crate::profile::resolve("katana_cut", &[]).unwrap();
+    assert_eq!(cut.level("hint", "swing_scoop"), "warning");
+    assert_eq!(cut.level("hint", "no_tame"), "hint");
+    // Built on a cut, a spin inherits it; a rising launcher does not judge the scoop at all.
+    assert_eq!(crate::profile::resolve("spin", &[]).unwrap().level("hint", "swing_scoop"), "warning");
+    assert!(!crate::profile::resolve("launcher_rise", &[]).unwrap().judges("swing_scoop"));
+    assert_eq!(crate::profile::resolve("default", &[]).unwrap().level("hint", "swing_scoop"), "hint");
+}
+
+#[test]
+fn a_wrist_cocked_toward_the_thumb_in_a_held_pose_is_out_but_not_in_the_swing() {
+    let p = crate::profile::resolve("katana_cut", &[]).unwrap();
+    // The dry run's crank at the wind-up: 38 to 40 toward the thumb.
+    assert!(p.grip["windup"].outside(115.0, 39.0).0 > 0.0);
+    // The mocap's furthest wind-up and the accepted overhead finisher.
+    assert_eq!(p.grip["windup"].outside(105.0, 29.0).0, 0.0);
+    assert_eq!(p.grip["windup"].outside(107.0, 31.0).0, 0.0);
+    // Racing into the blow the wrist rolls through.
+    assert_eq!(p.grip["swing"].outside(116.0, 45.0).0, 0.0);
+    // Putting the blade away turns the hand over.
+    assert_eq!(crate::profile::resolve("sheathe", &[]).unwrap().grip["guard"].outside(115.0, 40.0).0, 0.0);
+}

@@ -248,8 +248,9 @@ The report's `impact` has one entry per hit: `speed_mps`, how fast the striking 
 
 The report's `chain` has one entry per hit: `peak_ms`, when the hips, chest, upper arm, forearm
 and weapon turn fastest, in milliseconds from the hand's fastest moment (`fastest_ms` from the
-hit); `trunk_share`, how much of the hand's speed into the hit the trunk carries (captured real
-punches and pushes 0.23 to 0.43, arms only 0, negative against the blow); `elbow_deg` and
+hit); `trunk_share`, how much of the hand's speed into the hit the trunk carries (the three
+sword mocap cuts 0.37 to 0.67, arms only 0, negative against the blow; under 0.1 is `arms_only`,
+except in `[float]`, where the body turns back against its blow by design); `elbow_deg` and
 `wrist_off_deg` at the hit; `front_weight_pct`, the weight on the front foot 0.2 s before the
 hit and at it; and for swords `edge_deg`, the edge's angle off the travel as held and as it
 would be with the wrist straight (a small second number means the arm and body aimed the edge).
@@ -259,3 +260,30 @@ times as far, its hand wound up further, and (if reversed) the follow-through tu
 prints the values of one that lands in 0.25 to 0.45 with the hips leading and no new warning.
 It never changes the hit pose and never offers less trunk turn unless the trunk turns the wrong
 way. This takes about a second per hit.
+
+### The rest of the report
+
+- `kind` and `profile` (in clip.json): the kind judged by and the resolved harness, every value
+  with its `basis`.
+- `grip` (swords): `blade_forearm_deg` and `wrist_deviation_deg`, the 5th, 50th and 95th
+  percentiles over the clip of the angle between forearm and blade (0 in line) and the wrist's
+  sideways bend (negative toward the little finger); `per_frame`, [angle, deviation, phase] for
+  every frame, the phase an index into `guard, windup, swing, impact, follow`; `by_phase`, the
+  same percentiles and a frame count per phase. `grip_off` judges each phase by the profile's
+  `grip.<phase>` band.
+- `swings` (swords, one per hit): `from_t` and `to_t`, the frames where the tip moves faster than
+  30% of its peak; `tilt_deg`, the plane of the cut from level (0 level, 90 vertical);
+  `off_plane`, how far the tip strays from it as a share of its radius; `contact_cm`, the striking
+  part at the hit above (or below) the right shoulder; `span_deg` and `sweep_deg`, the largest
+  angle between two blade directions in the window and the summed turn; `peak_tip_mps`;
+  `rise_deg`, degrees the tip travels above level through the hit (`swing_scoop` past the
+  profile's `scoop_deg`, a warning in `katana_cut`); `hand_cm`, the right hand at the hit above the
+  upper chest.
+- `tucked_frames`: frames with the weapon lying in the pocket between the arm and the trunk
+  (`blade_tucked`).
+- `blade_clearance_cm`: the nearest the blade comes to the head, trunk or legs;
+  `handle_depth_cm`, the deepest the handle end goes into them past the clothes
+  (`handle_in_body` over 3).
+- `staging` (under `tsume`), `stance`, `weight_on_left_at_hit`, `swing_turn_deg`, `silhouette_m2`,
+  `early_travel_cm`, `seam_cm`, `shots`, `load` and `impact` are described where their settings
+  are, above and in AGENTS.md.

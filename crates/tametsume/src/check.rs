@@ -35,6 +35,9 @@ pub struct Report {
     pub peak_tip_speed_at: f32,
     /// Smallest gap between the blade and her own head, body or legs (cm).
     pub blade_clearance_cm: f32,
+    /// Deepest the handle end goes into the body past the clothes, centimetres (0 when it
+    /// stays clear); `handle_in_body` over 3.
+    pub handle_depth_cm: f32,
     pub foot_slide_cm: f32,
     pub max_overreach_cm: f32,
     pub max_wrist_bend_deg: f32,
@@ -187,8 +190,15 @@ pub fn handover(clip: &Clip, next: &Clip) -> Option<Issue> {
     let mut shift = a.position[0] - b.position[0];
     shift.y = 0.0;
     let joints = a.position.iter().zip(&b.position).map(|(p, q)| (p.distance(*q + shift), true));
+    // The weapon by its turn, not its tip: the hand that holds it is a joint above, and a tip
+    // a metre out moves 3 cm when the blade turns under 2 degrees, which the settling of the
+    // blade's drag after the last key gives even when that key is the next motion's first
+    // pose. 4 degrees is the same 3 cm at a 45 cm reach, as for the joints.
+    let along = |f: &Solved| (f.tip - f.grip).normalize_or_zero();
+    let turned = along(a).angle_between(along(b)).to_degrees();
+    let blade = if turned.is_finite() && turned > 4.0 { a.tip.distance(b.tip + shift) } else { 0.0 };
     let (worst, body) = joints
-        .chain([(a.tip.distance(b.tip + shift), false)])
+        .chain([(blade, false)])
         .fold((0.0f32, true), |m, j| if j.0 > m.0 { j } else { m });
     let cm = worst * 100.0;
     (cm > 3.0).then(|| Issue {
@@ -645,9 +655,13 @@ pub(crate) fn chain_issues(c: &Chain) -> Vec<(&'static str, &'static str, String
         out.push(("warning", "trunk_against", format!(
             "the chest carries the hand {:.0}% backwards against the blow; turn `chest_turn` and `hips_turn` the way the blade travels into the hit, against it in the wind-up",
             -c.trunk_share * 100.0)));
-    } else if c.trunk_share < 0.1 && c.peak_deg_s[1] < 150.0 {
-        out.push(("hint", "arms_only", format!(
-            "the trunk adds {:.0}% of the hand's speed (captured real strikes 23 to 43%): the blow is thrown with the arms alone; twist the chest and hips against the blow in the wind-up and through it at the hit",
+    } else if c.trunk_share < 0.1 {
+        // The trunk's share is what says it, whatever else the chest does: a trunk that turns
+        // fast after the hit still adds nothing to the blow. The three mocap cuts give 37 to
+        // 67%, every accepted blow 18% or more (a parry's short beat); 10% is a trunk that
+        // has stopped.
+        out.push(("warning", "arms_only", format!(
+            "the trunk adds {:.0}% of the hand's speed (sword mocap 37 to 67%): the blow is thrown with the arms alone; twist the chest and hips against the blow in the wind-up and through it at the hit",
             c.trunk_share * 100.0)));
     }
     // The trunk still speeding up after the weapon has peaked: the chain runs backwards.
@@ -864,8 +878,16 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     let turned = at_hit.is_some() || gave[0].2 >= 3;
     let (degrees, t, count, _) = gave[1];
     if count >= 3 {
+        // Where the haft is, seen from the chest: the left hand wraps it from the middle of
+        // the body, so say which way to bring it.
+        let f = &frames[((t * FPS as f32).round() as usize).min(frames.len() - 1)];
+        let chest = f.rotation[UpperChest as usize].inverse();
+        let at = chest * (f.grip - f.position[UpperChest as usize]);
+        let side = if at.x > 0.0 { "right" } else { "left" };
+        let blade = chest * f.blade_used;
         issue("warning", "left_hand_adjusted", t, format!(
-            "the left hand cannot take that grip ({count} frames, {degrees:.0} degrees off at worst); move `right_hand`, change the blade, or let go with `two_handed = false`"));
+            "the left hand cannot take that grip ({count} frames, {degrees:.0} degrees off at worst): the haft is {:.0} cm {side} of the chest's middle and {:.0} cm in front of it, the blade pointing [{:.2}, {:.2}, {:.2}] from the chest. Bring `right_hand` toward the middle and out in front, point `blade` less across the body, or let go with `two_handed = false`",
+            at.x.abs() * 100.0, at.z * 100.0, blade.x, blade.y, blade.z));
     }
     if haft.2 >= 3 {
         issue("warning", "hand_off_haft", haft.1, format!(
@@ -1038,7 +1060,9 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
-    for v in crate::limits::wings(frames.iter().map(|f| &f.rotation[..])) {
+    // Seen from the ground only outside the swing and the hit (`measure::phases` 2 and 3).
+    let ground: Vec<bool> = crate::measure::phases(clip).iter().map(|&p| p != 2 && p != 3).collect();
+    for v in crate::limits::wings(frames.iter().map(|f| &f.rotation[..]), &ground) {
         issue("warning", "raised_elbow", v.frame as f32 * dt, format!(
             "{} stands {:.0} degrees above the shoulder with the hand below it, for {} frames; lower that elbow hint or raise the hand",
             v.joint.replace(" raised", ""), v.angle, v.frames));
@@ -1299,6 +1323,9 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     }
     // What this kind of motion does on purpose is not judged.
     issues.retain(|i| clip.profile.judges(i.code));
+    for i in &mut issues {
+        i.level = clip.profile.level(i.level, i.code);
+    }
     let held: Vec<(f32, Vec3)> = grips.iter().flatten().copied().collect();
     let grip = (!held.is_empty()).then(|| Grip {
         blade_forearm_deg: crate::measure::percentiles(&held.iter().map(|g| g.0).collect::<Vec<_>>()).map(f32::round),
@@ -1331,6 +1358,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         peak_tip_speed_mps: peak.0,
         peak_tip_speed_at: peak.1,
         blade_clearance_cm: clearance.0 * 100.0,
+        handle_depth_cm: (butt.0.max(0.0) * 1000.0).round() / 10.0,
         early_travel_cm: (!clip.windup).then(|| {
             let at = (FPS as usize / 10).min(frames.len() - 1);
             frames[at].tip.distance(frames[0].tip) * 100.0

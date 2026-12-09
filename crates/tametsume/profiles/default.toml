@@ -3,6 +3,7 @@
 # (UEDA92 kendo film n=10, CARSON golf wrists n=12, OMNICONTROL foot skating on real mocap, ...);
 # [D] marks a value derived from them, [ref] one measured on reference clips.
 off = []
+warn = []
 grip_frames = 3
 tuck_cm = 15.0
 tuck_frames = 2
@@ -25,10 +26,10 @@ loop_s = [0.0, 1000.0]
 # blade, 0 in line; deviation is the wrist's sideways bend, negative toward the little finger.
 [grip.guard]
 angle = [10.0, 130.0]
-deviation = [-55.0, 50.0]
+deviation = [-55.0, 33.0]
 [grip.windup]
 angle = [10.0, 130.0]
-deviation = [-55.0, 50.0]
+deviation = [-55.0, 33.0]
 [grip.swing]
 angle = [10.0, 130.0]
 deviation = [-55.0, 50.0]
@@ -37,11 +38,12 @@ angle = [10.0, 90.0]
 deviation = [-55.0, 0.0]
 [grip.follow]
 angle = [10.0, 130.0]
-deviation = [-55.0, 50.0]
+deviation = [-55.0, 33.0]
 
 [basis]
 off = "every check judges every kind unless the kind says why not"
-grip = "The angle: UEDA92 kendo (n=10), converted from their 180 = in line: 30-50 off the forearm at kamae and at impact, about 120 at the top [S]; research note: anywhere in a two-handed clip 10 to 130, at the hit 20 to 70 [D]. The deviation: the furthest measured swings at two standard deviations, ulnar 55 from tennis contact 50+-2 (ISRAEL), radial 50 from golf pros' lead wrist at the top 24+-13 (CARSON) [S -> D]; active ROM (CHUNG ulnar 28, radial 19) is exceeded by every measured swing, so it is not the line. guard, windup, swing and follow keep that whole range: the wrist cocks toward the thumb at the top and rolls through it in the swing (CARSON radial-ulnar range used in a swing 63-73) [S]; no source bounds the follow-through. impact is the hit frame and the two after: the wrist is ulnar there in every measurement (CARSON impact ulnar 24+-9 both wrists [S]; kendo's right hand keeps adducting to impact, IMAFUKU [S]), so a wrist toward the thumb at the hit is the blade cocked back (research note [D]): deviation -55 to 0; the angle 10 to 90, the research note's 20 to 70 widened to the one-handed UAL mocap's 83 at impact [ref]. Measured per phase [ref]: the UAL mocap at impact holds 43-83 and -50..-7, the shipped anime clips 30-63 and -53..-11; the rejected parry's hit is at -57"
+warn = "a hint stays a hint unless the kind says why it is a fault there"
+grip = "The angle: UEDA92 kendo (n=10), converted from their 180 = in line: 30-50 off the forearm at kamae and at impact, about 120 at the top [S]; research note: anywhere in a two-handed clip 10 to 130, at the hit 20 to 70 [D]. The deviation: the furthest measured swings at two standard deviations, ulnar 55 from tennis contact 50+-2 (ISRAEL), radial 50 from golf pros' lead wrist at the top 24+-13 (CARSON) [S -> D]; active ROM (CHUNG ulnar 28, radial 19) is exceeded by every measured swing, so it is not the line. swing keeps that whole range: the wrist rolls through it racing into the blow (CARSON radial-ulnar range used in a swing 63-73) [S]; the anime clips roll to +45 one or two frames before the hit and read [ref]. guard, windup and follow, held poses, stop at 33 toward the thumb: active radial ROM is 19+-3 (CHUNG) [S], golf pros cock 24+-13 at the top (CARSON) [S]; the UAL mocap holds at most +29 (C, 5 frames of wind-up) and the accepted clips at most +31 (katana finisher, 12 frames overhead, reads) [ref], while a wrist cranked to +36..+40 tips the blade down behind the head and reads as a fault (aerial wind-up, and the dry run seeds at +38..+40, judged in images) [ref]. The line sits between those. impact is the hit frame and the two after: the wrist is ulnar there in every measurement (CARSON impact ulnar 24+-9 both wrists [S]; kendo's right hand keeps adducting to impact, IMAFUKU [S]), so a wrist toward the thumb at the hit is the blade cocked back (research note [D]): deviation -55 to 0; the angle 10 to 90, the research note's 20 to 70 widened to the one-handed UAL mocap's 83 at impact [ref]. Measured per phase [ref]: the UAL mocap at impact holds 43-83 and -50..-7, the shipped anime clips 30-63 and -53..-11; the rejected parry's hit is at -57"
 grip_frames = "a single frame off band is a pass through, not a held grip; 3 frames (50 ms) is the shortest hold that reads at 60 fps [D]"
 tuck_cm = "no source measures blade-to-body distance (research note gap). From images [ref]: the rejected parry coil puts 26 cm of handle in the pocket under the arm; the three mocap cuts and every shipped clip put none of 15 cm there; the result holds from 12 to 18"
 tuck_frames = "the rejected coil holds the tuck 2 frames before the burst [ref]; one frame is a blade passing the flank"
