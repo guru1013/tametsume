@@ -13,7 +13,8 @@ marked. Open it and look; the numbers do not tell you whether a pose reads well.
 yellow floor arrow is the way she faces; the orange `R` is her right side and the blue `L` her left.
 The bottom row shows her hands from one fixed camera, with the handle when a hand is near it. A
 red `OFF` there means the second hand has left the haft; in a two-handed hold the left cell shows
-both hands on the handle, wrist to wrist along it in cm (`GAP`; about 10 is a fist apart).
+both hands on the handle, wrist to wrist along it in cm (`GAP`; about 10 is a fist apart). That cell is seen from the side its `FROM` caption names, which
+can change between columns.
 
 ## Before writing anything
 

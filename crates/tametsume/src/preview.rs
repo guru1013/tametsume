@@ -445,6 +445,17 @@ fn grip_closeup(clip: &Clip, frame: usize, w: usize, h: usize) -> Image {
         .unwrap_or(THREE_QUARTER);
     let mut camera = Camera::new(view, w * 2, h * 2, look);
     camera.scale = h as f32 * 2.0 / 0.55;
+    // Which side of her the camera is on, in her own frame, for the caption: the camera moves
+    // between columns, and without it the sword would seem to flip.
+    let across = f.position[Bone::RUpperLeg as usize] - f.position[Bone::LUpperLeg as usize];
+    let her_right = Vec3::new(across.x, 0.0, across.z).normalize_or(Vec3::X);
+    let forward = Vec3::Y.cross(her_right);
+    let seen = Vec3::new(camera.toward.x, 0.0, camera.toward.z).normalize_or(forward);
+    let from = format!(
+        "FROM {}-{}",
+        if seen.dot(her_right) >= 0.0 { "R" } else { "L" },
+        if seen.dot(forward) > 0.5 { "FRONT" } else if seen.dot(forward) < -0.5 { "BACK" } else { "SIDE" }
+    );
     let mut prims = vec![
         Prim::Capsule(f.pommel, guard, 0.015, [130, 100, 80]),
         Prim::Capsule(guard, guard + axis * 0.15, 0.006, [225, 235, 245]),
@@ -458,8 +469,17 @@ fn grip_closeup(clip: &Clip, frame: usize, w: usize, h: usize) -> Image {
     }
     paint(&mut img, &camera, prims);
     let scale = (h / 50).max(2);
+    // Her L and R beside each wrist, on the side away from the other hand.
+    for (letter, wrist, other, c) in [("L", left, right, [80, 150, 240]), ("R", right, left, [245, 140, 70])] {
+        let (p, q) = (camera.project(wrist).0, camera.project(other).0);
+        let at = p + (p - q).normalize_or(Vec2::X) * 14.0 * scale as f32 - Vec2::new(1.5, 2.5) * scale as f32;
+        if at.x >= 0.0 && at.y >= 0.0 {
+            img.text(at.x as usize, at.y as usize, letter, scale, c);
+        }
+    }
     let gap = (right - left).dot(axis).abs();
     img.text(6, 6, &format!("GAP {:.0}", gap * 100.0), scale, [220, 220, 230]);
+    img.text(6, 6 + 7 * scale, &from, scale, [235, 215, 120]);
     if f.haft_gap > 0.03 {
         img.text(6, img.h - 8 * scale, &format!("OFF {:.0}", f.haft_gap * 100.0), scale, [255, 110, 110]);
     }
