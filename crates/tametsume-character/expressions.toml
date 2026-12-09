@@ -11,7 +11,10 @@ parts = { brow_inner = -1.0, brow_outer = 0.6, brow_pinch = 0.85, brow_y = -0.3,
 
 [[expression]]
 name = "sad"
-parts = { brow_inner = 1.0, brow_outer = -0.55, eye_close = 0.36, eye_slant = -1.0, gaze_y = -0.8, mouth_open = 0.3, mouth_wide = -0.25, mouth_corner = -0.8 }
+# Sorrow read through the brows: inner ends raised hard and drawn together (a steep 八),
+# drawn heavier so the slant holds at game size; eyes open and wet, looking down; a small
+# turned-down mouth. Heavy lids read as sleepy.
+parts = { brow_inner = 1.0, brow_outer = -1.0, brow_pinch = 0.7, brow_bold = 1.0, eye_close = 0.3, eye_slant = -0.35, eye_gloss = 1.0, gaze_y = -0.8, mouth_open = 0.08, mouth_wide = -0.45, mouth_corner = -1.0 }
 
 [[expression]]
 name = "relaxed"

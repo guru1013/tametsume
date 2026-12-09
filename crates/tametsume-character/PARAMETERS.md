@@ -301,11 +301,13 @@ Each expression is amounts of the parts below and is exported as a VRM expressio
 | `brow_outer` | -1..1 | yes | outer end up (+) or down |
 | `brow_arch` | -1..1 | yes | middle bowed up (+) or flattened |
 | `brow_pinch` | 0..1 | yes | inner ends drawn together |
+| `brow_bold` | 0..1 | yes | brows drawn heavier, so a slant still reads on a small face |
 | `eye_close` | 0..1 | yes | upper lid down; 1 is shut |
 | `eye_curve` | 0..1 | yes | the shut line arches upward, as smiling eyes do |
 | `eye_wide` | 0..1 | yes | upper lid raised |
 | `eye_lower` | 0..1 | yes | lower lid raised |
 | `eye_slant` | -1..1 | yes | the upper lid lowered toward the nose (+, a glare) or toward the temple (-, sorrow) |
+| `eye_gloss` | 0..1 | yes | eyes wet with tears: a larger highlight low in the iris |
 | `eye_squeeze` | 0..1 | yes | a shut eye squeezed into a > < shape: the lid line slants down to the nose over a second stroke |
 | `iris_size` | -1..1 | yes | iris larger or smaller (shock) |
 | `gaze_x` | -1..1 | yes | look toward the character's left (+) or right |
@@ -326,7 +328,7 @@ Each expression is amounts of the parts below and is exported as a VRM expressio
 |---|---|
 | `happy` | brow_y 0.3, eye_close 1, eye_curve 1, mouth_corner 0.9, mouth_open 0.45, mouth_teeth 0.6, mouth_wide 0.35 |
 | `angry` | brow_inner -1, brow_outer 0.6, brow_pinch 0.85, brow_y -0.3, eye_close 0.3, eye_lower 0.45, eye_slant 1, iris_size -0.2, mouth_corner -0.75, mouth_open 0.28, mouth_teeth 1, mouth_wide 0.1 |
-| `sad` | brow_inner 1, brow_outer -0.55, eye_close 0.36, eye_slant -1, gaze_y -0.8, mouth_corner -0.8, mouth_open 0.3, mouth_wide -0.25 |
+| `sad` | brow_bold 1, brow_inner 1, brow_outer -1, brow_pinch 0.7, eye_close 0.3, eye_gloss 1, eye_slant -0.35, gaze_y -0.8, mouth_corner -1, mouth_open 0.08, mouth_wide -0.45 |
 | `relaxed` | brow_inner 0.15, brow_y 0.3, eye_close 0.6, eye_slant -0.3, mouth_corner 0.6, mouth_wide 0.1 |
 | `surprised` | brow_arch 0.5, brow_y 1, eye_wide 1, iris_size -0.3, mouth_open 0.6, mouth_round 1, mouth_wide -0.3 |
 | `aa` | mouth_open 0.8, mouth_teeth 0.4 |

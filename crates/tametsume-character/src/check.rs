@@ -865,6 +865,18 @@ pub fn closed_white(c: &Character, model: &Model) -> Vec<(String, usize)> {
 /// (a squeezed eye's lower stroke, the lid line, creases) lie over an eye that is still open
 /// there: an in-between frame with a stroke across the iris reads as broken.
 pub fn strokes_over_open_eyes(c: &Character, model: &Model) -> Vec<(String, f32, usize)> {
+    let mut out = Vec::new();
+    for e in &model.expressions {
+        for weight in [0.3, 0.6] {
+            out.push((e.name.clone(), weight, strokes_over_eyes(c, &sheet::worn_at(model, e, weight))));
+        }
+    }
+    out
+}
+
+/// The pixels where the strokes the mouth piece draws lie over an eye still open, in one
+/// worn model (see `strokes_over_open_eyes`).
+pub fn strokes_over_eyes(c: &Character, worn: &Model) -> usize {
     let layout = Head::new(c).layout();
     let eyes = [1.0, -1.0].map(|side| crate::paint::Eye::new(c, &layout, side));
     let view = View {
@@ -873,27 +885,112 @@ pub fn strokes_over_open_eyes(c: &Character, model: &Model) -> Vec<(String, f32,
         ..View::face(0.0, 766, 218)
     };
     let size = crate::head::FACE_MAX - crate::head::FACE_MIN;
-    let mut out = Vec::new();
-    for e in &model.expressions {
-        for weight in [0.3, 0.6] {
-            let worn = sheet::worn_at(model, e, weight);
-            let renderer = Renderer::new(&worn);
-            let with = renderer.draw(&view, |_| true, false);
-            let without = renderer.draw(&view, |p| p.group != "mouth", false);
-            let mut over = 0;
-            for (a, b) in with.pixels.iter().zip(&without.pixels) {
-                // The strokes only: not the mouth, nor the line along a closing lid.
-                let stroke = a.group == "mouth" && (a.uv.x - crate::expressions::LASH_U).abs() < 0.01 && (a.uv.y - crate::expressions::STROKE_V).abs() < 0.05 && (a.at.y - layout.mouth_y).abs() > 0.06;
-                if !stroke || b.group != "head" {
-                    continue;
-                }
-                let at = glam::vec2(crate::head::FACE_MIN.x + b.uv.x * size.x, crate::head::FACE_MAX.y - b.uv.y * size.y);
-                over += usize::from(eyes.iter().any(|eye| eye.contains(at)));
-            }
-            out.push((e.name.clone(), weight, over));
+    let renderer = Renderer::new(worn);
+    let with = renderer.draw(&view, |_| true, false);
+    let without = renderer.draw(&view, |p| p.group != "mouth", false);
+    let mut over = 0;
+    for (a, b) in with.pixels.iter().zip(&without.pixels) {
+        // The strokes only: not the mouth, nor the line along a closing lid.
+        let stroke = a.group == "mouth" && (a.uv.x - crate::expressions::LASH_U).abs() < 0.01 && (a.uv.y - crate::expressions::STROKE_V).abs() < 0.05 && (a.at.y - layout.mouth_y).abs() > 0.06;
+        if !stroke || b.group != "head" {
+            continue;
         }
+        let at = glam::vec2(crate::head::FACE_MIN.x + b.uv.x * size.x, crate::head::FACE_MAX.y - b.uv.y * size.y);
+        over += usize::from(eyes.iter().any(|eye| eye.contains(at)));
     }
-    out
+    over
+}
+
+/// A one-second change of expression as a game plays it, 30 frames a second: neutral, into
+/// angry, across into stretch_hit, back to neutral, each change eased. Per frame the weight of
+/// each expression in it.
+pub fn expression_clip() -> Vec<Vec<(&'static str, f32)>> {
+    let ease = |a: f32, b: f32, t: f32| crate::curve::smooth(a, b, t);
+    (0..30)
+        .map(|f| {
+            let t = f as f32 / 29.0;
+            let angry = ease(0.1, 0.25, t) * (1.0 - ease(0.45, 0.55, t));
+            let stretch = ease(0.45, 0.55, t) * (1.0 - ease(0.7, 0.9, t));
+            vec![("angry", angry), ("stretch_hit", stretch)]
+        })
+        .collect()
+}
+
+/// The clip worn frame by frame.
+pub fn clip_models(model: &Model, clip: &[Vec<(&str, f32)>]) -> Vec<Model> {
+    clip.iter()
+        .map(|frame| {
+            let mix: Vec<(&crate::expressions::Expression, f32)> = frame
+                .iter()
+                .filter_map(|(name, w)| model.expressions.iter().find(|e| e.name == *name).map(|e| (e, *w)))
+                .filter(|(_, w)| *w > 0.0)
+                .collect();
+            sheet::worn_mix(model, &mix)
+        })
+        .collect()
+}
+
+/// Each frame of the clip at game size (`GAME_FACE_PX`), as `game_size` draws it.
+pub fn clip_at_game_size(c: &Character, models: &[Model]) -> Vec<Image> {
+    const SUPER: usize = 4;
+    const SIDE: usize = 64;
+    let layout = Head::new(c).layout();
+    let span = layout.brow_y + 0.04 - (layout.chin_y - 0.03);
+    let big = SIDE * SUPER;
+    let view = View { half: SIDE as f32 * span / (2.0 * GAME_FACE_PX), ..sheet::expression_view(c, 0.0, big, big) };
+    models
+        .iter()
+        .map(|m| {
+            let frame = Renderer::new(m).draw(&view, |_| true, true);
+            let mut out = Image::new(SIDE, SIDE, [0, 0, 0]);
+            for y in 0..SIDE {
+                for x in 0..SIDE {
+                    let mut sum = [0.0f32; 3];
+                    for dy in 0..SUPER {
+                        for dx in 0..SUPER {
+                            let p = frame.image.get(x * SUPER + dx, y * SUPER + dy);
+                            for k in 0..3 {
+                                sum[k] += p[k] as f32;
+                            }
+                        }
+                    }
+                    out.put(x, y, sum.map(|v| (v / (SUPER * SUPER) as f32).round() as u8));
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// How many pixels of a game-size frame change plainly from the one before.
+pub fn frame_changes(frames: &[Image]) -> Vec<usize> {
+    frames
+        .windows(2)
+        .map(|w| {
+            (0..w[0].width * w[0].height)
+                .filter(|&k| {
+                    let (p, q) = (lab(w[0].get(k % w[0].width, k / w[0].width)), lab(w[1].get(k % w[1].width, k / w[1].width)));
+                    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt() > GAME_CHANGE
+                })
+                .count()
+        })
+        .collect()
+}
+
+/// The frames of a clip that jump on their own: a game-size change from the frame before over
+/// `POP` times the larger of the changes either side of it, and at least `POP_MIN` pixels. A
+/// stroke that flips, folds or appears for one frame shows as such a spike in a smooth ease.
+pub fn clip_pops(changes: &[usize]) -> Vec<usize> {
+    const POP: f32 = 2.5;
+    const POP_MIN: usize = 40;
+    (0..changes.len())
+        .filter(|&k| {
+            let before = if k > 0 { changes[k - 1] } else { 0 };
+            let after = changes.get(k + 1).copied().unwrap_or(0);
+            changes[k] >= POP_MIN && changes[k] as f32 > POP * before.max(after).max(1) as f32
+        })
+        .map(|k| k + 1)
+        .collect()
 }
 
 /// For each expression, how much more of the screen the upper lash covers than at rest: the
