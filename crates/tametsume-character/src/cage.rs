@@ -1142,9 +1142,64 @@ pub struct MeshField {
     cell: f32,
     dims: [usize; 3],
     cells: Vec<Vec<u32>>,
+    /// Per cell, how many rings of cells round it hold no triangle (Chebyshev, capped at
+    /// `EMPTY_CAP`): `nearest` starts its search there.
+    empty: Vec<u8>,
     column: f32,
     columns: [usize; 2],
     stacks: Vec<Vec<u32>>,
+}
+
+/// Past this many empty rings a cell says only "this many or more".
+const EMPTY_CAP: u8 = 64;
+
+/// The Chebyshev distance, in cells, from every cell to the nearest one holding a triangle,
+/// capped: one pass along each axis of `min over k of max(d(k), |i - k|)`.
+fn empty_rings(cells: &[Vec<u32>], dims: [usize; 3]) -> Vec<u8> {
+    let cap = EMPTY_CAP as usize;
+    let mut d: Vec<u8> = cells.iter().map(|c| if c.is_empty() { EMPTY_CAP } else { 0 }).collect();
+    let index = |x: usize, y: usize, z: usize| (z * dims[1] + y) * dims[0] + x;
+    for axis in 0..3 {
+        let n = dims[axis];
+        let mut line = vec![0u8; n];
+        let mut out = vec![0u8; n];
+        let (a, b) = match axis {
+            0 => (1, 2),
+            1 => (0, 2),
+            _ => (0, 1),
+        };
+        for j in 0..dims[b] {
+            for i in 0..dims[a] {
+                let at = |k: usize| {
+                    let mut c = [0usize; 3];
+                    c[axis] = k;
+                    c[a] = i;
+                    c[b] = j;
+                    index(c[0], c[1], c[2])
+                };
+                for k in 0..n {
+                    line[k] = d[at(k)];
+                }
+                for k in 0..n {
+                    let mut best = line[k] as usize;
+                    for off in 1..best.min(cap) {
+                        let here = [k.checked_sub(off), Some(k + off).filter(|&q| q < n)];
+                        for q in here.into_iter().flatten() {
+                            best = best.min((line[q] as usize).max(off));
+                        }
+                        if best <= off {
+                            break;
+                        }
+                    }
+                    out[k] = best.min(cap) as u8;
+                }
+                for k in 0..n {
+                    d[at(k)] = out[k];
+                }
+            }
+        }
+    }
+    d
 }
 
 fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
@@ -1215,7 +1270,8 @@ impl MeshField {
                 }
             }
         }
-        MeshField { tris, low, cell, dims, cells, column, columns, stacks }
+        let empty = empty_rings(&cells, dims);
+        MeshField { tris, low, cell, dims, cells, empty, column, columns, stacks }
     }
 
     /// Inside: an odd number of crossings straight up.
@@ -1263,13 +1319,23 @@ impl MeshField {
         let mut best = f32::MAX;
         let mut which = 0usize;
         let rings = (reach / self.cell).ceil() as i64 + 1;
-        for r in 0..=rings {
+        // Rings with no triangle in them change nothing: start at the first that may have one.
+        // Off the grid, every cell is at least as far as from the nearest cell on it.
+        let on = [cx, cy, cz].map(|v| v.max(0)).map(|v| v);
+        let on = [0, 1, 2].map(|k| on[k].min(self.dims[k] as i64 - 1));
+        let off = (cx - on[0]).abs().max((cy - on[1]).abs()).max((cz - on[2]).abs());
+        let first = off.max(self.empty[(on[2] as usize * self.dims[1] + on[1] as usize) * self.dims[0] + on[0] as usize] as i64);
+        if first > rings {
+            return None;
+        }
+        for r in first..=rings {
             for dz in -r..=r {
                 for dy in -r..=r {
-                    for dx in -r..=r {
-                        if dx.abs().max(dy.abs()).max(dz.abs()) != r {
-                            continue;
-                        }
+                    // Only the shell of the ring: inside a face of the cube just its two ends,
+                    // in the same order the whole row would give them.
+                    let face = dz.abs() == r || dy.abs() == r;
+                    let step = if face || r == 0 { 1 } else { 2 * r as usize };
+                    for dx in (-r..=r).step_by(step) {
                         let (x, y, z) = (cx + dx, cy + dy, cz + dz);
                         if x < 0 || y < 0 || z < 0 || x as usize >= self.dims[0] || y as usize >= self.dims[1] || z as usize >= self.dims[2] {
                             continue;
@@ -2637,6 +2703,42 @@ pub fn run(names: &[&str], out: &std::path::Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `nearest` skips the empty rings round a point: it must find what searching every
+    /// triangle finds, near the skin, far from it and off the grid.
+    #[test]
+    fn nearest_skipping_empty_rings_finds_what_a_full_search_finds() {
+        // Two small boxes of triangles 30 cm apart, so most of the grid is empty.
+        let mut tris = Vec::new();
+        for centre in [vec3(0.0, 0.0, 0.0), vec3(0.3, 0.1, 0.05)] {
+            for k in 0..40 {
+                let a = centre + vec3((k % 5) as f32 * 0.004, (k / 5) as f32 * 0.003, 0.0);
+                tris.push([a, a + vec3(0.004, 0.0, 0.001), a + vec3(0.0, 0.003, 0.002)]);
+            }
+        }
+        let field = MeshField::new(tris.clone());
+        let mut seed = 7u32;
+        let mut rand = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        let (mut near, mut far) = (0, 0);
+        for _ in 0..4000 {
+            let p = vec3(rand() * 0.6 - 0.15, rand() * 0.4 - 0.15, rand() * 0.3 - 0.12);
+            let truth = tris.iter().map(|&t| closest(p, t).distance(p)).fold(f32::MAX, f32::min);
+            match field.nearest(p, 0.06) {
+                Some((_, d)) => {
+                    near += 1;
+                    assert!((d - truth).abs() < 1e-5, "{p}: {d} against {truth}");
+                }
+                None => {
+                    far += 1;
+                    assert!(truth > 0.06, "{p}: nothing found, but a triangle is {truth} away");
+                }
+            }
+        }
+        assert!(near > 100 && far > 1000, "{near} near, {far} far");
+    }
 
     #[test]
     fn curvature_jump_finds_a_crease_and_passes_a_smooth_surface() {

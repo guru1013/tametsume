@@ -220,14 +220,30 @@ fn skull_at(head: &Head, y: f32) -> [f32; 4] {
     e
 }
 
+/// The skull as the outline and standoff read it: its extent at each of `LEVELS` and the top
+/// of the head. It is the body's own, the same in every frame, so it is measured once.
+pub struct Skull {
+    levels: [[f32; 4]; 3],
+    top: f32,
+}
+
+impl Skull {
+    pub fn of(head: &Head) -> Skull {
+        Skull {
+            levels: LEVELS.map(|(_, y)| skull_at(head, y)),
+            top: (0..36).map(|a| head.skin(a as f32 / 36.0 * std::f32::consts::TAU, 1.5).y).fold(f32::MIN, f32::max),
+        }
+    }
+}
+
 /// The outline of the hair over the skull's at each of `LEVELS`: [width seen from the front or
 /// back (x), depth seen from the side (z)] per level, each the extent of hair and skull together
 /// over the skull's alone. Hair that hugs the skull is about 1.05; anime hair standing off the
 /// head 1.2 and more. `None` for a level the hair does not reach.
-pub fn outline(part: &Part, head: &Head, to_local: impl Fn(Vec3) -> Vec3) -> [[Option<f32>; 2]; 3] {
+pub fn outline(part: &Part, head: &Head, skull: &Skull, to_local: impl Fn(Vec3) -> Vec3) -> [[Option<f32>; 2]; 3] {
     let mut out = [[None; 2]; 3];
     for (l, &(_, y)) in LEVELS.iter().enumerate() {
-        let skull = skull_at(head, y);
+        let skull = skull.levels[l];
         let mut e = skull;
         let mut found = 0;
         for piece in part.pieces.iter().filter(|p| massed(&p.name)) {
@@ -265,11 +281,12 @@ pub fn silhouette(part: &Part, rig: &Rig, wearer: &Wearer, poses: &[Poses], run:
 /// `silhouette` over the given posed copies of `part` and the head's pose in each.
 pub fn silhouette_through(part: &Part, head: &Head, frames: impl Iterator<Item = (Part, super::sim::Pose)>) -> Silhouette {
     let ratio_of = |o: [[Option<f32>; 2]; 3]| o.map(|l| l.map(|r| r.unwrap_or(1.0)));
-    let (rest_ratio, rest_off) = (ratio_of(outline(part, head, |p| p)), standoff(part, head, |p| p));
+    let skull = Skull::of(head);
+    let (rest_ratio, rest_off) = (ratio_of(outline(part, head, &skull, |p| p)), standoff(part, head, &skull, |p| p));
     let mut out = Silhouette { ratio: rest_ratio.map(|l| l.map(|r| (r, r))), standoff: rest_off.map(|s| (s, s)) };
     for (posed, hp) in frames {
-        let ratio = ratio_of(outline(&posed, head, |p| hp.unapply(p)));
-        let off = standoff(&posed, head, |p| hp.unapply(p));
+        let ratio = ratio_of(outline(&posed, head, &skull, |p| hp.unapply(p)));
+        let off = standoff(&posed, head, &skull, |p| hp.unapply(p));
         for l in 0..3 {
             for k in 0..2 {
                 out.ratio[l][k].1 = out.ratio[l][k].1.min(ratio[l][k]);
@@ -283,11 +300,11 @@ pub fn silhouette_through(part: &Part, head: &Head, frames: impl Iterator<Item =
 /// How far the hair stands off the skull, head units: above the crown, behind the swell of the
 /// back of the head, and beside the skull at the ear (the mean of the two sides). The hair's
 /// own outline less the skull's, seen from the front and the side.
-pub fn standoff(part: &Part, head: &Head, to_local: impl Fn(Vec3) -> Vec3) -> [f32; 3] {
-    let top = (0..36).map(|a| head.skin(a as f32 / 36.0 * std::f32::consts::TAU, 1.5).y).fold(f32::MIN, f32::max);
+pub fn standoff(part: &Part, head: &Head, skull: &Skull, to_local: impl Fn(Vec3) -> Vec3) -> [f32; 3] {
+    let top = skull.top;
     let (_, ear) = LEVELS[1];
     let (_, back) = LEVELS[2];
-    let (skull_ear, skull_back) = (skull_at(head, ear), skull_at(head, back));
+    let (skull_ear, skull_back) = (skull.levels[1], skull.levels[2]);
     let (mut high, mut rear, mut left, mut right) = (top, skull_back[2], skull_ear[1], skull_ear[0]);
     for piece in part.pieces.iter().filter(|p| massed(&p.name)) {
         for &p in &piece.positions {
