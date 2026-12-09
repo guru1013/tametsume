@@ -76,7 +76,7 @@ pub const DEFS: &[Def] = &[
     d("back.curl", Number(-1.0, 1.0), "0.6", "Tips turned under (+) or flipped out (-)."),
     d("back.tip", Choice(TIPS), "pointed", "Shape of each lock's end."),
     d("back.flare", Number(0.0, 1.0), "0.35", "How far the ends spread."),
-    d("back.layers", Whole(1, 2), "2", "Layers of locks at the back: 2 lays narrower pointed locks over the seams of the large ones, standing further off the scalp, on hair longer than 0.85, so the back is a mass two locks deep."),
+    d("back.layers", Whole(1, 2), "2", "Layers of locks at the back: 2 lays narrower pointed locks over the seams of the large ones, standing further off the scalp, on hair longer than 0.85, so the back is a mass two locks deep. From 1.6 long the outer layer is two narrow pieces on each large lock, ending above it at uneven heights, with the darker inner hair showing between the locks."),
     d("back.stiffness", Number(0.0, 4.0), "2.2", "Spring bones: pull back to the rest shape."),
     d("back.drag", Number(0.0, 1.0), "0.6", "Spring bones: damping."),
     d("tails.count", Whole(0, 2), "0", "None, one tail, or a pair."),
