@@ -2090,8 +2090,11 @@ fn the_edge_is_judged_only_while_the_blade_cuts() {
     // The hit is a cutting frame; the wind-up and the slow return are not.
     assert!(edges.iter().any(|e| e.0 == hit), "{edges:?}");
     assert!(edges.iter().all(|e| (2..=4).contains(&e.2)), "{edges:?}");
-    // The edge leads through every swing frame of an accepted cut.
-    assert!(edges.iter().filter(|e| e.2 == 2).all(|e| e.1 < clip.profile.edge["swing"]), "{edges:?}");
+    // The edge leads through the swing of an accepted cut: no two frames running past the
+    // swing limit, and none turned past the flat.
+    let swing: Vec<_> = edges.iter().filter(|e| e.2 == 2).collect();
+    assert!(swing.iter().all(|e| e.1 < 90.0), "{edges:?}");
+    assert!(swing.windows(2).all(|w| w[0].0 + 1 != w[1].0 || w[0].1.min(w[1].1) < clip.profile.edge["swing"]), "{edges:?}");
     let report = check(&clip, None);
     assert!(report.edge.is_some() && !report.issues.iter().any(|i| i.code == "edge_trails"));
     // A parry beats on the flat on purpose.

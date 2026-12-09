@@ -312,7 +312,8 @@ pub const DEFECTS: &[Defect] = &[
         id: "edge_off_travel",
         what: "the edge does not lead the cut: the hit's blade turned about the way the tip travels, so the flat or the back meets the target",
         seen: true,
-        expect: &["flat_cut", "wrist_edge"],
+        // The frames round the hit trail with it, so the swing check may name it first.
+        expect: &["flat_cut", "wrist_edge", "edge_trails"],
         advise: false,
         seed: |t, path, base, skeleton, _| {
             if !sword(t) {
