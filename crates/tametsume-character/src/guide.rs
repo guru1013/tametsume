@@ -128,7 +128,13 @@ read from anime drawings.
 | `floating_shadow` | a shadow patch sits out on the cheek with lit skin between it and the outline |
 | `faint_at_distance` | eyes, nose or mouth barely stand out of the skin in the game-distance thumbnails |
 | `mouth_lost_at_distance` | an open-mouth expression shows as a shut mouth in the smallest game-distance thumbnail |
+| `stray_lid_marks` | with the eyes shut, lash or crease paint is left above the closed lid and stretched into grey streaks |
+| `lash_noise` | with the eyes shut, the lash is hair-fine scratches instead of a few bold strokes |
 | `face_proportions` | eye line, nose tip or mouth sit too high up the head, or the philtrum is long, against the VRoid sample avatars: the middle of the face reads realistic |
+| `jaw_corner` | a female face keeps its width down to the mouth and ends in a square jaw (the inverted pentagon). Narrow `face.jaw_width` |
+| `expressions_alike` | two expressions look nearly the same from the front, as a shut-eye relaxed beside blink. Change the lids, brows or mouth of one in `[expressions]` |
+| `faint_in_play` | an expression barely changes the face at game size (50 pixels). Exaggerate it beyond the real thing: slant the lids with `eye_slant`, close or widen them more, shrink the iris, open the mouth |
+| `weak_expression` | angry leaves the brows nearly level. Lower `brow_inner` and raise `brow_outer`, or give the resting brow less droop |
 | `eyes_washed_out` | the iris is too pale to read at a distance |
 | `hair_blends_with_skin` | hair and skin are the same lightness |
 | `strand_inside_head` | a hand-placed lock goes into the skull |

@@ -26,7 +26,11 @@ pub fn face_uv(x: f32, y: f32) -> Vec2 {
 pub fn outline_factor(x: f32, y: f32, layout: &Layout) -> f32 {
     // Fainter around the nose and mouth, but enough to draw the profile from the side.
     let middle = (-(x / 0.07).powi(2)).exp() * smooth(layout.chin_y + 0.035, layout.chin_y + 0.09, y);
-    0.85 * (1.0 - 0.55 * middle)
+    // None round the eyes: they never make the silhouette, and where a closing lid folds the
+    // skin the hull would show as loose dark hairs under the lash.
+    let eye = (1.0 - smooth(layout.eye_w * 0.6, layout.eye_w * 0.9, (x.abs() - layout.eye_x).abs()))
+        * (1.0 - smooth(layout.eye_h * 1.0, layout.eye_h * 1.6, (y - layout.eye_y).abs()));
+    0.85 * (1.0 - 0.55 * middle) * (1.0 - eye)
 }
 
 /// Where the features sit, in head heights.
@@ -116,7 +120,7 @@ impl<'a> Head<'a> {
 
     /// Height in the model of ring `h` (0 chin, 1 crown); chin and forehead stretch.
     pub fn y(&self, h: f32) -> f32 {
-        h - 0.036 * self.n("face.chin_length") * (1.0 - smooth(0.0, 0.24, h))
+        h - 0.036 * (self.n("face.chin_length") + self.vline_chin()) * (1.0 - smooth(0.0, 0.24, h))
             + 0.05 * self.n("face.forehead") * smooth(0.5, 1.0, h)
     }
 
@@ -130,9 +134,33 @@ impl<'a> Head<'a> {
         (low + high) / 2.0
     }
 
+    /// How much narrower a female face is drawn than the template it is built on: a V-line.
+    /// The template's jaw stood about 1.25 eye-to-chin heights wide at the mouth, where the
+    /// female front references stand 1.03 to 1.09; that width for the face's length read as
+    /// an inverted pentagon. Narrower overall, and more so from the cheekbone to the chin, the
+    /// outline runs on toward a small chin instead of dropping and turning.
+    fn vline(&self, h: f32) -> f32 {
+        if !templated(self.c) {
+            return 1.0;
+        }
+        let eye = self.n("eyes.line");
+        // Hardly narrower at the eyes, where the far eye must still read at three quarters.
+        let overall = 0.015 * (1.0 - smooth(eye + 0.05, 0.62, h));
+        let taper = 0.075 * smooth(eye - 0.06, 0.13, h);
+        // The chin itself comes to a small point instead of a broad round end.
+        let point = 0.22 * (1.0 - smooth(0.0, 0.08, h));
+        (1.0 - overall) * (1.0 - taper) * (1.0 - point)
+    }
+
+    /// The V-line's longer chin, in units of `face.chin_length`: the rest of what the
+    /// references' longer lower face asks for, within the measured eye line and lower face.
+    fn vline_chin(&self) -> f32 {
+        if templated(self.c) { 0.42 } else { 0.0 }
+    }
+
     /// Half width of the front outline.
     pub fn width(&self, h: f32) -> f32 {
-        let base = outline(h);
+        let base = outline(h) * self.vline(h);
         let scale = 1.0
             + 0.09 * self.n("face.width")
             + 0.09 * self.n("face.cheek") * bump(h, 0.22, 0.11)
@@ -202,7 +230,7 @@ impl<'a> Head<'a> {
     fn template_scale(&self, h: f32) -> f32 {
         let eye = self.n("eyes.line");
         let fit = lerp(1.0, outline(eye) / self.sample(PI / 2.0, eye), smooth(0.1, eye, h));
-        fit * (1.0 + 0.09 * self.n("face.width") + 0.28 * self.n("face.jaw_width") * bump(h, 0.10, 0.10))
+        fit * self.vline(h) * (1.0 + 0.09 * self.n("face.width") + 0.28 * self.n("face.jaw_width") * bump(h, 0.10, 0.10))
     }
 
     fn axis(&self, h: f32) -> f32 {
@@ -266,7 +294,14 @@ impl<'a> Head<'a> {
         let i = i as i32;
         let p = catmull(at(i - 1), at(i), at(i + 1), at(i + 2), t);
         let x = p.x.max(0.0);
-        vec3(if theta < 0.0 { -x } else { x }, self.y(h), p.y)
+        vec3(if theta < 0.0 { -x } else { x }, self.y(h) - self.nape_drop(theta, h), p.y)
+    }
+
+    /// The V-line's longer chin lowers the bottom of the head, and the neck is fitted up into
+    /// the head from there: behind the ears the skull's lower half drops with it, so the nape
+    /// still covers the top of the neck (it showed through on thick male necks).
+    fn nape_drop(&self, theta: f32, h: f32) -> f32 {
+        0.036 * self.vline_chin() * smooth(0.0, 0.24, h) * (1.0 - smooth(0.35, 0.6, h)) * smooth(0.55 * PI, 0.8 * PI, theta.abs())
     }
 
     /// How much the nose, lips and eye hollows push the surface forward at `(x, ring h)`.
@@ -362,11 +397,28 @@ impl<'a> Head<'a> {
     /// Rings from chin to crown, dense where the profile has detail.
     fn rings() -> Vec<f32> {
         let mut out = Vec::new();
-        for (from, to, steps) in [(0.0, 0.05, 7), (0.05, 0.30, 36), (0.30, 0.50, 32), (0.50, DOME, 5)] {
+        // Densest from under the eyes to the brows, where closing lids move the painted lashes:
+        // a coarse row there stretches the lash ink into streaks.
+        for (from, to, steps) in [(0.0, 0.05, 7), (0.05, 0.30, 35), (0.30, 0.35, 5), (0.35, 0.47, 30), (0.47, 0.50, 3), (0.50, DOME, 5)] {
             out.extend((0..steps).map(|i| lerp(from, to, i as f32 / steps as f32)));
         }
-        // Evenly around the dome, so the crown stays round.
-        out.extend((0..=18).map(|i| DOME + (1.0 - DOME) * (i as f32 / 18.0 * PI / 2.0).sin()));
+        // Evenly around the dome, so the crown stays round. It is under the hair cap: ten
+        // steps of nine degrees are enough.
+        out.extend((0..=10).map(|i| DOME + (1.0 - DOME) * (i as f32 / 10.0 * PI / 2.0).sin()));
+        out
+    }
+
+    /// Angles round the head of the face's columns, from the back round the front to the back:
+    /// dense over the face, where the features move, and a few wide steps behind the ears,
+    /// where the round skull is under the hair (it was 16 of 80 steps).
+    fn columns() -> Vec<f32> {
+        const FRONT: usize = 64;
+        const BACK: usize = 2;
+        let theta = |u: f32| PI * (0.55 * u + 0.45 * u * u * u);
+        let edge = theta(0.8);
+        let mut out: Vec<f32> = (0..BACK).map(|i| lerp(-PI, -edge, i as f32 / BACK as f32)).collect();
+        out.extend((0..=FRONT).map(|i| theta(lerp(-0.8, 0.8, i as f32 / FRONT as f32))));
+        out.extend((1..=BACK).map(|i| lerp(edge, PI, i as f32 / BACK as f32)));
         out
     }
 
@@ -392,14 +444,13 @@ impl<'a> Head<'a> {
 
     /// The face before the sliders move it, with its texture coordinates.
     pub fn unposed_mesh(&self) -> Mesh {
-        const COLUMNS: usize = 81;
+        let thetas = Self::columns();
+        let columns = thetas.len();
         let mut mesh = Mesh::default();
         let rings = Self::rings();
         let layout = self.layout();
         for &h in &rings {
-            for c in 0..COLUMNS {
-                let u = c as f32 / (COLUMNS - 1) as f32 * 2.0 - 1.0;
-                let theta = PI * (0.55 * u + 0.45 * u * u * u);
+            for &theta in &thetas {
                 let p = self.surface(theta, h);
                 // Behind the sides, point the texture at plain skin.
                 let away = smooth(1.55, 2.1, theta.abs());
@@ -407,11 +458,11 @@ impl<'a> Head<'a> {
                 mesh.push(p, face_uv(x, p.y), outline_factor(x, p.y, &layout));
             }
         }
-        mesh.grid(0, rings.len(), COLUMNS);
+        mesh.grid(0, rings.len(), columns);
         // Close the underside of the chin.
-        let centre = (0..COLUMNS).map(|c| mesh.positions[c]).sum::<Vec3>() / COLUMNS as f32;
+        let centre = (0..columns).map(|c| mesh.positions[c]).sum::<Vec3>() / columns as f32;
         let tip = mesh.push(centre - Vec3::Y * 0.004, face_uv(0.0, centre.y), 0.6);
-        for c in 0..COLUMNS as u32 - 1 {
+        for c in 0..columns as u32 - 1 {
             mesh.tri(tip, c + 1, c);
         }
         mesh

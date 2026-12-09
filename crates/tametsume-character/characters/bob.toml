@@ -38,3 +38,13 @@ taper = 0.75
 
 [outfit]
 color = "#eef0ee"
+
+# His thin, arched brows sit high above round eyes, and the shared angry left them mild. Lower the
+# brows as far as the skin above the lash allows, flatten the arch into a straight slant, draw the
+# inner ends together and narrow the eyes further.
+[expressions.angry]
+brow_y = -1.0
+brow_arch = -0.6
+brow_pinch = 1.0
+eye_close = 0.36
+eye_lower = 0.6
