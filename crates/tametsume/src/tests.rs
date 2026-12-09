@@ -2036,11 +2036,10 @@ fn every_motion_fit_for_its_kind_passes_and_the_known_bad_are_still_caught() {
         assert!(codes.is_empty(), "{name}: {found:?}");
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions");
-    let small = Skeleton::open(&root.join("hammer/small.skel.json")).unwrap();
     let mut wrong = Vec::new();
     for path in shipped() {
         let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
-        let body = if rel.starts_with("hammer/") { small.clone() } else { Skeleton::default() };
+        let body = crate::dryrun::made_for(&path).unwrap().unwrap_or_default();
         let found = warnings(&path, &body);
         let mut listed: Vec<&str> = DEFECTS.iter().find(|d| d.0 == rel).map_or(vec![], |d| d.1.to_vec());
         listed.sort();
