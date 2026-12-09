@@ -1,0 +1,105 @@
+# Study: zanshin and sheathing (血振り・納刀). From the guard a sharp flick of the blade out to
+# the right (chiburi), held; the left hand goes to the left hip as the scabbard mouth; the
+# blade is drawn slowly back across the body and slid home, the body rising and the head
+# last, then a final held beat. Slow and held, the opposite of a strike: the measure here is
+# how still the holds are.
+name = "study_sheathe"
+
+[weapon]
+lean = 15
+
+[feel]
+tsume = 1
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+# Chiburi: the blade flicked down and out to the right, the arm long.
+[poses.flick]
+from = "stance"
+hips = [0.02, -0.18, 0.02]
+hips_turn = [28, 8, 2]
+chest_turn = [4, 8, 4]
+head_turn = [0, 6, 0]
+right_hand = [0.36, 0.87, 0.30]
+right_elbow = [0.8, -0.6, -0.1]
+blade = [0.42, -0.15, 0.9]
+two_handed = false
+left_hand = [-0.18, 0.88, 0.06]
+left_elbow = [-0.6, -0.7, -0.3]
+left_fingers = "grip"
+
+# The scabbard mouth at the left hip; the blade laid across, point forward, spine on the
+# left fist.
+
+[poses.lay]
+from = "flick"
+hips = [0.0, -0.14, 0.02]
+hips_turn = [22, 4, 0]
+chest_turn = [-12, 4, 0]
+head_turn = [0, 4, 0]
+right_hand = [0.24, 1.01, 0.41]
+right_elbow = [0.9, -0.4, 0.0]
+blade = [-0.75, -0.15, -0.6]
+left_hand = [-0.30, 0.86, 0.10]
+
+# On the way: the point comes round in front, level, before it is laid back along the
+# scabbard; turned straight from the right to the back the arm rolls over in a frame.
+[poses.turn]
+from = "lay"
+right_hand = [0.28, 0.96, 0.38]
+blade = [-0.55, -0.2, 0.8]
+
+# Slid home: the right hand at the left hip, the blade pointing back.
+
+[poses.home_blade]
+from = "lay"
+hips = [0.0, -0.10, 0.0]
+chest_turn = [-16, 2, 0]
+right_hand = [-0.18, 0.92, 0.22]
+right_elbow = [0.8, -0.5, 0.3]
+blade = [-0.15, -0.35, -0.92]
+left_hand = [-0.30, 0.86, 0.10]
+
+[poses.end]
+from = "home_blade"
+hips = [0.0, -0.06, 0.0]
+head_turn = [0, 0, 0]
+right_hand = [-0.16, 0.94, 0.21]
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.12
+pose = "flick"
+ease = "snap"
+hold = 0.2
+[[keys]]
+t = 0.42
+pose = "turn"
+[[keys]]
+t = 0.62
+pose = "lay"
+ease = "smooth"
+hold = 0.1
+[[keys]]
+t = 1.10
+pose = "home_blade"
+ease = "out"
+[[keys]]
+t = 1.30
+pose = "end"
+hold = 0.2

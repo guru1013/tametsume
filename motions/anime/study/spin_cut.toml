@@ -1,0 +1,159 @@
+# Study: pivoting spin cut (回転斬り). 溜め: sunk over the front foot, trunk wound right, the
+# blade cocked low behind the right hip, the free hand reaching at the target. The body turns
+# a full circle to the left on the front foot, the back leg lifted and swinging round, the
+# blade trailing; it lands facing front with the arm long and the blade across the screen,
+# carried on into a held pose-stop. The pivot foot sits nearly under the pelvis and is written
+# turned back by the spin, so it stays on its spot.
+name = "study_spin_cut"
+cancel = 0.75
+then = "../attack/idle.toml"
+
+[weapon]
+lean = 15
+
+[feel]
+tsume = 1
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.wind]
+from = "stance"
+hips = [-0.12, -0.30, 0.22]
+hips_turn = [46, 10, 4]
+waist_turn = [8, 6, 6]
+chest_turn = [20, 12, 10]
+head_turn = [10, 8, 0]
+right_foot_turn = [35, 30]
+right_hand = [0.38, 0.82, -0.12]
+right_elbow = [0.6, -0.7, -0.4]
+blade = [0.3, 0.05, -0.95]
+two_handed = false
+left_hand = [-0.12, 1.05, 0.38]
+left_elbow = [-0.8, -0.5, -0.2]
+left_fingers = "claw"
+
+# The back foot leaves the floor before the turn starts.
+[poses.wind_deep]
+from = "wind"
+hips = [-0.12, -0.32, 0.22]
+chest_turn = [22, 14, 12]
+right_foot = [0.18, 0.22, -0.16]
+right_foot_turn = [35, 40]
+
+[poses.half]
+from = "wind"
+spin = -180
+hips = [-0.12, -0.24, 0.22]
+hips_turn = [20, 4, 0]
+waist_turn = [4, 2, 0]
+chest_turn = [20, 4, 0]
+head_turn = [-60, 4, 0]
+left_foot = [-0.08, 0.101, 0.20]
+left_foot_turn = [-30, 0]
+right_foot = [0.16, 0.36, -0.10]
+right_foot_turn = [0, 60]
+right_hand = [0.42, 1.00, -0.18]
+blade = [0.5, 0.05, -0.85]
+left_hand = [-0.30, 1.10, 0.10]
+
+[poses.impact]
+from = "wind"
+spin = -360
+hips = [-0.12, -0.32, 0.22]
+hips_turn = [-10, 16, -4]
+waist_turn = [-6, 8, -4]
+chest_turn = [-14, 14, -8]
+head_turn = [0, 8, 0]
+left_foot = [-0.16, 0.101, 0.24]
+left_foot_turn = [-8, 0]
+right_foot = [0.18, 0.101, -0.20]
+right_foot_turn = [30, 30]
+right_hand = [0.10, 1.02, 0.56]
+right_elbow = [0.8, -0.6, -0.1]
+blade = [-0.55, -0.25, 0.80]
+left_hand = [-0.40, 0.90, -0.05]
+left_elbow = [-0.6, -0.6, -0.4]
+left_fingers = "spread"
+
+[poses.finish]
+from = "impact"
+hips = [-0.12, -0.36, 0.22]
+hips_turn = [-26, 16, -4]
+chest_turn = [-24, 16, -8]
+right_hand = [-0.22, 1.00, 0.36]
+right_elbow = [0.5, -0.8, 0.2]
+blade = [-0.7, -0.3, -0.65]
+left_hand = [-0.45, 1.15, 0.05]
+left_fingers = "fist"
+
+# Passing the left side, blade level: carried straight from the front round to the back it would
+# go over the vertical and roll the arm in a frame.
+
+[poses.through]
+from = "finish"
+blade = [-0.95, -0.25, -0.1]
+hips_turn = [-18, 16, -4]
+
+[poses.recover]
+from = "stance"
+spin = -360
+hips = [-0.04, -0.16, 0.10]
+right_foot = [0.22, 0.20, -0.25]
+right_hand = [0.02, 0.96, 0.32]
+right_elbow = [0.9, -0.4, -0.2]
+blade = [-0.6, 0.35, 0.7]
+left_elbow = [-1.0, -0.2, 0.0]
+
+[poses.home]
+from = "stance"
+spin = -360
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.14
+pose = "wind"
+ease = "out"
+[[keys]]
+t = 0.20
+pose = "wind_deep"
+ease = "out"
+hold = 0.07
+[[keys]]
+t = 0.36
+pose = "half"
+[[keys]]
+t = 0.46
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.08
+[[keys]]
+t = 0.50
+pose = "through"
+[[keys]]
+t = 0.56
+pose = "finish"
+ease = "snap"
+hold = 0.2
+[[keys]]
+t = 0.96
+pose = "recover"
+[[keys]]
+t = 1.14
+pose = "home"
+ease = "out"

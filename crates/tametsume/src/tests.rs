@@ -1754,3 +1754,46 @@ fn a_foot_planted_through_a_spin_stays_on_its_spot() {
     let worst = (0..clip.frames.len()).map(|f| foot(f).distance(start)).fold(0.0, f32::max);
     assert!(worst < 0.02, "the planted foot wanders {worst} m while the body turns over it");
 }
+
+#[test]
+fn a_kick_with_a_sword_in_hand_is_not_judged_as_a_cut() {
+    // The study kick, with the sword held back so that its edge trails: judged as a sword blow
+    // it slaps, but the foot lands this one and the edge is moot.
+    let text = include_str!("../../../motions/anime/study/kick.toml")
+        .replace("blade = [0.3, 0.4, -0.85]", "blade = [0.15, 0.1, -1.0]");
+    let spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let (off, _) = crate::check::edge_off(&clip.frames, clip.hits[0]).unwrap();
+    assert!(off > 35.0, "the edge trails the sword's travel by {off} degrees");
+    let codes: Vec<_> = check(&clip, None).issues.into_iter().map(|i| i.code).collect();
+    assert!(!codes.contains(&"flat_cut"), "{codes:?}");
+}
+
+#[test]
+fn staging_reports_the_line_of_action_the_shoulder_line_and_the_hip_drop() {
+    let motion = |hit: &str| format!(
+        "name = \"s\"\n[feel]\ntsume = 1\n[poses.stance]\nright_hand = [0.2, 1.0, 0.2]\nright_elbow = [0.8, -0.6, 0.0]\nblade = [0.1, 0.5, 1.0]\n\
+         [poses.gather]\nfrom = \"stance\"\nhips = [0.0, -0.1, -0.05]\nchest_turn = [30, 0, 0]\nright_hand = [0.2, 1.2, -0.2]\nblade = [0.2, 0.6, -0.8]\n\
+         [poses.hit]\nfrom = \"stance\"\n{hit}\nright_hand = [0.1, 1.0, 0.6]\nblade = [0.0, 0.1, 1.0]\n\
+         [[keys]]\nt = 0\npose = \"stance\"\n[[keys]]\nt = 0.25\npose = \"gather\"\nease = \"out\"\nhold = 0.1\n\
+         [[keys]]\nt = 0.5\npose = \"hit\"\nease = \"in\"\nhit = true\n[[keys]]\nt = 0.8\npose = \"hit\"\n");
+    let staging = |hit: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&motion(hit)).unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        check(&clip, None).staging.remove(0)
+    };
+    // Standing up: little drop. A lunge pitched along its back leg: the pelvis well down and
+    // nearly one line from the head to the back heel.
+    let stand = staging("hips = [0.0, 0.0, 0.0]");
+    let lunge = staging(
+        "hips = [0.0, -0.3, 0.3]\nhips_turn = [0, 35, 0]\nchest_turn = [0, 10, 0]\nleft_foot = [-0.14, 0.101, 0.75]\nright_foot = [0.14, 0.101, -0.3]",
+    );
+    assert!(stand.hip_drop[1] < 0.05 && lunge.hip_drop[1] > 0.3, "{:?} {:?}", stand.hip_drop, lunge.hip_drop);
+    assert!(lunge.line_deg[1] < 25.0, "{:?}", lunge.line_deg);
+    // The gather turns the chest 30 degrees right of the pelvis: a positive twist.
+    assert!(stand.contrapposto_deg[0][0] > 15.0, "{:?}", stand.contrapposto_deg);
+    // Rolling the chest one way and the pelvis the other tilts the two lines apart.
+    let level = stand.contrapposto_deg[1][1];
+    let tilted = staging("hips_turn = [0, 0, 10]\nchest_turn = [0, 0, -25]").contrapposto_deg[1][1];
+    assert!(level < 5.0 && tilted > 20.0, "level {level}, tilted {tilted}");
+}

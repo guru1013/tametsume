@@ -1,0 +1,126 @@
+# Study: vertical cut from jodan (raised over the head). 溜め: the body sinks back on the
+# rear leg and arches away, both hands high, the blade hanging down the back, held. 詰め: a
+# long lunge, the trunk folding forward over the front knee, blade level at the target, arms
+# long. The line of action goes from a C bowed back to a straight line from the back heel
+# through the head.
+name = "study_cut_down"
+cancel = 0.5
+then = "../attack/idle.toml"
+
+[weapon]
+lean = 15
+
+[feel]
+tsume = 1
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.gather]
+from = "stance"
+hips = [0.04, -0.24, -0.14]
+hips_turn = [28, -2, 0]
+waist_turn = [0, -14, 0]
+chest_turn = [-8, -26, 0]
+head_turn = [0, -4, 0]
+left_foot = [-0.16, 0.101, 0.32]
+left_foot_turn = [-8, -12]
+right_foot_turn = [35, 10]
+right_hand = [0.06, 1.42, -0.08]
+right_elbow = [0.9, 0.1, 0.3]
+blade = [0.05, 0.1, -1.0]
+left_elbow = [-0.9, 0.1, 0.3]
+
+[poses.gather_deep]
+from = "gather"
+hips = [0.04, -0.26, -0.15]
+chest_turn = [-8, -29, 0]
+waist_turn = [0, -16, 0]
+
+[poses.impact]
+from = "stance"
+hips = [-0.02, -0.30, 0.36]
+hips_turn = [18, 18, 0]
+waist_turn = [0, 16, 0]
+chest_turn = [-8, 30, 0]
+head_turn = [0, 16, 0]
+left_foot = [-0.16, 0.101, 0.68]
+left_foot_turn = [-8, 0]
+right_foot_turn = [30, 35]
+right_hand = [0.04, 1.00, 0.60]
+right_elbow = [0.6, -0.75, 0.0]
+blade = [-0.05, 0.2, 1.0]
+two_handed = false
+left_hand = [-0.30, 0.80, 0.02]
+left_elbow = [-0.5, -0.5, -0.7]
+left_fingers = "fist"
+
+# Zanshin: the trunk folds a little further over the knee, the blade settles level.
+
+[poses.follow]
+from = "impact"
+hips = [-0.02, -0.33, 0.38]
+chest_turn = [-8, 34, 0]
+right_hand = [0.02, 0.94, 0.56]
+blade = [0.18, 0.18, 1.0]
+
+# The back foot comes up under the body: the stance is taken again where the lunge ended.
+
+[poses.recover]
+from = "stance"
+hips = [0.0, -0.14, 0.40]
+left_foot = [-0.16, 0.101, 0.68]
+right_foot = [0.18, 0.20, 0.06]
+right_foot_turn = [35, 20]
+right_hand = [0.06, 0.96, 0.38]
+blade = [-0.05, 0.35, 1.0]
+
+[poses.home]
+from = "stance"
+hips = [0.0, -0.09, 0.44]
+left_foot = [-0.16, 0.101, 0.68]
+right_foot = [0.18, 0.101, 0.24]
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.14
+pose = "gather"
+ease = "out"
+[[keys]]
+t = 0.19
+pose = "gather_deep"
+ease = "out"
+hold = 0.07
+[[keys]]
+t = 0.32
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.08
+[[keys]]
+t = 0.38
+pose = "follow"
+ease = "snap"
+follow = 0.1
+hold = 0.12
+[[keys]]
+t = 0.68
+pose = "recover"
+[[keys]]
+t = 0.90
+pose = "home"
+ease = "out"
