@@ -130,7 +130,7 @@ fn travel(a: &ArmMemory, b: &ArmMemory) -> f32 {
         + whip
         + step(a.arm, b.arm, 25.0)
         + step(a.shoulder, b.shoulder, 25.0)
-        + (wrap(a.swivel - b.swivel) / 40.0).powi(2) * 0.3
+        + ((a.swivel - b.swivel) / 40.0).powi(2) * 0.3
 }
 
 /// Degrees on a circle, the short way round.

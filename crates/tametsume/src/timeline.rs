@@ -75,6 +75,8 @@ fn arc(a: Vec3, b: Vec3, [pa, pb]: [Vec3; 2], x: f32, way: Arc) -> Vec3 {
 /// Axis and angle from direction `a` to `b`, the way round `way` asks for.
 fn turn_way(a: Vec3, b: Vec3, way: Arc) -> (Vec3, f32) {
     let (axis, angle) = turn_between(a, b).to_axis_angle();
+    // The short way, as a slerp from no turn takes it.
+    let (axis, angle) = if angle > std::f32::consts::PI { (-axis, std::f32::consts::TAU - angle) } else { (axis, angle) };
     if angle < 1e-4 || way == Arc::Short {
         return (axis, angle);
     }
