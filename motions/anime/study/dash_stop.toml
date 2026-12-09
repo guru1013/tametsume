@@ -35,7 +35,7 @@ head_turn = [0, -4, 0]
 right_foot_turn = [35, 30]
 right_hand = [0.26, 0.86, -0.06]
 right_elbow = [0.6, -0.7, -0.4]
-blade = [0.02, 0.65, -0.76]
+blade = [-0.3, 0.6, -0.74]
 two_handed = false
 left_hand = [-0.20, 0.92, 0.22]
 left_elbow = [-0.7, -0.6, 0.0]
@@ -87,6 +87,7 @@ hips = [0.0, -0.16, 1.38]
 left_foot = [-0.16, 0.101, 1.74]
 right_foot = [0.18, 0.20, 1.20]
 right_foot_turn = [35, 20]
+right_elbow = [0.7, -0.7, -0.6]
 
 [poses.home]
 from = "stance"

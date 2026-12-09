@@ -60,17 +60,19 @@ head_turn = [0, 12, 0]
 left_foot = [-0.18, 0.101, 0.64]
 left_foot_turn = [-10, 0]
 right_foot_turn = [30, 35]
-right_hand = [0.34, 1.02, -0.12]
+right_hand = [0.32, 1.02, -0.10]
 right_elbow = [0.6, -0.6, -0.5]
 blade = [0.2, 0.45, -0.85]
 two_handed = false
-left_hand = [-0.08, 1.18, 0.50]
+left_hand = [-0.12, 1.14, 0.44]
 left_elbow = [-0.6, -0.8, 0.0]
 left_fingers = "fist"
 
 [poses.follow]
 from = "impact"
 hips = [-0.04, -0.29, 0.35]
+left_hand = [-0.12, 1.12, 0.40]
+right_hand = [0.30, 1.03, -0.08]
 
 [poses.recover]
 from = "stance"

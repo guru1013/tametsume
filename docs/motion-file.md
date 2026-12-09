@@ -126,7 +126,7 @@ At least two `[[keys]]`, in time order.
 | `follow` | overshoot after arriving, as a fraction of the distance travelled (0.05 to 0.15) |
 | `hit` | `true` on the moment the blow lands |
 | `strike` | what lands the blow at a `hit`: `weapon` (default: the tip, or the right fist empty-handed), `left_hand`, `right_hand`, `left_foot`, `right_foot`. Impact speed and `weak_impact` timing are measured on it; a kick's chain is not judged |
-| `stop` | suggested hit-stop for the game, seconds: about 0.13 light, 0.2 heavy, 0.27 finisher (8, 12, 16 frames at 60 fps) |
+| `stop` | suggested hit-stop for the game, seconds: about 0.13 light, 0.2 heavy, 0.27 finisher (8, 12, 16 frames at 60 fps). Written to clip.json `stops` for the game to freeze on; the clip itself is not lengthened |
 | `hold` | seconds to stay on this pose before moving on, so a game frame lands on it (an aim, a contact); the same as a second key on the same pose, but drift leaves it still. The trunk may stir a few millimetres at its end, leading into the next move |
 | `release` | `true` where the hands let go of something thrown |
 

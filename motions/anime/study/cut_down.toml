@@ -73,10 +73,11 @@ left_fingers = "fist"
 from = "impact"
 hips = [-0.02, -0.33, 0.38]
 chest_turn = [-8, 34, 0]
-right_hand = [0.04, 0.90, 0.56]
+right_hand = [0.02, 0.94, 0.56]
 blade = [0.18, 0.18, 1.0]
 
 # The back foot comes up under the body: the stance is taken again where the lunge ended.
+
 [poses.recover]
 from = "stance"
 hips = [0.0, -0.14, 0.40]

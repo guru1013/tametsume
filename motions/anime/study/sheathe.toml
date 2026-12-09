@@ -35,7 +35,7 @@ chest_turn = [4, 8, 4]
 head_turn = [0, 6, 0]
 right_hand = [0.36, 0.87, 0.30]
 right_elbow = [0.8, -0.6, -0.1]
-blade = [0.45, -0.35, 0.82]
+blade = [0.42, -0.15, 0.9]
 two_handed = false
 left_hand = [-0.18, 0.88, 0.06]
 left_elbow = [-0.6, -0.7, -0.3]
@@ -54,6 +54,13 @@ right_hand = [0.24, 1.01, 0.41]
 right_elbow = [0.9, -0.4, 0.0]
 blade = [-0.75, -0.15, -0.6]
 left_hand = [-0.30, 0.86, 0.10]
+
+# On the way: the point comes round in front, level, before it is laid back along the
+# scabbard; turned straight from the right to the back the arm rolls over in a frame.
+[poses.turn]
+from = "lay"
+right_hand = [0.28, 0.96, 0.38]
+blade = [-0.55, -0.2, 0.8]
 
 # Slid home: the right hand at the left hip, the blade pointing back.
 
@@ -80,6 +87,9 @@ t = 0.12
 pose = "flick"
 ease = "snap"
 hold = 0.2
+[[keys]]
+t = 0.42
+pose = "turn"
 [[keys]]
 t = 0.62
 pose = "lay"

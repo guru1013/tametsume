@@ -37,7 +37,7 @@ waist_turn = [0, 10, 0]
 chest_turn = [-4, 20, 0]
 head_turn = [0, 6, 0]
 left_foot_turn = [10, 0]
-right_foot = [0.12, 0.50, 0.40]
+right_foot = [0.12, 0.46, 0.30]
 right_foot_turn = [0, 30]
 right_hand = [0.30, 1.02, -0.10]
 right_elbow = [0.7, -0.6, -0.4]
@@ -52,7 +52,8 @@ from = "chamber"
 hips = [-0.06, -0.13, 0.14]
 chest_turn = [-4, 23, 0]
 
-# The heel out at chest height, trunk tipped back against it.
+# The heel out at belly height, trunk tipped back against it. No higher: the knee follows the
+# foot's facing, and with the foot above the hip it rolls under (hip roll past its range).
 [poses.impact]
 from = "chamber"
 hips = [-0.06, -0.10, 0.08]
@@ -60,7 +61,7 @@ hips_turn = [4, -28, 0]
 waist_turn = [0, -4, 0]
 chest_turn = [-4, 8, 0]
 head_turn = [0, 16, 0]
-right_foot = [0.08, 0.98, 0.82]
+right_foot = [0.08, 0.76, 0.84]
 right_foot_turn = [0, -30]
 right_hand = [0.32, 0.96, -0.24]
 right_elbow = [0.6, -0.6, -0.5]
