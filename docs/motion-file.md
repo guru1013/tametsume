@@ -102,7 +102,9 @@ The close-ups keep one three-quarter camera in every frame, so a turning wrist s
 Each one draws the weapon's handle and the start of its blade when they are within reach of that
 hand. A second hand that should hold the haft and is more than 3 cm off it is captioned
 `OFF` and the gap in cm, in red. While both hands hold the weapon, the left cell frames both hands
-on the handle instead, from whichever side keeps one hand from hiding the other. `GAP` is how
+on the handle instead, from whichever side keeps one hand from hiding the other. That camera
+changes side between columns, so use the cell to check the grip, not to follow the motion. The
+right-hand cell keeps its one camera. `GAP` is how
 far apart the wrists are along the handle, in cm: about 10 is a fist's width between them,
 under 7 the fists touch.
 
