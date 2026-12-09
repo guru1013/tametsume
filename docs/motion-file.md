@@ -278,6 +278,17 @@ way. This takes about a second per hit.
   every frame, the phase an index into `guard, windup, swing, impact, follow`; `by_phase`, the
   same percentiles and a frame count per phase. `grip_off` judges each phase by the profile's
   `grip.<phase>` band.
+- `edge` (swords): on every cutting frame, the degrees between the edge and the way the tip
+  travels, both measured square to the blade (0 the edge leads, 90 the flat, 180 the back).
+  Cutting frames are those of `swing`, `impact` and `follow` where the tip, with the body's
+  travel over the floor taken out, moves across the blade at 8 m/s or more: the wind-up and the
+  slow return cut nothing, and a pull straight along the blade is not a cut. A fast recoil that
+  sweeps sideways is judged. `per_frame` is [frame, degrees, phase]; `by_phase` gives per
+  phase [frames, 5th, 50th and 95th percentile, largest]. The profile's `edge` holds the
+  limits: `hit` for the hit frame (`flat_cut`, 20), `swing` before it (45) and `after` past it
+  (60) for `edge_trails`, which fires on `edge_frames` (2) frames running over the limit or on
+  any one frame over 90. Off for parries and thrusts. `tametsume look file.toml 12 13 14 --edge` draws the edge (yellow) and
+  the travel (cyan) on those frames, from the game camera and down the blade.
 - `swings` (swords, one per hit): `from_t` and `to_t`, the frames where the tip moves faster than
   30% of its peak; `tilt_deg`, the plane of the cut from level (0 level, 90 vertical);
   `off_plane`, how far the tip strays from it as a share of its radius; `contact_cm`, the striking

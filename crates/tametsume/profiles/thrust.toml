@@ -1,5 +1,5 @@
 # A straight stab: no arc, so no swing plane to judge.
 base = "katana_cut"
-off = ["swing_scoop"]
+off = ["swing_scoop", "edge_trails"]
 [basis]
-off = "research note: a thrust has no vertical criterion; judge it by flat_cut and the line [D]"
+off = "research note: a thrust has no vertical criterion; judge it by flat_cut and the line [D]. A thrust has no swing for an edge to lead: the blade carried sideways in and out of the stab is not cutting (edge_trails)"

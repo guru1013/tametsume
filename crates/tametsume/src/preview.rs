@@ -645,3 +645,76 @@ pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+
+impl Image {
+    /// A flat arrow from `a` to `b`, `thick` pixels wide, drawn over whatever is there.
+    fn arrow(&mut self, a: Vec2, b: Vec2, thick: f32, c: [u8; 3]) {
+        let along = (b - a).normalize_or_zero();
+        let side = along.perp();
+        let head = (b - a).length().min(18.0) * 0.6;
+        let strokes = [(a, b), (b, b - along * head + side * head * 0.5), (b, b - along * head - side * head * 0.5)];
+        for (p, q) in strokes {
+            let steps = (q - p).length().ceil().max(1.0) as usize;
+            for s in 0..=steps {
+                let at = p.lerp(q, s as f32 / steps as f32);
+                let r = thick * 0.5;
+                for y in self.span(at.y - r, at.y + r, self.h) {
+                    for x in self.span(at.x - r, at.x + r, self.w) {
+                        self.put(x, y, c, 1.0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The edge against the cut, by eye: per frame, the game camera, then the blade seen from
+/// beyond its tip down its length, where the edge (yellow) and the way the tip travels (cyan)
+/// both lie square to the view. On a cutting frame the yellow arrow points where the cyan does.
+pub fn edge_closeups(clip: &Clip, frames: &[usize], labels: &[String]) -> Image {
+    let (w, h) = (230, 300);
+    let mut out = Image::new(w * frames.len(), h * 2);
+    const EDGE: [u8; 3] = [255, 210, 60];
+    const TRAVEL: [u8; 3] = [80, 220, 255];
+    for (col, &frame) in frames.iter().enumerate() {
+        let frame = frame.min(clip.frames.len() - 1);
+        let f = &clip.frames[frame];
+        let blade = (f.tip - f.grip).normalize_or_zero();
+        let travel = if frame > 0 {
+            let hips = |g: &Solved| g.position[Bone::Hips as usize] * Vec3::new(1.0, 0.0, 1.0);
+            (f.tip - hips(f)) - (clip.frames[frame - 1].tip - hips(&clip.frames[frame - 1]))
+        } else {
+            Vec3::ZERO
+        };
+        let across = (travel - blade * travel.dot(blade)).normalize_or_zero();
+        let edge = (f.edge - blade * f.edge.dot(blade)).normalize_or_zero();
+        // The game camera, the arrows at the tip.
+        let mut game = render(clip, frame, GAME, w, h);
+        let camera = framing(clip, GAME, w * 2, h * 2);
+        let tip = camera.project(f.tip).0;
+        game.arrow(tip, camera.project(f.tip + across * 0.3).0, 8.0, TRAVEL);
+        game.arrow(tip, camera.project(f.tip + edge * 0.3).0, 4.0, EDGE);
+        out.blit(&game, col * w, 0);
+        // Down the blade from beyond the tip.
+        let pitch = blade.y.clamp(-0.995, 0.995).asin().to_degrees();
+        let yaw = blade.x.atan2(-blade.z).to_degrees();
+        let middle = f.grip.lerp(f.tip, 0.6);
+        let mut camera = Camera::new(View { yaw, pitch }, w * 2, h * 2, middle);
+        camera.scale = (h * 2) as f32 / 1.4;
+        let mut img = Image::new(w * 2, h * 2);
+        paint(&mut img, &camera, primitives(clip, frame));
+        let at = camera.project(middle).0;
+        img.arrow(at, camera.project(middle + across * 0.45).0, 10.0, TRAVEL);
+        img.arrow(at, camera.project(middle + edge * 0.45).0, 4.0, EDGE);
+        out.blit(&img, col * w, h);
+        let text = labels.get(col).cloned().unwrap_or_else(|| format!("F{frame}"));
+        let mut lines = text.splitn(2, " / ");
+        let colour = if text.contains("TRAILS") { [255, 110, 110] } else { [220, 220, 230] };
+        out.text(col * w + 6, 6, lines.next().unwrap_or_default(), 2, colour);
+        out.text(col * w + 6, 20, lines.next().unwrap_or_default(), 2, colour);
+        for y in 0..out.h {
+            out.put(col * w, y, [70, 74, 92], 1.0);
+        }
+    }
+    out
+}

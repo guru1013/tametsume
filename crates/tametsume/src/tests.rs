@@ -626,9 +626,11 @@ fn a_pop_just_after_a_cancel_is_blamed_on_the_motion_cancelled_out_of() {
     let dir = std::env::temp_dir().join(format!("tametsume-takeover-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for name in MOTIONS {
-        let text = std::fs::read_to_string(path(name)).unwrap();
+        let text = std::fs::read_to_string(path(name)).unwrap().replace("\r\n", "\n");
         // Without this hint the finisher takes the left arm over in a place it leaves at once.
         let text = text.replace("left_elbow = [-0.5, -0.8, -0.3]", "");
+        // It also needs the arm thrown up fast and past vertical, as slash_b's follow-through once was.
+        let text = text.replace("blade = [0.3, 0.85, 0.4]", "blade = [0.4, 0.8, 0.2]").replace("pose = \"follow\"\nease = \"linear\"", "pose = \"follow\"\nease = \"snap\"\nfollow = 0.12");
         std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
     }
     let loaded = load(&dir.join("finisher.toml"), &Skeleton::default(), &[]).unwrap();
@@ -1991,11 +1993,12 @@ fn a_clip_file_keeps_the_harness_it_was_judged_by() {
     let text = crate::compile::export(&clip, &Skeleton::default()).to_string();
     let back = crate::measure::import(&text, &Skeleton::default(), None).unwrap();
     assert_eq!(back.profile, clip.profile);
-    // Judged again as a plain cut, the parry's flat beat is a flat cut.
+    // Judged again as a plain cut, the parry's flat beat is a flat cut, or a trailing edge.
     let mut again = crate::measure::import(&text, &Skeleton::default(), None).unwrap();
     crate::Harness { kind: Some("katana_cut".into()), layer: None }.apply(&mut again).unwrap();
     assert_eq!(again.profile.kind, "katana_cut");
-    assert!(codes(&again).contains(&"flat_cut") && !codes(&back).contains(&"flat_cut"));
+    let flat = |c: &[&str]| c.contains(&"flat_cut") || c.contains(&"edge_trails");
+    assert!(flat(&codes(&again)) && !flat(&codes(&back)));
 }
 
 #[test]
@@ -2074,4 +2077,23 @@ fn a_wrist_cocked_toward_the_thumb_in_a_held_pose_is_out_but_not_in_the_swing() 
     assert_eq!(p.grip["swing"].outside(116.0, 45.0).0, 0.0);
     // Putting the blade away turns the hand over.
     assert_eq!(crate::profile::resolve("sheathe", &[]).unwrap().grip["guard"].outside(115.0, 40.0).0, 0.0);
+}
+
+#[test]
+fn the_edge_is_judged_only_while_the_blade_cuts() {
+    // A tsume cut: held, crossed in a few frames, carried on past the hit and settled slowly.
+    let combo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/attack/combo_1.toml");
+    let clip = load(&combo, &Skeleton::default(), &[]).unwrap().clip;
+    let phase = crate::measure::phases(&clip);
+    let edges = crate::check::edge_frames(&clip, &phase);
+    let hit = (clip.hits[0] * crate::compile::FPS as f32).round() as usize;
+    // The hit is a cutting frame; the wind-up and the slow return are not.
+    assert!(edges.iter().any(|e| e.0 == hit), "{edges:?}");
+    assert!(edges.iter().all(|e| (2..=4).contains(&e.2)), "{edges:?}");
+    // The edge leads through every swing frame of an accepted cut.
+    assert!(edges.iter().filter(|e| e.2 == 2).all(|e| e.1 < clip.profile.edge["swing"]), "{edges:?}");
+    let report = check(&clip, None);
+    assert!(report.edge.is_some() && !report.issues.iter().any(|i| i.code == "edge_trails"));
+    // A parry beats on the flat on purpose.
+    assert!(!crate::profile::resolve("parry", &[]).unwrap().judges("edge_trails"));
 }

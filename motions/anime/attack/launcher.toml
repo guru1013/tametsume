@@ -42,8 +42,8 @@ head_turn = [0, 40, 12]
 left_foot = [-0.20, 0.101, 0.34]
 right_foot_turn = [40, 25]
 right_hand = [0.40, 0.50, 0.0]
-right_elbow = [0.9, -0.3, -0.3]
-blade = [0.30, -0.10, -0.95]
+right_elbow = [1.0, -0.25, -0.1]
+blade = [0.09, -0.48, -1.0]
 two_handed = false
 left_hand = [-0.13, 0.83, 0.38]
 left_elbow = [-0.8, -0.6, -0.1]
@@ -57,7 +57,8 @@ chest_turn = [22, 48, 17]
 
 # 詰め: the cut lands rising. The body unrolls up and forward, back leg straight and up on its
 # toes, the curve reversed: pelvis, waist and chest arching back and rolling left, the sword arm
-# long and the blade carrying the line up.
+# long and the blade carrying the line up. The blade comes up the middle from low behind,
+# edge leading, so the one arc goes on rising over the head into the airborne pose.
 [poses.impact]
 from = "load"
 hips = [0.0, -0.10, 0.30]
@@ -67,9 +68,9 @@ waist_turn = [-2, -6, -6]
 head_turn = [0, -18, -8]
 left_foot_turn = [-8, 30]
 right_foot_turn = [35, 45]
-right_hand = [0.10, 1.20, 0.34]
-right_elbow = [0.9, -0.4, -0.2]
-blade = [0.45, 0.6, 0.65]
+right_hand = [0.09, 1.17, 0.34]
+right_elbow = [0.9, -0.35, -0.45]
+blade = [-0.20, 0.35, 0.77]
 left_hand = [-0.36, 0.88, 0.02]
 left_elbow = [-0.7, -0.7, -0.2]
 left_fingers = "spread"
@@ -88,9 +89,9 @@ left_foot = [-0.10, 0.28, -0.10]
 left_foot_turn = [-8, 45]
 right_foot = [0.14, 0.42, -0.32]
 right_foot_turn = [20, 45]
-right_hand = [0.20, 1.50, 0.0]
+right_hand = [0.16, 1.48, 0.06]
 right_elbow = [0.95, -0.3, 0.0]
-blade = [0.0, 0.95, -0.3]
+blade = [0.19, 0.90, -0.26]
 left_hand = [-0.40, 0.95, -0.12]
 left_elbow = [-0.8, -0.5, -0.2]
 
@@ -140,9 +141,10 @@ ease = "snap"
 follow = 0.1
 hold = 0.06
 [[keys]]
+# At an even pace: the blade turns back over the head slowly, after the cut is spent.
 t = 0.70
 pose = "air_ready"
-ease = "smooth"
+ease = "linear"
 
 [[face]]
 t = 0.18

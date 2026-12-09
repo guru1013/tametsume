@@ -81,6 +81,9 @@ pub struct Report {
     pub swings: Vec<crate::measure::Swing>,
     /// Frames with the weapon in the pocket between the arm and the trunk (`blade_tucked`).
     pub tucked_frames: usize,
+    /// Swords: how far the edge is off the way the tip travels, on every cutting frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge: Option<EdgeReport>,
     pub issues: Vec<Issue>,
 }
 
@@ -303,6 +306,82 @@ fn edge_off_with(frames: &[Solved], hit: f32, edge_of: impl Fn(&Solved) -> Vec3)
         .filter(|s| s.0 >= 0.6 * fastest.0)
         .fold((0.0, 0.0), |(sum, weight), s| (sum + s.0 * s.1, weight + s.0));
     Some((sum / weight, fastest.2 as f32 / FPS as f32))
+}
+
+/// The edge on the cutting frames of a clip.
+#[derive(Serialize)]
+pub struct EdgeReport {
+    /// [frame, degrees the edge is off the tip's travel across the blade, phase index].
+    pub per_frame: Vec<[i16; 3]>,
+    /// Per cutting phase: [frames, 5th, 50th and 95th percentile, largest].
+    pub by_phase: std::collections::BTreeMap<String, [f32; 5]>,
+}
+
+/// The cutting frames of a sword clip and how far the edge is off the travel on each:
+/// (frame, degrees, phase). Cutting: the `swing`, `impact` and `follow` frames where the tip
+/// moves faster than `CUTTING_MPS` across the blade. A frame the eye sees the blade sweep
+/// sideways on is judged whatever the swing does next (a recoil included); a tip moving along
+/// the blade (a thrust, a pull straight back) has no edge to lead with.
+pub(crate) fn edge_frames(clip: &Clip, phase: &[usize]) -> Vec<(usize, f32, usize)> {
+    edge_judged(clip, phase).into_iter().filter_map(|(i, e, p)| e.ok().map(|e| (i, e, p))).collect()
+}
+
+/// Tip speed, m/s with the body's travel over the floor taken out, from which a frame cuts:
+/// the speed `flat_cut` has always counted from. Absolute, not a share of the peak: under
+/// tsume the crossing peaks at 100+ m/s in one frame and a share of that would drop the frames
+/// either side of it, which are on screen.
+const CUTTING_MPS: f32 = 8.0;
+
+/// Every frame of a cutting phase: the degrees, or why it is not a cutting frame.
+fn edge_judged(clip: &Clip, phase: &[usize]) -> Vec<(usize, Result<f32, &'static str>, usize)> {
+    let frames = &clip.frames;
+    if frames.len() < 2 || !matches!(frames[0].kind, Kind::Sword | Kind::Dual) {
+        return Vec::new();
+    }
+    let tip = |i: usize| {
+        let hips = frames[i].position[Bone::Hips as usize];
+        frames[i].tip - Vec3::new(hips.x, 0.0, hips.z)
+    };
+    let mut out = Vec::new();
+    for i in 1..frames.len() {
+        let p = phase.get(i).copied().unwrap_or(0);
+        if !(2..=4).contains(&p) {
+            continue;
+        }
+        let f = &frames[i];
+        let blade = (f.tip - f.grip).normalize_or_zero();
+        let travel = tip(i) - tip(i - 1);
+        let across = travel - blade * travel.dot(blade);
+        let judged = if across.length() * (FPS as f32) < CUTTING_MPS {
+            Err("SLOW")
+        } else if across.length() < 0.6 * travel.length() {
+            Err("ALONG")
+        } else {
+            let edge = f.edge - blade * f.edge.dot(blade);
+            Ok(edge.angle_between(across).to_degrees())
+        };
+        out.push((i, judged, p));
+    }
+    out
+}
+
+/// For `look --edge`: the frame, its phase, and how far the edge is off the travel there, or
+/// that it is not a cutting frame.
+pub fn edge_label(clip: &Clip, frame: usize) -> String {
+    let phase = crate::measure::phases(clip);
+    let frame = frame.min(clip.frames.len() - 1);
+    let name = crate::measure::PHASES[phase[frame]].to_uppercase();
+    let hit = if clip.hits.iter().any(|&t| (t * FPS as f32).round() as usize == frame) { " HIT" } else { "" };
+    let said = match edge_judged(clip, &phase).into_iter().find(|e| e.0 == frame) {
+        Some((_, Ok(deg), p)) => {
+            let key = if !hit.is_empty() { "hit" } else if p == 2 { "swing" } else { "after" };
+            let over = clip.profile.edge.get(key).is_some_and(|l| deg > *l) || deg > 90.0;
+            format!("EDGE {deg:.0}{}", if over { " TRAILS" } else { "" })
+        }
+        Some((_, Err(why), _)) => format!("NOT CUTTING: {why}"),
+        None => "NOT CUTTING".into(),
+    };
+    format!("F{frame}{hit} {name} / {said}")
 }
 
 /// The weapon in the hand, every frame: degrees between the forearm and the blade, and the
@@ -1049,12 +1128,16 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
 
     // A sword cuts with its edge, which faces the way the knuckles do. A kick or a punch with
     // the free hand, sword in the other, is not a cut: the blade's edge is moot there.
+    // Judged on the hit frame itself, the picture the game freezes on.
     if matches!(frames[0].kind, Kind::Sword | Kind::Dual) {
+        let edges = edge_frames(clip, &crate::measure::phases(clip));
+        let limit = clip.profile.edge.get("hit").copied().unwrap_or(f32::INFINITY);
         for (_, &hit) in clip.hits.iter().enumerate().filter(|(n, _)| clip.strike(*n) == crate::spec::Strike::Weapon) {
-            if let Some((off, t)) = edge_off(frames, hit) {
-                if off > 35.0 {
-                    issue("warning", "flat_cut", t, format!(
-                        "the edge is {off:.0} degrees off the way the blade travels, so it slaps instead of cutting; let the elbow trail the swing, or make `blade` and hand travel the way the fist can face. For a thrust, the hand must travel along `blade`: start it straight behind where it ends"));
+            let at = (hit * FPS as f32).round() as usize;
+            if let Some(&(_, off, _)) = edges.iter().find(|e| e.0 == at) {
+                if off > limit {
+                    issue("warning", "flat_cut", at as f32 * dt, format!(
+                        "the edge is {off:.0} degrees off the way the blade travels at the hit, past the {limit:.0} a cut holds there, so it slaps instead of cutting; let the elbow trail the swing, or make `blade` and hand travel the way the fist can face. For a thrust, the hand must travel along `blade`: start it straight behind where it ends"));
                 }
             }
         }
@@ -1264,6 +1347,67 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             out.len(), phases_out.join(", "), if at_hit.is_some() { ", one of them the hit" } else { "" }));
     }
 
+    // Whether the edge leads, frame by frame, while the blade is cutting: racing into the blow
+    // (`swing`), at it (`impact`) and while the follow-through still carries it fast (over 30% of
+    // that cut's peak tip speed). Before the swing and in the slow return nothing is being cut.
+    let edges = edge_frames(clip, &phase);
+    // Through the swing and after the hit, frame by frame: the hit frame itself is
+    // `flat_cut`'s. Two frames running over the line, or any one with the back of the blade
+    // leading (past 90 degrees), which no measured cut shows.
+    let hit_frames_at: Vec<usize> = clip.hits.iter().map(|h| (h * FPS as f32).round() as usize).collect();
+    let edge_limit = |e: &(usize, f32, usize)| -> Option<f32> {
+        if hit_frames_at.contains(&e.0) {
+            return None;
+        }
+        clip.profile.edge.get(if e.2 == 2 { "swing" } else { "after" }).copied()
+    };
+    let trailing: Vec<&(usize, f32, usize)> = edges.iter().filter(|e| edge_limit(e).is_some_and(|limit| e.1 > limit)).collect();
+    let mut run: Vec<&(usize, f32, usize)> = Vec::new();
+    let mut worst_run: Vec<&(usize, f32, usize)> = Vec::new();
+    for &e in &trailing {
+        if run.last().is_some_and(|l| l.0 + 1 != e.0) {
+            run.clear();
+        }
+        run.push(e);
+        if run.len() > worst_run.len() {
+            worst_run = run.clone();
+        }
+    }
+    let back = trailing.iter().copied().filter(|e| e.1 > 90.0).max_by(|a, b| a.1.total_cmp(&b.1));
+    if worst_run.len() < clip.profile.edge_frames {
+        worst_run = back.into_iter().collect();
+    }
+    if let Some(&&(i, deg, p)) = worst_run.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+        let name = crate::measure::PHASES[p];
+        let limit = edge_limit(&(i, deg, p)).unwrap_or(90.0);
+        let at_hit = edges.iter().filter(|e| hit_frames_at.contains(&e.0)).last().map_or(String::new(), |e| format!("; at the hit it is {:.0}", e.1));
+        let side = if deg > 90.0 { "the back of the blade" } else { "the flat" };
+        // Why, in the two ways it goes wrong: no wrist can roll the edge round to a blade that
+        // turns back on itself in a frame, or that bursts off while still facing the wind-up.
+        let tip = |k: usize| {
+            let hips = frames[k].position[Bone::Hips as usize];
+            frames[k].tip - Vec3::new(hips.x, 0.0, hips.z)
+        };
+        let chord = |k: usize| if k == 0 { Vec3::ZERO } else { tip(k) - tip(k - 1) };
+        let hit_before = hit_frames_at.iter().copied().filter(|&h| h < i).max();
+        let burst_start = p == 2 && !edges.iter().any(|e| e.0 + 1 == i);
+        let remedy = if let Some(h) = hit_before.filter(|_| p != 2) {
+            let back = (h + 1..=i).any(|k| chord(k).dot(chord(k - 1)) < 0.0 || chord(k).dot(chord(h)) < 0.0);
+            if back {
+                "The follow pose sends the blade back the way it came: carry it on in the cut's direction and return only once slow (under 8 m/s)"
+            } else {
+                "Carry the follow-through on in the cut's direction, the edge first, and turn the blade only once it is slow"
+            }
+        } else if burst_start {
+            "The blade still faces the wind-up when the hand bursts: add a pass-through key that turns it first"
+        } else {
+            "Turn `blade` at the pose before so the edge already faces the way the hand will go, or aim `right_elbow` so the forearm faces the travel"
+        };
+        issue("warning", "edge_trails", i as f32 * dt, format!(
+            "{name}: the edge {deg:.0} degrees off the way the tip travels, {} frames running over the {limit:.0} it holds there{at_hit}: {side} leads. {remedy}",
+            worst_run.len()));
+    }
+
     // A cut that rises steeply through the contact reads as a scoop: the same parry's "swing
     // angle" the owner called awkward rose 83 degrees there; the three mocap cuts rise at most 33.
     let swings = crate::measure::swings(clip);
@@ -1344,7 +1488,22 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             })
             .collect(),
     });
+    let edge = (!edges.is_empty()).then(|| EdgeReport {
+        per_frame: edges.iter().map(|e| [e.0 as i16, e.1.round() as i16, e.2 as i16]).collect(),
+        by_phase: ["swing", "impact", "follow"]
+            .iter()
+            .filter_map(|name| {
+                let p = crate::measure::PHASES.iter().position(|q| q == name)?;
+                let at: Vec<f32> = edges.iter().filter(|e| e.2 == p).map(|e| e.1).collect();
+                (!at.is_empty()).then(|| {
+                    let [lo, mid, hi] = crate::measure::percentiles(&at).map(f32::round);
+                    (name.to_string(), [at.len() as f32, lo, mid, hi, at.iter().copied().fold(0.0, f32::max).round()])
+                })
+            })
+            .collect(),
+    });
     Report {
+        edge,
         grip,
         swings,
         tucked_frames: tucks.len(),

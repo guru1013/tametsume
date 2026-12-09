@@ -60,6 +60,12 @@ it keeps creeping (`drift`).
   breaks the second hand's grip (`left_hand_adjusted`); cut lower by bending the knees and the
   trunk, not the wrists.
 - For anime action set `[feel] tsume = 1`: the body lingers on each key pose and crosses in a few frames, and the game draws the crossing from clip.json `smears`. That spacing only pays off with strong key poses: a pose that does not read held still will not read faster. The report's `staging` gives, for each hit, the frames held still before the burst (`held_frames`, `no_tame` under 3), how far the trunk leans gathered and at the hit (`lean_deg`, `upright_trunk` under 20), how far the spine itself curves (`bend_deg`, `stiff_spine` under 30) and whether that curve reverses into the blow (`bend_flips`) and how far the limbs spread from the pelvis (`extent_m`). A raised overhead wind-up is as open as the hit; the spread is for comparing, not a target. It also gives the line of action through the legs (`line_deg`, how far head, pelvis and the far foot bend off one line: a lunge pitched along its back leg is 10 to 30 at the hit), the shoulder line against the hip line (`contrapposto_deg`, `[twist, tilt]`) and how far the pelvis sits below standing as a share of the leg (`hip_drop`: a real fencing lunge drops about 0.15; grounded anime hits here drop 0.25 to 0.5). These three are for comparing with the motion you replace; nothing is judged on them.
+- After the hit the blade carries on along the cut, edge first, and slows there; it turns back
+  toward guard only once the tip moves under 8 m/s. A follow or zanshin pose that points the
+  blade back where it came from makes it rebound off the hit with the back leading
+  (`edge_trails`). Under `tsume` every change of pose is a burst, the settle into the handover
+  too: ease that key `linear` and give it at least 0.1 s, or it whips the blade round. A cut
+  that is named rising has to rise: the tip goes up through the contact, not across.
 - Heavier blows hold longer: `stop` about 0.13 light, 0.2 heavy, 0.27 finisher, the 8, 12 and
   16 frames at 60 fps that fighting games freeze for by strength (measured ranges: light 0.08 to
   0.15, heavy 0.15 to 0.22, finisher 0.25 to 0.5; a parry on success 0.15 to 0.25). `stop` does not lengthen the
@@ -114,7 +120,7 @@ not switch kinds to silence a warning.
 | `katana_cut` | a sword cut: wind-up, one blow, follow-through | the reference kind; hip spread to 75 for a deep lunge |
 | `finisher` | the last, heaviest blow of a combo | the gathered hold before it is 10 frames (`no_tame`) |
 | `iai_draw`, `sheathe` | a cut drawn from the scabbard, the blade put back | key `tuck_ok = true` where the blade is in the scabbard |
-| `parry` | a short beat that knocks a blow aside | `flat_cut` and `swing_scoop` off; the hit must land by 0.17 s (`late_hit`) |
+| `parry` | a short beat that knocks a blow aside | `flat_cut`, `edge_trails` and `swing_scoop` off; the hit must land by 0.17 s (`late_hit`) |
 | `launcher_rise` | a cut that rises through the foe, any rising cut | `swing_scoop` off; 8-frame tame |
 | `thrust` | a straight stab | `swing_scoop` off |
 | `spin`, `aerial` | a cut carried round by a turn, an attack in the air | aerial: a tucked hip to 150 |
@@ -214,6 +220,7 @@ The sheet cannot show a face; check it on the character.
 | `too_heavy` | only with `[physics]`: the body cannot carry the weapon through the motion. Give the blow more time and a wider wind-up, lighten the load, or raise `strength`. If the heaviness is the point, keep it and check the hit frame still reads |
 | `blade_adjusted` | no arm can hold that `blade` there, so it was turned. Look at the direction printed: author it, or move the hand and elbow. A blade pointing below a level forearm is the usual cause |
 | `left_hand_adjusted` | the second hand cannot wrap the haft. The message says where the haft is from the chest (cm to the side, cm in front) and where the blade points: bring `right_hand` toward the middle and out in front, point `blade` less across the body, or let go |
+| `edge_trails` | the edge does not lead through the swing or the fast follow-through: the flat or the back cuts the air. The message names the cause. "The follow pose sends the blade back the way it came": the follow or zanshin pose points the blade back where it came from, so it rebounds off the hit; carry it on in the cut's direction and return only once slow (under 8 m/s). "The blade still faces the wind-up when the hand bursts": add a pass-through key that turns it first. No elbow hint can fix either: no wrist rolls an edge round in one frame. `look file.toml <frames> --edge` draws edge and travel |
 | `flat_cut` | the blade slaps with its side or back. The edge faces where the knuckles do: let the elbow trail the swing, or change the path the hand and `blade` take through the hit. Backhand cuts with both hands are the hardest |
 | `arm_in_body` | a forearm or hand passes through the head or trunk, usually while the hands cross the body. Aim that elbow hint outward, or move the hand further in front |
 | `arms_cross` | the forearms pass through each other, usually with both hands carried across the body. Point the elbow hints apart, or carry the hands less far to that side |

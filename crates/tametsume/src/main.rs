@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--kind name] [--profile file.toml] [--check]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--skeleton ...] [--length m] [--handle m]
-       tametsume look <motion.toml | clip.json> <frame>... [--out dir] [--skeleton ...]
+       tametsume look <motion.toml | clip.json> <frame>... [--edge] [--out dir] [--skeleton ...]
        tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
        tametsume mcp";
 
@@ -94,6 +94,7 @@ fn run() -> Result<bool, String> {
     let mut combo = false;
     let (mut kind, mut profile) = (None, None::<PathBuf>);
     let mut check = false;
+    let mut edge = false;
     let mut defects = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -117,6 +118,8 @@ fn run() -> Result<bool, String> {
             "--combo" => combo = true,
             // Only the report and the clip: no sheet, no VRMA. For searches over many variants.
             "--check" => check = true,
+            // `look`: the edge and the way the tip travels drawn on each frame, not the grip.
+            "--edge" => edge = true,
             // `--weight 0.5` is short for `--set weight=0.5`.
             "--weight" | "--set" => {
                 let value = args.next().ok_or(USAGE)?;
@@ -161,10 +164,15 @@ fn run() -> Result<bool, String> {
         };
         let picked: Vec<usize> =
             picked.iter().map(|f| f.parse().map_err(|e| format!("frame `{f}`: {e}"))).collect::<Result<_, _>>()?;
-        let labels: Vec<String> = picked.iter().map(|&i| tametsume::measure::label(&clip, i)).collect();
+        let labels: Vec<String> =
+            picked.iter().map(|&i| if edge { tametsume::check::edge_label(&clip, i) } else { tametsume::measure::label(&clip, i) }).collect();
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        let file = out.join(format!("{}.look.png", clip.name));
-        tametsume::preview::closeups(&clip, &picked, &labels).save(&file)?;
+        let file = out.join(format!("{}.{}.png", clip.name, if edge { "edge" } else { "look" }));
+        if edge {
+            tametsume::preview::edge_closeups(&clip, &picked, &labels).save(&file)?;
+        } else {
+            tametsume::preview::closeups(&clip, &picked, &labels).save(&file)?;
+        }
         println!("{}", serde_json::json!({ "look": file.display().to_string(), "frames": picked, "labels": labels }));
         return Ok(true);
     }

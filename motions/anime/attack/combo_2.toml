@@ -28,7 +28,8 @@ blade = [-0.1, 0.45, 1.0]
 two_handed = true
 left_elbow = [-0.8, -0.6, -0.3]
 
-# Where combo 1 hands over: its follow-through, folded over the front foot, one-handed.
+# Where combo 1 hands over: its follow-through, folded over the front foot, one-handed, the
+# blade low out over the left knee.
 [poses.handover]
 from = "stance"
 hips = [-0.06, -0.28, 0.22]
@@ -38,13 +39,20 @@ chest_turn = [-28, 24, -8]
 head_turn = [-6, 14, -2]
 left_foot = [-0.18, 0.101, 0.48]
 right_foot_turn = [30, 30]
-right_hand = [-0.30, 0.84, 0.38]
-right_elbow = [0.5, -0.8, 0.1]
-blade = [-0.85, -0.3, -0.42]
+right_hand = [-0.29, 0.85, 0.56]
+right_elbow = [0.6, -0.75, 0.0]
+blade = [-0.82, -0.3, 0.45]
 two_handed = false
 left_hand = [-0.32, 0.76, 0.06]
 left_elbow = [-0.5, -0.5, -0.7]
 left_fingers = "fist"
+
+# On the way into the coil the blade swings back low past the left hip, tip down.
+[poses.turn]
+from = "handover"
+right_hand = [-0.34, 0.87, 0.48]
+right_elbow = [0.36, -0.96, -0.15]
+blade = [-0.6, -0.8, -0.1]
 
 # 溜め: coiled further left and lower, the whole trunk curled down over the front knee and
 # away to the left, the blade trailing behind the left hip.
@@ -56,7 +64,7 @@ waist_turn = [-24, 16, 14]
 chest_turn = [-34, 18, 24]
 head_turn = [-4, 14, 8]
 right_hand = [-0.30, 0.82, 0.14]
-right_elbow = [0.3, -0.9, -0.3]
+right_elbow = [0.57, -1.10, -0.59]
 blade = [-0.41, -0.11, -0.91]
 two_handed = false
 left_hand = [-0.20, 1.00, 0.25]
@@ -89,9 +97,9 @@ hips_turn = [32, -4, 0]
 waist_turn = [24, -12, 6]
 chest_turn = [30, -24, 12]
 head_turn = [0, -12, 4]
-right_hand = [0.26, 1.24, 0.06]
-right_elbow = [0.9, -0.3, 0.1]
-blade = [0.45, 0.85, -0.25]
+right_hand = [0.37, 1.16, -0.06]
+right_elbow = [1.10, -0.54, 0.08]
+blade = [0.33, 0.55, 0.05]
 left_hand = [-0.24, 1.00, 0.30]
 left_elbow = [-0.6, -0.7, -0.3]
 left_fingers = "spread"
@@ -104,6 +112,10 @@ right_hand = [0.27, 1.22, 0.06]
 [[keys]]
 t = 0.0
 pose = "handover"
+[[keys]]
+t = 0.05
+pose = "turn"
+
 [[keys]]
 t = 0.10
 pose = "coil"

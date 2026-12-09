@@ -43,11 +43,11 @@ pub const KNOWN_DEFECTS: &[(&str, &[&str], &str)] = &[
     ("anime/air/cartwheel.toml", &["foot_slide", "joint_limit", "weapon_in_floor"], "upside down the right hip rolls 97 degrees and the planted foot drags 29 cm: the legs read broken"),
     ("anime/air/super_jump.toml", &["foot_slide", "limb_pop", "limb_snap", "out_of_reach", "weak_impact"], "the hero landing's fist is out of reach and snaps the elbow 83 degrees in a frame; the landing hit is timed on a blade the clip does not swing; landing, the raised left elbow rolls 24 degrees out and back in one frame"),
     ("anime/attack/aerial.toml", &["grip_off"], "in the wind-up the wrist cranks 36-40 degrees toward the thumb for 4 frames and the blade hangs down behind the head"),
-    ("anime/study/cut_rising.toml", &["blade_close"], "the blade passes 3 cm from the head at the impact"),
-    ("anime/study/cut_side.toml", &["limb_pop"], "the left shoulder flips 68 degrees for one frame at the burst"),
-    ("anime/study/jump_attack.toml", &["blade_adjusted"], "the first pose asks for a blade no arm can hold (33 degrees off)"),
-    ("katana/finisher.toml", &["limb_pop"], "the right shoulder and elbow pop 5 degrees in the wind-up"),
-    ("katana/slash_a.toml", &["arms_cross"], "the forearms pass 4 cm through each other in the follow-through"),
+    ("anime/study/cut_down.toml", &["edge_trails", "flat_cut"], "the edge is 39 degrees off the travel at the hit, and the blade rebounds off it back-first (107) the frame after"),
+    ("anime/study/cut_rising.toml", &["blade_close", "edge_trails"], "the blade passes 3 cm from the head at the impact; it rebounds off the hit back-first (128) the frame after"),
+    ("anime/study/cut_side.toml", &["edge_trails", "flat_cut", "limb_pop"], "the left shoulder flips 68 degrees for one frame at the burst; the edge is 31 off at the hit and the blade rebounds back-first (115, 111)"),
+    ("anime/study/jump_attack.toml", &["blade_adjusted", "edge_trails", "flat_cut"], "the first pose asks for a blade no arm can hold (33 degrees off); the edge is 34 off at the hit and the back leads once in the follow-through (179)"),
+    ("anime/study/spin_cut.toml", &["edge_trails"], "the flat leads for two frames just after the hit (82, 60) as the follow pose swings the blade back"),
     ("katana/slash_b.toml", &["arms_cross", "blade_adjusted"], "the forearms cross 5 cm for 13 frames and the hit's blade cannot be held"),
     ("hammer/smash.toml", &["handle_in_body", "limb_snap"], "the haft's end sinks 7 cm into the left thigh; the right elbow snaps 69 degrees in one frame"),
 ];
@@ -227,6 +227,18 @@ fn edge(j: &Judged) -> Option<f32> {
     j.report.chain.first().and_then(|c| c.edge_deg).map(|e| e[0])
 }
 
+/// The edge through the swing into the hit keyed at `at`: the worst two cutting frames running,
+/// as the lesser of them, degrees off the travel.
+fn mid_swing_edge(clip: &Clip, at: f32) -> Option<f32> {
+    // A hit lands on the next whole frame after its key (`compile`).
+    let t = clip.hits.iter().copied().find(|h| (h - at).abs() < 1.5 / FPS as f32).unwrap_or(at);
+    let hit = frame_of(t, clip);
+    let phase = crate::measure::phases(clip);
+    let edges: Vec<(usize, f32)> =
+        crate::check::edge_frames(clip, &phase).into_iter().filter(|e| e.2 == 2 && e.0 < hit && e.0 + 20 > hit).map(|e| (e.0, e.1)).collect();
+    edges.windows(2).filter(|w| w[1].0 == w[0].0 + 1).map(|w| w[0].1.min(w[1].1)).reduce(f32::max)
+}
+
 fn grip_at(j: &Judged, s: &Seeded) -> Option<(f32, f32)> {
     // A hit lands on the next whole frame after its key (`compile`): measure the frame the
     // game freezes on, not the one before it.
@@ -321,10 +333,47 @@ pub const DEFECTS: &[Defect] = &[
         },
     },
     Defect {
+        id: "edge_flipped_mid_swing",
+        what: "the edge leads at the hit but trails through the middle of the swing: the gathered blade turned so the flat or the back cuts the air until the wrist rolls over at the last moment",
+        seen: false,
+        expect: &["edge_trails"],
+        advise: false,
+        seed: |t, path, base, skeleton, _| {
+            if !sword(t) {
+                return None;
+            }
+            let hit = hit_key(t)?;
+            let gather = gather_key(t, hit)?;
+            let at = key_t(&keys(t)[hit]);
+            let before = crate::check::edge_off(&base.clip.frames, at).map_or(0.0, |e| e.0);
+            let f = &base.clip.frames;
+            let i = frame_of(at, &base.clip).max(2);
+            let travel = (f[i].tip - f[i - 2].tip).normalize_or_zero();
+            let (turned, off) = turn_blade(t, path, skeleton, gather, &[travel, Vec3::X, Vec3::Y, Vec3::Z], |clip, _| {
+                // The hit itself must still cut: only the middle of the swing is wrong.
+                let hit_edge = crate::check::edge_off(&clip.frames, at).map_or(0.0, |e| e.0);
+                if hit_edge > 35.0 || hit_edge > before + 15.0 {
+                    return None;
+                }
+                mid_swing_edge(clip, at)
+            })?;
+            change_key(t, gather, &[("blade", value(turned))])?;
+            let gt = key_t(&keys(t)[gather]);
+            Some(Seeded { change: format!("gathered `blade` at {gt:.2} turned to {} (mid-swing edge {off:.0} deg off)", value(turned)), frame_t: at })
+        },
+        measure: |b, s, seeded| {
+            let before = mid_swing_edge(&b.clip, seeded.frame_t).unwrap_or(0.0);
+            let after = mid_swing_edge(&s.clip, seeded.frame_t)?;
+            let hit = crate::check::edge_off(&s.clip.frames, seeded.frame_t).map_or(0.0, |e| e.0);
+            Some((format!("mid-swing edge {before:.0} -> {after:.0} deg off the travel, {hit:.0} at the hit"), after > 75.0 && after - before > 30.0))
+        },
+    },
+    Defect {
         id: "edge_reversed",
         what: "the back of the blade leads: the weapon's edge mounted the other way",
         seen: true,
-        expect: &["flat_cut"],
+        // At the hit it is a flat cut; through the swing and the follow-through the back leads.
+        expect: &["flat_cut", "edge_trails"],
         advise: false,
         seed: |t, _, _, _, _| {
             if !sword(t) {
