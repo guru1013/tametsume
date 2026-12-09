@@ -42,7 +42,8 @@ hips = 1.0
 arm = 1.0
 neck = 1.0
 arms_out = 0.035
-hand_size = 1.0
+# An anime woman's hand is drawn a little small and a man's big (research_notes/character/benchmark.md).
+hand_size = 0.95
 foot_size = 1.0
 square = 2.2
 
@@ -96,6 +97,7 @@ width = 86
 [[preset]]
 name = "slender"
 base = "standard"
+hand_size = 0.93
 height = 1.57
 heads = 7.5
 hip_joint = 0.557
@@ -189,6 +191,7 @@ length = 98
 [[preset]]
 name = "muscular_male"
 base = "standard"
+hand_size = 1.08
 height = 1.83
 heads = 8.0
 hip_joint = 0.575
@@ -360,6 +363,7 @@ width = 92
 [[preset]]
 name = "slim_male"
 base = "muscular_male"
+hand_size = 1.0
 height = 1.77
 heads = 8.0
 hip_joint = 0.57
@@ -415,6 +419,7 @@ width = 94
 [[preset]]
 name = "tall_model"
 base = "slender"
+hand_size = 0.9
 height = 1.80
 heads = 8.0
 hip_joint = 0.59

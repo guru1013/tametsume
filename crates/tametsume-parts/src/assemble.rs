@@ -17,6 +17,7 @@
 pub mod body;
 pub mod contour;
 pub mod check;
+pub mod hand;
 pub mod pose;
 pub mod vrm;
 
@@ -240,8 +241,15 @@ fn body_surface(
         let d = |v: Vec3| m.distance(p + v) - m.distance(p - v);
         vec3(d(Vec3::X * h), d(Vec3::Y * h), d(Vec3::Z * h)).normalize_or(Vec3::Y)
     };
+    // The arm's cut end lies inside the hand: its skin keeps the forearm's own normals and draws no
+    // outline, or the line would show through the hand's forearm.
+    let cut = hand::arm_cut(j);
     for (&p, w) in soup.p.iter().zip(&weights) {
-        s.push(p, normal(p), vec2(0.75, 0.95), *w);
+        let end = p.x.abs() > cut - 0.006;
+        let v = s.push(p, if end { hand::forearm_normal(&m.lofts[1], p) } else { normal(p) }, vec2(0.75, 0.95), *w);
+        if p.x.abs() > cut - 0.0008 {
+            s.outline[v as usize] = 0.0;
+        }
     }
     for t in &soup.t {
         s.indices.extend(t);
@@ -314,13 +322,14 @@ fn body_surface(
         s.normals[v] = sums[v].normalize_or(Vec3::Y);
     }
 
-    // Fingers.
-    let (fp, fn_, fi, fw) = body::fingers(j);
+    // The hands, wrists and fingers.
+    let hands = hand::hands(j, &m.lofts[1]);
     let base = s.positions.len() as u32;
-    for ((p, n), w) in fp.iter().zip(&fn_).zip(&fw) {
-        s.push(*p, *n, vec2(0.75, 0.95), *w);
+    for (((p, n), w), o) in hands.positions.iter().zip(&hands.normals).zip(&hands.weights).zip(&hands.outline) {
+        let v = s.push(*p, *n, vec2(0.75, 0.95), *w);
+        s.outline[v as usize] = *o;
     }
-    s.indices.extend(fi.iter().map(|i| i + base));
+    s.indices.extend(hands.indices.iter().map(|i| i + base));
     Ok(s)
 }
 

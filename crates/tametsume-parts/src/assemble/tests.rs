@@ -1013,3 +1013,156 @@ fn details() {
         }
     }
 }
+
+// ---- The hands, looked at -------------------------------------------------------------------
+
+/// Finger turns of the right hand for a shape, as the motion tool makes them (`hand.rs`): curl of
+/// each digit, thumb first, and fan. Global turns, carried by the hand's own `wrist`.
+fn right_fingers(rest: &[Vec3; COUNT], wrist: Quat, curl: [f32; 5], spread: f32) -> Vec<(usize, Quat)> {
+    let mut out = Vec::new();
+    for digit in 0..5 {
+        let (base, axis, angles) = if digit == 0 {
+            let along = (rest[body::finger(1, 0, 1)] - rest[body::finger(1, 0, 0)]).normalize();
+            (Quat::IDENTITY, along.cross(vec3(0.0, -0.6, 1.0)).normalize(), [35.0f32, 45.0, 60.0])
+        } else {
+            let fan = [1.0, 0.1, -0.7, -1.5][digit - 1] * spread * 11.0f32;
+            (Quat::from_rotation_y(fan.to_radians()), Vec3::NEG_Z, [80.0, 95.0, 70.0])
+        };
+        let mut total = base;
+        for (k, a) in angles.into_iter().enumerate() {
+            total *= Quat::from_axis_angle(axis, (a * curl[digit]).to_radians());
+            out.push((body::finger(1, digit, k), wrist * total));
+        }
+    }
+    out
+}
+
+/// The right hand's poses: name, wrist turn against the forearm, forearm roll, curl, spread.
+fn hand_poses() -> Vec<(&'static str, Quat, Quat, [f32; 5], f32)> {
+    let d = |a: f32| a.to_radians();
+    let relax = [0.2, 0.18, 0.28, 0.36, 0.44];
+    vec![
+        ("open", Quat::IDENTITY, Quat::IDENTITY, [0.0; 5], 0.1),
+        ("relaxed", Quat::IDENTITY, Quat::IDENTITY, relax, 0.0),
+        ("spread", Quat::IDENTITY, Quat::IDENTITY, [0.0; 5], 1.0),
+        ("fist", Quat::IDENTITY, Quat::IDENTITY, [0.7, 1.0, 1.0, 1.0, 1.0], -0.2),
+        ("grip", Quat::IDENTITY, Quat::IDENTITY, [0.55, 0.82, 0.88, 0.93, 0.95], -0.2),
+        ("flex70", Quat::from_rotation_z(-d(70.0)), Quat::IDENTITY, relax, 0.0),
+        ("extend70", Quat::from_rotation_z(d(70.0)), Quat::IDENTITY, relax, 0.0),
+        ("thumbward40", Quat::from_rotation_y(d(40.0)), Quat::IDENTITY, relax, 0.0),
+        ("littleward40", Quat::from_rotation_y(-d(40.0)), Quat::IDENTITY, relax, 0.0),
+        ("pronate90", Quat::IDENTITY, Quat::from_rotation_x(d(90.0)), relax, 0.0),
+        ("wristroll60", Quat::from_rotation_x(d(60.0)), Quat::IDENTITY, relax, 0.0),
+    ]
+}
+
+/// A one-frame clip of the right hand in pose `i` of `hand_poses`, the arm level.
+fn hand_clip(l: &vrm::Loaded, i: usize) -> Clip {
+    let rest = l.rest().unwrap();
+    let (name, wrist, roll, curl, spread) = hand_poses()[i];
+    let hand = roll * wrist;
+    let mut turns = vec![(body::R_LOWER_ARM, roll), (body::R_HAND, hand)];
+    turns.extend(right_fingers(&rest, hand, curl, spread));
+    let mut clip = clip_of(l, &[&turns[..]]);
+    // The stick of the sheet lies across the palm, as a sword's grip does; only the grip has one.
+    clip.check[0][3..6].copy_from_slice(&(hand * vec3(0.0, 0.26, -0.97).normalize()).to_array());
+    if name != "grip" {
+        clip.check.clear();
+    }
+    clip
+}
+
+#[test]
+#[ignore = "writes pictures of the right hand on a clip: ASSEMBLE_OUT=dir ASSEMBLE_CLIP=file ASSEMBLE_PART=weapon.toml ASSEMBLE_FRAMES=a,b"]
+fn hand_on_clip() {
+    let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let clip = Clip::parse(&std::fs::read_to_string(std::env::var("ASSEMBLE_CLIP").unwrap()).unwrap()).unwrap();
+    let mut s = spec("standard");
+    s.parts = vec![PathBuf::from(std::env::var("ASSEMBLE_PART").unwrap())];
+    let rig = build_rig_mounted(&s, Vec::new(), STEP, Some(&clip)).unwrap();
+    let loaded = through_file(&rig, "hand_on_clip");
+    let rest = loaded.rest().unwrap();
+    let frames: Vec<usize> = std::env::var("ASSEMBLE_FRAMES").unwrap().split(',').map(|f| f.parse().unwrap()).collect();
+    for f in frames {
+        let pose = forward(&rest, &clip, f);
+        let centre = pose.position[body::R_HAND] + pose.rotation[body::R_HAND] * vec3(0.05, 0.0, 0.0);
+        let close = (centre - Vec3::splat(0.08), centre + Vec3::splat(0.08));
+        let mut strip = Image::new(4 * 362, 360, [196, 199, 210]);
+        for (k, view) in [(0.0, 0.0), (60.0, 20.0), (-60.0, 20.0), (180.0, 30.0)].into_iter().enumerate() {
+            strip.blit(&pose::detail_from(&rig, &loaded, &clip, f, close, view, 360, 360).unwrap(), k * 362, 0);
+        }
+        std::fs::write(out.join(format!("clip_f{f}.png")), strip.png().unwrap()).unwrap();
+        // The game's camera: high and far, the whole figure about 150 pixels tall.
+        let all: Vec<Vec3> = loaded.meshes.iter().flat_map(|m| skin_mesh(&rest, &pose, m).0).collect();
+        let (low, high) = all.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), &p| (l.min(p), h.max(p)));
+        let game = pose::detail_from(&rig, &loaded, &clip, f, (low, high), (20.0, 35.0), 120, 180).unwrap();
+        std::fs::write(out.join(format!("game_f{f}.png")), game.png().unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "writes pictures of the hands: ASSEMBLE_OUT=dir [ASSEMBLE_BODY=preset]"]
+fn hand_pictures() {
+    let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let body = std::env::var("ASSEMBLE_BODY").unwrap_or("standard".into());
+    let rig = build_rig(&spec(&body)).unwrap();
+    let loaded = through_file(&rig, &format!("hands_{body}"));
+    let rest = loaded.rest().unwrap();
+    // Back (from above), palm (from below), thumb side (from the front), blade (from behind), tip.
+    let views = [(0.0, 89.0), (0.0, -89.0), (0.0, 0.0), (180.0, 0.0), (-90.0, 0.0)];
+    let size = 220;
+    let poses = hand_poses();
+    let mut grid = Image::new(views.len() * (size + 2), poses.len() * (size + 2), [196, 199, 210]);
+    for (row, (name, ..)) in poses.iter().enumerate() {
+        let clip = hand_clip(&loaded, row);
+        let pose = forward(&rest, &clip, 0);
+        let centre = pose.position[body::R_HAND] + pose.rotation[body::R_HAND] * vec3(0.05, 0.0, 0.0);
+        let focus = (centre - Vec3::splat(0.11), centre + Vec3::splat(0.11));
+        for (column, view) in views.into_iter().enumerate() {
+            let image = pose::detail_from(&rig, &loaded, &clip, 0, focus, view, size, size).unwrap();
+            grid.blit(&image, column * (size + 2), row * (size + 2));
+        }
+        // Close: the back three-quarters from above, the thumb's side, the palm from below.
+        let close = (centre - Vec3::splat(0.075), centre + Vec3::splat(0.075));
+        let mut strip = Image::new(3 * 362, 360, [196, 199, 210]);
+        for (k, view) in [(25.0, 35.0), (-20.0, -10.0), (30.0, -55.0)].into_iter().enumerate() {
+            strip.blit(&pose::detail_from(&rig, &loaded, &clip, 0, close, view, 360, 360).unwrap(), k * 362, 0);
+        }
+        std::fs::write(out.join(format!("{body}_{name}.png")), strip.png().unwrap()).unwrap();
+    }
+    std::fs::write(out.join(format!("{body}_hands.png")), grid.png().unwrap()).unwrap();
+    // The wrist's volume: the skin within 2 cm of the joint, its distance from the forearm and
+    // hand bones (the two segments meeting at the wrist), posed against rest; the 5th percentile.
+    let mesh = loaded.mesh("body").unwrap();
+    let wrist = rest[body::R_HAND];
+    let near: Vec<usize> = (0..mesh.positions.len()).filter(|&i| mesh.positions[i].distance(wrist) < 0.02 && mesh.positions[i].x > 0.0).collect();
+    let bones = |p: Vec3, pose: &pose::Pose| {
+        let seg = |a: Vec3, b: Vec3| {
+            let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+            p.distance(a + (b - a) * t)
+        };
+        seg(pose.position[body::R_LOWER_ARM], pose.position[body::R_HAND]).min(seg(pose.position[body::R_HAND], pose.position[body::finger(1, 2, 0)]))
+    };
+    let mut kept = String::new();
+    for (row, (name, ..)) in poses.iter().enumerate() {
+        let pose = forward(&rest, &hand_clip(&loaded, row), 0);
+        let still = forward(&rest, &clip_of(&loaded, &[&[]]), 0);
+        let (placed, _) = skin_mesh(&rest, &pose, mesh);
+        let mut ratios: Vec<f32> = near.iter().map(|&i| bones(placed[i], &pose) / bones(mesh.positions[i], &still).max(1e-4)).collect();
+        ratios.sort_by(f32::total_cmp);
+        kept += &format!("{name}: wrist skin kept {:.2} (5th percentile), {:.2} least\n", ratios[ratios.len() / 20], ratios[0]);
+    }
+    std::fs::write(out.join(format!("{body}_wrist.txt")), kept).unwrap();
+    let mut all = hand_clip(&loaded, 0);
+    for i in 1..poses.len() {
+        let c = hand_clip(&loaded, i);
+        all.rotations.extend(c.rotations);
+        all.hips.extend(c.hips);
+        all.check.extend(c.check);
+    }
+    let judged = check::posed(&loaded, &all);
+    let text = judged.issues.iter().map(|i| format!("{}: {}\n", i.code, i.message)).collect::<String>();
+    std::fs::write(out.join(format!("{body}_issues.txt")), text + &serde_json::to_string_pretty(&judged.measures).unwrap()).unwrap();
+}
