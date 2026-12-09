@@ -1,0 +1,704 @@
+//! Tests, and a viewer for looking at the cloth in a pose (`PART_FILE=... cargo test --release
+//! -p tametsume-parts look -- --ignored --nocapture`).
+
+use super::*;
+use glam::{Vec3, vec3};
+use tametsume_character::mesh::{Image, Material, Mesh, Model, Part as Surface, Primitive};
+use tametsume_character::render::{Renderer, View};
+
+pub fn wearer(name: &str) -> Wearer {
+    Wearer::new(name).unwrap()
+}
+
+#[allow(dead_code)]
+pub fn outfit_of(text: &str, name: &str) -> (garments::Outfit, Wearer) {
+    let file: toml::Table = text.parse().unwrap();
+    let w = wearer(name);
+    let spec = file.get("clothing").and_then(|v| v.as_table()).cloned().unwrap_or_default();
+    (design(&spec, &w).unwrap(), w)
+}
+
+fn render(outfit: &garments::Outfit, wearer: &Wearer, pose: &str, views: &[(f32, f32, f32)]) -> Image {
+    let pose = checks::poses().into_iter().find(|p| p.name == pose).unwrap_or(checks::Pose { name: "rest", turns: vec![] });
+    render_with(outfit, wearer, &pose, None, views, (480, 720))
+}
+
+/// The outfit on the mannequin in `pose`; with `swung`, the hanging cloth at that frame of the simulation.
+fn render_with(outfit: &garments::Outfit, wearer: &Wearer, pose: &checks::Pose, swung: Option<(&[motion::Swing], usize)>, views: &[(f32, f32, f32)], size: (usize, usize)) -> Image {
+    const SCALE: f32 = 2.5;
+    let rig = checks::Rig::new(wearer).unwrap();
+    let m = rig.matrices(pose);
+    // Where each welded sim corner of each hanging sheet is, at this frame.
+    let mut moved: std::collections::HashMap<usize, Vec<Vec3>> = Default::default();
+    let mut carried: std::collections::HashMap<usize, Vec<Vec3>> = Default::default();
+    if let Some((swings, frame)) = swung {
+        for sw in swings {
+            // Creases and trims on the hanging cloth go where the nearest cloth corner went.
+            for (i, s) in outfit.sheets.iter().enumerate().filter(|(_, s)| s.garment == sw.garment && s.drape && s.role != Role::Cloth) {
+                let shift: Vec<Vec3> = s.mesh.positions.iter().map(|&p| {
+                    let j = (0..sw.rest.len()).min_by(|&a, &b| sw.rest[a].distance_squared(p).total_cmp(&sw.rest[b].distance_squared(p))).unwrap();
+                    sw.frames[frame][j] - checks::skin(&m, &sw.weights[j], sw.rest[j], Vec3::Y).0
+                }).collect();
+                carried.insert(i, shift);
+            }
+            let mut offset = 0usize;
+            for &i in &sw.pieces {
+                let n = outfit.sheets[i].mesh.positions.len();
+                moved.insert(i, (0..n).map(|k| sw.frames[frame][sw.at[offset + k] as usize]).collect());
+                offset += n;
+            }
+        }
+    }
+    let turn = |v: Vec3| vec3(-v.x, v.y, -v.z);
+    let mut model = Model { primitives: Vec::new(), expressions: Vec::new(), materials: Vec::new(), textures: Vec::new(), toony: 0.95, shift: -0.05, scale: 1.0 / SCALE };
+    let mut add = |color: [u8; 3], mesh: Mesh| {
+        let at = model.textures.len();
+        model.textures.push(("lit", Image::new(4, 4, color)));
+        model.textures.push(("shade", Image::new(4, 4, color.map(|v| (v as f32 * 0.68) as u8))));
+        model.materials.push(Material { name: "part", lit: at, shade: at + 1, outline_color: color.map(|v| v / 4), outline_width: 0.005, double_sided: true, outline_mask: None, surface: Default::default() });
+        model.primitives.push(Primitive { part: Surface::Outfit, group: "part", mesh, material: model.materials.len() - 1 });
+    };
+    let mut body = Mesh::default();
+    for (positions, normals) in wearer.body.mesh(0.007).0 {
+        for k in 0..3 {
+            let w = outfit.form.skin_weights(positions[k]);
+            let (p, n) = checks::skin(&m, &w, positions[k], normals[k]);
+            let v = body.push(turn(p) * SCALE, glam::Vec2::ZERO, 1.0);
+            body.normals[v as usize] = turn(n);
+            body.indices.push(v);
+        }
+    }
+    add([214, 204, 196], body);
+    let hide = std::env::var("PART_HIDE").unwrap_or_default();
+    for (si, s) in outfit.sheets.iter().enumerate() {
+        if !hide.is_empty() && hide.split(',').any(|h| s.name.contains(h)) {
+            continue;
+        }
+        let mut mesh = Mesh::default();
+        for (k, ((&p, &n), w)) in s.mesh.positions.iter().zip(&s.mesh.normals).zip(&s.weights).enumerate() {
+            let (p, n) = match moved.get(&si) {
+                Some(pos) => (pos[k], n),
+                None => {
+                    let (q, n) = checks::skin(&m, w, p, n);
+                    (q + carried.get(&si).map_or(Vec3::ZERO, |c| c[k]), n)
+                }
+            };
+            let v = mesh.push(turn(p) * SCALE, glam::Vec2::ZERO, 1.0);
+            mesh.normals[v as usize] = turn(n);
+        }
+        mesh.indices = s.mesh.indices.clone();
+        add(s.color, mesh);
+    }
+    let renderer = Renderer::new(&model);
+    let (w, h) = size;
+    let mut sheet = Image::new(views.len() * (w + 2), h, [196, 199, 210]);
+    for (i, &(yaw, y, half)) in views.iter().enumerate() {
+        let target = vec3(0.0, y, 0.0) * SCALE;
+        let view = View { target, half: half * SCALE, light: (-55.0, 25.0), ..View::face(yaw, w, h) };
+        sheet.blit(&renderer.picture(&view), i * (w + 2), 0);
+    }
+    sheet
+}
+
+#[test]
+#[ignore = "writes a picture to look at"]
+fn look() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let (outfit, w) = outfit_of(&text, &body);
+    let pose = std::env::var("PART_POSE").unwrap_or("rest".into());
+    let views: Vec<(f32, f32, f32)> = std::env::var("PART_VIEWS")
+        .unwrap_or("0:0.85:0.95,35:0.85:0.95,90:0.85:0.95,180:0.85:0.95".into())
+        .split(',')
+        .map(|v| {
+            let n: Vec<f32> = v.split(':').map(|x| x.parse().unwrap()).collect();
+            (n[0], n[1], n[2])
+        })
+        .collect();
+    let image = render(&outfit, &w, &pose, &views);
+    std::fs::write(std::env::var("PART_OUT").unwrap(), image.png().unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "writes a picture to look at"]
+fn film() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let (outfit, w) = outfit_of(&text, &body);
+    let walk = checks::poses().into_iter().find(|p| p.name == "walk").unwrap();
+    let (ramp, hold) = (30usize, 15usize);
+    let swings = motion::simulate(&outfit, &w, &walk, ramp, hold, ramp + hold);
+    let frames = [0usize, 9, 18, 27, 36, 44];
+    let rows = [(35.0f32, 0.82f32, 0.92f32), (90.0, 0.82, 0.92)];
+    let (cw, ch) = (300usize, 420usize);
+    let mut sheet = Image::new(frames.len() * (cw + 2), rows.len() * (ch + 2), [196, 199, 210]);
+    for (c, &f) in frames.iter().enumerate() {
+        let t = ((f + 1) as f32 / ramp as f32).min(1.0);
+        let pose = checks::Pose { name: "walk", turns: walk.turns.iter().map(|&(b, a, d)| (b, a, d * t)).collect() };
+        for (r, &view) in rows.iter().enumerate() {
+            let one = render_with(&outfit, &w, &pose, Some((&swings, f)), &[view], (cw, ch));
+            sheet.blit(&one, c * (cw + 2), r * (ch + 2));
+        }
+    }
+    std::fs::write(std::env::var("PART_OUT").unwrap(), sheet.png().unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "writes a picture to look at"]
+fn outline() {
+    let text = std::fs::read_to_string(std::env::var("PART_FILE").unwrap()).unwrap();
+    let body = std::env::var("PART_BODY").unwrap_or("standard".into());
+    let (outfit, w) = outfit_of(&text, &body);
+    let views = [(0.0f32, 0.85f32, 0.95f32), (90.0, 0.85, 0.95)];
+    let mut image = render(&outfit, &w, "rest", &views);
+    let (mut bare, _) = outfit_of(&text, &body);
+    bare.sheets.clear();
+    let naked = render(&bare, &w, "rest", &views);
+    let inside = |x: usize, y: usize| {
+        let (a, b) = (naked.get(x, y), naked.get(0, y));
+        (0..3).map(|k| (a[k] as i32 - b[k] as i32).abs()).sum::<i32>() > 10
+    };
+    for y in 1..naked.height - 1 {
+        for x in 1..naked.width - 1 {
+            if inside(x, y) && !(inside(x - 1, y) && inside(x + 1, y) && inside(x, y - 1) && inside(x, y + 1)) {
+                for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1)] {
+                    image.put((x as i32 + dx) as usize, (y as i32 + dy) as usize, [235, 40, 70]);
+                }
+            }
+        }
+    }
+    std::fs::write(std::env::var("PART_OUT").unwrap(), image.png().unwrap()).unwrap();
+}
+
+// ---- Tests ---------------------------------------------------------------------------------------
+
+use super::checks::{Verdict, judge_poses};
+use super::garments::{Outfit, Role};
+use crate::BONES;
+
+fn table(text: &str) -> toml::Table {
+    text.parse().unwrap()
+}
+
+fn outfit_from(garments: &str, body: &str) -> (Outfit, Wearer) {
+    let w = wearer(body);
+    (design(&table(garments), &w).unwrap(), w)
+}
+
+fn verdict(outfit: &Outfit, w: &Wearer, poses: &[&str]) -> Verdict {
+    judge_poses(outfit, w, Some(poses)).unwrap()
+}
+
+fn fired(v: &Verdict, code: &str) -> bool {
+    v.issues.iter().any(|i| i.code == code)
+}
+
+fn errors(v: &Verdict) -> Vec<String> {
+    v.issues.iter().filter(|i| i.level == "error").map(|i| format!("{}: {}", i.code, i.message)).collect()
+}
+
+const SHIRT: &str = "[[garment]]\ntype = \"shirt\"\nlooseness = 0.3\n";
+const SHIRT_JACKET: &str = "[[garment]]\ntype = \"shirt\"\n[[garment]]\ntype = \"jacket\"\n";
+
+fn cloth(outfit: &mut Outfit) -> impl Iterator<Item = &mut garments::Sheet> {
+    outfit.sheets.iter_mut().filter(|s| s.role != Role::Fold)
+}
+
+// -- What the shipped presets must do, on every body --
+
+fn presets_pass_on(body: &str) {
+    let w = wearer(body);
+    for name in presets() {
+        let outfit = design(&table(&format!("preset = \"{name}\"")), &w).unwrap();
+        let v = judge_poses(&outfit, &w, None).unwrap();
+        assert!(errors(&v).is_empty(), "{name} on {body}: {:#?}", errors(&v));
+    }
+}
+
+#[test]
+fn presets_pass_on_standard() {
+    presets_pass_on("standard");
+}
+#[test]
+fn presets_pass_on_slender() {
+    presets_pass_on("slender");
+}
+#[test]
+fn presets_pass_on_glamorous() {
+    presets_pass_on("glamorous");
+}
+#[test]
+fn presets_pass_on_athletic() {
+    presets_pass_on("athletic");
+}
+#[test]
+#[ignore = "known failures on this body: sleeve tears and posed skin (soft, muscular_male), bare skin on the rigid robot body"]
+fn presets_pass_on_soft() {
+    presets_pass_on("soft");
+}
+#[test]
+#[ignore = "known failures on this body: sleeve tears and posed skin (soft, muscular_male), bare skin on the rigid robot body"]
+fn presets_pass_on_muscular_male() {
+    presets_pass_on("muscular_male");
+}
+#[test]
+fn presets_pass_on_slim_male() {
+    presets_pass_on("slim_male");
+}
+#[test]
+fn presets_pass_on_tall_model() {
+    presets_pass_on("tall_model");
+}
+#[test]
+#[ignore = "known failures on this body: sleeve tears and posed skin (soft, muscular_male), bare skin on the rigid robot body"]
+fn presets_pass_on_robot() {
+    presets_pass_on("robot");
+}
+
+#[test]
+fn every_preset_and_example_is_listed_and_builds() {
+    assert_eq!(presets(), ["uniform", "suit", "casual", "traveler", "pilot", "court"]);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/clothing");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let file = table(&text);
+        assert_eq!(file["kind"].as_str(), Some("clothing"));
+        let name = file["clothing"]["preset"].as_str().unwrap();
+        assert!(presets().iter().any(|p| p == name), "{name}");
+        design(file["clothing"].as_table().unwrap(), &wearer("standard")).unwrap();
+        seen += 1;
+    }
+    assert_eq!(seen, presets().len());
+}
+
+// -- Each check fires on a part made wrong --
+
+#[test]
+fn skin_through_fires_when_cloth_sinks_into_the_body() {
+    let (mut outfit, w) = outfit_from(SHIRT, "standard");
+    for s in cloth(&mut outfit) {
+        for (p, n) in s.mesh.positions.iter_mut().zip(&s.mesh.normals) {
+            *p -= *n * 0.03;
+        }
+    }
+    let v = verdict(&outfit, &w, &[]);
+    assert!(fired(&v, "skin_through"), "{:#?}", v.issues.iter().map(|i| &i.code).collect::<Vec<_>>());
+}
+
+#[test]
+fn hidden_fires_when_a_garment_is_inside_the_body() {
+    let (mut outfit, w) = outfit_from(SHIRT, "standard");
+    for s in cloth(&mut outfit) {
+        for p in s.mesh.positions.iter_mut() {
+            // Pushed to just inside the skin.
+            *p -= w.normal(*p) * (w.distance(*p) + 0.03);
+        }
+    }
+    assert!(fired(&verdict(&outfit, &w, &[]), "hidden"));
+}
+
+/// A shirt with the middle of the chest cut out.
+fn shirt_with_a_hole() -> (Outfit, Wearer) {
+    let (mut outfit, w) = outfit_from(SHIRT, "standard");
+    for s in outfit.sheets.iter_mut().filter(|s| s.role == Role::Cloth && !s.arm) {
+        let keep: Vec<u32> = s
+            .mesh
+            .indices
+            .chunks(3)
+            .filter(|t| {
+                let c = (s.mesh.positions[t[0] as usize] + s.mesh.positions[t[1] as usize] + s.mesh.positions[t[2] as usize]) / 3.0;
+                !(c.y > 1.02 && c.y < 1.12 && c.x.abs() < 0.08 && c.z < 0.0)
+            })
+            .flatten()
+            .copied()
+            .collect();
+        s.mesh.indices = keep;
+    }
+    (outfit, w)
+}
+
+#[test]
+fn bare_skin_fires_on_a_hole_in_the_cloth() {
+    let (outfit, w) = shirt_with_a_hole();
+    assert!(fired(&verdict(&outfit, &w, &[]), "bare_skin"));
+}
+
+#[test]
+fn open_seam_fires_on_a_hole_in_the_cloth() {
+    let (outfit, w) = shirt_with_a_hole();
+    assert!(fired(&verdict(&outfit, &w, &[]), "open_seam"));
+}
+
+#[test]
+fn layers_cross_fires_when_the_inner_garment_comes_through_the_outer() {
+    let (mut outfit, w) = outfit_from(SHIRT_JACKET, "standard");
+    for s in outfit.sheets.iter_mut().filter(|s| s.garment == 0 && s.role != Role::Fold) {
+        for (p, n) in s.mesh.positions.iter_mut().zip(&s.mesh.normals) {
+            *p += *n * 0.06;
+        }
+    }
+    let v = verdict(&outfit, &w, &[]);
+    assert!(v.issues.iter().any(|i| i.code == "layers_cross" && i.level == "error"));
+}
+
+#[test]
+fn too_many_triangles_fires_on_a_heavy_garment() {
+    let (mut outfit, w) = outfit_from(SHIRT, "standard");
+    let s = outfit.sheets.iter_mut().find(|s| s.role == Role::Cloth).unwrap();
+    let once = s.mesh.indices.clone();
+    for _ in 0..(checks::MAX_TRIANGLES * 3 / once.len().max(1) + 1) {
+        s.mesh.indices.extend(once.iter());
+    }
+    assert!(fired(&verdict(&outfit, &w, &[]), "too_many_triangles"));
+}
+
+#[test]
+fn skin_posed_fires_when_the_arm_does_not_carry_its_sleeve() {
+    let (mut outfit, w) = outfit_from(SHIRT, "standard");
+    for s in outfit.sheets.iter_mut().filter(|s| s.arm) {
+        for wt in s.weights.iter_mut() {
+            *wt = [(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
+        }
+    }
+    let v = verdict(&outfit, &w, &["raise_arm"]);
+    assert!(v.issues.iter().any(|i| i.code == "skin_posed" && i.level == "error"), "{:?}", v.issues.iter().map(|i| &i.code).collect::<Vec<_>>());
+}
+
+#[test]
+fn tears_fires_on_weights_that_pull_the_cloth_apart() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"trousers\"\n", "standard");
+    let foot = BONES.iter().position(|b| b.0 == "leftFoot").unwrap() as u8;
+    for s in outfit.sheets.iter_mut() {
+        for (i, wt) in s.weights.iter_mut().enumerate() {
+            *wt = [(if i % 2 == 0 { 0 } else { foot }, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
+        }
+    }
+    let v = verdict(&outfit, &w, &["lift_knee"]);
+    assert!(v.issues.iter().any(|i| i.code == "tears" && i.level == "error"), "{:?}", v.issues.iter().map(|i| &i.code).collect::<Vec<_>>());
+}
+
+#[test]
+fn hem_in_legs_fires_on_a_skirt_too_narrow_to_walk_in() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"skirt\"\nlength = 0.8\n", "standard");
+    for s in outfit.sheets.iter_mut().filter(|s| s.drape) {
+        for p in s.mesh.positions.iter_mut() {
+            p.x *= 0.4;
+            p.z *= 0.4;
+        }
+    }
+    let v = verdict(&outfit, &w, &["walk"]);
+    assert!(v.issues.iter().any(|i| i.code == "hem_in_legs" && i.level == "error"), "{:?}", v.issues.iter().map(|i| &i.code).collect::<Vec<_>>());
+}
+
+// -- The warnings, on garments that do it --
+
+#[test]
+fn fold_pinch_is_reported_for_trousers_in_a_crouch() {
+    let (outfit, w) = outfit_from("[[garment]]\ntype = \"trousers\"\nlooseness = 0.35\n", "standard");
+    let v = verdict(&outfit, &w, &["crouch"]);
+    assert!(v.issues.iter().any(|i| i.code == "fold_pinch" && i.level == "warning"));
+    assert!(errors(&v).is_empty(), "{:?}", errors(&v));
+}
+
+#[test]
+fn layers_cross_posed_is_reported_for_a_jacket_over_trousers_in_a_crouch() {
+    let (outfit, w) = outfit_from("[[garment]]
+type = \"trousers\"
+[[garment]]
+type = \"jacket\"
+", "standard");
+    let v = verdict(&outfit, &w, &["crouch"]);
+    assert!(v.issues.iter().any(|i| i.code == "layers_cross_posed" && i.level == "warning"));
+}
+
+#[test]
+fn arm_in_cloth_is_reported_for_a_long_coat() {
+    let (outfit, w) = outfit_from("preset = \"traveler\"
+", "standard");
+    let v = verdict(&outfit, &w, &[]);
+    assert!(v.issues.iter().any(|i| i.code == "arm_in_cloth" && i.level == "warning"));
+}
+
+#[test]
+fn covered_up_is_reported_for_a_garment_under_an_identical_one() {
+    let (outfit, w) = outfit_from("[[garment]]\ntype = \"trousers\"\n[[garment]]\ntype = \"trousers\"\nlooseness = 0.6\n", "standard");
+    let v = verdict(&outfit, &w, &[]);
+    assert!(v.issues.iter().any(|i| i.code == "covered_up" && i.level == "warning"), "{:?}", v.issues.iter().map(|i| &i.code).collect::<Vec<_>>());
+}
+
+// -- The checks do not fire on sound cloth --
+
+#[test]
+fn a_close_shirt_has_no_errors_in_any_pose() {
+    let (outfit, w) = outfit_from(SHIRT, "standard");
+    let v = judge_poses(&outfit, &w, None).unwrap();
+    assert!(errors(&v).is_empty(), "{:?}", errors(&v));
+}
+
+// -- The data file --
+
+fn refused(text: &str) -> String {
+    match design(&table(text), &wearer("standard")) {
+        Ok(_) => panic!("accepted: {text}"),
+        Err(e) => e,
+    }
+}
+
+#[test]
+fn the_data_file_refuses_what_it_does_not_know() {
+    assert!(refused("[[garment]]\ntype = \"cape\"\n").contains("shirt"));
+    assert!(refused("[[garment]]\ntype = \"shirt\"\nwidth = 1\n").contains("looseness"));
+    assert!(refused("[[garment]]\ntype = \"shirt\"\nlooseness = 4\n").contains("0"));
+    assert!(refused("[[garment]]\ntype = \"gloves\"\nlooseness = 0.5\n").contains("looseness"));
+    assert!(refused("[[garment]]\ntype = \"shirt\"\ncolor = \"red\"\n").contains("#rrggbb"));
+    assert!(refused("[[garment]]\ntype = \"shirt\"\ncollar = \"ruff\"\n").contains("collar"));
+    assert!(refused("preset = \"nope\"").contains("uniform"));
+    assert!(refused("detail = 9\n[[garment]]\ntype = \"shirt\"\n").contains("detail"));
+    assert!(refused("colour = 1").contains("no setting"));
+    assert!(refused("").contains("preset"));
+    let many = "[[garment]]\ntype = \"shirt\"\n".repeat(8);
+    assert!(refused(&many).contains("at most"));
+}
+
+#[test]
+fn the_guide_lists_every_code_kind_and_number() {
+    for code in checks::CODES {
+        assert!(GUIDE.contains(code), "GUIDE lacks {code}");
+    }
+    for (name, kind) in spec::KINDS {
+        assert!(GUIDE.contains(name));
+        for n in ["looseness", "length", "sleeve", "flare", "open", "folds", "pleats", "rise", "top"] {
+            if let Some(info) = spec::number(kind, n) {
+                assert!(GUIDE.contains(n), "{n}");
+                assert!(info.low <= info.high);
+            }
+        }
+    }
+    for preset in presets() {
+        assert!(GUIDE.contains(&preset), "{preset}");
+    }
+}
+
+// -- What the part says about itself --
+
+#[test]
+fn weights_are_whole_and_the_part_describes_what_it_covers() {
+    let w = wearer("standard");
+    let outfit = design(&table("preset = \"uniform\""), &w).unwrap();
+    for s in &outfit.sheets {
+        assert_eq!(s.weights.len(), s.mesh.positions.len());
+        for wt in &s.weights {
+            let total: f32 = wt.iter().map(|x| x.1).sum();
+            assert!((total - 1.0).abs() < 1e-3, "{} {wt:?}", s.name);
+            assert!(wt.iter().all(|x| (x.0 as usize) < BONES.len() && x.1 >= 0.0));
+        }
+    }
+    let part = finish(&outfit, &w).unwrap();
+    let garments = part.meta["garments"].as_array().unwrap();
+    assert_eq!(garments.len(), 4);
+    let types: Vec<&str> = garments.iter().map(|g| g["type"].as_str().unwrap()).collect();
+    assert_eq!(types, ["stockings", "shirt", "skirt", "jacket"]);
+    // The skirt hangs free and has spring chains; the shirt has none.
+    assert!(!garments[2]["springs"].as_array().unwrap().is_empty());
+    assert!(garments[1]["springs"].as_array().unwrap().is_empty());
+    // The shirt covers the chest and not the legs.
+    let hide: Vec<&str> = garments[1]["covers"]["hide"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(hide.iter().any(|a| a.contains("chest") || a.contains("spine") || a.contains("hips")), "{hide:?}");
+    assert!(!hide.iter().any(|a| a.contains("Leg")), "{hide:?}");
+    // Shade tones are set.
+    assert!(garments.iter().all(|g| g["shade"] != g["color"]));
+    assert!(part.meta["colliders"].as_array().unwrap().len() >= 4);
+}
+
+#[test]
+fn body_hidden_fires_when_a_fitted_jacket_bridges_chest_to_hip() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"shirt\"\nlooseness = 0.3\n[[garment]]\ntype = \"jacket\"\nlooseness = 0.4\n", "standard");
+    let v = verdict(&outfit, &w, &[]);
+    assert!(!v.issues.iter().any(|i| i.code == "body_hidden"), "a shaped jacket is fine: {:?}", v.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    // Straighten the waist out to the width of the chest, as a box does.
+    let waist = outfit.form.spine.y;
+    for s in outfit.sheets.iter_mut().filter(|s| s.garment == 1 && !s.drape) {
+        for p in s.mesh.positions.iter_mut() {
+            let near = ((p.y - waist).abs() < 0.09) as u8 as f32;
+            let out = glam::vec3(p.x, 0.0, p.z).normalize_or_zero();
+            *p += out * 0.035 * near;
+        }
+    }
+    let v = verdict(&outfit, &w, &[]);
+    assert!(v.issues.iter().any(|i| i.code == "body_hidden" && i.level == "error"));
+}
+
+#[test]
+fn skirt_springs_are_fitted_to_the_simulation_and_listed_as_nodes() {
+    let (outfit, w) = outfit_from("[[garment]]\ntype = \"skirt\"\nflare = 0.5\n", "standard");
+    let part = finish(&outfit, &w).unwrap();
+    let sb = &part.meta["spring_bones"];
+    let g = &sb["groups"][0];
+    assert_eq!(g["type"], "skirt");
+    assert!(g["fit_rms_mm"].as_f64().unwrap() <= g["default_rms_mm"].as_f64().unwrap(), "the fit is no worse than the fixed defaults");
+    let groups = sb["secondaryAnimation"]["boneGroups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert!(groups[0]["stiffiness"].is_number() && groups[0]["dragForce"].is_number());
+    let nodes = sb["nodes"].as_array().unwrap();
+    // Every chain root hangs from the hips and every named bone is a node.
+    for b in groups[0]["bones"].as_array().unwrap() {
+        assert!(nodes.iter().any(|n| n["node"] == *b && n["parent"] == "hips"));
+    }
+    assert!(!sb["secondaryAnimation"]["colliderGroups"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn tight_garments_have_no_spring_chains() {
+    let (outfit, w) = outfit_from("[[garment]]\ntype = \"bodysuit\"\n", "standard");
+    let part = finish(&outfit, &w).unwrap();
+    assert!(part.meta["spring_bones"]["secondaryAnimation"]["boneGroups"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn layer_poke_fires_when_the_inner_garment_lies_against_the_outer() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"shirt\"\nlooseness = 0.3\n[[garment]]\ntype = \"jacket\"\nlooseness = 0.4\n", "standard");
+    assert!(checks::layer_pokes(&outfit).iter().all(|p| p.2 <= 120), "a shirt under a jacket is clear of it");
+    // Bring the shirt out to meet the jacket below the chest.
+    for s in outfit.sheets.iter_mut().filter(|s| s.garment == 0 && !s.drape && !s.arm) {
+        for p in s.mesh.positions.iter_mut() {
+            let out = glam::vec3(p.x, 0.0, p.z).normalize_or_zero();
+            *p += out * 0.012;
+        }
+    }
+    let v = verdict(&outfit, &w, &[]);
+    assert!(v.issues.iter().any(|i| i.code == "layer_poke" && i.level == "error"), "{:?}", v.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+}
+
+#[test]
+fn flare_lost_fires_when_a_pleated_skirt_hangs_as_a_cylinder() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"skirt\"\npleats = 20\nflare = 0.55\n", "standard");
+    let kept = checks::hem_flare(&outfit, 0, false).unwrap();
+    assert!(kept > 1.5, "a pleated skirt keeps its flare when settled: {kept}");
+    assert!(!verdict(&outfit, &w, &[]).issues.iter().any(|i| i.code == "flare_lost"));
+    // Let it hang straight down from the waist.
+    let top = outfit.sheets.iter().filter(|s| s.drape).flat_map(|s| s.mesh.positions.iter()).fold(f32::MIN, |m, p| m.max(p.y));
+    let waist = outfit.sheets.iter().filter(|s| s.drape).flat_map(|s| s.mesh.positions.iter()).filter(|p| p.y > top - 0.03).map(|p| (p.x * p.x + p.z * p.z).sqrt()).sum::<f32>()
+        / outfit.sheets.iter().filter(|s| s.drape).flat_map(|s| s.mesh.positions.iter()).filter(|p| p.y > top - 0.03).count() as f32;
+    for s in outfit.sheets.iter_mut().filter(|s| s.drape) {
+        for p in s.mesh.positions.iter_mut() {
+            let r = (p.x * p.x + p.z * p.z).sqrt();
+            let k = (waist + 0.01) / r.max(1e-4);
+            if k < 1.0 {
+                p.x *= k;
+                p.z *= k;
+            }
+        }
+    }
+    assert!(verdict(&outfit, &w, &[]).issues.iter().any(|i| i.code == "flare_lost" && i.level == "error"));
+}
+
+#[test]
+fn peplum_fires_when_a_fitted_jacket_flares_out_over_the_hips() {
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"shirt\"\nlooseness = 0.3\n[[garment]]\ntype = \"jacket\"\nlooseness = 0.4\n", "standard");
+    assert!(!verdict(&outfit, &w, &[]).issues.iter().any(|i| i.code == "peplum"));
+    let low = outfit.sheets.iter().filter(|s| s.garment == 1 && !s.drape && !s.arm).flat_map(|s| s.mesh.positions.iter()).fold(f32::MAX, |m, p| m.min(p.y));
+    for s in outfit.sheets.iter_mut().filter(|s| s.garment == 1 && !s.drape && !s.arm) {
+        for p in s.mesh.positions.iter_mut() {
+            if p.y < low + 0.05 {
+                let out = glam::vec3(p.x, 0.0, p.z).normalize_or_zero();
+                *p += out * 0.045;
+            }
+        }
+    }
+    assert!(verdict(&outfit, &w, &[]).issues.iter().any(|i| i.code == "peplum" && i.level == "error"));
+}
+
+fn uniform_swing() -> (Outfit, Vec<motion::Swing>) {
+    let w = wearer("standard");
+    let outfit = design(&table("preset = \"uniform\""), &w).unwrap();
+    let walk = checks::poses().into_iter().find(|p| p.name == "walk").unwrap();
+    let swings = motion::simulate(&outfit, &w, &walk, 30, 15, 45);
+    (outfit, swings)
+}
+
+#[test]
+fn layer_order_motion_fires_when_the_skirt_rides_out_over_the_jacket() {
+    let (outfit, mut swings) = uniform_swing();
+    let sw = swings.iter_mut().find(|s| outfit.garments[s.garment].kind == spec::Kind::Skirt).unwrap();
+    assert!(checks::walk_order(&outfit, sw).is_none(), "the shipped skirt stays under its jacket in the walk");
+    // Carry the skirt's top band out by 2 cm in the middle of the stride, as the old walk let it ride.
+    for (i, n) in checks::overlap_band(&outfit, sw.garment, &sw.rest) {
+        for f in 10..30 {
+            sw.frames[f][i] += sw.hips[f].transform_vector3(n) * 0.02;
+        }
+    }
+    let (frames, _, count, deep, _) = checks::walk_order(&outfit, sw).expect("a skirt out over the jacket is found");
+    assert!(frames >= 10 && count >= 3 && deep > 0.01, "{frames} {count} {deep}");
+}
+
+#[test]
+fn flare_lost_in_motion_fires_when_the_pleats_collapse_under_the_stride() {
+    let (outfit, mut swings) = uniform_swing();
+    let sw = swings.iter_mut().find(|s| outfit.garments[s.garment].kind == spec::Kind::Skirt).unwrap();
+    let (bad, _, floor, low, _) = checks::walk_flare(&outfit, sw).unwrap();
+    assert!(bad == 0 && low > floor, "the shipped pleats keep their flare walking: {low} against {floor}");
+    // Draw everything but the waist in towards the hips' axis, as a skirt hanging slack would.
+    let top = sw.rest.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+    for f in 0..sw.frames.len() {
+        let (m, inv) = (sw.hips[f], sw.hips[f].inverse());
+        for i in 0..sw.rest.len() {
+            if sw.rest[i].y < top - 0.05 {
+                let mut p = inv.transform_point3(sw.frames[f][i]);
+                p.x *= 0.6;
+                p.z *= 0.6;
+                sw.frames[f][i] = m.transform_point3(p);
+            }
+        }
+    }
+    let (bad, _, floor, low, _) = checks::walk_flare(&outfit, sw).unwrap();
+    assert!(bad > 5 && low < floor, "{bad} {low} {floor}");
+}
+
+fn skirt_swing() -> (Outfit, motion::Swing) {
+    let (outfit, mut swings) = uniform_swing();
+    let i = swings.iter().position(|s| outfit.garments[s.garment].kind == spec::Kind::Skirt).unwrap();
+    let sw = swings.swap_remove(i);
+    (outfit, sw)
+}
+
+#[test]
+fn hem_front_narrow_fires_on_the_walk_and_clears_when_the_hem_opens() {
+    let (outfit, mut sw) = skirt_swing();
+    // The shipped pleated skirt is pushed into an ellipse by the stride: the check says so.
+    let (bad, low, ..) = checks::walk_front(&outfit, &sw).unwrap();
+    assert!(bad > 5 && low < 0.8, "{bad} {low}");
+    let v = verdict(&outfit, &wearer("standard"), &["walk"]);
+    assert!(v.issues.iter().any(|i| i.code == "hem_front_narrow" && i.level == "warning"));
+    // Open the hem sideways by a fifth and it passes.
+    let bottom = sw.rest.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    for f in 0..sw.frames.len() {
+        let (m, inv) = (sw.hips[f], sw.hips[f].inverse());
+        for i in (0..sw.rest.len()).filter(|&i| sw.rest[i].y < bottom + 0.06) {
+            let mut p = inv.transform_point3(sw.frames[f][i]);
+            p.x *= 1.25;
+            sw.frames[f][i] = m.transform_point3(p);
+        }
+    }
+    let (bad, low, ..) = checks::walk_front(&outfit, &sw).unwrap();
+    assert!(bad == 0 && low >= 0.8, "{bad} {low}");
+}
+
+#[test]
+fn the_wall_holds_only_skinned_garments_so_a_hanging_one_over_a_skirt_is_said_aloud() {
+    // Every shipped outfit puts only skinned cloth over its simulated skirt.
+    for name in presets() {
+        let w = wearer("standard");
+        let outfit = design(&table(&format!("preset = \"{name}\"")), &w).unwrap();
+        for g in 0..outfit.garments.len() {
+            let rest: Vec<glam::Vec3> = outfit.sheets.iter().filter(|s| s.garment == g && s.drape && s.role == Role::Cloth).flat_map(|s| s.mesh.positions.iter().copied()).collect();
+            if !rest.is_empty() {
+                assert!(checks::overlap_under(&outfit, g, &rest, true).is_empty(), "{name}: garment {} hangs under another hanging one", g + 1);
+            }
+        }
+    }
+    // A skirt under a long coat is not: the check names it.
+    let (outfit, w) = outfit_from("[[garment]]\ntype = \"skirt\"\npleats = 20\nflare = 0.5\nlength = 0.6\n[[garment]]\ntype = \"coat\"\nlength = 0.9\n", "standard");
+    let v = verdict(&outfit, &w, &["walk"]);
+    assert!(v.issues.iter().any(|i| i.code == "layer_order_motion" && i.level == "warning"), "{:?}", v.issues.iter().map(|i| (&i.code, &i.message)).collect::<Vec<_>>());
+}

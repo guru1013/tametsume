@@ -1,0 +1,396 @@
+//! What the garments are fitted to: the wearer's skin as separate distance fields (trunk with
+//! legs, one arm, one leg), the places on it, and the skin weights a posed figure moves by.
+
+use crate::Wearer;
+use glam::{Vec3, vec3};
+use tametsume_character::figure::Loft;
+
+pub const HIPS: u8 = 0;
+pub const SPINE: u8 = 1;
+pub const CHEST: u8 = 2;
+pub const NECK: u8 = 3;
+pub const HEAD: u8 = 4;
+/// Left bones of the arm and leg; the right ones follow at a fixed distance.
+pub const UPPER_ARM: u8 = 5;
+pub const LOWER_ARM: u8 = 6;
+pub const HAND: u8 = 7;
+pub const UPPER_LEG: u8 = 11;
+pub const LOWER_LEG: u8 = 12;
+pub const FOOT: u8 = 13;
+pub const TOES: u8 = 14;
+
+pub fn mirrored_bone(b: u8) -> u8 {
+    match b {
+        5..=7 => b + 3,
+        8..=10 => b - 3,
+        11..=14 => b + 4,
+        15..=18 => b - 4,
+        _ => b,
+    }
+}
+
+pub type Weights = [(u8, f32); 4];
+
+pub fn smooth(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub fn smin(a: f32, b: f32, k: f32) -> f32 {
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.min(b) - h * h * k * 0.25
+}
+
+fn ellipsoid(p: Vec3, centre: Vec3, radii: Vec3) -> f32 {
+    let q = (p - centre) / radii;
+    let l = q.length();
+    if l < 1e-6 { -radii.min_element() } else { l * (l - 1.0) / (q / radii).length() }
+}
+
+/// The four largest of a list of bone weights, summing to 1.
+pub fn pack(list: &[(u8, f32)]) -> Weights {
+    let mut sum = [0.0f32; 19];
+    for &(b, w) in list {
+        sum[b as usize] += w.max(0.0);
+    }
+    let mut all: Vec<(u8, f32)> = sum.iter().enumerate().filter(|(_, w)| **w > 1e-4).map(|(b, &w)| (b as u8, w)).collect();
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    all.truncate(4);
+    let total: f32 = all.iter().map(|x| x.1).sum();
+    let mut out = [(0u8, 0.0f32); 4];
+    for (slot, (b, w)) in out.iter_mut().zip(all) {
+        *slot = (b, w / total);
+    }
+    if total <= 0.0 {
+        out[0] = (HIPS, 1.0);
+    }
+    out
+}
+
+pub struct Form {
+    trunk: Loft,
+    arm: Loft,
+    leg: Loft,
+    foot: Loft,
+    chest: Option<(Vec3, Vec3)>,
+    /// How softly the parts of the body run into each other.
+    join: f32,
+    /// Shoulder, elbow, wrist and knuckles of the left arm.
+    pub arm_line: [Vec3; 4],
+    /// Hip, knee, ankle and toes of the left leg.
+    pub leg_line: [Vec3; 4],
+    pub hips: Vec3,
+    pub spine: Vec3,
+    pub chest_joint: Vec3,
+    pub neck: Vec3,
+    pub head: Vec3,
+    pub crotch: f32,
+    pub height: f32,
+}
+
+/// Distance along a polyline of the point of it nearest `p`; open past both ends.
+pub fn along(line: &[Vec3], p: Vec3) -> f32 {
+    let (mut best, mut at, mut start) = (f32::MAX, 0.0, 0.0);
+    for (i, pair) in line.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        let length = a.distance(b);
+        let axis = (b - a) / length;
+        let mut t = (p - a).dot(axis);
+        let d = (p - a - axis * t.clamp(0.0, length)).length();
+        if d < best {
+            if i > 0 {
+                t = t.max(0.0);
+            }
+            if i + 2 < line.len() {
+                t = t.min(length);
+            }
+            (best, at) = (d, start + t);
+        }
+        start += length;
+    }
+    at
+}
+
+/// How far `p` is from a polyline, the ends included.
+pub fn line_distance(line: &[Vec3], p: Vec3) -> f32 {
+    line.windows(2)
+        .map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-9)).clamp(0.0, 1.0);
+            p.distance(a + (b - a) * t)
+        })
+        .fold(f32::MAX, f32::min)
+}
+
+/// The point and direction of a polyline `s` metres along it.
+pub fn on_line(line: &[Vec3], s: f32) -> (Vec3, Vec3) {
+    let mut start = 0.0;
+    for (i, pair) in line.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        let length = a.distance(b);
+        let axis = (b - a) / length;
+        if s <= start + length || i + 2 == line.len() {
+            return (a + axis * (s - start), axis);
+        }
+        start += length;
+    }
+    (line[0], Vec3::NEG_Y)
+}
+
+pub fn left(p: Vec3) -> Vec3 {
+    vec3(-p.x.abs(), p.y, p.z)
+}
+
+impl Form {
+    pub fn new(wearer: &Wearer) -> Result<Form, String> {
+        let joint = |name: &str| wearer.joint(name).ok_or_else(|| format!("no joint `{name}`"));
+        let [trunk, arm, leg, foot] = wearer.body.lofts.clone();
+        let scale = wearer.height() / 1.6;
+        let c = wearer.preset.chest;
+        let chest_joint = joint("chest")?;
+        let chest = c.iter().all(|&c| c > 0.0).then(|| {
+            let radii = vec3(0.058, 0.060, 0.050) * Vec3::from(c) * scale;
+            let out = 0.058 * scale * (0.5 + 0.5 * c[0]);
+            let front = scale * (0.040 + 0.020 * c[2].min(1.4));
+            (vec3(-out, chest_joint.y + 0.058 * scale, -front), radii)
+        });
+        let rigid = wearer.preset.material.as_deref() == Some("rigid");
+        let hips = joint("hips")?;
+        let arm_line = [joint("leftUpperArm")?, joint("leftLowerArm")?, joint("leftHand")?, *wearer.body.skeleton.joints.get("MiddleProximal").ok_or("no knuckles")?];
+        let leg_line = [joint("leftUpperLeg")?, joint("leftLowerLeg")?, joint("leftFoot")?, joint("leftToes")?];
+        let mut crotch = hips.y;
+        while crotch > leg_line[1].y && wearer.distance(vec3(0.0, crotch - 0.004, 0.0)) < 0.0 {
+            crotch -= 0.004;
+        }
+        Ok(Form {
+            trunk,
+            arm,
+            leg,
+            foot,
+            chest,
+            join: if rigid { 0.004 } else { 1.0 },
+            arm_line,
+            leg_line,
+            hips,
+            spine: joint("spine")?,
+            chest_joint,
+            neck: joint("neck")?,
+            head: joint("head")?,
+            crotch,
+            height: wearer.height(),
+        })
+    }
+
+    pub fn trunk(&self, p: Vec3) -> f32 {
+        // The lofts are only near enough close to the body; far from it they can dip towards
+        // nothing. No part of the body is further from its bones than these.
+        let d = self.trunk.distance(p).max(line_distance(&[vec3(0.0, self.hips.y - 0.1, 0.0), vec3(0.0, self.head.y + 0.2, 0.0)], p) - 0.28);
+        match self.chest {
+            Some((centre, radii)) => smin(d, ellipsoid(left(p), centre, radii), self.join.min(0.045)),
+            None => d,
+        }
+    }
+
+    /// The left leg and foot; the right ones through `left`.
+    pub fn leg(&self, p: Vec3) -> f32 {
+        let q = left(p);
+        smin(self.leg.distance(q).max(line_distance(&self.leg_line, q) - 0.2), self.foot.distance(q).max(-q.y).max(line_distance(&self.leg_line[2..], q) - 0.16), self.join.min(0.022))
+    }
+
+    /// The left arm and hand.
+    pub fn arm(&self, p: Vec3) -> f32 {
+        let q = left(p);
+        self.arm.distance(q).max(line_distance(&self.arm_line, q) - 0.14)
+    }
+
+    /// Trunk and both legs: what shirts, trousers and skirts go over.
+    pub fn body(&self, p: Vec3) -> f32 {
+        smin(self.trunk(p), self.leg(p), self.join.min(0.030))
+    }
+
+    /// Where a bent hip or knee folds the body onto itself, so that the skin of one part runs
+    /// through the other whatever is worn: round the hip, and the back of the knee.
+    pub fn in_fold(&self, p: Vec3) -> bool {
+        let q = left(p);
+        let (hip, knee) = (self.leg_line[0], self.leg_line[1]);
+        (q.distance(hip) < 0.2 && p.y < hip.y + 0.05) || (q.distance(knee) < 0.14 && p.z > knee.z - 0.02)
+    }
+
+    /// Extra room where a joint bends, so that cloth fitted close does not sink into the skin
+    /// when the weights blend two bones: knees, elbows, and the front of the hip.
+    pub fn ease(&self, p: Vec3) -> f32 {
+        let q = left(p);
+        let bump = |line: &[Vec3], at: usize, radius: f32| {
+            let s = along(line, q);
+            let joint = line[..=at].windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+            smooth(radius, 0.0, (s - joint).abs())
+        };
+        let near = |c: Vec3, r: f32| smooth(r, 0.0, q.distance(c));
+        let knee = bump(&self.leg_line, 1, 0.075) * smooth(0.04, 0.0, self.leg(p));
+        let elbow = bump(&self.arm_line, 1, 0.065) * smooth(0.04, 0.0, self.arm(p));
+        let hip = near(self.leg_line[0], 0.09);
+        0.0024 * knee + 0.002 * elbow + 0.0015 * hip
+    }
+
+    // ---- Skin weights ------------------------------------------------------------------------
+
+    fn spine_weights(&self, y: f32) -> [(u8, f32); 5] {
+        let up = |at: f32, half: f32| smooth(at - half, at + half, y);
+        let (a, b, c, d) = (up(self.spine.y, 0.05), up(self.chest_joint.y, 0.06), up(self.neck.y, 0.025), up(self.head.y, 0.03));
+        [(HIPS, 1.0 - a), (SPINE, a * (1.0 - b)), (CHEST, b * (1.0 - c)), (NECK, c * (1.0 - d)), (HEAD, d)]
+    }
+
+    fn leg_weights(&self, q: Vec3) -> [(u8, f32); 4] {
+        let s = along(&self.leg_line, q);
+        let knee = self.leg_line[0].distance(self.leg_line[1]);
+        let ankle = knee + self.leg_line[1].distance(self.leg_line[2]);
+        let k = smooth(knee - 0.055, knee + 0.055, s);
+        // The foot turns about the ankle: low and forward of it is foot, whatever the leg says.
+        let f = smooth(ankle - 0.03, ankle + 0.025, s).max(smooth(self.leg_line[2].y + 0.01, self.leg_line[2].y - 0.04, q.y));
+        let t = smooth(self.leg_line[3].z + 0.025, self.leg_line[3].z - 0.015, q.z);
+        [(UPPER_LEG, (1.0 - k) * (1.0 - f)), (LOWER_LEG, k * (1.0 - f)), (FOOT, f * (1.0 - t)), (TOES, f * t)]
+    }
+
+    /// For anything on the trunk, hips or legs.
+    pub fn body_weights(&self, p: Vec3) -> Weights {
+        let side = |b: u8| if p.x < 0.0 { b } else { mirrored_bone(b) };
+        let q = left(p);
+        let hip = self.leg_line[0];
+        // How much the thigh takes: none above the hip, none on the midline above the crotch.
+        let down = smooth(hip.y + 0.05, hip.y - 0.10, p.y);
+        let below = smooth(self.crotch + 0.01, self.crotch - 0.07, p.y);
+        let centre = smooth(0.0, 0.07, p.x.abs());
+        let leg = down * (centre + (1.0 - centre) * below);
+        let mut out: Vec<(u8, f32)> = self.spine_weights(p.y).iter().map(|&(b, w)| (b, w * (1.0 - leg))).collect();
+        out.extend(self.leg_weights(q).iter().map(|&(b, w)| (side(b), w * leg)));
+        pack(&out)
+    }
+
+    /// How much of the way a point moves with the arm: all of it along the limb, going over
+    /// to the chest across the shoulder, and none far from the arm's axis.
+    pub fn arm_share(&self, p: Vec3) -> f32 {
+        let q = left(p);
+        let s = along(&self.arm_line, q);
+        // On the limb itself: the arm is the nearer of the two. Near the shoulder the chest
+        // beside it goes over to the arm too, over a hand's width.
+        let near = smooth(-0.012, 0.012, self.trunk(p).min(self.leg(p)) - self.arm(p));
+        let shoulder = smooth(0.1, 0.04, self.arm(p)) * smooth(0.16, 0.05, s);
+        smooth(-0.06, 0.12, s) * near.max(shoulder)
+    }
+
+    /// The shares of the upper arm, forearm and hand along the limb.
+    fn arm_bones(&self, p: Vec3) -> [(u8, f32); 3] {
+        let side = |b: u8| if p.x < 0.0 { b } else { mirrored_bone(b) };
+        let s = along(&self.arm_line, left(p));
+        let elbow = self.arm_line[0].distance(self.arm_line[1]);
+        let wrist = elbow + self.arm_line[1].distance(self.arm_line[2]);
+        let e = smooth(elbow - 0.045, elbow + 0.045, s);
+        let h = smooth(wrist - 0.025, wrist + 0.02, s);
+        [(side(UPPER_ARM), 1.0 - e), (side(LOWER_ARM), e * (1.0 - h)), (side(HAND), e * h)]
+    }
+
+    /// The skin's own weights: one smooth function of the place, so that anything fitted to
+    /// the skin and given the skin's weights moves with it.
+    pub fn skin_weights(&self, p: Vec3) -> Weights {
+        let arm = self.arm_share(p);
+        if arm <= 0.0 {
+            return self.body_weights(p);
+        }
+        let mut out: Vec<(u8, f32)> = self.body_weights(p).iter().map(|&(b, w)| (b, w * (1.0 - arm))).collect();
+        out.extend(self.arm_bones(p).iter().map(|&(b, w)| (b, w * arm)));
+        pack(&out)
+    }
+
+    /// For cloth fitted to the skin: the weights of the skin beneath it, so the two move as one.
+    pub fn fit_weights(&self, p: Vec3, arm: bool) -> Weights {
+        self.skin_weights(self.skin_point(p, arm))
+    }
+
+    pub fn blend(&self, a: &Weights, b: &Weights, t: f32) -> Weights {
+        let list: Vec<(u8, f32)> = a.iter().map(|&(i, w)| (i, w * (1.0 - t))).chain(b.iter().map(|&(i, w)| (i, w * t))).collect();
+        pack(&list)
+    }
+
+    /// The point of the skin nearest `p`, on the arm or on the trunk and legs.
+    pub fn skin_point(&self, p: Vec3, arm: bool) -> Vec3 {
+        let mut q = p;
+        for _ in 0..4 {
+            let f = |v: Vec3| if arm { self.arm(v) } else { self.body(v) };
+            let h = 0.002;
+            let g = vec3(f(q + Vec3::X * h) - f(q - Vec3::X * h), f(q + Vec3::Y * h) - f(q - Vec3::Y * h), f(q + Vec3::Z * h) - f(q - Vec3::Z * h)) / (2.0 * h);
+            q -= g * f(q) / g.length_squared().max(0.25);
+        }
+        // The side of the body is the cloth's, whatever the projection did near the midline.
+        if (q.x < 0.0) != (p.x < 0.0) {
+            q.x = p.x;
+        }
+        q
+    }
+
+    /// For skirts and coat tails: the hips at the top, going over to the nearer thigh lower
+    /// down, and to the shins below the knees.
+    pub fn drape_weights(&self, p: Vec3, follow: f32) -> Weights {
+        let hip = self.leg_line[0];
+        let knee = self.leg_line[1].y;
+        // Up at the waist it moves as the garments over and under it do.
+        let own = smooth(hip.y + 0.03, hip.y - 0.12, p.y);
+        if own <= 0.0 {
+            return self.body_weights(p);
+        }
+        // The trunk lets go before the shins take over, so that no more than four bones ever
+        // share a point (a dropped bone makes the cloth jump across the front).
+        let a = follow * smooth(hip.y + 0.03, hip.y - 0.16, p.y);
+        let leg = 1.0 - (1.0 - a) * (1.0 - smooth(knee + 0.2, knee + 0.12, p.y));
+        let shin = smooth(knee + 0.1, knee - 0.3, p.y) * 0.85;
+        let l = smooth(0.22, -0.22, p.x);
+        let mut out: Vec<(u8, f32)> = self.spine_weights(p.y).iter().map(|&(b, w)| (b, w * (1.0 - leg))).collect();
+        for (share, upper, lower) in [(l, UPPER_LEG, LOWER_LEG), (1.0 - l, mirrored_bone(UPPER_LEG), mirrored_bone(LOWER_LEG))] {
+            out.push((upper, leg * share * (1.0 - shin)));
+            out.push((lower, leg * share * shin));
+        }
+        let mixed: Vec<(u8, f32)> = out.iter().map(|&(b, w)| (b, w * own)).chain(self.body_weights(p).iter().map(|&(b, w)| (b, w * (1.0 - own)))).collect();
+        pack(&mixed)
+    }
+
+    /// The name of the skin area a point of the skin is in, and how far along its bone.
+    pub fn area(&self, p: Vec3) -> Option<(&'static str, f32)> {
+        let q = left(p);
+        let right = p.x > 0.0;
+        let pick = |a: &'static str, b: &'static str| if right { b } else { a };
+        if self.arm(p) < self.body(p) && self.arm(p) < 0.01 {
+            let s = along(&self.arm_line, q);
+            let (a, b) = (self.arm_line[0].distance(self.arm_line[1]), self.arm_line[1].distance(self.arm_line[2]));
+            return Some(if s < a {
+                (pick("leftUpperArm", "rightUpperArm"), s / a)
+            } else if s < a + b {
+                (pick("leftLowerArm", "rightLowerArm"), (s - a) / b)
+            } else {
+                (pick("leftHand", "rightHand"), (s - a - b) / self.arm_line[2].distance(self.arm_line[3]).max(0.01) / 2.0)
+            });
+        }
+        if p.y > self.neck.y + 0.045 {
+            return None;
+        }
+        if p.y < self.crotch {
+            let knee = self.leg_line[1].y;
+            let ankle = self.leg_line[2].y;
+            return Some(if p.y > knee {
+                (pick("leftUpperLeg", "rightUpperLeg"), (self.leg_line[0].y - p.y) / (self.leg_line[0].y - knee))
+            } else if p.y > ankle {
+                (pick("leftLowerLeg", "rightLowerLeg"), (knee - p.y) / (knee - ankle))
+            } else {
+                (pick("leftFoot", "rightFoot"), (ankle - p.y) / ankle)
+            });
+        }
+        let between = |a: f32, b: f32| (p.y - a) / (b - a);
+        Some(if p.y < self.spine.y {
+            ("hips", between(self.crotch, self.spine.y))
+        } else if p.y < self.chest_joint.y {
+            ("spine", between(self.spine.y, self.chest_joint.y))
+        } else if p.y < self.neck.y {
+            ("chest", between(self.chest_joint.y, self.neck.y))
+        } else {
+            ("neck", between(self.neck.y, self.head.y))
+        })
+    }
+}

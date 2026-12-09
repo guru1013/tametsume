@@ -1,0 +1,6 @@
+kind = "clothing"
+name = "casual"
+wearer = "standard"
+
+[clothing]
+preset = "casual"

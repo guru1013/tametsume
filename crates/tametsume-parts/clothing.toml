@@ -1,0 +1,171 @@
+# Outfits: garments worn in the order written, the first next to the skin. Anything the data
+# file for a garment takes can be set here; see `tametsume-parts guide`.
+
+[[preset]]
+name = "uniform"
+[[preset.garment]]
+type = "stockings"
+color = "#1f1f2a"
+top = 0.3
+[[preset.garment]]
+type = "shirt"
+color = "#f3f3f6"
+trim = "#2c3a6e"
+looseness = 0.3
+collar = "fold"
+[[preset.garment]]
+type = "skirt"
+color = "#2f3f7a"
+trim = "#1d2750"
+length = 0.36
+pleats = 22
+flare = 0.55
+[[preset.garment]]
+type = "jacket"
+color = "#26305a"
+trim = "#c9a85a"
+length = 0.02
+looseness = 0.4
+collar = "lapel"
+open = 0.0
+[[preset]]
+name = "suit"
+[[preset.garment]]
+type = "shirt"
+color = "#e9eef6"
+trim = "#8896b8"
+collar = "fold"
+looseness = 0.25
+[[preset.garment]]
+type = "trousers"
+color = "#3c4254"
+length = 0.98
+looseness = 0.35
+flare = 0.15
+[[preset.garment]]
+type = "jacket"
+color = "#363c50"
+trim = "#1f2333"
+length = 0.1
+looseness = 0.35
+collar = "lapel"
+open = 0.0
+
+[[preset]]
+name = "casual"
+[[preset.garment]]
+type = "stockings"
+color = "#d9d3c7"
+top = 0.62
+[[preset.garment]]
+type = "shirt"
+color = "#e07a5f"
+trim = "#f4f1de"
+sleeve = 0.35
+collar = "crew"
+looseness = 0.45
+length = 0.04
+[[preset.garment]]
+type = "shorts"
+color = "#6b7a5a"
+trim = "#3e4a34"
+length = 0.3
+looseness = 0.4
+[[preset.garment]]
+type = "gloves"
+color = "#8c5a3c"
+trim = "#5a3722"
+length = 0.1
+
+[[preset]]
+name = "traveler"
+detail = 0.88
+[[preset.garment]]
+type = "gloves"
+color = "#2a2220"
+length = 0.06
+[[preset.garment]]
+type = "shirt"
+color = "#d8cdb8"
+trim = "#7a6a52"
+collar = "stand"
+looseness = 0.45
+[[preset.garment]]
+type = "trousers"
+color = "#4a4036"
+looseness = 0.45
+flare = 0.1
+length = 1.0
+[[preset.garment]]
+type = "coat"
+color = "#5c3d3a"
+trim = "#2a1c1b"
+length = 0.72
+flare = 0.4
+looseness = 0.45
+open = 0.3
+collar = "lapel"
+
+[[preset]]
+name = "pilot"
+detail = 0.84
+[[preset.garment]]
+type = "bodysuit"
+color = "#2d3a4f"
+trim = "#e4572e"
+sleeve = 1.0
+length = 1.0
+collar = "stand"
+[[preset.garment]]
+type = "jacket"
+color = "#b9a47a"
+trim = "#4d3f27"
+length = -0.2
+looseness = 0.3
+collar = "stand"
+sleeve = 0.55
+open = 0.15
+[[preset.garment]]
+type = "gloves"
+color = "#1c1c22"
+trim = "#e4572e"
+length = 0.14
+
+[[preset]]
+name = "court"
+detail = 0.84
+[[preset.garment]]
+type = "stockings"
+color = "#efe9e0"
+top = 0.78
+[[preset.garment]]
+type = "bodysuit"
+color = "#e8e0d4"
+trim = "#c8b896"
+sleeve = 0.0
+length = 0.0
+collar = "none"
+[[preset.garment]]
+type = "skirt"
+color = "#7a2f48"
+trim = "#d9b96b"
+length = 0.92
+pleats = 0
+flare = 0.7
+looseness = 0.3
+rise = 0.8
+[[preset.garment]]
+type = "jacket"
+color = "#a23a58"
+trim = "#d9b96b"
+length = -0.1
+sleeve = 0.5
+flare = 0.6
+looseness = 0.3
+collar = "stand"
+open = 0.3
+[[preset.garment]]
+type = "gloves"
+color = "#efe9e0"
+trim = "#d9b96b"
+length = 0.5
