@@ -283,13 +283,17 @@ pub struct Weapon {
     /// than down the barrel. Left out, the shot goes where `blade` aims at the hit. Either way
     /// `muzzle_off` warns when the barrel points elsewhere.
     pub fires: Option<[f32; 3]>,
+    /// A reversed grip (sakate, the blade trailing along the forearm): the blade leaves the
+    /// fist on the little-finger side and the handle's butt on the thumb side. `length` and
+    /// `handle` keep their meaning, grip to tip and grip to butt.
+    pub reversed: bool,
 }
 
 impl Default for Weapon {
     fn default() -> Self {
         Self {
             kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0,
-            edge: [0.0, -1.0, 0.0], fires: None,
+            edge: [0.0, -1.0, 0.0], fires: None, reversed: false,
         }
     }
 }

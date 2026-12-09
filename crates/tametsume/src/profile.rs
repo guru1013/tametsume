@@ -29,6 +29,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("idle", include_str!("../profiles/idle.toml")),
     ("dance", include_str!("../profiles/dance.toml")),
     ("dash", include_str!("../profiles/dash.toml")),
+    ("carry", include_str!("../profiles/carry.toml")),
     ("hammer_smash", include_str!("../profiles/hammer_smash.toml")),
 ];
 

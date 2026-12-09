@@ -1,0 +1,13 @@
+# Walking, running or dashing with a sword in hand: a gait cycle, no blow. The sword is
+# carried, not swung, so every frame is in the guard phase, and arm and sword must not make one
+# straight line.
+off = ["foot_slide"]
+
+[grip.guard]
+angle = [15.0, 130.0]
+deviation = [-55.0, 33.0]
+
+[basis]
+about = "a one-handed sword carried through a walk, run or dash; no blow is struck"
+off = "a gait cycle is authored in place and the game moves the root, so a planted foot travels back under the body by design; a consumer's walk/run feedback ignored every foot_slide of four cycles by hand for that reason"
+grip = "Carried, not swung: only the guard phase applies, and only its lower bound differs from the default. A reviewer of a consumer's run cycle: arm and sword in one straight line can hardly be held; carried, the arm sits about 20 degrees off the body and the sword about 40, about 20 between forearm and blade [S, expert estimate seen from the side]. Measured: the UAL sword mocap off the swing (wind-up, follow-through, guard; 158 frames) holds 43 to 108 [ref]; the accepted clips off the swing hold 27 to 131, the one-handed run and walk carries shipped with this kind at 45 to 64 and 40 to 50 and the reversed run (handle end) 79 to 121 [ref]; no frame of either is under 27. A run cycle forced in line (lean 70, `grip` 0 to 40, close-ups at the same frame) reads as one stick from elbow to point at 4 and still at 11, and shows the break at the fist from about 20 [ref, images]. 15 sits between: below the reviewer's 20, above what reads as in line. The upper bound stays the default's 130 (a level blade from a hanging arm is 90, the mocap guard reaches 108)"
