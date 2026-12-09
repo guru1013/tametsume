@@ -52,7 +52,7 @@ shade = "#140f1c"
 volume = 0.6
 bangs = { style = "blunt", length = 0.49, clumps = 7, tip = "blunt", curl = 0.3 }
 sides = { length = 1.95, clumps = 3, tip = "pointed", curl = -0.15, volume = 0.9 }
-back = { length = 2.2, clumps = 5, tip = "pointed", curl = -0.15, volume = 0.6, flare = 0.0 }
+back = { length = 2.2, clumps = 5, tip = "pointed", curl = -0.15, volume = 0.8, flare = 0.0 }
 
 [spiky]
 ring = 0.0

@@ -604,6 +604,24 @@ fn pictures() {
 }
 
 #[test]
+fn a_back_of_volume_masses_passes_every_check_on_fewer_chains_and_triangles() {
+    let layered = built(&preset("long_straight"), "standard");
+    let part = built(&format!("{}[back]
+style = \"masses\"
+", preset("long_straight")), "standard");
+    assert!(part.issues.is_empty(), "{:?}", part.issues.iter().map(|i| format!("{}: {}", i.code, i.message)).collect::<Vec<_>>());
+    let chains = |p: &Part| p.meta["springs"]["chains"].as_array().unwrap().iter().filter(|c| c["name"].as_str().unwrap().starts_with("back")).count();
+    assert_eq!(chains(&part), 4);
+    assert!(chains(&layered) > 4);
+    let triangles = |p: &Part| p.metrics["triangles"].as_f64().unwrap();
+    assert!(triangles(&part) < 0.8 * triangles(&layered), "{} against {}", triangles(&part), triangles(&layered));
+    // The inner hair between the masses is its own piece, lighter than the shade tone.
+    let inner = part.pieces.iter().find(|p| p.name == "back_inner_shade").expect("inner hair");
+    let shade = part.pieces.iter().find(|p| p.name == "back_shade").unwrap();
+    assert!(inner.color.iter().map(|&c| c as u32).sum::<u32>() > shade.color.iter().map(|&c| c as u32).sum::<u32>());
+}
+
+#[test]
 fn sawtooth_tells_pinking_shears_from_clumps() {
     // A fringe cut in eight equal teeth, as the first version made it.
     let equal: Vec<(f32, f32)> = (0..200).map(|i| (i as f32 * 0.004 - 0.4, 0.2 + 0.05 * (((i / 12) % 2) as f32 * 2.0 - 1.0).abs() * if (i % 24) < 12 { (i % 12) as f32 / 12.0 } else { 1.0 - (i % 12) as f32 / 12.0 })).collect();
