@@ -8,6 +8,7 @@ use tametsume_character::mesh::{Image, Material, Mesh, Model, Part, Primitive, S
 use tametsume_character::render::{Renderer, View};
 
 /// A `tametsume-clip-1` file.
+#[derive(Clone)]
 pub struct Clip {
     pub name: String,
     pub fps: f32,
@@ -18,6 +19,10 @@ pub struct Clip {
     pub hips: Vec<Vec3>,
     /// Right wrist and blade direction the tool computed.
     pub check: Vec<[f32; 6]>,
+    /// How the weapon sits in the right hand, in the hand's own frame: point and edge.
+    pub grip: Option<(Vec3, Vec3)>,
+    /// The way the edge faces in each frame, as the tool means it.
+    pub edge: Vec<Vec3>,
 }
 
 impl Clip {
@@ -42,6 +47,9 @@ impl Clip {
         }
         let triple = |value: &serde_json::Value| -> Vec<Vec3> { value.as_array().map_or(Vec::new(), |a| a.iter().map(|t| { let t = numbers(t); Vec3::new(t[0], t[1], t[2]) }).collect()) };
         let hips = triple(&v["hips"]);
+        let edge = triple(&v["edge"]);
+        let one = |value: &serde_json::Value| { let t = numbers(value); (t.len() == 3).then(|| Vec3::new(t[0], t[1], t[2]).normalize_or_zero()).filter(|d| *d != Vec3::ZERO) };
+        let grip = one(&v["grip"]["point"]).zip(one(&v["grip"]["edge"]));
         let check: Vec<[f32; 6]> = v["check"].as_array().map_or(Vec::new(), |a| a.iter().map(|c| { let c = numbers(c); std::array::from_fn(|k| c.get(k).copied().unwrap_or(0.0)) }).collect());
         if rotations.is_empty() || hips.len() != rotations.len() {
             return Err("the clip has no frames, or `hips` and `rotations` differ in length".into());
@@ -53,6 +61,8 @@ impl Clip {
             rotations,
             hips,
             check,
+            grip,
+            edge,
         })
     }
 }
@@ -96,6 +106,15 @@ pub fn skin_mesh(rest: &[Vec3; COUNT], pose: &Pose, mesh: &LoadedMesh) -> (Vec<V
     (0..mesh.positions.len())
         .map(|i| skin_vertex(rest, pose, mesh.joints[i], mesh.weights[i], mesh.positions[i], mesh.normals[i]))
         .unzip()
+}
+
+/// Every mesh posed for frame `frame` of a clip, with the swinging bones (`track`, from
+/// `swing::track`) swung as a game's spring bones would.
+pub fn posed_meshes(loaded: &Loaded, rest: &[Vec3; COUNT], pose: &Pose, track: &[Vec<Quat>], frame: usize) -> Vec<(Vec<Vec3>, Vec<Vec3>)> {
+    let mut meshes: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(rest, pose, m)).collect();
+    let turns: Vec<Quat> = track.iter().map(|t| t.get(frame).copied().unwrap_or(Quat::IDENTITY)).collect();
+    super::swing::apply(loaded, rest, pose, &turns, &mut meshes);
+    meshes
 }
 
 // ---- Drawing -----------------------------------------------------------------------------------
@@ -178,8 +197,17 @@ pub fn chosen_frames(clip: &Clip) -> Vec<usize> {
     frames
 }
 
-/// Where the weapon lies in a frame: pommel, grip and tip, from the tool's own numbers.
-fn blade_of(rest: &[Vec3; COUNT], clip: &Clip, frame: usize, pose: &Pose) -> Option<[Vec3; 3]> {
+/// Whether the file holds its own weapon in the right hand.
+pub fn holds_weapon(loaded: &Loaded) -> bool {
+    loaded.meshes.iter().any(|m| m.name.starts_with("weapon_") && m.joints.iter().any(|j| j[0] == body::R_HAND))
+}
+
+/// Where the weapon lies in a frame: pommel, grip and tip, from the tool's own numbers. A grey
+/// stand-in for a model without a weapon of its own; `None` when the file draws the real one.
+fn blade_of(loaded: &Loaded, rest: &[Vec3; COUNT], clip: &Clip, frame: usize, pose: &Pose) -> Option<[Vec3; 3]> {
+    if holds_weapon(loaded) {
+        return None;
+    }
     let c = clip.check.get(frame)?;
     let knuckle = rest[body::finger(1, 2, 0)].x - rest[body::R_HAND].x;
     let palm = vec3(knuckle * 1.04, -knuckle.abs() * 0.31, 0.0);
@@ -193,8 +221,8 @@ fn blade_of(rest: &[Vec3; COUNT], clip: &Clip, frame: usize, pose: &Pose) -> Opt
 pub fn detail(rig: &Rig, loaded: &Loaded, clip: &Clip, frame: usize, focus: (Vec3, Vec3), yaw: f32, width: usize, height: usize) -> Result<Image, String> {
     let rest = loaded.rest().ok_or("the written model lacks bones; no picture")?;
     let pose = forward(&rest, clip, frame);
-    let meshes: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(&rest, &pose, m)).collect();
-    let model = render_model(rig, loaded, &meshes, blade_of(&rest, clip, frame, &pose));
+    let meshes = posed_meshes(loaded, &rest, &pose, &super::swing::track(loaded, clip), frame);
+    let model = render_model(rig, loaded, &meshes, blade_of(loaded, &rest, clip, frame, &pose));
     Ok(Renderer::new(&model).picture(&look(focus.0, focus.1, yaw, width, height)))
 }
 
@@ -283,7 +311,8 @@ fn stance_of(rig: &Rig, rest: &[Vec3; COUNT]) -> Option<Pose> {
 }
 
 /// A sheet: the model at rest from four sides and close up, and for each clip six frames from
-/// the front and from the side. The grey bar is a weapon laid where the tool says it is held.
+/// the front and from the side. A model without a weapon of its own gets a grey bar where the tool
+/// says one is held.
 pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String> {
     let rest = loaded.rest().ok_or("the written model lacks bones; no sheet")?;
     if loaded.meshes.len() != rig.surfaces.iter().filter(|s| !s.indices.is_empty()).count() {
@@ -318,11 +347,12 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
     for (number, clip) in clips.iter().enumerate() {
         let frames = chosen_frames(clip);
         let poses: Vec<Pose> = frames.iter().map(|&f| forward(&rest, clip, f)).collect();
-        let skinned: Vec<Vec<(Vec<Vec3>, Vec<Vec3>)>> = poses.iter().map(|p| loaded.meshes.iter().map(|m| skin_mesh(&rest, p, m)).collect()).collect();
+        let track = super::swing::track(loaded, clip);
+        let skinned: Vec<Vec<(Vec<Vec3>, Vec<Vec3>)>> = poses.iter().zip(&frames).map(|(p, &f)| posed_meshes(loaded, &rest, p, &track, f)).collect();
         let (low, high) = bounds(skinned.iter().flat_map(|f| f.iter().flat_map(|m| m.0.iter().copied())));
         let (low, high) = (low - Vec3::splat(0.05), high + Vec3::splat(0.05));
         for (column, ((&frame, pose), meshes)) in frames.iter().zip(&poses).zip(&skinned).enumerate() {
-            let model = render_model(rig, loaded, meshes, blade_of(&rest, clip, frame, pose));
+            let model = render_model(rig, loaded, meshes, blade_of(loaded, &rest, clip, frame, pose));
             let renderer = Renderer::new(&model);
             for (k, yaw) in [0.0, 90.0].into_iter().enumerate() {
                 sheet.blit(&renderer.picture(&look(low, high, yaw, W, H)), column * (W + 2), (1 + 2 * number + k) * (H + 2));
@@ -338,10 +368,11 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
 pub fn film(rig: &Rig, loaded: &Loaded, clip: &Clip, dir: &std::path::Path, first: usize) -> Result<usize, String> {
     let rest = loaded.rest().ok_or("the written model lacks bones; no film")?;
     let frames = clip.rotations.len();
+    let track = super::swing::track(loaded, clip);
     for frame in 0..frames {
         let pose = forward(&rest, clip, frame);
-        let meshes: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(&rest, &pose, m)).collect();
-        let model = render_model(rig, loaded, &meshes, blade_of(&rest, clip, frame, &pose));
+        let meshes = posed_meshes(loaded, &rest, &pose, &track, frame);
+        let model = render_model(rig, loaded, &meshes, blade_of(loaded, &rest, clip, frame, &pose));
         let renderer = Renderer::new(&model);
         let h = pose.position[body::HIPS];
         let box_ = (vec3(h.x - 0.95, -0.05, h.z - 0.95), vec3(h.x + 0.95, 1.95, h.z + 0.95));

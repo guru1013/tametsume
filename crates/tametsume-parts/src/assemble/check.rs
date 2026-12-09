@@ -357,14 +357,17 @@ pub fn clash(l: &Loaded, rest: &[Vec3; COUNT], clip: &Clip) -> (Vec<Issue>, Valu
     // (inside, depth, frame) at the worst frame of each part.
     let mut worst = vec![(0usize, 0.0f32, 0usize); parts.len()];
     let frames = clip.rotations.len();
+    // Scabbards and the like swing as the game's spring bones would.
+    let track = super::swing::track(l, clip);
     for frame in (0..frames).step_by(4).chain([frames - 1]) {
         let pose = forward(rest, clip, frame);
         let (placed, _) = skin_mesh(rest, &pose, body);
         let grid = BodyGrid::new(&placed, &body.indices);
-        for (slot, part) in worst.iter_mut().zip(&parts) {
-            let (at, _) = skin_mesh(rest, &pose, part);
+        let all = super::pose::posed_meshes(l, rest, &pose, &track, frame);
+        let posed: Vec<&Vec<Vec3>> = l.meshes.iter().zip(&all).filter(|(m, _)| PART_KINDS.iter().any(|k| m.name.starts_with(k))).map(|(_, p)| &p.0).collect();
+        for (slot, at) in worst.iter_mut().zip(posed) {
             let (mut count, mut deepest) = (0usize, 0.0f32);
-            for p in at {
+            for &p in at {
                 if grid.inside(p) {
                     let depth = grid.depth(p);
                     if depth > CLASH_DEPTH {
@@ -702,6 +705,92 @@ fn near_bone(rest: &[Vec3; COUNT], p: Vec3) -> String {
     format!("{:.0} cm from {}, y = {:.2} m", d * 100.0, NAMES[i].trim_start_matches("J_Bip_"), p.y)
 }
 
+/// The drawn edge may face this far, degrees, from where the clip turns the weapon's edge.
+pub const EDGE_MOUNT_MAX: f32 = 10.0;
+
+/// A blade as written in the file: its rest tip and the way its cutting side faces at rest, read
+/// from the mesh (the convex side of a curve, else the edge band's side of the blade). `None`
+/// without a blade on the right hand.
+pub fn drawn_blade(l: &Loaded) -> Option<(Vec3, Vec3)> {
+    let rest = l.rest()?;
+    let on_hand = |m: &&LoadedMesh| m.name.starts_with("weapon_") && m.name.contains("_blade_") && m.joints.first().is_some_and(|j| j[0] == body::R_HAND);
+    let blade: Vec<&LoadedMesh> = l.meshes.iter().filter(on_hand).collect();
+    let points: Vec<Vec3> = blade.iter().flat_map(|m| m.positions.iter().copied()).collect();
+    if points.is_empty() {
+        return None;
+    }
+    let hand = rest[body::R_HAND];
+    let far = |a: &&Vec3, b: &&Vec3| a.distance(hand).total_cmp(&b.distance(hand));
+    let tip = *points.iter().max_by(far)?;
+    let mean = |p: &[Vec3]| p.iter().copied().sum::<Vec3>() / p.len().max(1) as f32;
+    // The middle of the blade's first section, not one corner of it.
+    let rough = (tip - hand).normalize_or_zero();
+    let first = points.iter().map(|p| (*p - hand).dot(rough)).fold(f32::MAX, f32::min);
+    let ring: Vec<Vec3> = points.iter().copied().filter(|p| (*p - hand).dot(rough) < first + 0.01).collect();
+    let base = mean(&ring);
+    let axis = (tip - base).normalize_or_zero();
+    let across = |v: Vec3| (v - axis * v.dot(axis)).normalize_or_zero();
+    // The point turns toward the spine; the body of the blade says where the edge faces.
+    let long = (tip - base).length();
+    let body_of = |p: &Vec3| (*p - base).dot(axis) < 0.8 * long;
+    let points: Vec<Vec3> = points.iter().copied().filter(body_of).collect();
+    let band: Vec<Vec3> = blade.iter().filter(|m| m.name.ends_with("_edge")).flat_map(|m| m.positions.iter().copied()).filter(body_of).collect();
+    // A curved blade bows toward its edge, which says exactly where it faces; a straight one
+    // shows it by its edge band, which may sit a little to one flat.
+    let all_points: Vec<Vec3> = blade.iter().flat_map(|m| m.positions.iter().copied()).collect();
+    let bow = mean(&all_points) - (tip + base) / 2.0;
+    let bow = bow - axis * bow.dot(axis);
+    let edge = if band.is_empty() || bow.length() > 0.004 { across(bow) } else { across(mean(&band) - mean(&points)) };
+    (edge != Vec3::ZERO).then_some((tip, edge))
+}
+
+/// The weapon's edge as the file draws it, frame by frame: how far it is from the clip's own
+/// edge, and from the way the tip travels (the edge should lead a cut).
+pub fn weapon_edge(l: &Loaded, clip: &Clip) -> (Vec<Issue>, Value) {
+    let (Some(rest), Some((tip, edge))) = (l.rest(), drawn_blade(l)) else { return (Vec::new(), json!(null)) };
+    let hand = rest[body::R_HAND];
+    let poses: Vec<Pose> = (0..clip.rotations.len()).map(|f| forward(&rest, clip, f)).collect();
+    let drawn = |f: usize| poses[f].rotation[body::R_HAND] * edge;
+    let tip_at = |f: usize| poses[f].position[body::R_HAND] + poses[f].rotation[body::R_HAND] * (tip - hand);
+    let base_at = |f: usize| poses[f].position[body::R_HAND];
+    // Against the tip's travel, where it moves across the blade fast enough to cut.
+    let travel = |f: usize| -> Option<(f32, f32)> {
+        let moved = tip_at(f) - tip_at(f.checked_sub(1)?);
+        let blade = (tip_at(f) - base_at(f)).normalize_or_zero();
+        let cross = moved - blade * moved.dot(blade);
+        if cross.length() < 0.6 * moved.length() || moved.length() * clip.fps < 8.0 {
+            return None;
+        }
+        let e = drawn(f) - blade * drawn(f).dot(blade);
+        Some((moved.length(), e.angle_between(cross).to_degrees()))
+    };
+    // About the blade: a curved blade's chord leans a few degrees off the grip toward its spine.
+    let off_clip: Vec<f32> = (0..poses.len())
+        .map(|f| {
+            let blade = (tip_at(f) - base_at(f)).normalize_or_zero();
+            clip.edge.get(f).map_or(0.0, |e| drawn(f).angle_between(*e - blade * e.dot(blade)).to_degrees())
+        })
+        .collect();
+    let worst = off_clip.iter().copied().enumerate().fold((0usize, 0.0f32), |w, (f, d)| if d > w.1 { (f, d) } else { w });
+    let hits: Vec<Value> = clip.hits.iter().map(|&t| {
+        let at = (t * clip.fps).round() as usize;
+        let swing: Vec<(f32, f32)> = (at.saturating_sub(6).max(1)..=(at + 3).min(poses.len() - 1)).filter_map(travel).collect();
+        let fastest = swing.iter().map(|s| s.0).fold(0.0f32, f32::max);
+        let (sum, weight) = swing.iter().filter(|s| s.0 >= 0.6 * fastest).fold((0.0, 0.0), |(a, b), s| (a + s.0 * s.1, b + s.0));
+        json!({ "t": t, "edge_to_travel_deg": (weight > 0.0).then(|| (sum / weight).round()) })
+    }).collect();
+    let mut issues = Vec::new();
+    if !clip.edge.is_empty() && worst.1 > EDGE_MOUNT_MAX {
+        issues.push(error("edge_mount", format!("`{}` frame {}: the weapon's drawn edge faces {:.0} degrees from where the clip turns its edge, so a cut leads with the flat or the back; mount it on the clip's `grip`", clip.name, worst.0, worst.1)));
+    }
+    let measures = json!({
+        "edge_off_clip_max_deg": { "degrees": worst.1, "frame": worst.0 },
+        "hits": hits,
+        "per_frame_edge_to_travel_deg": (0..poses.len()).map(|f| travel(f).map(|t| t.1.round())).collect::<Vec<_>>(),
+    });
+    (issues, measures)
+}
+
 /// Pose the file by a clip and judge it.
 pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
     let Some(rest) = l.rest() else { return Posed { issues: Vec::new(), measures: json!(null) } };
@@ -801,9 +890,14 @@ pub fn posed(l: &Loaded, clip: &Clip) -> Posed {
     }
     let (clashes, clash_table) = clash(l, &rest, clip);
     issues.extend(clashes);
+    let (edge_issues, edge_table) = weapon_edge(l, clip);
+    issues.extend(edge_issues);
+    let swinging = super::swing::measures(l, clip, &super::swing::track(l, clip));
     let measures = json!({
         "frames": clip.rotations.len(),
         "part_clash": clash_table,
+        "weapon_edge": edge_table,
+        "swinging": swinging,
         "edge_stretch_max": { "ratio": worst_stretch.0, "frame": worst_stretch.1, "at": near_bone(&rest, stretch_at) },
         "edge_squeeze_min": { "ratio": worst_squeeze.0, "frame": worst_squeeze.1, "at": near_bone(&rest, squeeze_at) },
         "skin_kept_near_joint": REGIONS.iter().zip(&worst_kept).map(|(r, k)| json!({ "region": r.0, "share": k.0, "frame": k.1 })).collect::<Vec<_>>(),

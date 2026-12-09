@@ -24,7 +24,8 @@ origin, the blade or barrel runs along -Z, the edge faces down) and described fo
     anime = 1.0           # 0 real proportions .. 2: widens and thickens for the eye (mass ignores it)
     game_height = 150     # pixels the character is tall in the game, for `thin_part`
     two_handed = true     # a second hand on the grip at `gap`; not for daggers
-    show_frame = true     # draw the point (red), edge (green) and flat (blue) arrows at the grip
+    show_frame = false    # also put the point (red), edge (green) and flat (blue) arrows into the
+                          # model; the sheet always draws them
     [weapon.blade]        # length width thickness curve taper profile edges tip tip_length fuller
     [weapon.guard]        # style span thickness            (none disc square cross wing crescent)
     [weapon.grip]         # length radius wrap wraps gap lean  (wrap: bands diamonds none)
@@ -34,7 +35,8 @@ origin, the blade or barrel runs along -Z, the edge faces down) and described fo
     [weapon.head]         # style size prongs rings fill    (orb crystal crescent ring)
     [weapon.gun]          # barrel bore body_length body_height body_width grip_height grip_angle
                           # stock foregrip magazine scope gap fill
-    [weapon.scabbard]     # show
+    [weapon.scabbard]     # show, carry (auto belt cords: a katana edge up through the belt, a
+                          # tachi or sword edge down from two cords, nearer vertical)
     [weapon.ornament]     # tassel cord gems
     [weapon.colors]       # blade edge metal grip wrap haft head accent gem scabbard, as \"#rrggbb\"
 
@@ -101,20 +103,33 @@ fn mirrored(solids: &[Solid], group: Group, unit: u8) -> Vec<Solid> {
         .collect()
 }
 
+/// How a scabbard is worn: through the belt, edge up (a katana), or hung from two cords, edge
+/// down and nearer vertical (a tachi, a sword).
+fn carried_by_cords(spec: &Spec) -> bool {
+    match spec.word("scabbard", "carry") {
+        "cords" => true,
+        "belt" => false,
+        _ => !matches!(spec.kind, "katana" | "daggers"),
+    }
+}
+
 /// A scabbard on the hip, mouth forward, tip down and back. `side` is -1 for the left hip.
-fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> (Vec<Solid>, Vec3) {
+/// Returns its solids, its mouth and the far end of its line (where it would swing from and to).
+fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> (Vec<Solid>, Vec3, Vec3) {
     let mut solids = shapes::scabbard(spec);
-    let edge_up = spec.kind == "katana";
+    let cords = carried_by_cords(spec);
+    let edge_up = !cords;
     let hips = wearer.joint("hips").unwrap_or_default();
-    // The longer the scabbard, the steeper it hangs.
+    // The longer the scabbard, the steeper it hangs; from cords it hangs nearly straight down.
     let long = spec.num("blade", "length");
-    let drop = if spec.kind == "daggers" { 0.7 } else { 0.45 + 0.35 * ((long - 0.6) / 0.8).clamp(0.0, 1.0) };
-    let down = vec3(side * 0.1, -drop, 0.86).normalize();
+    let degrees = if spec.kind == "daggers" { 35.0 } else if cords { 58.0 + 8.0 * ((long - 0.6) / 0.8).clamp(0.0, 1.0) } else { 28.0 + 8.0 * ((long - 0.6) / 0.8).clamp(0.0, 1.0) };
+    let (sin, cos) = (degrees as f32).to_radians().sin_cos();
+    let down = vec3(side * 0.1 * cos, -sin, cos).normalize();
     // The blade's "up" (its spine) faces down for a katana, which is worn edge up.
     let spine = (if edge_up { -Vec3::Y } else { Vec3::Y }).reject_from_normalized(down).normalize();
     let across = down.cross(spine);
     let place = |mouth: Vec3, p: Vec3| mouth + down * -p.z + spine * p.y + across * p.x;
-    let mut mouth = vec3(side * 0.16, hips.y + 0.04, -0.1);
+    let mut mouth = if cords { vec3(side * 0.15, hips.y + 0.02, -0.06) } else { vec3(side * 0.15, hips.y + 0.04, -0.1) };
     let hand = wearer.joint(if side < 0.0 { "leftHand" } else { "rightHand" }).unwrap_or_default();
     for _ in 0..30 {
         let clearance = solids
@@ -124,16 +139,17 @@ fn worn_scabbard(spec: &Spec, wearer: &Wearer, side: f32, unit: u8) -> (Vec<Soli
             .filter(|p| p.distance(hand) > 0.12)
             .map(|p| wearer.distance(p))
             .fold(f32::MAX, f32::min);
-        if clearance >= 0.004 {
+        if clearance >= 0.012 {
             break;
         }
-        mouth.x += side * (0.004 - clearance).max(0.002);
+        mouth.x += side * (0.012 - clearance).max(0.002);
     }
     for s in &mut solids {
         s.unit = unit;
         s.map(|p| place(mouth, p));
     }
-    (solids, mouth)
+    let reach = solids.iter().flat_map(|s| s.points.iter()).map(|p| (*p - mouth).dot(down)).fold(0.0f32, f32::max);
+    (solids, mouth, mouth + down * reach)
 }
 
 fn kind_of(kind: &str) -> &'static str {
@@ -209,6 +225,8 @@ fn motion_block(spec: &Spec, length: f32, handle: f32, mass: f32, head: f32, sec
 pub struct Assembly {
     spec: Spec,
     solids: Vec<Solid>,
+    /// Each worn scabbard's mouth and far end, in the wearer's space.
+    hung: Vec<(Vec3, Vec3)>,
     hold: f32,
     behind: f32,
     second: Option<Vec3>,
@@ -277,14 +295,16 @@ pub fn assemble(table: &toml::Table, wearer: &Wearer) -> Result<Assembly, String
         solids.extend(mirrored(&made.solids, Group::Off, 0));
     }
     let mut mouth_in_grip = None;
+    let mut hung = Vec::new();
     if spec.has("scabbard") && spec.flag("scabbard", "show") {
         let sides: &[f32] = if spec.kind == "daggers" { &[-1.0, 1.0] } else { &[-1.0] };
         for (unit, &side) in sides.iter().enumerate() {
-            let (worn, mouth) = worn_scabbard(&spec, wearer, side, unit as u8);
+            let (worn, mouth, end) = worn_scabbard(&spec, wearer, side, unit as u8);
             solids.extend(worn);
             if unit == 0 {
                 mouth_in_grip = Some(mouth - palm(wearer, "right"));
             }
+            hung.push((mouth, end));
         }
     }
     let scabbard_kg: f32 = solids.iter().filter(|s| s.group == Group::Worn && s.unit == 0).map(|s| s.volume().0.max(0.0) * s.density).sum();
@@ -320,7 +340,7 @@ pub fn assemble(table: &toml::Table, wearer: &Wearer) -> Result<Assembly, String
         double_edge: blade_type.then(|| spec.int("blade", "edges") == 2),
         sockets,
     };
-    Ok(Assembly { frame, spec, solids, hold: made.hold, behind: made.behind, second, second_span: made.second_span, muzzle: made.muzzle, kg, centre, drawn_kg, scabbard_kg, length, handle, head, shares })
+    Ok(Assembly { frame, spec, solids, hung, hold: made.hold, behind: made.behind, second, second_span: made.second_span, muzzle: made.muzzle, kg, centre, drawn_kg, scabbard_kg, length, handle, head, shares })
 }
 
 impl Assembly {
@@ -404,6 +424,12 @@ impl Assembly {
             "muzzle_in_world": self.muzzle.map(world),
             "head_radius": self.head,
             "scabbard_kg": self.scabbard_kg,
+            // Each scabbard rides the hips from its mouth (where the belt or cords hold it) to its
+            // far end; an assembler gives it a bone there so it can swing.
+            "scabbards": self.hung.iter().enumerate().map(|(unit, (mouth, end))| json!({
+                "unit": unit, "mouth": mouth.to_array(), "end": end.to_array(),
+                "carry": if carried_by_cords(spec) { "cords" } else { "belt" },
+            })).collect::<Vec<_>>(),
             "off_hand": (spec.kind == "daggers").then(|| json!({ "bone": "leftHand", "mirrored": true, "frame": "the same axes, about the left palm" })),
             "frame_arrows": if spec.flag("", "show_frame") { json!(["frame_point", "frame_edge", "frame_flat"]) } else { json!([]) },
             "motion": {
@@ -421,18 +447,32 @@ impl Assembly {
         });
         let mut pieces = pieces(&self.solids, wearer, spec);
         if spec.flag("", "show_frame") {
-            pieces.extend(frame_arrows(&self.frame, right, wearer));
+            pieces.extend(frame_arrows([self.frame.point, self.frame.edge, self.frame.flat], right, wearer));
         }
         Part { pieces, issues, metrics, meta }
     }
 }
 
+/// The arrows a check sheet draws for a built weapon part: from its `frame`, at its grip. None
+/// for another kind of part, or one that already carries them (`show_frame`).
+pub fn sheet_marks(part: &Part, wearer: &Wearer) -> Vec<Piece> {
+    let frame = &part.meta["frame"];
+    let vector = |v: &Value| -> Option<Vec3> { Some(vec3(v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32)) };
+    if part.meta["part"] != "weapon" || part.pieces.iter().any(|p| p.name.starts_with("frame_")) {
+        return Vec::new();
+    }
+    match (vector(&frame["point"]), vector(&frame["edge"]), vector(&frame["flat"]), vector(&part.meta["grip_in_world"])) {
+        (Some(point), Some(edge), Some(flat), Some(at)) => frame_arrows([point, edge, flat], at, wearer),
+        _ => Vec::new(),
+    }
+}
+
 /// Red, green and blue arrows at the grip for the point, the edge and the flat.
-fn frame_arrows(frame: &check::Frame, at: Vec3, wearer: &Wearer) -> Vec<Piece> {
+fn frame_arrows([point, edge, flat]: [Vec3; 3], at: Vec3, wearer: &Wearer) -> Vec<Piece> {
     let bone = BONES.iter().position(|b| b.0 == "rightHand").unwrap_or(0);
     let scale = wearer.height() / 1.62;
     let r = 0.0035 * scale;
-    [("frame_point", frame.point, [225, 55, 55]), ("frame_edge", frame.edge, [50, 190, 90]), ("frame_flat", frame.flat, [60, 110, 235])]
+    [("frame_point", point, [225, 55, 55]), ("frame_edge", edge, [50, 190, 90]), ("frame_flat", flat, [60, 110, 235])]
         .into_iter()
         .map(|(name, dir, color)| {
             let long = 0.14 * scale;
