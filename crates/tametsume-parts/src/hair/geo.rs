@@ -20,13 +20,15 @@ pub struct Head<'a> {
     pub centre: Vec3,
     /// How far anime hair stands off the skull at the crown and above the ears, head heights.
     pub puff: f32,
+    /// How much further it rises over the top of the head, head heights.
+    pub crown: f32,
 }
 
 impl<'a> Head<'a> {
     pub fn new(wearer: &'a Wearer) -> Head<'a> {
         let size = wearer.preset.height / wearer.preset.heads;
         // The mannequin's skull is an ellipsoid round this point.
-        Head { wearer, size, centre: vec3(0.0, wearer.height() - size * 0.5, -0.004), puff: 0.0 }
+        Head { wearer, size, centre: vec3(0.0, wearer.height() - size * 0.5, -0.004), puff: 0.0, crown: 0.0 }
     }
 
     pub fn world(&self, p: Vec3) -> Vec3 {
@@ -80,6 +82,14 @@ impl<'a> Head<'a> {
         let front = smooth(0.2, 1.2, theta.sin().abs().max(theta.cos().min(0.0).abs()));
         let crown = smooth(0.15, 0.45, y);
         self.puff * base * (0.3 + 0.7 * front) * (0.85 + 0.3 * crown)
+    }
+
+    /// How much further the cap rises over the top of the head, head heights: nothing below the
+    /// temples, `crown` on top. The locks keep their roots under it, so nothing that hangs from
+    /// the head moves: the crown is a fuller mass they come out from under.
+    pub fn rise(&self, theta: f32, y: f32) -> f32 {
+        let hl = hairline(theta);
+        self.crown * smooth(hl, hl + 0.3, y) * smooth(0.2, 0.48, y)
     }
 
     /// A point `lift` off the skin, and further where the hair stands off the head.
@@ -367,9 +377,22 @@ pub struct Node {
 
 /// A closed lock: a rounded outer side and a flat inner one.
 pub fn lock(out: &mut Section, nodes: &[Node], soft: f32) {
-    // (across, outward), counter-clockwise seen from the tip.
-    const RING: [(f32, f32); 6] = [(0.5, 0.0), (0.27, 0.75), (-0.08, 1.0), (-0.34, 0.65), (-0.5, 0.0), (0.0, -0.4)];
-    ring_lock(out, nodes, soft, &RING, 4);
+    ring_lock(out, nodes, soft, &LOCK_RING, 4, None, GROOVE);
+}
+
+/// How far the outer side of a lock falls back toward its seams, against its width (at most
+/// `GROOVE_MOST` head heights): the lock's middle stands proud and its flanks turn to the side,
+/// so the shading itself draws it as a rounded body with a crease where it meets the next.
+const GROOVE: f32 = 0.22;
+const GROOVE_MOST: f32 = 0.05;
+
+// (across, outward), counter-clockwise seen from the tip.
+const LOCK_RING: [(f32, f32); 6] = [(0.5, 0.0), (0.27, 0.75), (-0.08, 1.0), (-0.34, 0.65), (-0.5, 0.0), (0.0, -0.4)];
+
+/// A lock whose vertices follow several thin chains side by side: `splits[row]` holds one
+/// follow per chain, left to right across the lock, and each vertex takes the two nearest.
+pub fn lock_split(out: &mut Section, nodes: &[Node], splits: &[Vec<Follow>], soft: f32) {
+    ring_lock(out, nodes, soft, &LOCK_RING, 4, Some(splits), GROOVE);
 }
 
 /// A lock as thick as it is wide, like a cone: eight sides, the lower three in the shade tone.
@@ -378,10 +401,10 @@ pub fn cone(out: &mut Section, nodes: &[Node], soft: f32) {
         let a = std::f32::consts::TAU * k as f32 / 8.0;
         (0.5 * a.cos(), a.sin())
     }).collect();
-    ring_lock(out, nodes, soft, &ring, 5);
+    ring_lock(out, nodes, soft, &ring, 5, None, 0.0);
 }
 
-fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], shade_from: usize) {
+fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], shade_from: usize, splits: Option<&[Vec<Follow>]>, groove: f32) {
     let sides = ring.len();
     let mut vertices = Vec::new();
     let mut across = Vec3::X;
@@ -390,7 +413,20 @@ fn ring_lock(out: &mut Section, nodes: &[Node], soft: f32, ring: &[(f32, f32)], 
         let way = (n.out - along * n.out.dot(along)).normalize_or(across.cross(along).normalize_or(Vec3::Z));
         across = way.cross(along).normalize_or(across);
         for &(a, o) in ring {
-            vertices.push(Vertex { at: n.at + across * (a * n.width) + way * (o * n.thickness), follow: n.follow });
+            let follow = match splits.and_then(|s| s.get(i)) {
+                Some(row) if row.len() > 1 => {
+                    // Across the lock, 0 to 1; the chains stand at the middles of their strips.
+                    let t = (a + 0.5).clamp(0.0, 1.0) * row.len() as f32 - 0.5;
+                    let left = (t.floor().max(0.0) as usize).min(row.len() - 2);
+                    let mix = (t - left as f32).clamp(0.0, 1.0);
+                    [Some(Follow { weight: 1.0 - mix, ..row[left] }), Some(Follow { weight: mix, ..row[left + 1] })]
+                }
+                _ => n.follow,
+            };
+            // The groove: the outer side falls back toward the seams on the mass that hangs below
+            // the chin; round the head, where locks lie on the cap, it stays full.
+            let fall = if o >= 0.0 { (a.abs() / 0.5).powi(2) * (groove * n.width).min(GROOVE_MOST) * smooth(-0.4, -0.65, n.at.y) } else { 0.0 };
+            vertices.push(Vertex { at: n.at + across * (a * n.width) + way * (o * n.thickness - fall), follow });
         }
     }
     // Class of each face: 0 lit, 1 shade, 2 highlight band along the crest, 3 dark line along the flow.
