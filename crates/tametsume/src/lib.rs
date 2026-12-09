@@ -20,6 +20,7 @@ pub mod skeleton;
 pub mod solve;
 pub mod spec;
 pub mod timeline;
+pub mod track;
 pub mod vrma;
 pub mod weight;
 

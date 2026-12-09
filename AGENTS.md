@@ -129,9 +129,9 @@ not switch kinds to silence a warning.
 | `finisher` | the last, heaviest blow of a combo | the gathered hold before it is 10 frames (`no_tame`) |
 | `iai_draw`, `sheathe` | a cut drawn from the scabbard, the blade put back | key `tuck_ok = true` where the blade is in the scabbard |
 | `parry` | a short beat that knocks a blow aside | `flat_cut`, `edge_trails` and `swing_scoop` off; the hit must land by 0.17 s (`late_hit`) |
-| `launcher_rise` | a cut that rises through the foe, any rising cut | `swing_scoop` off; 8-frame tame |
+| `launcher_rise` | a cut that rises through the foe, any rising cut | `swing_scoop` off; 8-frame tame; under `track` the knees do not sink |
 | `thrust` | a straight stab | `swing_scoop` off |
-| `spin`, `aerial` | a cut carried round by a turn, an attack in the air | aerial: a tucked hip to 150 |
+| `spin`, `aerial` | a cut carried round by a turn, an attack in the air | aerial: a tucked hip to 150, and under `track` the knees do not sink |
 | `kick`, `punch` | blows with a foot or a fist | kick: a straight-leg hip to 150 |
 | `acrobatics` | jumps, flips, cartwheels, rolls | a tucked hip to 150 |
 | `guard`, `hit_react`, `dash` | guarding, being hit, travelling | the general harness |
@@ -189,6 +189,12 @@ mine.clip.json ual:sword_b`) and on kendo film (UEDA92, n=10):
 For a heavy weapon, a tired or small fighter or a robot's burden, add `[physics]` and
 `[weapon] mass` (docs/motion-file.md) rather than faking the lag in the poses. Write the poses as
 the motion intends; the simulation takes away what the body cannot do.
+
+For a body that reads as having mass without giving up anime timing, add `[feel] track = 1`
+(docs/motion-file.md): the trunk, head and a free arm lag, overshoot and settle as jointed masses
+on springs, the knees give under each blow and come back up, while the feet, the hands on the
+weapon, every hit and every held pose stay exactly as compiled. Write the poses as before; compare the clip with `track = 0` at the same
+frames. If it reads floaty or mushy, lower it or stiffen a part in `[track]`.
 
 ## The face
 

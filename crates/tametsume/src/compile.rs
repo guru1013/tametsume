@@ -90,6 +90,10 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     if spec.weapon.reversed && matches!(spec.weapon.kind, crate::spec::Kind::Pistol | crate::spec::Kind::Empty) {
         return Err("`reversed` is a grip on a blade or haft; a pistol or an empty hand has no end to reverse".to_string());
     }
+
+    if !(0.0..=1.0).contains(&spec.feel.track) {
+        return Err(format!("`track` = {} is outside 0..1", spec.feel.track));
+    }
     if !(0.0..=1.0).contains(&spec.feel.weight) {
         return Err(format!("`weight` = {} is outside 0..1", spec.feel.weight));
     }
@@ -154,6 +158,21 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         let pinned = spec.cancel.map(|c| (c * FPS as f32).round() as usize);
         solve(skeleton, &poses, &spec.weapon, arms, &hit_frames, pinned)
     };
+    let profile = crate::profile::resolve(spec.kind.as_deref().unwrap_or("default"), std::slice::from_ref(&spec.checks))?;
+    if spec.feel.track > 0.0 {
+        let strikes: Vec<_> = spec.keys.iter().filter(|k| k.hit).map(|k| k.strike).collect();
+        let hits: Vec<_> = hit_frames.iter().enumerate().map(|(j, &f)| (f, strikes.get(j % strikes.len().max(1)).copied().unwrap_or_default())).collect();
+        let cancel = spec.cancel.map(|c| (c * FPS as f32).round() as usize);
+        let mut fixed: Vec<usize> = cancel.into_iter().collect();
+        if cycle.is_none() {
+            fixed.push(frames.len() - 1);
+        }
+        let setup = crate::track::Setup {
+            skeleton, poses: &poses, weapon: &spec.weapon, hits: &hits, fixed: &fixed, amount: spec.feel.track, gains: spec.track,
+            root: spec.track.root.unwrap_or(profile.track_root), cancel,
+        };
+        crate::track::apply(&mut frames, &setup);
+    }
     if cycle.is_some() {
         frames = frames.drain(lead..lead + count).collect();
         poses = poses[lead..lead + count].to_vec();
@@ -211,7 +230,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
             })
             .collect(),
         planes: spec.keys.iter().filter(|k| k.hit).map(|k| k.plane).collect(),
-        profile: crate::profile::resolve(spec.kind.as_deref().unwrap_or("default"), std::slice::from_ref(&spec.checks))?,
+        profile,
         checks: spec.checks.clone(),
     })
 }

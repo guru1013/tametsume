@@ -242,6 +242,48 @@ not a ragdoll: it moves the hips, chest, hands and weapon, and the solver keeps 
 anatomical. It does not model balance or falling, and momentum does not carry into an `after`
 attack.
 
+`[feel] track` (0 to 1, off by default): tracked physics, a hand-held ragdoll laid over the
+finished motion. The trunk (spine, chest), neck, head and arms are rigid masses on joints; each
+joint is a damped spring with a limited pull, chasing the compiled pose, and the body feels the
+motion's turns, the shove of the pelvis and the arms' and weapon's own weight through the
+shoulders. What it does is kept at `track` of its size: the trunk and head lag a little behind a
+big move, carry past where it stops and settle; a hand holding nothing swings after the body; the
+elbows trail. The pelvis follows the compiled path except that each blow pushes back on it: after
+the hit it sinks and tips toward the blow on its knees, by the momentum of what landed the blow
+(an arm and its weapon, or a leg), and comes back up, at most 9 cm; the legs are solved again
+from the moved hips so the feet stay exactly where they were (the body cannot fall). A hand on the weapon is put back exactly where it was by solving the arm again
+from where the trunk carried the shoulder, so the weapon, its edge and every number about it are
+as compiled; and the springs stiffen into every hit, held pose, the `cancel` frame and the last
+frame, which come out exactly as compiled; after a hit they loosen (by `loosen` of their
+frequency) for about a fifth of a second, so the weight carries through the follow-through, then
+take hold again. Once the `cancel` frame has passed the springs are damped near critically and
+the trunk and head may stray only about a third as far (about 10 degrees over the whole trunk),
+so the way back to the guard does not swing past it if the game plays the clip to its end. The keys' own one-frame snaps are drawn, not felt:
+the body responds to the motion's broad strokes (smoothed at 5 Hz), so `tsume` spacing survives.
+Where the result would bend a joint further past its range, push an arm deeper into the body or
+take a held hand out of reach than the compiled frame does, or move a hand faster against the
+chest than anywhere in the compiled clip, less of it is kept there (the trunk gives way first,
+the knees after). Fixed step
+(1200 Hz), no randomness: the same file gives the same clip.
+
+```toml
+[feel]
+track = 1
+
+[track]          # stiffness per part, a multiple of the built-in (1); stiffer lags less
+trunk = 0.35     # spine and chest (softer is also let stray further, up to twice)
+head = 1.0       # neck and head
+arms = 1.0       # arms with a hand on the weapon (only their elbows show it)
+free = 1.0       # an arm holding nothing
+loosen = 0.6     # how far the springs loosen after a hit, 0 to 0.9
+root = 2.0       # how much of each blow's push the knees take; 0 keeps the pelvis as compiled
+                 # (unset: the kind's `track_root`, 2, or 0 for launcher_rise and aerial)
+```
+
+The values shown are the defaults. On a sword cut the knees give 2 to 4 cm (the arms, held to
+the weapon, limit how far the shoulders can drop); on a kick, whose leg carries more mass, 6 to
+9 cm.
+
 `[float]`: the character hovers, floats or drifts weightless for the whole motion (a flying
 caster, a ghost, a fighter in zero gravity). Every pose is off the ground unless it says
 `air = false`. Legs left unwritten hang relaxed (knees soft, toes pointed, one higher than the
