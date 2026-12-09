@@ -1,0 +1,110 @@
+# Study: overhead finisher (大上段からの斬り下ろし). The longest 溜め of the set: the body rises
+# and bends right back, both hands high over the head and the blade hanging down the spine,
+# held a long beat. 詰め: the whole body drops and folds forward over a deep front knee, the
+# blade driven down past level, the free hand flung back. Long zanshin on the hit pose.
+name = "study_finisher"
+cancel = 0.75
+then = "../attack/idle.toml"
+
+[weapon]
+lean = 15
+
+[feel]
+tsume = 1
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+[poses.raise]
+from = "stance"
+hips = [0.04, -0.14, -0.12]
+hips_turn = [24, -6, 0]
+waist_turn = [0, -12, 0]
+chest_turn = [-6, -24, 0]
+head_turn = [0, -6, 0]
+left_foot = [-0.16, 0.101, 0.32]
+left_foot_turn = [-8, -12]
+right_foot_turn = [35, 10]
+right_hand = [0.06, 1.42, -0.04]
+right_elbow = [0.9, 0.1, 0.3]
+blade = [0.05, -0.2, -1.0]
+left_elbow = [-0.9, 0.1, 0.3]
+
+[poses.raise_deep]
+from = "raise"
+hips = [0.04, -0.18, -0.14]
+waist_turn = [0, -15, 0]
+chest_turn = [-6, -30, 0]
+
+[poses.impact]
+from = "stance"
+hips = [-0.02, -0.40, 0.40]
+hips_turn = [16, 22, 0]
+waist_turn = [0, 18, 0]
+chest_turn = [-8, 34, 0]
+head_turn = [0, 18, 0]
+left_foot = [-0.18, 0.101, 0.76]
+left_foot_turn = [-8, 0]
+right_foot_turn = [30, 40]
+right_hand = [0.04, 0.96, 0.62]
+right_elbow = [0.6, -0.75, 0.0]
+blade = [0.1, 0.2, 1.0]
+two_handed = false
+left_hand = [-0.30, 0.94, -0.06]
+left_elbow = [-0.5, -0.5, -0.7]
+left_fingers = "spread"
+
+[poses.zanshin]
+from = "impact"
+hips = [-0.02, -0.42, 0.41]
+chest_turn = [-8, 37, 0]
+
+[poses.recover]
+from = "stance"
+hips = [0.0, -0.16, 0.14]
+
+[poses.home]
+from = "stance"
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.18
+pose = "raise"
+ease = "out"
+[[keys]]
+t = 0.26
+pose = "raise_deep"
+ease = "out"
+hold = 0.14
+[[keys]]
+t = 0.50
+pose = "impact"
+ease = "in"
+hit = true
+stop = 0.2
+[[keys]]
+t = 0.56
+pose = "zanshin"
+ease = "snap"
+hold = 0.25
+[[keys]]
+t = 1.05
+pose = "recover"
+[[keys]]
+t = 1.30
+pose = "home"
+ease = "out"

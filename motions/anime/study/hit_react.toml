@@ -1,0 +1,90 @@
+# Study: hit reaction from the front (被弾). The blow lands on the first frames: the head and
+# chest snap back first and the hips are carried back after them, arms flung forward and
+# open, one foot driven back to catch the weight; held on the worst of it, then the body
+# gathers itself back into the guard. The reverse of a strike: the head leads backward and
+# the limbs drag.
+name = "study_hit_react"
+then = "../attack/idle.toml"
+
+[weapon]
+lean = 15
+
+[feel]
+tsume = 1
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+# Struck: chest and head thrown back, hips not yet following, arms flung out ahead.
+[poses.struck]
+from = "stance"
+hips = [0.0, -0.12, -0.04]
+hips_turn = [22, -6, 0]
+waist_turn = [0, -12, 0]
+chest_turn = [-6, -24, 4]
+head_turn = [6, -24, 6]
+right_hand = [0.30, 1.10, 0.23]
+right_elbow = [0.8, -0.5, -0.2]
+blade = [0.4, 0.6, 0.7]
+two_handed = false
+left_hand = [-0.30, 1.12, 0.28]
+left_elbow = [-0.8, -0.5, -0.2]
+left_fingers = "spread"
+
+# Carried back: the hips follow, the back foot driven further back and down to catch it.
+
+[poses.carried]
+from = "struck"
+hips = [0.0, -0.26, -0.24]
+hips_turn = [22, -10, 0]
+chest_turn = [-6, -20, 4]
+head_turn = [4, -14, 4]
+right_foot = [0.20, 0.101, -0.44]
+right_foot_turn = [35, 0]
+right_hand = [0.30, 1.0, 0.12]
+left_hand = [-0.34, 1.02, 0.18]
+
+[poses.carried_hold]
+from = "carried"
+hips = [0.0, -0.27, -0.25]
+
+[poses.gather]
+from = "stance"
+hips = [0.0, -0.18, -0.10]
+right_foot = [0.18, 0.20, -0.30]
+right_foot_turn = [35, 20]
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.06
+pose = "struck"
+ease = "snap"
+[[keys]]
+t = 0.20
+pose = "carried"
+ease = "out"
+[[keys]]
+t = 0.26
+pose = "carried_hold"
+hold = 0.12
+[[keys]]
+t = 0.58
+pose = "gather"
+[[keys]]
+t = 0.78
+pose = "stance"
+ease = "out"

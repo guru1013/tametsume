@@ -1,0 +1,121 @@
+# Study: front push kick with the rear leg (前蹴り), sword held back in the right hand.
+# 溜め: the knee drawn up high to the chest, the body curling over it, held. 詰め: the heel
+# driven straight out at chest height while the trunk tips back the other way, so the line
+# runs from the standing foot through the hips to the heel, the sword arm thrown back.
+name = "study_kick"
+cancel = 0.5
+then = "../attack/idle.toml"
+
+[weapon]
+lean = 15
+
+[feel]
+tsume = 1
+hips_lead = 0
+
+[poses.stance]
+hips = [0.0, -0.09, 0.0]
+hips_turn = [22, 4, 0]
+chest_turn = [-6, 4, 0]
+head_turn = [0, 3, 0]
+left_foot = [-0.16, 0.101, 0.24]
+right_foot = [0.18, 0.101, -0.20]
+left_foot_turn = [-8, 0]
+right_foot_turn = [35, 0]
+right_hand = [0.08, 0.98, 0.29]
+right_elbow = [0.8, -0.6, -0.4]
+blade = [-0.1, 0.45, 1.0]
+two_handed = true
+left_elbow = [-0.8, -0.6, -0.3]
+
+# Knee up, curled over it, sword drawn back along the right side.
+[poses.chamber]
+from = "stance"
+hips = [-0.06, -0.12, 0.14]
+hips_turn = [6, -6, 0]
+waist_turn = [0, 10, 0]
+chest_turn = [-4, 20, 0]
+head_turn = [0, 6, 0]
+left_foot_turn = [10, 0]
+right_foot = [0.12, 0.50, 0.40]
+right_foot_turn = [0, 30]
+right_hand = [0.30, 1.02, -0.10]
+right_elbow = [0.7, -0.6, -0.4]
+blade = [0.15, 0.35, -0.9]
+two_handed = false
+left_hand = [-0.10, 1.18, 0.30]
+left_elbow = [-0.6, -0.7, 0.2]
+left_fingers = "fist"
+
+[poses.chamber_deep]
+from = "chamber"
+hips = [-0.06, -0.13, 0.14]
+chest_turn = [-4, 23, 0]
+
+# The heel out at chest height, trunk tipped back against it.
+[poses.impact]
+from = "chamber"
+hips = [-0.06, -0.10, 0.08]
+hips_turn = [4, -28, 0]
+waist_turn = [0, -4, 0]
+chest_turn = [-4, 8, 0]
+head_turn = [0, 16, 0]
+right_foot = [0.08, 0.98, 0.82]
+right_foot_turn = [0, -30]
+right_hand = [0.32, 0.96, -0.24]
+right_elbow = [0.6, -0.6, -0.5]
+blade = [0.3, 0.4, -0.85]
+left_hand = [-0.18, 1.14, 0.24]
+left_fingers = "fist"
+
+[poses.extend]
+from = "impact"
+
+[poses.rechamber]
+from = "chamber"
+hips = [-0.06, -0.12, 0.10]
+right_foot = [0.12, 0.48, 0.36]
+
+[poses.down]
+from = "stance"
+hips = [0.0, -0.12, 0.04]
+right_foot = [0.18, 0.18, -0.10]
+right_foot_turn = [35, 20]
+
+[poses.home]
+from = "stance"
+
+[[keys]]
+t = 0.0
+pose = "stance"
+[[keys]]
+t = 0.14
+pose = "chamber"
+ease = "out"
+[[keys]]
+t = 0.19
+pose = "chamber_deep"
+ease = "out"
+hold = 0.06
+[[keys]]
+t = 0.32
+pose = "impact"
+ease = "in"
+hit = true
+strike = "right_foot"
+stop = 0.08
+[[keys]]
+t = 0.38
+pose = "extend"
+ease = "snap"
+hold = 0.1
+[[keys]]
+t = 0.58
+pose = "rechamber"
+[[keys]]
+t = 0.72
+pose = "down"
+[[keys]]
+t = 0.88
+pose = "home"
+ease = "out"
