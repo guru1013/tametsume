@@ -98,6 +98,9 @@ fn last(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     Quat::IDENTITY.slerp(Quat::from_rotation_arc(before, then), 0.7) * then
 }
 
+/// Rounds of easing the weights along the meshed surface ([`Hand::skin`]).
+const SMOOTHING: usize = 6;
+
 /// Bones of [`Hand::weights`]: the forearm, the hand, then each digit's three joints.
 pub const FOREARM: usize = 0;
 pub const HAND: usize = 1;
@@ -458,12 +461,35 @@ impl<'a> Hand<'a> {
     pub fn skin(&self, step: f32, edge: f32) -> Skin {
         let mut soup = weld(&self.mesh(step));
         decimate(&mut soup, edge / 0.001 * self.mm);
-        Skin {
-            normals: soup.p.iter().map(|&p| self.normal(p)).collect(),
-            weights: soup.p.iter().map(|&p| self.weights(p)).collect(),
-            positions: soup.p,
-            triangles: soup.t,
+        let mut weights: Vec<[f32; BONES]> = soup.p.iter().map(|&p| self.weights(p)).collect();
+        // Weights eased along the surface: what the field gives can still change across a few
+        // millimetres where several bones meet (the thumb's web), which tears a short edge when
+        // the bones part. A few rounds of half toward the neighbours' mean spread it out.
+        let mut around: Vec<Vec<u32>> = vec![Vec::new(); soup.p.len()];
+        for t in &soup.t {
+            for k in 0..3 {
+                around[t[k] as usize].push(t[(k + 1) % 3]);
+                around[t[(k + 1) % 3] as usize].push(t[k]);
+            }
         }
+        for _ in 0..SMOOTHING {
+            let before = weights.clone();
+            for (v, near) in around.iter().enumerate() {
+                if near.is_empty() {
+                    continue;
+                }
+                let mut mean = [0.0f32; BONES];
+                for &n in near {
+                    for (m, w) in mean.iter_mut().zip(&before[n as usize]) {
+                        *m += w / near.len() as f32;
+                    }
+                }
+                for (w, m) in weights[v].iter_mut().zip(mean) {
+                    *w = 0.5 * *w + 0.5 * m;
+                }
+            }
+        }
+        Skin { normals: soup.p.iter().map(|&p| self.normal(p)).collect(), weights, positions: soup.p, triangles: soup.t }
     }
 }
 

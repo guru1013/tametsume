@@ -56,19 +56,19 @@ pub struct Hands {
 /// Both hands: positions, normals, triangles and weights, the right the left mirrored.
 pub fn hands(j: &[Vec3; COUNT], arm: &Loft) -> Hands {
     let hand = left_hand(j, arm);
-    let mut soup = body::weld(&hand.mesh(STEP));
-    body::decimate(&mut soup, EDGE / 0.001 * hand.mm());
+    let made = hand.skin(STEP, EDGE);
+    let soup = body::Soup { p: made.positions, t: made.triangles };
     // The end that starts inside the forearm keeps the forearm's normals and draws no outline,
     // or its rim would show as a line round the arm.
     let start = hand.start();
-    let normals: Vec<Vec3> = soup.p.iter().map(|&p| if hand.local(p).x < start + 0.006 { forearm_normal(arm, p) } else { hand.normal(p) }).collect();
+    let normals: Vec<Vec3> = soup.p.iter().zip(&made.normals).map(|(&p, &n)| if hand.local(p).x < start + 0.006 { forearm_normal(arm, p) } else { n }).collect();
     let outline: Vec<f32> = soup.p.iter().map(|&p| if hand.local(p).x < start + 0.0008 { 0.0 } else { 1.0 }).collect();
-    let weights: Vec<[(u8, f32); 4]> = soup
-        .p
+    let weights: Vec<[(u8, f32); 4]> = made
+        .weights
         .iter()
-        .map(|&p| {
+        .map(|w| {
             let mut dense = [0.0f32; COUNT];
-            for (b, w) in hand.weights(p).into_iter().enumerate() {
+            for (b, w) in w.iter().enumerate() {
                 dense[bone(b)] += w;
             }
             top_four(&dense)
