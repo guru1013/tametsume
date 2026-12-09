@@ -14,10 +14,6 @@ use serde_json::{Value, json};
 /// The share of a scabbard's length from the mouth that the belt or cords hold against the hip.
 const HELD: f32 = 0.2;
 
-fn held(c: &Collider) -> f32 {
-    if c.bone == body::HIPS { 0.05 } else { HELD }
-}
-
 /// A spring bone's settings, in the VRM 0.x spring bone's own units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
@@ -32,9 +28,9 @@ impl Spring {
     /// Through the belt a scabbard is held firmly and only sways; from cords it hangs and swings.
     pub fn carried(carry: &str) -> Spring {
         if carry == "cords" {
-            Spring { stiffness: 0.7, gravity: 0.5, drag: 0.3, radius: 0.025 }
+            Spring { stiffness: 1.2, gravity: 1.0, drag: 0.3, radius: 0.025 }
         } else {
-            Spring { stiffness: 1.6, gravity: 0.4, drag: 0.4, radius: 0.025 }
+            Spring { stiffness: 3.0, gravity: 0.8, drag: 0.4, radius: 0.025 }
         }
     }
 
@@ -51,8 +47,7 @@ pub struct Collider {
     pub radius: f32,
 }
 
-/// Spheres down each thigh and shin, as thick as the body's skin there, and one in each side
-/// of the seat.
+/// Spheres down each thigh and shin, as thick as the body's skin there.
 pub fn leg_colliders(joints: &[Vec3; COUNT], body: &Surface) -> Vec<Collider> {
     let mut out = Vec::new();
     for side in 0..2 {
@@ -76,22 +71,6 @@ pub fn leg_colliders(joints: &[Vec3; COUNT], body: &Surface) -> Vec<Collider> {
             for t in [0.4, 0.65, 0.9] {
                 out.push(Collider { bone, offset: along * t, radius });
             }
-        }
-        // The seat, which the upper part of a scabbard lies against.
-        let hip = joints[upper];
-        let seat: Vec<Vec3> = body
-            .positions
-            .iter()
-            .copied()
-            .filter(|p| p.z > hip.z + 0.03 && p.x * hip.x > 0.0 && p.x.abs() > 0.02 && p.y > hip.y - 0.12 && p.y < hip.y + 0.04)
-            .collect();
-        if seat.len() > 8 {
-            let surface = seat.iter().copied().sum::<Vec3>() / seat.len() as f32;
-            let centre = (surface + vec3(hip.x, surface.y, hip.z)) / 2.0;
-            let mut reach: Vec<f32> = seat.iter().map(|p| p.distance(centre)).collect();
-            reach.sort_by(f32::total_cmp);
-            let radius = reach[reach.len() / 2].clamp(0.03, 0.1);
-            out.push(Collider { bone: body::HIPS, offset: centre - joints[body::HIPS], radius });
         }
     }
     out
@@ -150,31 +129,33 @@ fn swing_one(s: &Swinging, rest: &[Vec3; COUNT], poses: &[Pose], fps: f32) -> Ve
         // rather than lifting it along the leg.
         let outward = pose.rotation[s.parent] * Vec3::X * s.at.x.signum();
         let mut next = *tail + (*tail - *before) * (1.0 - s.spring.drag) + axis * (s.spring.stiffness * dt) + Vec3::NEG_Y * (s.spring.gravity * dt);
-        next = at + (next - at).normalize_or(axis) * length;
+        // No further than 75 degrees from its own way: belts and cords hold it to that.
+        let now = (next - at).normalize_or(axis);
+        let off = now.angle_between(axis);
+        let limit = 75f32.to_radians();
+        let now = if off > limit { Quat::from_rotation_arc(axis, now).slerp(Quat::IDENTITY, 1.0 - limit / off) * axis } else { now };
+        next = at + now * length;
         for _ in 0..4 {
             for c in &s.colliders {
                 let centre = pose.position[c.bone] + pose.rotation[c.bone] * c.offset;
                 let t = nearest(at, next, centre);
                 let point = at + (next - at) * t;
                 let gap = point.distance(centre) - c.radius - s.spring.radius;
-                // Near the mouth the belt or cords hold it against the hip; past that it gives way
-                // to the legs. The seat it lies against all along.
-                if gap < 0.0 && t > held(c) {
+                // Near the mouth the belt or cords hold it against the hip; past that it gives way.
+                if gap < 0.0 && t > HELD {
                     let away = (point - centre).normalize_or((next - centre).normalize_or(Vec3::Z));
-                    let away = if c.bone == body::HIPS { away } else { (away + outward * 0.8).normalize_or(away) };
-                    next += away * (-gap / t.max(HELD));
+                    next += (away + outward * 0.8).normalize_or(away) * (-gap / t);
                     next = at + (next - at).normalize_or(axis) * length;
                 }
             }
+            // Never in toward the seat past where it hangs at rest: the body is there.
+            let now = (next - at).normalize_or(axis);
+            let least = axis.dot(outward).min(0.05);
+            if now.dot(outward) < least {
+                next = at + (now + outward * (least - now.dot(outward))).normalize_or(axis) * length;
+            }
             next = above_floor(at, next, length, s.spring.radius + 0.01);
         }
-        // No further than 75 degrees from its own way: belts and cords hold it to that.
-        let now = (next - at).normalize_or(axis);
-        let off = now.angle_between(axis);
-        let limit = 75f32.to_radians();
-        let now = if off > limit { Quat::from_rotation_arc(axis, now).slerp(Quat::IDENTITY, 1.0 - limit / off) * axis } else { now };
-        // The floor has the last word.
-        next = above_floor(at, at + now * length, length, s.spring.radius + 0.01);
         let now = (next - at).normalize_or(axis);
         *before = *tail;
         *tail = next;
@@ -226,7 +207,7 @@ pub fn measures(l: &Loaded, clip: &Clip, turns: &[Vec<Quat>]) -> Value {
                     let t = nearest(at, end, centre);
                     let point = at + (end - at) * t;
                     let gap = point.distance(centre) - c.radius - s.spring.radius;
-                    if t > held(c) && gap < legs.0 {
+                    if t > HELD && gap < legs.0 {
                         legs = (gap, f);
                     }
                 }
