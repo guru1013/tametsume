@@ -672,6 +672,8 @@ pub struct Mannequin {
     ball_joints: bool,
     /// All of it (0), the left leg and foot (1), or the foot (2).
     part: u8,
+    /// Whether the hand is made (a body that makes its own fingers leaves the arm as a mitten).
+    hands: bool,
 }
 
 impl Mannequin {
@@ -680,7 +682,7 @@ impl Mannequin {
         let lofts = std::array::from_fn(|i| Loft::new(i, &skeleton, points, preset.exponent));
         let forms = base_forms().iter().chain(&preset.form).filter_map(|f| Placed::new(f, &lofts, skeleton.height / 1.6)).collect();
         let hand = Mannequin::hand_of(&skeleton, &lofts);
-        Mannequin { skeleton, lofts, chest: preset.chest, forms, hand, ball_joints: preset.ball_joints, part: 0 }
+        Mannequin { skeleton, lofts, chest: preset.chest, forms, hand, ball_joints: preset.ball_joints, part: 0, hands: true }
     }
 
     /// Distance to the figure (or the leg or foot it was made for), with its swells; what the
@@ -694,6 +696,13 @@ impl Mannequin {
 
     fn hand(&self) -> &Hand {
         &self.hand
+    }
+
+    /// The figure with no hand of its own: the arm ends as its loft does. For a body that moves
+    /// the arm after making the figure and makes the fingers itself on the moved skeleton; the
+    /// hand is placed once, on the skeleton the figure was made with, and would be left behind.
+    pub fn without_hands(self) -> Mannequin {
+        Mannequin { hands: false, ..self }
     }
 
     fn hand_of(skeleton: &Skeleton, lofts: &[Loft; 4]) -> Hand {
@@ -795,7 +804,10 @@ impl Mannequin {
             return smin(smin(body, ellipsoid(p, centre, vec3(head * 0.355, head * 0.5, head * 0.42)), blend(0.018)), low, blend(HIP_BLEND));
         }
         let hand = self.hand();
-        let mut arm_d = arm.distance(q).max((q - hand.wrist).dot(hand.axes[0]) - 0.012);
+        let mut arm_d = arm.distance(q);
+        if self.hands {
+            arm_d = arm_d.max((q - hand.wrist).dot(hand.axes[0]) - 0.012);
+        }
         arm_d = self.joint(arm_d, q, 1, "UpperArm", 0.95);
         arm_d = self.joint(arm_d, q, 1, "LowerArm", 0.95);
         arm_d = self.joint(arm_d, q, 1, "Hand", 0.9);
@@ -831,7 +843,7 @@ impl Mannequin {
         let fine = step.min(0.0018);
         let toes = self.toes();
         let mut pieces = vec![march(&|p| toes.distance(p), toes.bounds(), fine)];
-        if whole {
+        if whole && self.hands {
             let hand = self.hand();
             pieces.push(march(&|p| hand.distance(p), hand.bounds(), fine));
         }
