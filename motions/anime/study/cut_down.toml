@@ -63,11 +63,12 @@ right_hand = [0.04, 1.00, 0.60]
 right_elbow = [0.6, -0.75, 0.0]
 blade = [-0.05, 0.2, 1.0]
 two_handed = false
-left_hand = [-0.28, 0.94, -0.04]
+left_hand = [-0.30, 0.80, 0.02]
 left_elbow = [-0.5, -0.5, -0.7]
 left_fingers = "fist"
 
 # Zanshin: the trunk folds a little further over the knee, the blade settles level.
+
 [poses.follow]
 from = "impact"
 hips = [-0.02, -0.33, 0.38]
