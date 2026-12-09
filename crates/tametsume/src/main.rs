@@ -12,6 +12,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--kind name] [--profile file.toml] [--check]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--skeleton ...] [--length m] [--handle m]
        tametsume look <motion.toml | clip.json> <frame>... [--out dir] [--skeleton ...]
+       tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
        tametsume mcp";
 
 fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
@@ -38,6 +39,39 @@ fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, check: bool, 
     Ok((built.ok, built.clip))
 }
 
+/// Motion files under `path`, or `path` itself.
+fn motion_files(path: &Path, into: &mut Vec<PathBuf>) {
+    if path.is_dir() {
+        let mut entries: Vec<_> = std::fs::read_dir(path).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for entry in entries {
+            motion_files(&entry, into);
+        }
+    } else if path.extension().is_some_and(|e| e == "toml") {
+        into.push(path.to_path_buf());
+    }
+}
+
+/// Seed defects into good motions; write the matrix and the gaps; print the summary.
+fn dry_run(files: &[String], defects: &[String], skeleton: &Skeleton, harness: &Harness, out: &Path) -> Result<bool, String> {
+    let mut paths = Vec::new();
+    for f in files {
+        motion_files(Path::new(f), &mut paths);
+    }
+    if let Some(bad) = defects.iter().find(|d| !tametsume::dryrun::DEFECTS.iter().any(|k| k.id == d.as_str())) {
+        let known: Vec<_> = tametsume::dryrun::DEFECTS.iter().map(|d| d.id).collect();
+        return Err(format!("no defect `{bad}`; known: {}", known.join(", ")));
+    }
+    let mut matrix = tametsume::dryrun::run(&paths, defects, skeleton, harness, out)?;
+    matrix.corpus.extend(tametsume::dryrun::references(skeleton));
+    let json = out.join("dryrun.json");
+    std::fs::write(&json, serde_json::to_string_pretty(&matrix).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let md = tametsume::dryrun::markdown(&matrix);
+    std::fs::write(out.join("dryrun.md"), &md).map_err(|e| e.to_string())?;
+    println!("{md}");
+    Ok(true)
+}
+
 fn run() -> Result<bool, String> {
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "mcp") {
@@ -47,7 +81,8 @@ fn run() -> Result<bool, String> {
     }
     let compare = args.peek().is_some_and(|a| a == "compare");
     let look = args.peek().is_some_and(|a| a == "look");
-    if compare || look {
+    let dryrun = args.peek().is_some_and(|a| a == "dryrun");
+    if compare || look || dryrun {
         args.next();
     }
     let mut files = Vec::new();
@@ -59,6 +94,7 @@ fn run() -> Result<bool, String> {
     let mut combo = false;
     let (mut kind, mut profile) = (None, None::<PathBuf>);
     let mut check = false;
+    let mut defects = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--out" => out = args.next().ok_or(USAGE)?.into(),
@@ -67,6 +103,8 @@ fn run() -> Result<bool, String> {
                 skeleton = Skeleton::open(path.as_ref())?;
             }
             "--video" => video = true,
+            // `dryrun`: seed only this defect.
+            "--defect" => defects.push(args.next().ok_or(USAGE)?),
             // Judge as another kind of motion, or with a profile file laid over last.
             "--kind" => kind = Some(args.next().ok_or(USAGE)?),
             "--profile" => profile = Some(args.next().ok_or(USAGE)?.into()),
@@ -108,6 +146,9 @@ fn run() -> Result<bool, String> {
         }
         Ok(clip)
     };
+    if dryrun {
+        return dry_run(&files, &defects, &skeleton, &harness, &out);
+    }
     if look {
         // A motion or a finished clip, then the frames to show.
         let (path, picked) = files.split_first().ok_or(USAGE)?;

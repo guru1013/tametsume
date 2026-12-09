@@ -2023,7 +2023,7 @@ fn warnings(path: &std::path::Path, skeleton: &Skeleton) -> Vec<&'static str> {
 /// Shipped motions with warnings their kind should not forgive: each was looked at, judged a real
 /// defect, and waits for its fix (the clip or the solver). Fixing one fails this test until its
 /// line goes.
-const DEFECTS: &[(&str, &[&str], &str)] = KNOWN_DEFECTS;
+const DEFECTS: &[(&str, &[&str], &str)] = crate::dryrun::KNOWN_DEFECTS;
 
 #[test]
 fn every_motion_fit_for_its_kind_passes_and_the_known_bad_are_still_caught() {
@@ -2051,21 +2051,3 @@ fn every_motion_fit_for_its_kind_passes_and_the_known_bad_are_still_caught() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Clips that warn under their own kind, each looked at (`tametsume look`) and judged a real
-/// defect of the clip, not of the limit. They wait for their fix; fixing one fails
-/// `every_motion_fit_for_its_kind_passes_and_the_known_bad_are_still_caught` until its line goes.
-const KNOWN_DEFECTS: &[(&str, &[&str], &str)] = &[
-    ("ual:sword_c", &["handle_in_body"], "the follow-through puts the butt 6 cm into this body's right thigh: the source body's thigh is thinner; a retarget artifact"),
-    ("anime/air/backflip.toml", &["foot_slide"], "the feet slide 5-7 cm at take-off and landing"),
-    ("anime/air/front_flip.toml", &["foot_slide"], "the feet slide 8 cm as she rises onto the toes to take off"),
-    ("anime/air/landing_roll.toml", &["foot_slide"], "the feet slide 5-8 cm on landing"),
-    ("anime/air/cartwheel.toml", &["foot_slide", "joint_limit", "weapon_in_floor"], "upside down the right hip rolls 97 degrees and the planted foot drags 29 cm: the legs read broken"),
-    ("anime/air/super_jump.toml", &["foot_slide", "limb_snap", "out_of_reach", "weak_impact"], "the hero landing's fist is out of reach and snaps the elbow 83 degrees in a frame; the landing hit is timed on a blade the clip does not swing"),
-    ("anime/study/cut_rising.toml", &["blade_close"], "the blade passes 3 cm from the head at the impact"),
-    ("anime/study/cut_side.toml", &["limb_pop"], "the left shoulder flips 68 degrees for one frame at the burst"),
-    ("anime/study/jump_attack.toml", &["blade_adjusted"], "the first pose asks for a blade no arm can hold (33 degrees off)"),
-    ("katana/finisher.toml", &["limb_pop"], "the right shoulder and elbow pop 5 degrees in the wind-up"),
-    ("katana/slash_a.toml", &["arms_cross"], "the forearms pass 4 cm through each other in the follow-through"),
-    ("katana/slash_b.toml", &["arms_cross", "blade_adjusted"], "the forearms cross 5 cm for 13 frames and the hit's blade cannot be held"),
-    ("hammer/smash.toml", &["handle_in_body", "limb_snap"], "the haft's end sinks 7 cm into the left thigh; the right elbow snaps 69 degrees in one frame"),
-];
