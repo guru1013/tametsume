@@ -78,7 +78,9 @@ fn mirror(v: Vec3) -> Vec3 {
 
 /// The mannequin with its arms held level, and the joints of the whole skeleton in that pose.
 pub fn t_pose(preset: &'static Preset, points: &[Point]) -> (Mannequin, Vec<Point>, [Vec3; COUNT]) {
-    let mut m = Mannequin::new(preset, points);
+    // The figure's own hand is placed on the hanging arm it was made with: left out, or it stays
+    // by the hip while the arm is raised. The palm is the arm's loft and the fingers are made here.
+    let mut m = Mannequin::new(preset, points).without_hands();
     let j = m.skeleton.joints.clone();
     let (ua, la, ha, ma) = (j["UpperArm"], j["LowerArm"], j["Hand"], j["MiddleProximal"]);
     let (upper, fore, palm) = (ua.distance(la), la.distance(ha), ha.distance(ma));

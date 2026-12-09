@@ -250,6 +250,36 @@ fn the_body_is_closed_and_a_missing_triangle_is_a_crack() {
 }
 
 #[test]
+fn the_hands_are_on_the_raised_arms_and_a_hand_left_by_the_hip_is_caught() {
+    let l = &fixture().loaded;
+    assert!(check::loose_skin(l).is_empty(), "{:?}", check::loose_skin(l).iter().map(|i| &i.message).collect::<Vec<_>>());
+    // Skin reaches the hand joints of the T-pose: the palm is there, not by the hip.
+    let rest = l.rest().unwrap();
+    let body = l.mesh("body").unwrap();
+    for hand in [body::L_HAND, body::R_HAND] {
+        let near = body.positions.iter().filter(|p| p.distance(rest[hand]) < 0.05).count();
+        assert!(near > 50, "{near} body vertices within 5 cm of hand {hand}");
+    }
+    // A closed lump of skin by the right hip, apart from everything: a hand made on the hanging
+    // arm and never raised with it.
+    let mut stray = l.clone();
+    let body = stray.meshes.iter_mut().find(|m| m.name == "body").unwrap();
+    let base = body.positions.len() as u32;
+    let at = vec3(0.2, 0.8, 0.0);
+    for d in [vec3(0.02, 0.0, 0.0), vec3(-0.02, 0.0, 0.0), vec3(0.0, 0.03, 0.0), vec3(0.0, 0.0, 0.02)] {
+        body.positions.push(at + d);
+        body.normals.push(Vec3::Y);
+        body.uvs.push(glam::Vec2::ZERO);
+        body.joints.push([body::HIPS, 0, 0, 0]);
+        body.weights.push([1.0, 0.0, 0.0, 0.0]);
+    }
+    body.indices.extend([0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0].map(|i| base + i));
+    let issues = check::loose_skin(&stray);
+    assert_eq!(codes(&issues), ["loose_skin"]);
+    assert!(issues[0].message.contains("round (0.20, 0.8"), "{}", issues[0].message);
+}
+
+#[test]
 fn a_sphere_is_thinned_and_cut_and_stays_whole() {
     // A UV sphere as welded triangles.
     let (rows, columns) = (24usize, 32usize);

@@ -168,6 +168,94 @@ pub fn cracks(l: &Loaded) -> Vec<Issue> {
     }
 }
 
+/// How far, metres, a loose piece of the body (a finger, a hand, the toes) may sit from the
+/// nearest hand, finger, foot or toe joint, or any piece from the bone that carries most of it.
+pub const LOOSE_REACH: f32 = 0.08;
+/// The mean, metres, over a piece's vertices.
+pub const LOOSE_BONE: f32 = 0.10;
+
+/// Distance from `p` to a bone: to the segments to its children, or its joint if it has none.
+fn bone_distance(rest: &[Vec3; COUNT], bone: usize, p: Vec3) -> f32 {
+    (0..COUNT).filter(|&c| PARENTS[c] == bone as i32).map(|c| segment_distance(p, rest[bone], rest[c])).fold(rest[bone].distance(p), f32::min)
+}
+
+/// The body is one surface, and the pieces apart from it are fingers, hands and toes at their
+/// joints, or (a robot's plates) pieces round the bone that carries them. A hand made on a hanging arm and left there when the arm is raised to the
+/// T-pose is such a piece far from any hand.
+pub fn loose_skin(l: &Loaded) -> Vec<Issue> {
+    let (Some(mesh), Some(rest)) = (l.mesh("body"), l.rest()) else { return Vec::new() };
+    let n = mesh.positions.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut v: usize) -> usize {
+        while parent[v] != v {
+            parent[v] = parent[parent[v]];
+            v = parent[v];
+        }
+        v
+    }
+    let mut join = |parent: &mut Vec<usize>, a: usize, b: usize| {
+        let (ra, rb) = (root(parent, a), root(parent, b));
+        if ra != rb {
+            parent[ra] = rb;
+        }
+    };
+    for t in mesh.indices.chunks(3) {
+        join(&mut parent, t[0] as usize, t[1] as usize);
+        join(&mut parent, t[1] as usize, t[2] as usize);
+    }
+    // Corners split for their normals are one place.
+    let mut first: std::collections::HashMap<[i32; 3], usize> = std::collections::HashMap::new();
+    for (i, p) in mesh.positions.iter().enumerate() {
+        let key = [p.x, p.y, p.z].map(|v| (v * 1e5).round() as i32);
+        if let Some(&j) = first.get(&key) {
+            join(&mut parent, i, j);
+        } else {
+            first.insert(key, i);
+        }
+    }
+    // For each piece: the sum of its vertices, their count, and the sum of each one's distance
+    // from the bone that carries most of it.
+    let mut pieces: std::collections::HashMap<usize, (Vec3, usize, f32)> = std::collections::HashMap::new();
+    for i in 0..n {
+        let r = root(&mut parent, i);
+        let p = mesh.positions[i];
+        let off = if mesh.skinned {
+            let k = (0..4).max_by(|&a, &b| mesh.weights[i][a].total_cmp(&mesh.weights[i][b])).unwrap_or(0);
+            if mesh.joints[i][k] < COUNT { bone_distance(&rest, mesh.joints[i][k], p) } else { f32::MAX }
+        } else {
+            f32::MAX
+        };
+        let e = pieces.entry(r).or_insert((Vec3::ZERO, 0, 0.0));
+        e.0 += p;
+        e.1 += 1;
+        e.2 += off.min(10.0);
+    }
+    let largest = pieces.values().map(|p| p.1).max().unwrap_or(0);
+    let ends: Vec<Vec3> = (0..COUNT)
+        .filter(|&b| b >= body::BODY || [body::L_HAND, body::R_HAND, body::L_FOOT, body::R_FOOT, body::L_TOE, body::R_TOE].contains(&b))
+        .map(|b| rest[b])
+        .collect();
+    let mut stray: Vec<(Vec3, f32, usize)> = pieces
+        .values()
+        .filter(|p| p.1 < largest)
+        .filter(|p| p.2 / p.1 as f32 > LOOSE_BONE)
+        .map(|p| {
+            let centre = p.0 / p.1 as f32;
+            (centre, ends.iter().map(|e| e.distance(centre)).fold(f32::MAX, f32::min), p.1)
+        })
+        .filter(|s| s.1 > LOOSE_REACH)
+        .collect();
+    if stray.is_empty() {
+        return Vec::new();
+    }
+    stray.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let (c, d, count) = stray[0];
+    vec![error("loose_skin", format!(
+        "{} piece(s) of the body lie apart from it and from every hand, finger and toe; the worst, {count} vertices round ({:.2}, {:.2}, {:.2}), is {:.0} mm from the nearest. A hand or foot made before the limb was moved was left where it was",
+        stray.len(), c.x, c.y, c.z, d * 1000.0
+    ))]
+}
+
 /// Is `p` inside the closed mesh `tris`: an odd number of crossings of a ray going up.
 fn inside(p: Vec3, tris: &[[Vec3; 3]]) -> bool {
     let d = Vec3::new(0.0123, 1.0, 0.0071).normalize();
@@ -352,6 +440,7 @@ pub fn at_rest(l: &Loaded) -> Vec<Issue> {
     issues.extend(rest_pose(l));
     issues.extend(weights(l));
     issues.extend(cracks(l));
+    issues.extend(loose_skin(l));
     if issues.iter().all(|i| i.code != "missing_bone") {
         issues.extend(neck_gap(l, None, "at rest"));
     }
