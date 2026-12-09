@@ -255,6 +255,22 @@ pub fn clump(u: f32, clumps: usize) -> (usize, f32) {
     (i, (x - i as f32).clamp(0.0, 1.0))
 }
 
+/// `clump` with locks of their own widths: lock `i` is `1 + 0.9 uneven vary(i)` wide against
+/// the rest (at least a third of the mean).
+fn uneven_clump(u: f32, clumps: usize, uneven: f32) -> (usize, f32) {
+    let widths: Vec<f32> = (0..clumps).map(|i| (1.0 + 0.9 * uneven * vary(i, 14.0)).max(0.35)).collect();
+    let total: f32 = widths.iter().sum();
+    let mut start = 0.0;
+    for (i, w) in widths.iter().enumerate() {
+        let w = w / total;
+        if u <= start + w || i == clumps - 1 {
+            return (i, ((u - start) / w).clamp(0.0, 1.0));
+        }
+        start += w;
+    }
+    (clumps - 1, 1.0)
+}
+
 pub struct Sheet {
     pub clumps: usize,
     pub tip: Tip,
@@ -322,18 +338,20 @@ pub fn sheet(
     let columns: Vec<(Path, f32, f32)> = (0..across)
         .map(|c| {
             let u = c as f32 / (across - 1) as f32;
-            // Uneven: the columns are spread unevenly over the locks (a monotone warp), so the
-            // locks differ in width.
-            let k = s.clumps as f32 / 2.3;
-            let (a, phase, k2) = (s.uneven * 0.6, 1.3f32, TAU * k);
-            let w = u + a * ((k2 * u + phase).sin() - (1.0 - u) * phase.sin() - u * (k2 + phase).sin()) / k2;
-            let (mut which, f) = clump(w.clamp(0.0, 1.0), s.clumps);
+            // Uneven: each lock of the hem gets its own width, notch depth and lean, all drawn
+            // together, so the scallops do not repeat.
+            let (mut which, mut f) = if s.uneven > 0.0 { uneven_clump(u, s.clumps, s.uneven) } else { clump(u, s.clumps) };
             if s.ring && which == s.clumps - 1 && f >= 1.0 {
                 which = 0;
             }
-            let reach = s.tip.reach(f, 0.5 + 0.26 * vary(which, 11.0));
+            let peak = 0.5 + (0.26 + 0.16 * s.uneven) * vary(which, 11.0);
+            if s.uneven > 0.0 {
+                // The rounded end leans toward its peak.
+                f = if f < peak { 0.5 * f / peak } else { 0.5 + 0.5 * (f - peak) / (1.0 - peak) };
+            }
+            let reach = s.tip.reach(f, peak);
             let uneven = if s.tip == Tip::Blunt { 0.12 } else { 0.5 };
-            let notch = s.notch * (1.0 + s.uneven * 0.7 * vary(which, 13.0));
+            let notch = s.notch * (1.0 + s.uneven * 0.9 * vary(which, 13.0)).max(0.2);
             let cut = notch * (1.0 - reach) + uneven * notch * vary(which, 12.0).abs();
             // The lock a column belongs to swells in the middle and creases at its sides.
             let swell = (f * PI).sin().max(0.0).powf(0.5);

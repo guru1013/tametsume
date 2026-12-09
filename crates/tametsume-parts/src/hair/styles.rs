@@ -165,6 +165,14 @@ const MASS_SHORT: f32 = 0.45;
 const MASS_TIPS: usize = 2;
 /// How far a mass's chain softens toward its end beyond `back.falloff`, toward fully soft.
 const TIP_FALLOFF: f32 = 0.5;
+/// Locks fanning out of the whorl over the masses' roots.
+const CROWN_LOCKS: usize = 4;
+/// How far below the crown (head heights) the crown locks reach, about the chin.
+const CROWN_REACH: f32 = 0.95;
+/// The whorl's height on the back of the head (elevation, radians).
+const WHORL_PHI: f32 = 1.36;
+/// Where the masses' roots sit (elevation, radians): on the back of the head below the whorl.
+const MASS_ROOT_PHI: f32 = 1.2;
 /// The large locks' width under deep layers: as wide as without layers, so that between them
 /// the inner hair shows as a slit, not a field.
 const DEEP_UNDER_WIDTH: f32 = 0.95;
@@ -545,6 +553,8 @@ impl Hair<'_> {
                 c.falloff = lerp(c.falloff, 1.0, TIP_FALLOFF);
                 let out = 0.045 * (i % 2) as f32;
                 let mut body = make(0, u, cut + MASS_SHORT);
+                // The masses start under the crown locks, not over the crown.
+                body.root_phi = MASS_ROOT_PHI;
                 body.lift += 0.01 + out;
                 body.room = 0.4 * fat + 0.012;
                 self.mass_lock(&mut section, &body, rows, width, fat, &chain);
@@ -565,6 +575,24 @@ impl Hair<'_> {
                     }
                 }
                 chains.push(chain);
+            }
+            // The crown: a few broad locks fanning out from a whorl at the back of the crown and
+            // lying over the masses' roots, so the top of the head is parted into separate locks
+            // rather than one smooth dome.
+            for j in 0..CROWN_LOCKS {
+                let u = (j as f32 + 0.5) / CROWN_LOCKS as f32;
+                let mut fall = make(0, u, length - CROWN_REACH - 0.18 * vary(j, 64.0).abs());
+                fall.root_theta = PI + 0.12 * (u - 0.5);
+                fall.root_phi = WHORL_PHI;
+                fall.lift += OVER_LIFT + 0.01 * (j % 2) as f32;
+                let width = (TAU - 2.0 * edge) / CROWN_LOCKS as f32 * (0.8 + 0.15 * vary(j, 65.0).abs());
+                let from = [section.lit.positions.len(), section.shade.positions.len(), section.light.positions.len()];
+                self.strand(&mut section, &fall, rows / 2, width, thick, Tip::Pointed, false, None);
+                for (surface, from) in [&mut section.lit, &mut section.shade, &mut section.light].into_iter().zip(from) {
+                    for vtx in from..surface.positions.len() {
+                        surface.follow[vtx] = between(&chains, u, surface.positions[vtx]);
+                    }
+                }
             }
             let form = Sheet { clumps: MASSES * 2 + 1, tip: Tip::Round, notch: 0.09, relief: 0.0, depth: 0.012, ring: false, soft: 0.5, under: true, uneven: 1.0, toward: -Vec3::Z };
             let head = &self.head;
