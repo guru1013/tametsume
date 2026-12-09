@@ -50,7 +50,7 @@ pub(crate) fn model(part: &Part, wearer: &Wearer, body: bool) -> Model {
     };
     if body {
         let mut mesh = Mesh::default();
-        for (positions, normals) in wearer.body.mesh(0.006).0 {
+        for (positions, normals) in wearer.faces() {
             for k in 0..3 {
                 let v = mesh.push(turn(positions[k]) * SCALE, glam::Vec2::ZERO, 1.0);
                 mesh.normals[v as usize] = turn(normals[k]);

@@ -200,6 +200,40 @@ impl Posed {
     }
 }
 
+/// How far the worst vertex of a piece goes into the body further than the skin under it does,
+/// over every pose: the pose check's own judgement, for fitting a piece to a body.
+pub(super) fn worst_excess(body: &Body, positions: &[Vec3], weights: &[[(u8, f32); 4]]) -> f32 {
+    let mut each = vertex_excess(body, positions, weights);
+    // The check counts a pose only when two vertices are in.
+    each.sort_by(|a, b| b.total_cmp(a));
+    each.get(1).copied().unwrap_or(0.0).max(0.0)
+}
+
+/// For each vertex, the furthest it goes into the body past the skin under it in any pose.
+pub(super) fn vertex_excess(body: &Body, positions: &[Vec3], weights: &[[(u8, f32); 4]]) -> Vec<f32> {
+    let rest: Vec<(f32, Vec3)> = positions.iter().map(|&v| {
+        let d = body.skin(v);
+        (d, v - body.wearer.normal(v) * d)
+    }).collect();
+    let mut worst = vec![0.0f32; positions.len()];
+    for pose in poses() {
+        let posed = Posed::new(body, &pose);
+        for (v, &p) in positions.iter().enumerate() {
+            let w = &weights[v];
+            let moved: Vec3 = w.iter().filter(|(_, s)| *s > 0.0).map(|&(b, s)| posed.forward(b as usize, p) * s).sum();
+            let depth = depth_in(body, &posed, moved);
+            if depth <= 0.0 {
+                continue;
+            }
+            let (d, foot) = rest[v];
+            let foot: Vec3 = w.iter().filter(|(_, s)| *s > 0.0).map(|&(b, s)| posed.forward(b as usize, foot) * s).sum();
+            let under = depth_in(body, &posed, foot);
+            worst[v] = worst[v].max(depth - (-d * 1000.0).max(0.0).max(under));
+        }
+    }
+    worst
+}
+
 /// The bones that move in some pose, and the part of the body each carries.
 const MOVERS: [usize; 6] = [HEAD, NECK, L_UPPER_ARM, L_LOWER_ARM, R_UPPER_ARM, R_LOWER_ARM];
 
@@ -210,13 +244,20 @@ fn owner(body: &Body, q: Vec3) -> Option<usize> {
         return None;
     }
     let head = body.head_distance(q);
-    let arm = body.loft(1, q);
     let trunk = body.loft(0, q);
     let left = q.x < 0.0;
-    if head <= arm.min(trunk) {
+    // On a cage the skin's own weights say what carries it; the head is the mannequin's.
+    let (is_head, is_arm) = match body.on_arm(q) {
+        Some(arm) => (head < 0.0, arm),
+        None => {
+            let arm = body.loft(1, q);
+            (head <= arm.min(trunk), arm <= trunk + 0.012)
+        }
+    };
+    if is_head {
         return Some(HEAD);
     }
-    if arm <= trunk + 0.012 {
+    if is_arm {
         let (a, b) = if left { (body.joint("leftUpperArm"), body.joint("leftLowerArm")) } else { (body.joint("rightUpperArm"), body.joint("rightLowerArm")) };
         let t = (q - a).dot(b - a) / (b - a).length_squared();
         return Some(match (left, t < 1.0) {

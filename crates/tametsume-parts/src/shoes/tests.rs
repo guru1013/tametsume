@@ -431,3 +431,68 @@ fn a_boxy_heel_and_a_flat_instep_are_caught() {
         assert!(!said(&part, "heel_hollow") && !said(&part, "flat_instep"), "{preset}");
     }
 }
+
+#[test]
+#[ignore]
+fn print_instep() {
+    let wearer = Wearer::new("standard").unwrap();
+    for preset in ["sneaker", "knee_boot", "armoured_boot", "tabi"] {
+        for profile in [0, 1, 2] {
+            let part = build_with(&spec(preset, ""), &wearer, make::Notch::Open, profile).unwrap();
+            let m = &part.metrics;
+            println!("INSTEP {preset} {profile}: instep {} skin {} dome {} hollow {} corner {} standoff {} covered {} {:?}", m["instep_ratio"], m["skin_ratio"], m["dome_share"], m["hollow_mm"], m["corner_mm"], m["standoff_mm"], m["covered"], codes(&part.issues));
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn print_heels() {
+    for body in ["standard", "slender", "glamorous"] {
+        let (part, _) = made("heels", body);
+        println!("{body}: back {} rake {} {:?}", part.metrics["heel_post_back_mm"], part.metrics["heel_post_rake_mm"], codes(&part.issues));
+    }
+}
+
+#[test]
+#[ignore]
+fn print_game_size() {
+    let preset = std::env::var("SHOE_PRESET").unwrap_or("sandals".into());
+    for (body, _) in figure::presets() {
+        let (part, _) = made(&preset, body);
+        println!("GAME {preset} {body}: {} {:?}", part.metrics["game_size_pixels"], codes(&part.issues));
+    }
+}
+
+/// The last's measures of a body's foot and leg, for comparing two bodies (TAMETSUME_BODY).
+#[test]
+#[ignore]
+fn print_last() {
+    let bodies = std::env::var("SHOE_BODIES").unwrap_or("standard,slender,muscular_male".into());
+    let preset = std::env::var("SHOE_PRESET").unwrap_or("loafer".into());
+    for body in bodies.split(',') {
+        let wearer = Wearer::new(body).unwrap();
+        let d = design::Design::new(&spec(&preset, "")).unwrap();
+        let last = last::Last::new(&wearer, &d);
+        let mm = |v: f32| (v * 1000.0).round();
+        println!("{body}: toe {} back {} front {} rear {} ankle {:?} ball {:?}", mm(last.toe), mm(last.back), mm(last.front), mm(last.rear), last.rig.ankle * 1000.0, last.rig.ball * 1000.0);
+        let mut z = last.toe;
+        while z < last.back {
+            let f = last.foot(z);
+            println!("  foot z {} : top {} sole {} inner {} outer {}", mm(z), mm(f[0]), mm(f[1]), mm(f[2]), mm(f[3]));
+            z += 0.02;
+        }
+        for y in [0.01f32, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.1, 0.12, 0.16] {
+            let (c, r) = last.shaft_section(y);
+            println!("  y {} rear {} shaft c {:?} r {:?}", mm(y), mm(last.rear_at(y)), (c * 1000.0).round(), r.map(mm));
+        }
+        // Down the front of the ankle: the last against the skin, both signed (negative inside).
+        for z in [-0.075f32, -0.063, -0.05, -0.035] {
+            let line: Vec<String> = (0..12).map(|i| {
+                let p = glam::vec3(last.rig.ankle.x, 0.05 + i as f32 * 0.005, z);
+                format!("{}:{}/{}", mm(p.y), mm(last.distance(p)), mm(last.skin_distance(p)))
+            }).collect();
+            println!("  front z {}: {}", mm(z), line.join(" "));
+        }
+    }
+}

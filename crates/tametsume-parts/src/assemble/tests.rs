@@ -279,6 +279,18 @@ fn the_hands_are_on_the_raised_arms_and_a_hand_left_by_the_hip_is_caught() {
     assert!(issues[0].message.contains("round (0.20, 0.8"), "{}", issues[0].message);
 }
 
+/// Writes the hand close-ups of a body preset (HAND_BODY, standard) to HAND_OUT.
+#[test]
+#[ignore]
+fn print_hand_closeups() {
+    let name = std::env::var("HAND_BODY").unwrap_or("standard".into());
+    let rig = build_rig(&spec(&name)).unwrap();
+    let loaded = through_file(&rig, &name);
+    let image = super::pose::hand_closeups(&rig, &loaded).unwrap();
+    let out = std::env::var("HAND_OUT").unwrap_or("hands.png".into());
+    std::fs::write(&out, image.png().unwrap()).unwrap();
+}
+
 #[test]
 fn a_sphere_is_thinned_and_cut_and_stays_whole() {
     // A UV sphere as welded triangles.

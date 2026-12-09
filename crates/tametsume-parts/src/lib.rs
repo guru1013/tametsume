@@ -20,26 +20,95 @@ use tametsume_character::figure::{self, Mannequin};
 
 pub const KINDS: [&str; 5] = ["hair", "clothing", "shoes", "accessory", "weapon"];
 
-/// The figure a part is made for: one of the body presets, as a mannequin.
+/// The figure a part is made for: one of the body presets. Its skin is the quad cage of that
+/// preset (`tametsume_character::cage`); a preset with no cage (the robot, whose rigid shells
+/// and ball joints are no skin) or `TAMETSUME_BODY=legacy` keeps the volume-point mannequin.
 pub struct Wearer {
     pub preset: &'static figure::Preset,
     pub points: Vec<figure::Point>,
+    /// The mannequin on the wearer's skeleton: the skin itself without a cage; with one, only a
+    /// far-field distance.
     pub body: Mannequin,
+    pub cage: Option<std::sync::Arc<tametsume_character::cage::Skin>>,
 }
+
+/// Whether the old body (the volume-point mannequin) is asked for instead of the cage.
+pub fn legacy_body() -> bool {
+    std::env::var("TAMETSUME_BODY").ok().as_deref() == Some("legacy")
+}
+
+/// The cage of a preset, made once: making one takes a second or two.
+fn cage_body(name: &str) -> Option<(&'static figure::Preset, std::sync::Arc<tametsume_character::cage::Skin>)> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    use tametsume_character::cage;
+    type Made = (&'static figure::Preset, Arc<cage::Skin>);
+    static MADE: OnceLock<Mutex<BTreeMap<String, Made>>> = OnceLock::new();
+    if legacy_body() {
+        return None;
+    }
+    let spec = cage::spec(name)?;
+    // Held while making, so tests asking at once for one preset make it once.
+    let mut all = MADE.get_or_init(|| Mutex::new(BTreeMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = all.get(name) {
+        return Some(m.clone());
+    }
+    let made = cage::make(spec, 3);
+    let skin = Arc::new(cage::Skin::new(&made));
+    let preset: &'static figure::Preset = Box::leak(Box::new(spec.figure_preset()));
+    all.insert(name.to_string(), (preset, skin.clone()));
+    Some((preset, skin))
+}
+
+/// How far out the cage's own distance is searched; past that the mannequin's gives the size.
+const NEAR: f32 = 0.06;
 
 impl Wearer {
     pub fn new(preset: &str) -> Result<Wearer, String> {
+        let name = preset;
         let preset = figure::preset(preset).ok_or_else(|| {
             let known: Vec<&str> = figure::presets().iter().map(|p| p.0.as_str()).collect();
             format!("no body preset `{preset}`; one of {}", known.join(", "))
         })?;
+        if let Some((cage_preset, skin)) = cage_body(name) {
+            let points = figure::resolve(cage_preset, &BTreeMap::new())?;
+            return Ok(Wearer { preset: cage_preset, body: Mannequin::new(cage_preset, &points), points, cage: Some(skin) });
+        }
         let points = figure::resolve(preset, &BTreeMap::new())?;
-        Ok(Wearer { preset, body: Mannequin::new(preset, &points), points })
+        Ok(Wearer { preset, body: Mannequin::new(preset, &points), points, cage: None })
     }
 
     /// Distance to the skin, negative inside.
     pub fn distance(&self, p: Vec3) -> f32 {
-        self.body.distance(p)
+        match &self.cage {
+            Some(skin) => skin.distance_within(p, NEAR).unwrap_or_else(|| {
+                let d = self.body.distance(p).abs().max(NEAR);
+                if skin.inside(p) { -d } else { d }
+            }),
+            None => self.body.distance(p),
+        }
+    }
+
+    /// On a cage, the distance to the skin without the arms (trunk, legs and head); `None` on
+    /// the mannequin, whose parts are its lofts.
+    pub fn bare_distance(&self, p: Vec3) -> Option<f32> {
+        let skin = self.cage.as_ref()?;
+        Some(skin.bare_within(p, NEAR).unwrap_or_else(|| {
+            let d = self.body.distance(p).abs().max(NEAR);
+            if skin.bare_inside(p) { -d } else { d }
+        }))
+    }
+
+    /// The skin as triangles with corner normals, for drawing.
+    pub fn faces(&self) -> Vec<figure::Face> {
+        match &self.cage {
+            Some(skin) => skin.drawn.clone(),
+            None => self.body.mesh(0.006).0,
+        }
+    }
+
+    /// On a cage, the arms and hands alone: inside the skin and outside the armless body.
+    pub fn arm_distance(&self, p: Vec3) -> Option<f32> {
+        Some(self.distance(p).max(-self.bare_distance(p)?))
     }
 
     /// The way out of the skin at `p`.

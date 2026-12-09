@@ -3,7 +3,7 @@
 use super::design::{Design, Heel, Upper};
 use super::last::Last;
 use super::mesh::{Mesh, exit, lerp, smooth, tidy};
-use super::rig::{Pose, Weights, weights};
+use super::rig::{Pose, Rig, Weights, weights};
 use glam::{Vec3, vec3};
 
 pub enum Skin {
@@ -111,7 +111,45 @@ pub fn make_with(wearer: &crate::Wearer, d: &Design, notch: Notch) -> Shoe {
     for (name, color, mesh, skin) in sole(&last, d, pose) {
         add(name, color, mesh, skin);
     }
+    fit_heel_post(&mut items, &rig, pose);
     Shoe { items, pose, last }
+}
+
+/// The heel post stands under the back of the counter as the upper was built, not as the last
+/// was planned: where the body's heel is rounder the counter sits further forward than the
+/// last's own back, and a post placed from the last stands out behind it. Worn, a post that
+/// stands out more than 4 mm behind the counter's back (over the heights the counter covers
+/// above it) is moved in to 4 mm.
+fn fit_heel_post(items: &mut [Item], rig: &Rig, pose: Pose) {
+    let Some(h) = items.iter().position(|i| i.name == "heel") else { return };
+    let Skin::Given(ws) = &items[h].skin else { return };
+    let k = rig.scale;
+    let posed: Vec<Vec3> = items[h].mesh.positions.iter().zip(ws).map(|(&p, w)| rig.posed(p, w, pose)).collect();
+    let top = posed.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+    let back = posed.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    let counter = items
+        .iter()
+        .filter(|i| matches!(i.skin, Skin::Flex))
+        .flat_map(|i| i.mesh.positions.iter().map(|&p| rig.posed(p, &rig.shoe(p), pose)))
+        .filter(|p| p.y > top - 0.010 * k && p.y < top + 0.038 * k)
+        .map(|p| p.z)
+        .fold(f32::MIN, f32::max);
+    if counter == f32::MIN {
+        return;
+    }
+    // Only as far as it must: the post moved further in meets the heel inside the shoe.
+    let shift = ((counter + 0.004 * k) - back).min(0.0);
+    if shift.abs() < 0.0005 {
+        return;
+    }
+    // The post rides the foot alone: a shift along the floor worn is a turned shift at rest.
+    let w = ws[0];
+    let origin = rig.posed(Vec3::ZERO, &w, pose);
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| rig.posed(a, &w, pose) - origin);
+    let rest = Vec3::new(axes[0].z, axes[1].z, axes[2].z) * shift;
+    for p in &mut items[h].mesh.positions {
+        *p += rest;
+    }
 }
 
 // ---- the upper ---------------------------------------------------------------------------
@@ -428,11 +466,14 @@ fn sandal_straps(last: &Last, d: &Design) -> Vec<(&'static str, [u8; 3], Mesh)> 
         .split(|p| mm(2.0) - p.y)
         .0
     };
+    // A strap across the foot is two pixels wide at least where the game draws the figure 150
+    // pixels tall, or the sandal reads as a bare foot on a narrow one.
+    let read = mm(2.0 * 1600.0 / 150.0);
     let toe_z = rig.ball.z - mm(4.0);
-    straps.append(&across(toe_z, mm(15.0), mm(14.0)));
+    straps.append(&across(toe_z, read.max(mm(15.0)), mm(14.0)));
     if d.straps > 1 {
         let z = -mm(70.0);
-        straps.append(&across(z, mm(14.0), mm(24.0)));
+        straps.append(&across(z, read.max(mm(14.0)), mm(24.0)));
         if d.buckles {
             let (p, n) = last.on_skin(vec3(ax, mm(24.0), z), vec3(-0.96, 0.28, 0.0), gap);
             // Lying flat on the skin where it slopes: the buckle's up is across the slope.
@@ -442,7 +483,7 @@ fn sandal_straps(last: &Last, d: &Design) -> Vec<(&'static str, [u8; 3], Mesh)> 
     }
     if d.ankle_strap {
         let y = rig.ankle.y + mm(17.0);
-        straps.append(&ankle_ring(last, y, mm(12.0), gap));
+        straps.append(&ankle_ring(last, y, read.max(mm(12.0)), gap));
         // Down the back of the heel.
         straps.append(&skin_band(last, gap, gap + 0.0006, 12, 4, |s, t| {
             let yy = lerp(y, mm(4.0), s);
@@ -503,7 +544,8 @@ fn footprint(last: &Last, d: &Design) -> Vec<(f32, f32, f32)> {
     if d.upper == Upper::Geta {
         // A plank with round corners.
         let (z0, z1) = (last.toe - mm(14.0), last.back + mm(12.0));
-        let wide = (last.skin.lofts[3].profile.radii[2].at(rig.ball.z.abs()) + last.skin.lofts[3].profile.radii[3].at(rig.ball.z.abs())).max(0.0);
+        let ball = last.foot(rig.ball.z);
+        let wide = (ball[2] + ball[3]).max(0.0);
         let half = wide + mm(14.0 + d.width);
         let round = mm(26.0);
         return (0..=60)
@@ -693,7 +735,7 @@ fn sole(last: &Last, d: &Design, pose: Pose) -> Vec<(&'static str, [u8; 3], Mesh
         let w = weights(0.0, 0.0);
         let (r_top, r_tip) = (mm(14.5), mm(6.0));
         // The post stands under the back of the counter: its back face is the counter's.
-        let rear_worn = [0.0f32, 0.02, 0.04, 0.06].iter().map(|&y| rig.posed(vec3(rig.ankle.x, y * k, last.rear_at(y * k)), &w, pose).z).fold(f32::MIN, f32::max);
+        let rear_worn = [0.0f32, 0.01, 0.02, 0.03].iter().map(|&y| rig.posed(vec3(rig.ankle.x, y * k, last.back_at(y * k)), &w, pose).z).fold(f32::MIN, f32::max);
         let z_centre = rear_worn - r_top * 1.1;
         let z0 = last.rear - (rear_worn - z_centre);
         let mut at = rig.posed(vec3(rig.ankle.x, 0.0, z0), &w, pose);

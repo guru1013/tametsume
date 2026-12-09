@@ -397,7 +397,10 @@ pub fn sharp_tips(profile: &[(f32, f32)]) -> usize {
     let mut last = None::<usize>;
     for i in 0..h.len() {
         let (a, b) = (i.saturating_sub(WINDOW), (i + WINDOW).min(h.len() - 1));
-        if h[a..=b].iter().any(|&v| v < h[i]) {
+        // The first and last samples are where the profile is cut off at the side of the
+        // face, not a tip beside this one: a point there one pixel lower does not hide it.
+        let edge = |j: usize| j < 2 || j + 2 >= h.len();
+        if (a..=b).any(|j| h[j] < h[i] && !edge(j)) || edge(i) {
             continue;
         }
         // Several equal minima in a row are one tip.

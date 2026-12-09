@@ -758,7 +758,7 @@ impl Mannequin {
 
     /// Distance to the head, trunk and limbs of `part`, with the swells on them; hands and toes
     /// are made apart.
-    fn field(&self, p: Vec3, part: u8) -> f32 {
+    pub fn field(&self, p: Vec3, part: u8) -> f32 {
         let q = if part == 1 || part == 2 { p } else { vec3(-p.x.abs(), p.y, p.z) };
         let d = self.bare(p, part);
         // Swells move the surface wherever it is, so they never end in an edge on one volume.
@@ -1323,4 +1323,74 @@ pub fn girth(r: [f32; 4], exponent: f32) -> f32 {
         glam::vec2(a.cos(), a.sin()) * reach(r, a.cos(), a.sin(), exponent)
     };
     (0..180).map(|i| at(i).distance(at(i + 1))).sum()
+}
+
+// Brought over for the cage experiment (from the body-cage base).
+
+/// Curvature along an outline between two heights, in 1/m: the signed bend of the line of
+/// half widths, from points 12 mm apart.
+pub fn outline_curvature(low: f32, values: &[f32], from: f32, to: f32) -> Vec<f32> {
+    let n = values.len();
+    let smooth: Vec<f32> = (0..n).map(|i| (values[i.saturating_sub(1)] + 2.0 * values[i] + values[(i + 1).min(n - 1)]) / 4.0).collect();
+    let (a, b) = (((from - low) / ROW).max(3.0) as usize, (((to - low) / ROW) as usize).min(n.saturating_sub(4)));
+    (a..b)
+        .map(|i| {
+            let slope = (smooth[i + 3] - smooth[i - 3]) / (6.0 * ROW);
+            let bend = (smooth[i + 3] + smooth[i - 3] - 2.0 * smooth[i]) / (9.0 * ROW * ROW);
+            bend / (1.0 + slope * slope).powf(1.5)
+        })
+        .collect()
+}
+
+/// How often a curvature changes sign (runs of four rows, 16 mm, or more of one sign) and its
+/// largest size: the measures of `outline_wobble`.
+pub fn wobble(k: &[f32]) -> (usize, f32) {
+    let sign = |v: f32| if v.abs() > 1.5 { v.signum() } else { 0.0 };
+    let (mut changes, mut last, mut run) = (0usize, 0.0f32, 0usize);
+    for (i, v) in k.iter().enumerate() {
+        let s = sign(*v);
+        run = if i > 0 && s == sign(k[i - 1]) { run + 1 } else { 1 };
+        if s != 0.0 && run == 4 {
+            if last != 0.0 && s != last {
+                changes += 1;
+            }
+            last = s;
+        }
+    }
+    (changes, k.iter().fold(0.0f32, |a, v| a.max(v.abs())))
+}
+
+/// The surface above the gap between the thighs, found up each vertical line (2 mm grid) from
+/// 0.08 m under `top`: the area in mm^2 whose unit normal has y below `limit` (-0.9 is flat and
+/// facing down), the share of the surface facing down at all (y below -0.3) that is that flat,
+/// and the height of its middle. A shelf is mostly flat; an arch or a dome is not.
+pub fn flat_underside_of(field: &dyn Fn(Vec3) -> f32, top: f32, limit: f32) -> (f32, f32, f32) {
+    let (mut count, mut down, mut height) = (0usize, 0usize, 0.0f32);
+    let step = 0.002;
+    for ix in -30..=30 {
+        for iz in -60..=60 {
+            let (x, z) = (ix as f32 * step, iz as f32 * step);
+            let mut y = top - 0.08;
+            if field(vec3(x, y, z)) < 0.0 {
+                continue;
+            }
+            while y < top + 0.08 && field(vec3(x, y, z)) > 0.0 {
+                y += 0.002;
+            }
+            if y >= top + 0.08 {
+                continue;
+            }
+            let p = vec3(x, y, z);
+            let e = 0.001;
+            let n = vec3(field(p + Vec3::X * e) - field(p - Vec3::X * e), field(p + Vec3::Y * e) - field(p - Vec3::Y * e), field(p + Vec3::Z * e) - field(p - Vec3::Z * e)).normalize_or(Vec3::Y);
+            if n.y < -0.3 {
+                down += 1;
+            }
+            if n.y < limit {
+                count += 1;
+                height += y;
+            }
+        }
+    }
+    (count as f32 * step * step * 1e6, if down > 0 { count as f32 / down as f32 } else { 0.0 }, if count > 0 { height / count as f32 } else { 0.0 })
 }

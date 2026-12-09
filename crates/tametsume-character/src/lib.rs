@@ -8,6 +8,7 @@ pub mod body;
 pub mod bodycheck;
 pub mod bodysheet;
 pub mod bust;
+pub mod cage;
 pub mod check;
 pub mod curve;
 pub mod datalog;

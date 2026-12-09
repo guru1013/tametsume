@@ -24,7 +24,7 @@ pub fn closeups(part: &Part, wearer: &Wearer, shots: &[(Vec3, f32, f32)], size: 
         model.primitives.push(Primitive { part: Surface::Outfit, group: "part", mesh, material: model.materials.len() - 1 });
     };
     let mut mesh = Mesh::default();
-    for (positions, normals) in wearer.body.mesh(0.005).0 {
+    for (positions, normals) in wearer.faces() {
         for k in 0..3 {
             let v = mesh.push(turn(positions[k]) * SCALE, glam::Vec2::ZERO, 1.0);
             mesh.normals[v as usize] = turn(normals[k]);
@@ -445,8 +445,10 @@ fn dangle_clip_and_pose_clash_are_warnings() {
     let found: Vec<_> = part.issues.iter().filter(|i| i.code == "dangle_clip").collect();
     assert!(!found.is_empty(), "{:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
     assert!(found.iter().all(|i| i.level == "warning"));
-    // The pirate's hoop earring and scarf touch when the head tilts.
-    let part = items("standard", "preset = \"pirate\"", "");
+    // A big hoop earring and the pirate's scarf touch when the head tilts. (The pirate's own
+    // hoop clears the scarf since the scarf sits at the foot of the neck on the cage body.)
+    let part = items("standard", "", "[[accessory.item]]\ntype = \"earrings\"\nside = \"left\"\nstyle = \"hoop\"\nsize = 1.4\n[[accessory.item]]\ntype = \"scarf\"\nstyle = \"back\"\nlength = 0.85");
+    assert!(part.issues.iter().all(|i| i.level != "error"), "{:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
     assert!(part.issues.iter().any(|i| i.code == "pose_clash" && i.level == "warning"), "{:?}", part.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
 }
 
@@ -723,6 +725,25 @@ fn probe() {
     for item in list.split(';') {
         let part = items("standard", "", &format!("[[accessory.item]]\n{}", item.replace('|', "\n")));
         println!("{item}: {:?}", part.issues.iter().map(|i| format!("{} {}", i.code, i.message.chars().take(if std::env::var("SHORT").is_ok() { 60 } else { 150 }).collect::<String>())).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+#[ignore]
+fn print_neck_base() {
+    for (name, _) in tametsume_character::figure::presets() {
+        let wearer = Wearer::new(name).unwrap();
+        let body = anchor::Body::new(&wearer, 0.012);
+        let ring = body.ring("neck_base", -1.0).unwrap();
+        let neck = body.joint("neck").y;
+        let at: Vec<String> = [0.0f32, 45.0, 90.0, 135.0, 180.0].iter().map(|d| {
+            let (p, _) = body.around(&ring, d.to_radians(), 0.0);
+            format!("{d}:{:.0}/{:.0}", (p.y - neck) * 1000.0, p.x.abs().max(p.z.abs()) * 1000.0)
+        }).collect();
+        let part = items(name, "", "[[accessory.item]]\ntype = \"scarf\"");
+        let wrap = part.pieces.iter().find(|p| p.name.ends_with("wrap")).unwrap();
+        let top = wrap.positions.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        println!("NECK {name}: chin-neck {:.0} ring {} wrap top under chin {:.0} {:?}", (body.chin - neck) * 1000.0, at.join(" "), (body.chin - top) * 1000.0, codes(&part));
     }
 }
 

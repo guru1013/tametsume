@@ -498,7 +498,7 @@ fn the_sections_each_follow_their_own_values() {
 type Triangles = Vec<([Vec3; 3], [Vec3; 3])>;
 
 fn rest_body(wearer: &Wearer) -> Triangles {
-    wearer.body.mesh(0.006).0
+    wearer.faces()
 }
 
 #[allow(dead_code)]
@@ -1274,12 +1274,18 @@ fn through_finds_a_joint_carried_across_the_forearm_and_not_one_going_round_it()
     *frames[1][0].last_mut().unwrap() = mid + across;
     *frames[2][0].last_mut().unwrap() = mid - across;
     assert!(through(&rig, &poses, &run_of(&rig, frames)).0 > 0);
-    // Round it, a quarter turn a frame, is not through it.
-    let mut frames: Vec<Vec<Vec<Vec3>>> = (0..3).map(|_| rig.chains.iter().map(|c| c.joints.clone()).collect()).collect();
-    let round = (arm.1 - arm.0).normalize().cross(across);
-    *frames[1][0].last_mut().unwrap() = mid + across;
-    *frames[2][0].last_mut().unwrap() = mid + round;
-    assert_eq!(through(&rig, &poses, &run_of(&rig, frames)).0, 0);
+    // Round it is not through it, and across it is: `through` counts a joint whose side of the
+    // capsule turns more than a quarter turn between two frames. A turn of exactly a quarter is
+    // the boundary, where rounding decides (on the cage the dot product came out -1e-12), so the
+    // joint is taken either side of it: 80 degrees round, 100 degrees across.
+    for (degrees, counted) in [(80.0f32, false), (100.0, true)] {
+        let mut frames: Vec<Vec<Vec<Vec3>>> = (0..3).map(|_| rig.chains.iter().map(|c| c.joints.clone()).collect()).collect();
+        let turned = glam::Quat::from_axis_angle(axis, degrees.to_radians()) * across;
+        *frames[1][0].last_mut().unwrap() = mid + across;
+        *frames[2][0].last_mut().unwrap() = mid + turned;
+        let (count, at) = through(&rig, &poses, &run_of(&rig, frames));
+        assert_eq!(count > 0, counted, "{degrees} degrees: {count} {at}");
+    }
 }
 
 #[test]

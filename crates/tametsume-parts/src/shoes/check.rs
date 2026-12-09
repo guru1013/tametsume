@@ -135,8 +135,10 @@ pub struct Skin {
 
 impl Skin {
     pub fn new(wearer: &Wearer, rig: &Rig, up_to: f32) -> Skin {
-        let leg = tametsume_character::figure::Mannequin::leg(wearer.preset, &wearer.points);
-        let (faces, _) = leg.mesh(0.0065);
+        let faces = match &wearer.cage {
+            Some(skin) => skin.left_leg.clone(),
+            None => tametsume_character::figure::Mannequin::leg(wearer.preset, &wearer.points).mesh(0.0065).0,
+        };
         let mut out = Skin { centres: Vec::new(), normals: Vec::new(), faces: Vec::new() };
         for (p, n) in faces {
             let c = (p[0] + p[1] + p[2]) / 3.0;
@@ -297,7 +299,9 @@ fn profile(left: &[Side], rig: &Rig, skin: &Skin) -> Option<Shape> {
         bulge_y: bulge_y - floor,
         instep_ratio: (top_at(0.5) - floor) / length,
         dome: if [t1, t2, t3].contains(&f32::MIN) || t3 - t1 < 0.004 * k { f32::NAN } else { (t2 - t1) / (t3 - t1) },
-        covered: top_at(0.5) > skin_top + 0.002 * k,
+        // A shoe open over the instep (a pump) stops well below the skin's top there; a closed
+        // one lies on it, if only just when its instep is flat.
+        covered: top_at(0.5) > skin_top - 0.002 * k,
         skin_ratio: (skin_top - floor) / length,
         peak_ahead: (ankle_frac - peak.1) * length,
     })

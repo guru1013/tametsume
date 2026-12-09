@@ -47,7 +47,7 @@ sides = { length = 0.68, clumps = 2, tip = "pointed", curl = 0.0, volume = 0.25 
 back = { length = 0.78, clumps = 6, curl = 0.1, volume = 0.5, flare = 0.0 }
 
 [hime_cut]
-color = "#48385c"
+color = "#4f3e65"
 shade = "#140f1c"
 volume = 0.6
 bangs = { style = "blunt", length = 0.49, clumps = 7, tip = "blunt", curl = 0.3 }

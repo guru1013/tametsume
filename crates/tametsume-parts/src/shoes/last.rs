@@ -7,12 +7,16 @@ use super::mesh::{exit, gradient, lerp, smooth};
 use super::rig::Rig;
 use crate::Wearer;
 use glam::{Vec3, vec3};
+use std::sync::Arc;
+use tametsume_character::cage::Skin;
 use tametsume_character::figure::Mannequin;
 
 pub struct Last {
     pub rig: Rig,
-    /// The left leg and foot of the wearer.
+    /// The left leg and foot of the wearer: the cage's, or on a body without one the
+    /// mannequin's.
     pub skin: Mannequin,
+    cage: Option<Arc<Skin>>,
     /// How far the skin reaches forward (negative) and back.
     pub toe: f32,
     pub back: f32,
@@ -26,6 +30,10 @@ pub struct Last {
     skin_back: Vec<f32>,
     /// A body with gaps at its joints (a robot's) has them filled for the shoe.
     gappy: bool,
+    /// On a cage: the leg's reach from the bone every 2 mm of height (front, back, inner, outer).
+    shaft: Vec<[f32; 4]>,
+    /// On a cage: the foot's radii (`foot`) every millimetre from the toe back.
+    foot_rows: Vec<[f32; 4]>,
 }
 
 /// Where the sections stop lying across the foot and start turning up the leg.
@@ -36,12 +44,13 @@ impl Last {
         let rig = Rig::new(wearer);
         let skin = Mannequin::leg(wearer.preset, &wearer.points);
         let k = rig.scale;
+        let mut last = Last { rig, skin, cage: wearer.cage.clone(), toe: 0.0, back: 0.0, front: 0.0, rear: 0.0, top: 0.0, d: design.clone(), skin_back: Vec::new(), gappy: false, shaft: Vec::new(), foot_rows: Vec::new() };
         let reach = |z: f32, way: f32, heights: [f32; 3]| {
-            let field = |p: Vec3| skin.distance(p);
+            let field = |p: Vec3| last.leg(p);
             let mut best = 0.0f32;
             for y in heights {
                 for dx in [-0.018, 0.0, 0.018] {
-                    let from = vec3(rig.ankle.x + dx * k, y * k, z);
+                    let from = vec3(last.rig.ankle.x + dx * k, y * k, z);
                     if field(from) < 0.0 {
                         best = best.max(exit(&field, from, vec3(0.0, 0.0, way), 0.2));
                     }
@@ -51,11 +60,28 @@ impl Last {
         };
         let toe = reach(-0.14 * k, -1.0, [0.006, 0.011, 0.018]);
         let back = reach(0.0, 1.0, [0.018, 0.03, 0.045]);
-        let top = if design.shaft > 0.0 { rig.ankle.y + design.shaft * (rig.knee.y - rig.ankle.y) } else { 0.0 };
-        let front = toe - design.toe_room * k / 1000.0 * 0.8 - 0.002;
-        let rear = back + (design.width * 0.6).min(8.0) * k / 1000.0 + 0.005 * k;
-        let mut last = Last { rig, skin, toe, back, front, rear, top, d: design.clone(), skin_back: Vec::new(), gappy: false };
-        last.gappy = last.find_gaps();
+        last.top = if design.shaft > 0.0 { last.rig.ankle.y + design.shaft * (last.rig.knee.y - last.rig.ankle.y) } else { 0.0 };
+        last.front = toe - design.toe_room * k / 1000.0 * 0.8 - 0.002;
+        last.rear = back + (design.width * 0.6).min(8.0) * k / 1000.0 + 0.005 * k;
+        (last.toe, last.back) = (toe, back);
+        last.gappy = last.cage.is_none() && last.find_gaps();
+        if last.cage.is_some() {
+            // The cage's leg measured level from the bone every 2 mm up: front, back, inner, outer.
+            let (knee, ankle) = (last.rig.knee, last.rig.ankle);
+            let up_to = last.top.max(knee.y) + 0.08;
+            let field = |p: Vec3| last.leg(p);
+            let rows: Vec<[f32; 4]> = (0..=(up_to / 0.002) as usize)
+                .map(|i| {
+                    let y = (i as f32 * 0.002).max(ankle.y);
+                    let t = ((knee.y - y) / (knee.y - ankle.y)).clamp(-0.6, 1.0);
+                    let c = knee + (ankle - knee) * t;
+                    let at = vec3(c.x, y, c.z);
+                    if field(at) < 0.0 { [-Vec3::Z, Vec3::Z, Vec3::X, -Vec3::X].map(|w| exit(&field, at, w, 0.15)) } else { [0.03 * k; 4] }
+                })
+                .collect();
+            last.shaft = rows;
+            last.foot_rows = (0..=((back - toe) / 0.001) as usize + 1).map(|i| last.cage_foot(toe + i as f32 * 0.001)).collect();
+        }
         last.skin_back = (0..=120)
             .map(|i| {
                 let y = i as f32 * 0.002;
@@ -92,21 +118,54 @@ impl Last {
         false
     }
 
+    /// The left leg and foot alone.
+    fn leg(&self, p: Vec3) -> f32 {
+        match &self.cage {
+            Some(skin) => skin.left_leg_distance(p, 0.05),
+            None => self.skin.distance(p),
+        }
+    }
+
     /// The skin's distance with any slot at the ankle filled.
     pub fn skin_distance(&self, p: Vec3) -> f32 {
-        let d = self.skin.distance(p);
+        let d = self.leg(p);
         if self.gappy && (p.y - self.rig.ankle.y).abs() < 0.03 {
             let lift = 0.0085 * self.rig.scale;
-            return d.min(self.skin.distance(p + Vec3::Y * lift)).min(self.skin.distance(p - Vec3::Y * lift));
+            return d.min(self.leg(p + Vec3::Y * lift)).min(self.leg(p - Vec3::Y * lift));
         }
         d
     }
 
-    /// The foot's own radii at `z`: top, sole, inner, outer.
-    fn foot(&self, z: f32) -> [f32; 4] {
+    /// The foot's own radii at `z`: top, sole, inner, outer. On a cage, measured across the
+    /// foot from the middle of its height: the half widths and the height over the floor.
+    pub fn foot(&self, z: f32) -> [f32; 4] {
+        if !self.foot_rows.is_empty() {
+            let at = ((z - self.toe) / 0.001).clamp(0.0, self.foot_rows.len() as f32 - 1.001);
+            let (i, f) = (at as usize, at.fract());
+            return std::array::from_fn(|c| self.foot_rows[i][c] + (self.foot_rows[i + 1][c] - self.foot_rows[i][c]) * f);
+        }
         let profile = &self.skin.lofts[3].profile;
         let (low, high) = profile.range();
         profile.at((-z).clamp(low, high))
+    }
+
+    fn cage_foot(&self, z: f32) -> [f32; 4] {
+        let k = self.rig.scale;
+        let field = |p: Vec3| self.leg(p);
+        // The foot's length: from the heel's back to the toe's tip, at the foot's own height.
+        let z = z.clamp(self.toe + 0.004 * k, self.back - 0.004 * k);
+        let low = 0.012 * k;
+        // The middle of the foot across at this place: where a level ray finds skin both ways.
+        let at = vec3(self.rig.ankle.x, low, z);
+        if field(at) >= 0.0 {
+            return [low, low, 0.004 * k, 0.004 * k];
+        }
+        let inner = exit(&field, at, Vec3::X, 0.12);
+        let outer = exit(&field, at, -Vec3::X, 0.12);
+        let sole = exit(&field, at, -Vec3::Y, 0.05);
+        // The top of the foot, not the shin: no higher than the instep runs in front of the ankle.
+        let up = exit(&field, at, Vec3::Y, 0.2).min(self.rig.ankle.y * 0.9 - low);
+        [up, sole, inner, outer]
     }
 
     /// The last's section across the foot at `z`: inner and outer half widths, and its top.
@@ -146,6 +205,17 @@ impl Last {
         self.rig.ankle.x + (1.0 - self.d.toe_round) * 0.012 * self.rig.scale * t * t
     }
 
+    /// The back of the last at height `y` on the foot's own line: `rear_at` where the heel's
+    /// section reaches it, else where the rounded section ends in front of it.
+    pub fn back_at(&self, y: f32) -> f32 {
+        let mut z = self.rear_at(y);
+        let stop = z - 0.08 * self.rig.scale;
+        while z > stop && self.foot_part(vec3(self.axis(z), y, z)) > 0.0 {
+            z -= 0.0005;
+        }
+        z
+    }
+
     fn foot_part(&self, p: Vec3) -> f32 {
         let z = p.z.clamp(self.front, self.rear);
         let (inner, outer, top) = self.section(z);
@@ -165,10 +235,6 @@ impl Last {
         if self.d.flat_profile == 1 {
             return self.rear;
         }
-        if self.d.flat_profile == 2 {
-            let low = 0.003 * k * (1.0 - smooth(0.0, 0.034 * k, y));
-            return self.rear - low - 0.013 * k * smooth(0.040 * k, 0.085 * k, y);
-        }
         // Behind the ankle the last follows the Achilles: the skin's own back, with a little
         // ease, so the hollow is as deep as the leg's. Below that it is the rounded heel.
         let at = (y / 0.002).clamp(0.0, 119.999);
@@ -176,6 +242,12 @@ impl Last {
         let (a, b) = (self.skin_back[i], self.skin_back[i + 1]);
         let skin = if a.is_nan() || b.is_nan() { return self.rear } else { a + (b - a) * t };
         let low = 0.003 * k * (1.0 - smooth(0.0, 0.034 * k, y));
+        if self.d.flat_profile == 2 {
+            // The first attempt: a straight back that leans in a little above the heel but
+            // stands as far off the tendon as it did on the body it was drawn on (18 mm).
+            let wall = self.rear - low - 0.013 * k * smooth(0.040 * k, 0.085 * k, y);
+            return wall.max((skin + 0.018 * k).min(self.rear - low));
+        }
         // The counter cups the heel: a rounded bulge a little behind the bone, at the height
         // where the heel bone is widest, then the shoe hugs the tendon.
         let cup = 0.005 * k * (-((y - 0.034 * k) / (0.028 * k)).powi(2)).exp();
@@ -208,7 +280,13 @@ impl Last {
         let (_, knee, ankle, start) = *leg.segments.iter().find(|s| s.0 == "calf").expect("a calf");
         let t = ((knee.y - y) / (knee.y - ankle.y)).clamp(-0.1, 1.0);
         let centre = knee + (ankle - knee) * t;
-        let here = leg.profile.at(start + t * knee.distance(ankle));
+        let here = if self.shaft.is_empty() {
+            leg.profile.at(start + t * knee.distance(ankle))
+        } else {
+            let at = (y.max(0.0) / 0.002).min(self.shaft.len() as f32 - 1.001);
+            let (i, f) = (at as usize, at.fract());
+            std::array::from_fn(|c| self.shaft[i][c] + (self.shaft[i + 1][c] - self.shaft[i][c]) * f)
+        };
         let flare = d.flare * k / 1000.0 * smooth(self.top - 0.12, self.top, y);
         let ease = d.shaft_ease * k / 1000.0;
         (vec3(centre.x, y, centre.z), here.map(|r| r + ease + flare))
