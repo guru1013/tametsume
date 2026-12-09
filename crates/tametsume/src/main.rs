@@ -1,12 +1,18 @@
 //! `tametsume <motion.toml>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]`
+//! `tametsume compare <clip.json> <reference.clip.json | ual:sword_a> [--skeleton ...]` puts the
+//! numbers of how a body and a sword move side by side.
 //! `tametsume mcp` serves the Model Context Protocol on stdin and stdout.
 
 use tametsume::compile::{Clip, FPS, join};
+use tametsume::Harness;
 use tametsume::skeleton::Skeleton;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume <motion.toml>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]
+const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--kind name] [--profile file.toml] [--check]
+       tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--skeleton ...] [--length m] [--handle m]
+       tametsume look <motion.toml | clip.json> <frame>... [--out dir] [--skeleton ...]
+       tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
        tametsume mcp";
 
 fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
@@ -24,13 +30,46 @@ fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err("ffmpeg failed".into()) }
 }
 
-fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, set: &[(String, f32)]) -> Result<(bool, Clip), String> {
-    let built = tametsume::build(Path::new(path), out, skeleton, set)?;
+fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, check: bool, set: &[(String, f32)], harness: &Harness) -> Result<(bool, Clip), String> {
+    let built = tametsume::build_media(Path::new(path), out, skeleton, set, harness, !check)?;
     if video {
         video_of(&built.clip, out)?;
     }
     println!("{}", built.report);
     Ok((built.ok, built.clip))
+}
+
+/// Motion files under `path`, or `path` itself.
+fn motion_files(path: &Path, into: &mut Vec<PathBuf>) {
+    if path.is_dir() {
+        let mut entries: Vec<_> = std::fs::read_dir(path).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for entry in entries {
+            motion_files(&entry, into);
+        }
+    } else if path.extension().is_some_and(|e| e == "toml") {
+        into.push(path.to_path_buf());
+    }
+}
+
+/// Seed defects into good motions; write the matrix and the gaps; print the summary.
+fn dry_run(files: &[String], defects: &[String], skeleton: &Skeleton, harness: &Harness, out: &Path) -> Result<bool, String> {
+    let mut paths = Vec::new();
+    for f in files {
+        motion_files(Path::new(f), &mut paths);
+    }
+    if let Some(bad) = defects.iter().find(|d| !tametsume::dryrun::DEFECTS.iter().any(|k| k.id == d.as_str())) {
+        let known: Vec<_> = tametsume::dryrun::DEFECTS.iter().map(|d| d.id).collect();
+        return Err(format!("no defect `{bad}`; known: {}", known.join(", ")));
+    }
+    let mut matrix = tametsume::dryrun::run(&paths, defects, skeleton, harness, out)?;
+    matrix.corpus.extend(tametsume::dryrun::references(skeleton));
+    let json = out.join("dryrun.json");
+    std::fs::write(&json, serde_json::to_string_pretty(&matrix).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let md = tametsume::dryrun::markdown(&matrix);
+    std::fs::write(out.join("dryrun.md"), &md).map_err(|e| e.to_string())?;
+    println!("{md}");
+    Ok(true)
 }
 
 fn run() -> Result<bool, String> {
@@ -40,12 +79,22 @@ fn run() -> Result<bool, String> {
         tametsume::mcp::serve(input, output).map_err(|e| e.to_string())?;
         return Ok(true);
     }
+    let compare = args.peek().is_some_and(|a| a == "compare");
+    let look = args.peek().is_some_and(|a| a == "look");
+    let dryrun = args.peek().is_some_and(|a| a == "dryrun");
+    if compare || look || dryrun {
+        args.next();
+    }
     let mut files = Vec::new();
+    let (mut length, mut handle) = (None, None);
     let mut out = PathBuf::from("out");
     let mut skeleton = Skeleton::default();
     let mut video = false;
     let mut set = Vec::new();
     let mut combo = false;
+    let (mut kind, mut profile) = (None, None::<PathBuf>);
+    let mut check = false;
+    let mut defects = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--out" => out = args.next().ok_or(USAGE)?.into(),
@@ -54,8 +103,20 @@ fn run() -> Result<bool, String> {
                 skeleton = Skeleton::open(path.as_ref())?;
             }
             "--video" => video = true,
+            // `dryrun`: seed only this defect.
+            "--defect" => defects.push(args.next().ok_or(USAGE)?),
+            // Judge as another kind of motion, or with a profile file laid over last.
+            "--kind" => kind = Some(args.next().ok_or(USAGE)?),
+            "--profile" => profile = Some(args.next().ok_or(USAGE)?.into()),
+            // The weapon a finished clip held, when the file does not say.
+            "--length" | "--handle" => {
+                let value: f32 = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("{arg}: {e}"))?;
+                if arg == "--length" { length = Some(value) } else { handle = Some(value) }
+            }
             // One more video: the given motions in order, each cut at its `cancel`.
             "--combo" => combo = true,
+            // Only the report and the clip: no sheet, no VRMA. For searches over many variants.
+            "--check" => check = true,
             // `--weight 0.5` is short for `--set weight=0.5`.
             "--weight" | "--set" => {
                 let value = args.next().ok_or(USAGE)?;
@@ -71,17 +132,59 @@ fn run() -> Result<bool, String> {
     if files.is_empty() {
         return Err(USAGE.into());
     }
+    let weapon = (length.is_some() || handle.is_some()).then(|| {
+        let d = tametsume::spec::Weapon::default();
+        tametsume::spec::Weapon { length: length.unwrap_or(d.length), handle: handle.unwrap_or(d.handle), ..d }
+    });
+    let harness = Harness::new(kind, profile.as_deref())?;
+    let read = |path: &str| -> Result<Clip, String> {
+        let text = tametsume::measure::read(path)?;
+        let mut clip = tametsume::measure::import(&text, &skeleton, weapon).map_err(|e| format!("{path}: {e}"))?;
+        harness.apply(&mut clip)?;
+        if let Some((_, t)) = set.iter().find(|(name, _)| name == "tsume") {
+            clip.tsume = *t;
+        }
+        Ok(clip)
+    };
+    if dryrun {
+        return dry_run(&files, &defects, &skeleton, &harness, &out);
+    }
+    if look {
+        // A motion or a finished clip, then the frames to show.
+        let (path, picked) = files.split_first().ok_or(USAGE)?;
+        let clip = if path.ends_with(".toml") {
+            let mut clip = tametsume::load(Path::new(path), &skeleton, &set)?.clip;
+            harness.apply(&mut clip)?;
+            clip
+        } else {
+            read(path)?
+        };
+        let picked: Vec<usize> =
+            picked.iter().map(|f| f.parse().map_err(|e| format!("frame `{f}`: {e}"))).collect::<Result<_, _>>()?;
+        let labels: Vec<String> = picked.iter().map(|&i| tametsume::measure::label(&clip, i)).collect();
+        std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        let file = out.join(format!("{}.look.png", clip.name));
+        tametsume::preview::closeups(&clip, &picked, &labels).save(&file)?;
+        println!("{}", serde_json::json!({ "look": file.display().to_string(), "frames": picked, "labels": labels }));
+        return Ok(true);
+    }
+    if compare {
+        let [a, reference] = &files[..] else { return Err(USAGE.into()) };
+        println!("{}", tametsume::measure::compare(&read(a)?, &read(reference)?));
+        return Ok(true);
+    }
     let mut ok = true;
     let mut clips = Vec::new();
     for path in &files {
         // A finished clip, ours or anyone's: only judge it.
-        if path.ends_with(".json") {
-            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        if path.ends_with(".json") || path.starts_with("ual:") {
+            let text = tametsume::measure::read(path)?;
             let found = tametsume::judge(&text, &skeleton).map_err(|e| format!("{path}: {e}"))?;
-            println!("{}", serde_json::json!({ "clip": path, "joint_limits": found }));
+            let report = tametsume::check::check(&read(path)?, None);
+            println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report }));
             continue;
         }
-        let (good, clip) = build(path, &out, &skeleton, video, &set)?;
+        let (good, clip) = build(path, &out, &skeleton, video, check, &set, &harness)?;
         ok &= good;
         clips.push(clip);
     }

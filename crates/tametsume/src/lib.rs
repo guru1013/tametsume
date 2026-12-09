@@ -4,11 +4,14 @@ pub mod advise;
 pub mod anime;
 pub mod check;
 pub mod compile;
+pub mod dryrun;
 pub mod face;
 pub mod hand;
 pub mod limits;
 pub mod mcp;
+pub mod measure;
 pub mod physics;
+pub mod profile;
 pub mod volumes;
 pub mod pose;
 pub mod preview;
@@ -44,12 +47,25 @@ fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], de
         return Err(fail("`after` chain is too long or forms a loop".into()));
     }
     let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-    let mut table: toml::Table = text.parse().map_err(|e: toml::de::Error| fail(e.to_string()))?;
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| fail(e.to_string()))?;
+    load_parsed(path, table, skeleton, set, depth, top)
+}
+
+/// `load` of a motion already read, such as a changed copy: `path` places the files its
+/// `after` and `then` name.
+pub fn load_table(path: &Path, table: toml::Table, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Loaded, String> {
+    load_parsed(path, table, skeleton, set, 0, true)
+}
+
+fn load_parsed(path: &Path, mut table: toml::Table, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32, top: bool) -> Result<Loaded, String> {
+    let fail = |e: String| format!("{}: {e}", path.display());
     if !set.is_empty() {
         let feel = table.entry("feel").or_insert(toml::Table::new().into());
         let feel = feel.as_table_mut().ok_or_else(|| fail("`feel` must be a table".into()))?;
         for (name, value) in set {
-            feel.insert(name.clone(), (*value as f64).into());
+            // `--set leads=0` turns a switch off.
+            let value: toml::Value = if name == "leads" { (*value != 0.0).into() } else { (*value as f64).into() };
+            feel.insert(name.clone(), value);
         }
     }
     let spec: spec::MotionSpec = table.clone().try_into().map_err(|e: toml::de::Error| fail(e.to_string()))?;
@@ -82,27 +98,93 @@ pub(crate) fn safe_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Another harness than the one a motion names: `--kind` and `--profile file.toml`.
+#[derive(Default, Clone)]
+pub struct Harness {
+    /// The kind to judge as, in place of the motion's own.
+    pub kind: Option<String>,
+    /// A profile file laid over last.
+    pub layer: Option<toml::Table>,
+}
+
+impl Harness {
+    /// Command-line options into a harness: a `--profile` file's `base` is its kind unless
+    /// `--kind` says otherwise.
+    pub fn new(kind: Option<String>, profile: Option<&Path>) -> Result<Self, String> {
+        let (base, layer) = match profile {
+            Some(file) => {
+                let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+                let (base, layer) = profile::read_file(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+                (base, Some(layer))
+            }
+            None => (None, None),
+        };
+        Ok(Self { kind: kind.or(base), layer })
+    }
+
+    /// Judge `clip` by this harness: its own `[checks]`, then the layer, over the kind.
+    pub fn apply(&self, clip: &mut Clip) -> Result<(), String> {
+        if self.kind.is_none() && self.layer.is_none() {
+            return Ok(());
+        }
+        let kind = self.kind.clone().unwrap_or_else(|| clip.profile.kind.clone());
+        let mut layers = vec![clip.checks.clone()];
+        layers.extend(self.layer.clone());
+        clip.profile = profile::resolve(&kind, &layers)?;
+        Ok(())
+    }
+}
+
 /// Compile the motion at `path`, judge it, and write `<name>.clip.json`, `<name>.vrma`
 /// and `<name>.sheet.png` into `out`.
 pub fn build(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Built, String> {
+    build_as(path, out, skeleton, set, &Harness::default())
+}
+
+/// `build`, judged by `harness`.
+pub fn build_as(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], harness: &Harness) -> Result<Built, String> {
+    build_media(path, out, skeleton, set, harness, true)
+}
+
+/// As `build`; with `media` false only the clip and the report are written, for searches that
+/// compile many variants and never look at the sheet.
+pub fn build_with(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], media: bool) -> Result<Built, String> {
+    build_media(path, out, skeleton, set, &Harness::default(), media)
+}
+
+/// `build_as`, writing the sheet and VRMA only when `media` is true.
+pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], harness: &Harness, media: bool) -> Result<Built, String> {
     let start = std::time::Instant::now();
-    let Loaded { clip, previous, next, table } = load(path, skeleton, set)?;
+    let Loaded { mut clip, previous, next, table } = load(path, skeleton, set)?;
+    harness.apply(&mut clip)?;
     safe_name(&clip.name)?;
     let mut report = check::check(&clip, previous.as_ref());
-    if !clip.floating {
+    // The advice compiles changed copies of the motion, which is most of the time a build takes:
+    // a check-only build leaves it out.
+    if !clip.floating && media {
         report.issues.extend(advise::advise(&table, skeleton, previous.as_ref(), &clip));
     }
     report.issues.extend(next.and_then(|n| check::handover(&clip, &n)));
+    report.issues.retain(|i| clip.profile.judges(i.code));
+    for i in &mut report.issues {
+        i.level = clip.profile.level(i.level, i.code);
+    }
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));
     std::fs::write(file(".clip.json"), compile::export(&clip, skeleton).to_string()).map_err(|e| e.to_string())?;
-    std::fs::write(file(".vrma"), vrma::export(&clip, skeleton)).map_err(|e| e.to_string())?;
-    preview::sheet(&clip).save(&file(".sheet.png"))?;
+    if media {
+        std::fs::write(file(".vrma"), vrma::export(&clip, skeleton)).map_err(|e| e.to_string())?;
+        preview::sheet(&clip).save(&file(".sheet.png"))?;
+    }
     let ok = !report.issues.iter().any(|i| i.level == "error");
     let mut report = serde_json::to_value(&report).map_err(|e| e.to_string())?;
     report["clip"] = file(".clip.json").display().to_string().into();
-    report["vrma"] = file(".vrma").display().to_string().into();
-    report["sheet"] = file(".sheet.png").display().to_string().into();
+    if media {
+        report["vrma"] = file(".vrma").display().to_string().into();
+        report["sheet"] = file(".sheet.png").display().to_string().into();
+    }
+    report["keys"] = compile::key_report(&clip);
+    report["grip_deg"] = compile::grip_band(&clip).into();
     report["ms"] = (start.elapsed().as_millis() as u64).into();
     Ok(Built { clip, report, ok })
 }
@@ -135,7 +217,7 @@ pub fn judge(text: &str, body: &skeleton::Skeleton) -> Result<Vec<limits::Violat
         v.joint.push_str(" pop");
         v
     }));
-    found.extend(limits::wings(frames.iter().map(Vec::as_slice)));
+    found.extend(limits::wings(frames.iter().map(Vec::as_slice), &[]));
     let places: Vec<_> = frames.iter().map(|f| limits::pose(body, f)).collect();
     found.extend(limits::buried(body, places.iter().map(Vec::as_slice).zip(frames.iter().map(Vec::as_slice))));
     Ok(found)
@@ -143,3 +225,5 @@ pub fn judge(text: &str, body: &skeleton::Skeleton) -> Result<Vec<limits::Violat
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod author_tests;

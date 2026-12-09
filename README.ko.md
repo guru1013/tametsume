@@ -34,3 +34,10 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 - Godot 4와 VRoid(`J_Bip_*`) 골격: `godot/tametsume_clip.gd`로 직접 구동하거나 `godot/tametsume_bake.gd`로 Animation을 굽는다.
 
 필드 전체와 파일 형식은 [README.md](README.md)와 [spec.rs](crates/tametsume/src/spec.rs), 계획은 [ROADMAP.md](ROADMAP.md).
+
+## 모션 종류별 경고, 드라이런, 캐릭터와 부품
+
+- `kind = "parry"`(또는 `--kind`)처럼 모션 종류를 적으면 그 종류에 맞는 경고 기준으로 판정한다. 종류마다 [profiles](crates/tametsume/profiles)에 근거가 붙은 기준이 있고, 손목 기준은 휘두르기 단계(모으기·휘두르기·타격·팔로스루·가드)마다 다르다. 게임별로는 `--profile`로 덮어쓴다.
+- `tametsume dryrun`은 정상 모션에 알려진 결함을 심어 어떤 검사가 잡는지 보여 준다. 놓치는 검사와 정상 모션에 거짓 경고를 내는 검사를 찾는 데 쓴다.
+- `tametsume-character`는 성인 애니 캐릭터를 만들거나 기존 VRoid 모델(`[base]`)의 색·의상·얼굴(속눈썹, 홍채 테두리, 하이라이트, 눈썹, 입)을 바꾼다.
+- `tametsume-parts`는 머리카락·옷·신발·장신구·무기를 만들고 `assemble`로 캐릭터에 입혀 VRM 하나로 쓴다.

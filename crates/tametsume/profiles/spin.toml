@@ -1,0 +1,4 @@
+# A cut carried round by a turn of the whole body.
+base = "katana_cut"
+[basis]
+tame_frames = "research note suggests 6 f60 before the turn [D], but the accepted spin clips hold 4 and 5 and read: kept at 3 until one is judged not to read"

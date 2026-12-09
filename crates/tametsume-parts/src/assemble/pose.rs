@@ -198,6 +198,62 @@ pub fn detail(rig: &Rig, loaded: &Loaded, clip: &Clip, frame: usize, focus: (Vec
     Ok(Renderer::new(&model).picture(&look(focus.0, focus.1, yaw, width, height)))
 }
 
+/// The rest pose with the right hand closed: the four fingers curled by `curl` (0 open, 1 a
+/// fist round a grip) and the thumb laid over them.
+pub fn grip_pose(rest: &[Vec3; COUNT], curl: f32) -> Pose {
+    let mut rotation = [Quat::IDENTITY; COUNT];
+    for digit in 0..5 {
+        // Turns at the three knuckles, degrees, each on top of the one before.
+        let (angles, axis) = if digit == 0 {
+            ([25.0f32, 30.0, 30.0], -Vec3::X)
+        } else {
+            ([80.0f32, 95.0, 55.0], -Vec3::Z)
+        };
+        let mut total = 0.0;
+        for (k, a) in angles.iter().enumerate() {
+            total += a * curl;
+            rotation[body::finger(1, digit, k)] = Quat::from_axis_angle(axis, total.to_radians());
+        }
+    }
+    let mut position = [Vec3::ZERO; COUNT];
+    for i in 0..COUNT {
+        position[i] = match PARENTS[i] {
+            -1 => rest[i],
+            p => position[p as usize] + rotation[p as usize] * (rest[i] - rest[p as usize]),
+        };
+    }
+    Pose { position, rotation }
+}
+
+/// Close-ups of the right hand at rest: open (top row) and closed round a sword's grip (bottom
+/// row), from the front, from above at three quarters, from the back of the hand and the palm.
+pub fn hand_closeups(rig: &Rig, loaded: &Loaded) -> Result<Image, String> {
+    let rest = loaded.rest().ok_or("the written model lacks bones; no picture")?;
+    let hand = rest[body::R_HAND];
+    let knuckles = (1..5).map(|d| rest[body::finger(1, d, 0)]).sum::<Vec3>() / 4.0;
+    let size = hand.distance(rest[body::finger(1, 2, 0)]) / 0.067;
+    let (w, h) = (300, 260);
+    let mut sheet = Image::new(4 * (w + 2), 2 * (h + 2), [196, 199, 210]);
+    let focus = (hand - vec3(0.05, 0.08, 0.10), hand + vec3(0.20, 0.08, 0.10));
+    for (row, curl) in [0.0f32, 1.0].into_iter().enumerate() {
+        let pose = grip_pose(&rest, curl);
+        let meshes: Vec<_> = loaded.meshes.iter().map(|m| skin_mesh(&rest, &pose, m)).collect();
+        // A grip across the closed fingers, the blade forward.
+        let stick = (curl > 0.0).then(|| {
+            let grip = knuckles + vec3(0.012, -0.024, 0.0) * size;
+            [grip + Vec3::Z * 0.12, grip, grip - Vec3::Z * 0.5]
+        });
+        let model = render_model(rig, loaded, &meshes, stick);
+        let renderer = Renderer::new(&model);
+        for (column, (yaw, pitch)) in [(0.0f32, 0.0f32), (-35.0, 40.0), (0.0, 85.0), (0.0, -80.0)].into_iter().enumerate() {
+            let mut view = look(focus.0, focus.1, yaw, w, h);
+            view.pitch = pitch;
+            sheet.blit(&renderer.picture(&view), column * (w + 2), row * (h + 2));
+        }
+    }
+    Ok(sheet)
+}
+
 /// The box the rest views are framed to: the body's height and depth, and no wider than the
 /// trunk and legs. A T-pose's arms run off the picture rather than shrink the figure.
 pub fn rest_frame(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {

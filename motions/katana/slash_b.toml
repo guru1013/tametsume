@@ -1,5 +1,6 @@
 # Return cut: from low on the left, rising across to the upper right.
 name = "katana_slash_b"
+kind = "katana_cut"
 after = "slash_a.toml"
 cancel = 0.46
 

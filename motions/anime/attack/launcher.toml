@@ -5,6 +5,7 @@
 # crescent from trailing toes to the blade, straight up. It ends in the
 # air, blade cocked, feet tucked; the game moves the body up and plays aerial.toml.
 name = "anime_launcher"
+kind = "launcher_rise"
 cancel = 0.66
 
 [weapon]
@@ -129,6 +130,8 @@ t = 0.36
 pose = "impact"
 ease = "in"
 hit = true
+# A launcher lifts the foe: the cut rises through the contact on purpose.
+plane = "diagonal_up"
 stop = 0.08
 [[keys]]
 t = 0.45

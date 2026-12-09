@@ -1,0 +1,6 @@
+# A cut drawn straight from the scabbard at the left hip. While the blade is still in the
+# scabbard it lies along the body on purpose: key `tuck_ok = true` there (ZNKR: "do not warn
+# during the draw until the tip leaves the scabbard" [Q]). Once out it is judged as any cut.
+base = "katana_cut"
+[basis]
+about = "ZNKR iai manual: nukitsuke ends with the trunk opened ~45 degrees, the tip slightly below the right shoulder and inside the right fist [Q]"

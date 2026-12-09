@@ -2,6 +2,7 @@
 # reverse cut across to the upper right. The left hand lets go on the follow-through and
 # opens, so the sword arm finishes long and the outline widens.
 name = "anime_combo_2"
+kind = "katana_cut"
 after = "combo_1.toml"
 cancel = 0.42
 then = "idle.toml"

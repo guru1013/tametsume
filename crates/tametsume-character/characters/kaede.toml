@@ -5,7 +5,7 @@ name = "kaede"
 [face]
 width = -0.35
 chin_point = 0.4
-chin_length = 0.15
+chin_length = 0.0
 
 [eyes]
 width = 0.265

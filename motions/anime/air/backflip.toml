@@ -2,6 +2,7 @@
 # the knees to the chest, spot the floor, open out and land in a deep absorb.
 # `flip` turns the whole body about the pelvis; the game carries the pelvis up and back down.
 name = "backflip"
+kind = "acrobatics"
 
 [weapon]
 kind = "empty"

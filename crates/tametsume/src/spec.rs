@@ -65,6 +65,42 @@ pub struct PoseSpec {
     /// as far as needed to keep the toes out of the floor.
     pub left_foot_turn: Option<[f32; 2]>,
     pub right_foot_turn: Option<[f32; 2]>,
+    /// Degrees between the weapon hand's forearm and the weapon, which the solver reaches by
+    /// swinging the elbow and rolling the forearm rather than by bending the wrist. Captured
+    /// katana cuts hold 70 to 105, about 80 most of the time (the default it steers toward
+    /// unwritten); smaller points the blade along the forearm, larger cocks it back.
+    pub grip: Option<f32>,
+    /// Where each knee points, as the elbow hints do. Left out, a knee points forward and a
+    /// little toward its foot. A deep lunge's back knee usually wants to point down and in.
+    pub left_knee: Option<V3>,
+    pub right_knee: Option<V3>,
+    /// `"chest"` writes `right_hand`, `left_hand`, the elbow hints and `blade` as seen from the
+    /// chest of a body standing straight: dropping the hips and turning the trunk then carry the
+    /// arms along instead of leaving the hands where they were over the floor. `"floor"`, the
+    /// default, measures hands from the floor under the pelvis.
+    pub arms: Option<Arms>,
+}
+
+#[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Arms {
+    #[default]
+    Floor,
+    Chest,
+}
+
+/// Which way round a weapon swings into a key.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Arc {
+    /// The shorter way, the default.
+    Short,
+    /// The longer way round: a big cut that passes behind or over.
+    Long,
+    /// Whichever way passes in front of the body.
+    Front,
+    /// Whichever way passes behind the body.
+    Back,
 }
 
 #[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
@@ -126,6 +162,10 @@ fn held_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<KeySpec>, D::
             release: false,
             stop: 0.0,
             hold: 0.0,
+            tuck_ok: k.tuck_ok,
+            plane: None,
+            via: None,
+            arc: None,
             held: true,
         });
         out.push(k);
@@ -165,9 +205,38 @@ pub struct KeySpec {
     /// hands are and how fast they move, for the game to launch it from.
     #[serde(default)]
     pub release: bool,
+    /// The weapon may lie in the pocket between the arm and the trunk from the key before this
+    /// one to the key after (a draw from or return to a sheath): no `blade_tucked` there.
+    #[serde(default)]
+    pub tuck_ok: bool,
+    /// At a hit: the plane the cut should travel in, checked by `swing_plane`.
+    #[serde(default)]
+    pub plane: Option<Plane>,
+    /// A point the weapon hand passes through on its way into this key, `[right, up, forward]`
+    /// measured as `right_hand` is: half way there in time. Swings it wider than the plain arc.
+    #[serde(default)]
+    pub via: Option<V3>,
+    /// Which way round the hand and the blade swing into this key: `"short"` (default),
+    /// `"long"`, `"front"` or `"back"`.
+    #[serde(default)]
+    pub arc: Option<Arc>,
     /// Made by `hold`, not written.
     #[serde(skip)]
     pub held: bool,
+}
+
+/// The plane a cut travels in, as a hit key may ask for it.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Plane {
+    /// Within 25 degrees of level.
+    Level,
+    /// 25 to 70 degrees, the tip falling through the hit (kesa-giri).
+    DiagonalDown,
+    /// 25 to 70 degrees, the tip rising through the hit (kiri-age).
+    DiagonalUp,
+    /// Over 65 degrees: straight down or up.
+    Vertical,
 }
 
 #[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
@@ -218,7 +287,10 @@ pub struct Weapon {
 
 impl Default for Weapon {
     fn default() -> Self {
-        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0, edge: [0.0, -1.0, 0.0], fires: None }
+        Self {
+            kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0,
+            edge: [0.0, -1.0, 0.0], fires: None,
+        }
     }
 }
 
@@ -255,6 +327,10 @@ pub struct Feel {
     /// key's `ease` says; 1 is hand-drawn action. The fast crossings it makes are exported as
     /// `smears` for the game to draw, and are not reported as snaps.
     pub tsume: f32,
+    /// `false` turns off the leads and drags (`hips_lead`, `chest_lead`, `blade_drag`,
+    /// `head_drag`) and the chain built from them: for keys copied from capture, which carry
+    /// their own. They also fade out by themselves where keys sit two frames apart or closer.
+    pub leads: bool,
 }
 
 impl Default for Feel {
@@ -273,6 +349,7 @@ impl Default for Feel {
             follow_decay: 0.11,
             breath: 0.006,
             tsume: 0.0,
+            leads: true,
         }
     }
 }
@@ -285,6 +362,13 @@ fn yes() -> bool {
 #[serde(deny_unknown_fields)]
 pub struct MotionSpec {
     pub name: String,
+    /// What the motion is meant to be (`katana_cut`, `parry`, `idle`, ...): picks the profile
+    /// of checks and limits it is judged by. Left out: `default`.
+    pub kind: Option<String>,
+    /// Per-motion changes to that profile: `off = ["code", ...]`, `on = [...]`, or any of its
+    /// values (`grip_band = [30, 120]`). Say why in a comment.
+    #[serde(default)]
+    pub checks: toml::Table,
     /// Hips height (m) of the body the positions were written for. They are scaled to the
     /// target skeleton, so one file fits characters of any size. Default: the built-in body.
     pub authored_hips: Option<f32>,

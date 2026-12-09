@@ -822,7 +822,7 @@ pub fn read_png(path: &Path) -> Result<Image, String> {
     decode_png(&bytes).map_err(fail)
 }
 
-pub(crate) fn decode_png(bytes: &[u8]) -> Result<Image, String> {
+pub fn decode_png(bytes: &[u8]) -> Result<Image, String> {
     let fail = |e: String| e;
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);

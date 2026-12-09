@@ -1,6 +1,7 @@
 # Hovering idle: no floor. The body rises and sinks, the hips shift slowly against the chest,
 # and the hanging legs trail the pelvis.
 name = "hover_idle"
+kind = "idle"
 loop = true
 
 [weapon]

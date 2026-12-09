@@ -2,7 +2,7 @@
 //! and the one stray lock.
 
 use super::geo::{
-    Follow, Head, Node, Path, Section, Sheet, Tip, Vertex, add, along, cone, direction, hairline, lock, path_length, resample, sheet, taper, vary,
+    Follow, Head, Node, Path, Section, Sheet, Tip, Vertex, add, along, cone, direction, hairline, lock, lock_split, path_length, resample, sheet, taper, vary,
 };
 use super::spec::Spec;
 use glam::{Vec3, vec3};
@@ -15,6 +15,13 @@ pub struct Chain {
     pub joints: Vec<Vec3>,
     pub stiffness: f32,
     pub drag: f32,
+    pub gravity: f32,
+    /// Widest swing from the rest direction, degrees.
+    pub angle: f32,
+    /// Share of the head's acceleration that reaches the chain.
+    pub inertia: f32,
+    /// How much softer the tip joint is than the root joint, 0 to 1.
+    pub falloff: f32,
     pub radius: f32,
 }
 
@@ -140,40 +147,61 @@ fn between(chains: &[(usize, Vec<Vec3>)], u: f32, at: Vec3) -> [Option<Follow>; 
     [tie(i, 1.0 - mix), if i + 1 < n { tie(i + 1, mix) } else { None }]
 }
 
+/// How much further off the scalp (head heights) the back's over layer of locks grows than the
+/// large locks.
+const OVER_LIFT: f32 = 0.07;
+/// The width of the back's large locks against their share of the round: under 1 with an over
+/// layer, so their points stand apart in the hem and the over layer covers the seams above.
+const UNDER_WIDTH: f32 = 0.8;
+
+/// A lock is split into thin chains side by side only if this much of it (head heights) hangs.
+const SPLIT_HANGING: f32 = 0.9;
+
 impl Hair<'_> {
     fn lift(&self) -> f32 {
         0.035 + 0.02 * self.spec.num("volume")
     }
 
     fn chain(&mut self, name: String, joints: Vec<Vec3>, section: &str, radius: f32) -> (usize, Vec<Vec3>) {
+        // Every chain of a section carries the section's own values: neighbours that differ drift apart.
         let stiffness = self.spec.num(&format!("{section}.stiffness"));
         let drag = self.spec.num(&format!("{section}.drag"));
-        self.chains.push(Chain { name, joints: joints.clone(), stiffness, drag, radius });
+        let gravity = self.spec.num(&format!("{section}.gravity"));
+        let angle = self.spec.num(&format!("{section}.swing"));
+        let inertia = self.spec.num(&format!("{section}.inertia"));
+        let falloff = self.spec.num(&format!("{section}.falloff"));
+        self.chains.push(Chain { name, joints: joints.clone(), stiffness, drag, gravity, angle, inertia, falloff, radius });
         (self.chains.len() - 1, joints)
     }
 
-    /// Chains down the part of a curtain that hangs below `top`.
-    fn curtain(&mut self, section: &'static str, name: &str, count: usize, top: f32, column: impl Fn(f32) -> Path) -> Vec<(usize, Vec<Vec3>)> {
-        let mut out = Vec::new();
-        for k in 0..count {
-            let line = column((k as f32 + 0.5) / count as f32);
-            let Some(first) = line.iter().position(|p| p.0.y < top) else { continue };
-            let hanging = &line[first.saturating_sub(1)..];
-            let length = path_length(hanging);
-            if length < 0.2 {
-                continue;
-            }
-            let joints = ((length / 0.35).ceil() as usize + 1).clamp(3, 7);
-            let lengths: Vec<f32> = std::iter::once(0.0)
-                .chain(hanging.windows(2).scan(0.0, |sum, w| {
-                    *sum += w[0].0.distance(w[1].0);
-                    Some(*sum)
-                }))
-                .collect();
-            let points = (0..joints).map(|j| along(hanging, &lengths, j as f32 / (joints - 1) as f32).0).collect();
-            out.push(self.chain(format!("{name}_{k}"), points, section, 0.05));
+    /// A chain of 3 to `most` joints down the part of a lock that hangs below `top`, with the
+    /// first joint on the head side of it (exactly `fixed` joints if given, so that the chains
+    /// side by side in one lock have their joints at the same rows). `None` for a lock too short
+    /// to swing.
+    fn lock_chain(&mut self, section: &'static str, line: &[Vec3], top: f32, least: f32, most: usize, fixed: Option<usize>) -> Option<(usize, Vec<Vec3>)> {
+        let first = line.iter().position(|p| p.y < top)?;
+        let hanging = &line[first.saturating_sub(1)..];
+        let lengths: Vec<f32> = std::iter::once(0.0)
+            .chain(hanging.windows(2).scan(0.0, |sum, w| {
+                *sum += w[0].distance(w[1]);
+                Some(*sum)
+            }))
+            .collect();
+        let length = *lengths.last()?;
+        if length < least {
+            return None;
         }
-        out
+        let joints = fixed.unwrap_or(((length / 0.3).ceil() as usize + 1).clamp(3, most));
+        let path: Vec<(Vec3, Vec3)> = hanging.iter().map(|&p| (p, Vec3::Z)).collect();
+        let points = (0..joints).map(|j| along(&path, &lengths, j as f32 / (joints - 1) as f32).0).collect();
+        let n = self.chains.iter().filter(|c| c.name.starts_with(section)).count();
+        let radius = match section {
+            "back" => 0.08,
+            "sides" => 0.06,
+            "bangs" => 0.03,
+            _ => 0.1,
+        };
+        Some(self.chain(format!("{section}_{n}"), points, section, radius))
     }
 
     pub fn cap(&mut self) {
@@ -187,7 +215,9 @@ impl Hair<'_> {
             for r in 0..ROWS {
                 let k = r as f32 / (ROWS - 1) as f32;
                 let off = lerp(0.007, 0.024, smooth(0.0, 0.3, k));
-                vertices.push(Vertex::still(self.head.above(theta, lerp(from, FRAC_PI_2, k), off).0));
+                let phi = lerp(from, FRAC_PI_2, k);
+                let y = self.head.skin(theta, phi).y;
+                vertices.push(Vertex::still(self.head.above(theta, phi, off + self.head.rise(theta, y)).0));
             }
         }
         let mut faces = Vec::new();
@@ -203,9 +233,11 @@ impl Hair<'_> {
     }
 
     /// One tapered lock along a falling path; its width and thickness are at their fullest.
+    /// A lock that hangs gets `strands` thin chains side by side (back and sides: the lock's
+    /// vertices blend between the two nearest across its width), so that its tip can fan out.
     #[allow(clippy::too_many_arguments)]
     fn strand(
-        &self,
+        &mut self,
         out: &mut Section,
         fall: &Fall,
         rows: usize,
@@ -213,9 +245,59 @@ impl Hair<'_> {
         thick: f32,
         tip: Tip,
         round: bool,
-        bind: &dyn Fn(Vec3) -> [Option<Follow>; 2],
-    ) {
+        own: Option<(&'static str, f32, f32)>,
+    ) -> Vec<(usize, Vec<Vec3>)> {
         let line = resample(&path(&self.head, fall), rows);
+        // Only a lock that hangs well past the shoulders is split: a short one would get chains a
+        // few centimetres long beside the neck, which the neck pushes about.
+        let hanging: f32 = own.map_or(0.0, |(_, top, _)| line.windows(2).filter(|w| w[1].0.y < top).map(|w| w[0].0.distance(w[1].0)).sum());
+        let strands = match own {
+            Some((section @ ("back" | "sides"), ..)) if hanging > SPLIT_HANGING => self.spec.whole(&format!("{section}.strands")).max(1) as usize,
+            _ => 1,
+        };
+        // Its own chains of spring joints, if it hangs: the vertices of the lock follow them alone.
+        let mut chains: Vec<(usize, Vec<Vec3>)> = Vec::new();
+        let mut froms: Vec<f32> = Vec::new();
+        if let Some((section, top, least)) = own {
+            // The way across the lock at each row, as `ring_lock` takes it.
+            let across: Vec<Vec3> = (0..line.len())
+                .map(|i| {
+                    let along = (line[(i + 1).min(line.len() - 1)].0 - line[i.saturating_sub(1)].0).normalize_or(-Vec3::Y);
+                    let way = (line[i].1 - along * line[i].1.dot(along)).normalize_or(Vec3::Z);
+                    way.cross(along).normalize_or(Vec3::X)
+                })
+                .collect();
+            // Every chain of the lock gets the centre line's joint count.
+            let centre: Vec<Vec3> = line.iter().map(|p| p.0).collect();
+            let count = {
+                let first = centre.iter().position(|p| p.y < top).unwrap_or(0).saturating_sub(1);
+                let length: f32 = centre[first..].windows(2).map(|w| w[0].distance(w[1])).sum();
+                ((length / 0.3).ceil() as usize + 1).clamp(3, 5)
+            };
+            for k in 0..strands {
+                // The chains stand inside the lock's middle three fifths, so its edges are carried.
+                let from = if strands == 1 { 0.0 } else { ((k as f32 + 0.5) / strands as f32 - 0.5) * width * 0.6 };
+                let points: Vec<Vec3> = line.iter().zip(&across).map(|(p, a)| p.0 + *a * from).collect();
+                if let Some(c) = self.lock_chain(section, &points, top, least, 5, (strands > 1).then_some(count)) {
+                    chains.push(c);
+                    froms.push(from);
+                }
+            }
+        }
+        let split = strands > 1 && chains.len() > 1;
+        let across_at = |r: usize| {
+            let along = (line[(r + 1).min(line.len() - 1)].0 - line[r.saturating_sub(1)].0).normalize_or(-Vec3::Y);
+            let way = (line[r].1 - along * line[r].1.dot(along)).normalize_or(Vec3::Z);
+            way.cross(along).normalize_or(Vec3::X)
+        };
+        let bind = |at: Vec3| match chains.first() {
+            Some((index, joints)) if !split => {
+                let s = place(joints, at);
+                [(s > 1e-3).then_some(Follow { chain: *index, at: s, weight: 1.0 }), None]
+            }
+            _ => [None; 2],
+        };
+        let mut splits: Vec<Vec<Follow>> = Vec::new();
         let nodes: Vec<Node> = line
             .iter()
             .enumerate()
@@ -230,10 +312,38 @@ impl Hair<'_> {
                 };
                 let f = root * end;
                 let (w, t) = (width * f, thick * (0.25 + 0.75 * f));
-                Node { at, out: way, width: w, thickness: if round { w * 0.5 } else { t }, follow: bind(at) }
+                if split {
+                    let across = across_at(r);
+                    splits.push(
+                        chains
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (index, joints))| {
+                                let from = froms[i];
+                                Follow { chain: *index, at: place(joints, at + across * from), weight: 1.0 }
+                            })
+                            .collect(),
+                    );
+                }
+                let follow = match splits.last() {
+                    Some(row) if split => {
+                        let m = (row.len() - 1) as f32 / 2.0;
+                        let (i, mix) = (m.floor() as usize, m - m.floor());
+                        [Some(Follow { weight: 1.0 - mix, ..row[i] }), (mix > 0.0).then(|| Follow { weight: mix, ..row[i + 1] })]
+                    }
+                    _ => bind(at),
+                };
+                Node { at, out: way, width: w, thickness: if round { w * 0.5 } else { t }, follow }
             })
             .collect();
-        if round { cone(out, &nodes, 0.2) } else { lock(out, &nodes, 0.35) }
+        if round {
+            cone(out, &nodes, 0.2)
+        } else if split {
+            lock_split(out, &nodes, &splits, 0.35)
+        } else {
+            lock(out, &nodes, 0.35)
+        }
+        chains
     }
 
     /// The fringe: a few tapered locks, each its own length, width and point, over one another.
@@ -294,7 +404,7 @@ impl Hair<'_> {
                 room: 0.03,
                 lean: 0.0,
             };
-            self.strand(&mut section, &fall, 14, width, thick, tip, false, &|_| [None; 2]);
+            self.strand(&mut section, &fall, 14, width, thick, tip, false, Some(("bangs", 0.24, 0.1)));
         }
         self.sections.push(section);
     }
@@ -313,8 +423,7 @@ impl Hair<'_> {
         let mut section = Section { name: "sides", ..Default::default() };
         let rows = (10.0 + length * 7.0).clamp(12.0, 26.0) as usize;
         for side in [1.0f32, -1.0] {
-            let name = if side > 0.0 { "side_left" } else { "side_right" };
-            let make = |from: f32, cut: f32| Fall {
+                        let make = |from: f32, cut: f32| Fall {
                 root_theta: side * lerp(0.9, 1.1, from),
                 theta: side * lerp(0.99, 1.42, from),
                 root_phi: 1.15,
@@ -328,16 +437,13 @@ impl Hair<'_> {
                 room: 0.4 * thick + 0.012,
                 lean: 0.3,
             };
-            let head = self.head;
-            let chains = self.curtain("sides", name, 1, -0.12, |_| path(&head, &make(0.5, 0.0)));
             let spacing = 0.43 / clumps as f32;
             for i in 0..clumps {
                 let from = (i as f32 + 0.5) / clumps as f32;
                 let cut = 0.05 * vary(i + (side > 0.0) as usize * 7, 41.0) - 0.04 * from;
                 let width = (spacing * 0.36 * 3.2).max(0.14);
                 let fall = make(from, cut);
-                let bind = |at: Vec3| between(&chains, 0.5, at);
-                self.strand(&mut section, &fall, rows, width, thick, tip, false, &bind);
+                self.strand(&mut section, &fall, rows, width, thick, tip, false, Some(("sides", -0.1, 0.2)));
             }
         }
         self.sections.push(section);
@@ -379,25 +485,44 @@ impl Hair<'_> {
                 lean: 0.4,
             }
         };
-        let hanging = clumps.clamp(3, 7);
-        let head = self.head;
-        let chains = self.curtain("back", "back", hanging, -0.2, |u| path(&head, &make(0, u, 0.0)));
         let mut section = Section { name: "back", ..Default::default() };
-        // A shorter layer in the shade tone behind, so that no gap between the large locks shows the head.
-        let form = Sheet { clumps: 3, tip: Tip::Round, notch: 0.05, relief: 0.0, depth: 0.012, ring: false, soft: 0.5, under: false, toward: -Vec3::Z };
-        let head = &self.head;
-        sheet(&mut section, head, &form, rows, |u, cut| path(head, &make(1, u, cut + 0.18)), |u, at, _| between(&chains, u, at));
+        let mut chains = Vec::new();
         // The large locks. Every other one stands further out, overlapping its neighbours.
         let spacing = (TAU - 2.0 * edge) / clumps as f32;
+        let layered = s.whole("back.layers") >= 2 && length >= 0.85;
+        let under = if layered { UNDER_WIDTH } else { 0.95 };
         for i in 0..clumps {
             let u = (i as f32 + 0.5) / clumps as f32;
             let cut = 0.16 * vary(i, 51.0) + if i % 2 == 1 { 0.14 } else { 0.0 };
             let mut fall = make(0, u, cut);
             fall.lift += 0.03 * (i % 2) as f32;
-            let width = spacing * (0.46 + 0.4 * volume) * 0.95 * (0.92 + 0.16 * vary(i, 52.0).abs());
-            let bind = |at: Vec3| between(&chains, u, at);
-            self.strand(&mut section, &fall, rows, width, thick, tip, false, &bind);
+            let width = spacing * (0.46 + 0.4 * volume) * under * (0.92 + 0.16 * vary(i, 52.0).abs());
+            chains.extend(self.strand(&mut section, &fall, rows, width, thick, tip, false, Some(("back", -0.15, 0.2))));
         }
+        // The over layer: narrower pointed locks lying over the seams between the large locks,
+        // standing further off the scalp and the back and ending at their own heights, so the back
+        // is a mass two layers deep with separate points in the hem. They have no chains of their
+        // own: each follows the two large locks it lies on, so the mass sways as one.
+        if layered {
+            for j in 0..clumps.saturating_sub(1) {
+                let u = (j as f32 + 1.0) / clumps as f32;
+                let cut = 0.2 + 0.22 * vary(j, 53.0).abs() + if j % 2 == 0 { 0.12 } else { 0.0 };
+                let mut fall = make(0, u, cut);
+                fall.lift += OVER_LIFT;
+                let width = spacing * (0.5 + 0.2 * volume) * (0.9 + 0.2 * vary(j, 54.0).abs());
+                let from = [section.lit.positions.len(), section.shade.positions.len(), section.light.positions.len()];
+                self.strand(&mut section, &fall, rows, width, thick, Tip::Pointed, false, None);
+                for (surface, from) in [&mut section.lit, &mut section.shade, &mut section.light].into_iter().zip(from) {
+                    for v in from..surface.positions.len() {
+                        surface.follow[v] = between(&chains, u, surface.positions[v]);
+                    }
+                }
+            }
+        }
+        // A shorter layer behind in the hair colour, so that no gap between the large locks shows the head; it follows the nearest lock.
+        let form = Sheet { clumps: 3, tip: Tip::Round, notch: 0.05, relief: 0.0, depth: 0.012, ring: false, soft: 0.5, under: false, toward: -Vec3::Z };
+        let head = &self.head;
+        sheet(&mut section, head, &form, rows, |u, cut| path(head, &make(1, u, cut + 0.18)), |u, at, _| between(&chains, u, at));
         self.sections.push(section);
     }
 
@@ -502,7 +627,7 @@ impl Hair<'_> {
                     line[i].0 = self.head.clear(line[i].0, radius(k) * 1.05 + 0.012, toward);
                 }
             }
-            let joints = ((length / 0.38).ceil() as usize + 1).clamp(3, 8);
+            let joints = ((length / if braid { 0.22 } else { 0.38 }).ceil() as usize + 1).clamp(3, 10);
             let lengths: Vec<f32> = std::iter::once(0.0)
                 .chain(line.windows(2).scan(0.0, |sum, w| {
                     *sum += w[0].0.distance(w[1].0);
@@ -534,7 +659,7 @@ impl Hair<'_> {
     /// A tail: locks round a core, each its own length.
     #[allow(clippy::too_many_arguments)]
     fn bundle(
-        &self,
+        &mut self,
         out: &mut Section,
         sample: &dyn Fn(f32) -> (Vec3, Vec3),
         tangent: &dyn Fn(f32) -> Vec3,
@@ -556,7 +681,7 @@ impl Hair<'_> {
             let angle = TAU * i as f32 / clumps as f32 + 0.35 * vary(seed, 4.0) + number as f32;
             let mut a = start.any_orthonormal_vector();
             let mut previous = start;
-            let nodes: Vec<Node> = (0..=rows)
+            let mut nodes: Vec<Node> = (0..=rows)
                 .map(|r| {
                     let k = r as f32 / rows as f32;
                     let at = k * reach;
@@ -580,6 +705,16 @@ impl Hair<'_> {
                     Node { at: p, out: side, width: thick * wide * w, thickness: node_thick, follow: follow(at) }
                 })
                 .collect();
+            // Each lock of the tail swings on its own chain; the core stays on the tail's.
+            if !core {
+                let points: Vec<Vec3> = nodes.iter().map(|n| n.at).collect();
+                if let Some((index, joints)) = self.lock_chain("tails", &points, f32::MAX, 0.3, 7, None) {
+                    for n in &mut nodes {
+                        let s = place(&joints, n.at);
+                        n.follow = [(s > 1e-3).then_some(Follow { chain: index, at: s, weight: 1.0 }), None];
+                    }
+                }
+            }
             lock(out, &nodes, 0.2);
         }
     }
@@ -734,7 +869,7 @@ impl Hair<'_> {
         let joints = 3;
         let chain = {
             let points = (0..joints).map(|j| at(j as f32 / (joints - 1) as f32)).collect();
-            self.chains.push(Chain { name: "ahoge".into(), joints: points, stiffness: 2.5, drag: 0.3, radius: 0.02 });
+            self.chains.push(Chain { name: "ahoge".into(), joints: points, stiffness: 2.5, drag: 0.3, gravity: 0.05, angle: 25.0, inertia: 0.4, falloff: 0.3, radius: 0.02 });
             self.chains.len() - 1
         };
         let mut section = Section { name: "ahoge", free: true, ..Default::default() };

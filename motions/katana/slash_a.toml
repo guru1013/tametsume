@@ -1,6 +1,7 @@
 # Kesa-giri: from over the right shoulder, diagonally down to the left hip.
 # [right, up, forward] in metres. Poses list only what changes.
 name = "katana_slash_a"
+kind = "katana_cut"
 cancel = 0.48
 
 [weapon]

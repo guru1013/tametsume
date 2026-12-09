@@ -282,7 +282,9 @@ impl<'a> Body<'a> {
         if ring.slope {
             // The neck's own radius there, then down beside it to the first skin.
             let neck = Self::exit(|p| self.trunk(p), from + ring.axis * 0.03, out);
-            let top = from + out * (neck + 0.004) + ring.axis * 0.08;
+            // From under the jaw: on a skin with the head in it, starting higher lands on the jaw.
+            let rise = (self.chin - 0.012 * self.k - from.y).clamp(0.0, 0.08);
+            let top = from + out * (neck + 0.004) + ring.axis * rise;
             let mut t = 0.0;
             while t < 0.2 && self.trunk(top - ring.axis * t) > 0.0 {
                 t += 0.002;

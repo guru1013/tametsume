@@ -1,7 +1,7 @@
 //! Poses with every value filled in, converted to model space.
 
 use crate::hand::Hand;
-use crate::spec::{Kind, MotionSpec, PoseSpec, V3};
+use crate::spec::{Arms, Kind, MotionSpec, PoseSpec, V3};
 use glam::{Quat, Vec2, Vec3};
 
 /// `[right, up, forward]` to model space (the character faces -Z).
@@ -36,7 +36,18 @@ pub struct Pose {
     pub fingers: [Hand; 2],
     pub feet: [Vec3; 2],
     pub foot_turn: [Vec2; 2],
+    /// Degrees between the forearm and the weapon the solver steers toward, and how firmly:
+    /// 0 when only the default band applies, 1 when the pose wrote `grip`.
+    pub grip: f32,
+    pub grip_firm: f32,
+    /// Where each knee is aimed, left then right; zero leaves it to the solver, and between a
+    /// key that aims it and one that does not, the aim fades with the vector's length.
+    pub knees: [Vec3; 2],
 }
+
+/// Where a sword hand holds its blade against the forearm when nothing else says: the middle
+/// of the band captured katana cuts keep (forearm to blade 71 to 107 degrees, 78 at the median).
+pub const GRIP: f32 = 80.0;
 
 impl Default for Pose {
     fn default() -> Self {
@@ -60,6 +71,9 @@ impl Default for Pose {
             fingers: [Hand::RELAX, Hand::GRIP],
             feet: [model([-0.09, 0.101, 0.0]), model([0.09, 0.101, 0.0])],
             foot_turn: [Vec2::ZERO; 2],
+            grip: GRIP,
+            grip_firm: 0.0,
+            knees: [Vec3::ZERO; 2],
         }
     }
 }
@@ -85,6 +99,15 @@ fn apply(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
     if let Some(v) = s.right_foot { pose.feet[1] = model(v) }
     if let Some(v) = s.left_foot_turn { pose.foot_turn[0] = v.into() }
     if let Some(v) = s.right_foot_turn { pose.foot_turn[1] = v.into() }
+    if let Some(v) = s.grip {
+        if !(30.0..=150.0).contains(&v) {
+            return Err(format!("`grip` = {v} must be between 30 and 150 degrees"));
+        }
+        pose.grip = v;
+        pose.grip_firm = 1.0;
+    }
+    if let Some(v) = s.left_knee { pose.knees[0] = direction(v) }
+    if let Some(v) = s.right_knee { pose.knees[1] = direction(v) }
     if let Some(v) = &s.left_fingers { pose.fingers[0] = Hand::parse(v)? }
     if let Some(v) = &s.right_fingers { pose.fingers[1] = Hand::parse(v)? }
     Ok(())
@@ -122,7 +145,42 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
     }
     // `chain` runs from this pose to its oldest ancestor: the nearest one that says wins.
     pose.waist_turn = chain.iter().find_map(|p| p.waist_turn).map_or(pose.chest_turn, Into::into);
+    if chain.iter().find_map(|p| p.arms) == Some(Arms::Chest) {
+        from_chest(&mut pose);
+    }
     Ok(pose)
+}
+
+/// Pelvis and upper-chest height of the body positions are written for.
+const PELVIS: f32 = 0.91;
+const CHEST: f32 = 1.22;
+
+/// The rotation of the upper chest, and where its middle is, over the floor under the pelvis.
+pub fn chest_of(pose: &Pose) -> (Quat, Vec3) {
+    let hips = turn(pose.hips_turn);
+    let chest = hips * turn(pose.chest_turn);
+    // The spine bends along its length, so the chest is carried by about two thirds of the turn.
+    let carried = hips * Quat::IDENTITY.slerp(turn(pose.chest_turn), 0.67);
+    let pelvis = Vec3::new(0.0, PELVIS + pose.hips.y, 0.0);
+    (chest, pelvis + carried * Vec3::new(0.0, CHEST - PELVIS, 0.0))
+}
+
+/// Arms written from the chest of a body standing straight, moved to where the trunk has put it.
+fn from_chest(pose: &mut Pose) {
+    let (chest, at) = chest_of(pose);
+    let rest = Vec3::new(0.0, CHEST, 0.0);
+    pose.right_hand = at + chest * (pose.right_hand - rest);
+    pose.left_hand = at + chest * (pose.left_hand - rest);
+    pose.right_elbow = chest * pose.right_elbow;
+    pose.left_elbow = chest * pose.left_elbow;
+    pose.blade = chest * pose.blade;
+    pose.left_blade = chest * pose.left_blade;
+}
+
+/// The other way: a hand over the floor seen from the chest of a body standing straight.
+pub fn to_chest(pose: &Pose, hand: Vec3) -> Vec3 {
+    let (chest, at) = chest_of(pose);
+    Vec3::new(0.0, CHEST, 0.0) + chest.inverse() * (hand - at)
 }
 
 /// Rotation for `[yaw, pitch, roll]` degrees: positive turns right, leans forward, leans right.

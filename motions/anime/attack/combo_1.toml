@@ -4,6 +4,7 @@
 # lunge, back heel to blade tip in one line. The follow-through is held low as zanshin and
 # is the pose combo 2 starts from.
 name = "anime_combo_1"
+kind = "katana_cut"
 cancel = 0.45
 then = "idle.toml"
 
@@ -40,7 +41,7 @@ head_turn = [10, -12, 4]
 left_foot = [-0.16, 0.101, 0.36]
 left_foot_turn = [-8, -15]
 right_foot_turn = [35, 10]
-right_hand = [0.20, 1.15, -0.28]
+right_hand = [0.24, 1.15, -0.24]
 right_elbow = [0.9, -0.4, 0.2]
 blade = [0.3, 0.15, -0.94]
 left_elbow = [-0.6, -0.6, 0.5]

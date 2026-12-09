@@ -1,5 +1,6 @@
 # Ready stance the attacks start and end on: a low, wide two-handed guard.
 name = "anime_idle"
+kind = "idle"
 loop = true
 
 [weapon]

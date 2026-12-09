@@ -1,0 +1,6 @@
+# A kick: the striking leg rises past what an untrained hip does.
+[joints]
+"hip flex" = [-45.0, 150.0]
+[basis]
+joints = "research note, kick column: straight-leg hip flexion 150 (gymnasts 141+-20, DONTI; side kick peak hip 135+-7, experienced) [D]; hip abduction at roundhouse impact 50-58 (GAVAGAN, KIM) [S], inside the general 65"
+tame_frames = "research note suggests 8 f60 [D]; the accepted kicks hold 3 and 7: kept at 3"

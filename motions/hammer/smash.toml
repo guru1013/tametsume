@@ -4,6 +4,7 @@
 #
 #   tametsume motions/hammer/smash.toml --skeleton motions/hammer/small.skel.json
 name = "hammer_smash"
+kind = "hammer_smash"
 
 [weapon]
 kind = "hammer"

@@ -1,0 +1,5 @@
+# Jumps, flips, cartwheels and rolls: a trained body, mostly in the air.
+[joints]
+"hip flex" = [-45.0, 150.0]
+[basis]
+joints = "research note, flip column: hip flexion with the knee bent 150 when tucked, knee 155 (CDC; gymnasts DONTI 141-149 straight-leg) [D]"

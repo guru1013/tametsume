@@ -2,6 +2,7 @@
 # drawn up, and a three-point hero landing (right knee and right fist down) that is held
 # before standing. The game carries the body; the hips stay at standing height in the air.
 name = "super_jump"
+kind = "acrobatics"
 
 [weapon]
 kind = "empty"

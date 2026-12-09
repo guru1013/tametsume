@@ -1,0 +1,4 @@
+# A standing or hovering loop the game returns to.
+loop_s = [1.5, 8.0]
+[basis]
+loop_s = "resting breathing 12-20 a minute, 3-5 s a breath (NBK537306) [S]; game idle loops 2-4 s (vendor) [S]; research note: hint under 1.5 s (panting) or over 8 [D]"

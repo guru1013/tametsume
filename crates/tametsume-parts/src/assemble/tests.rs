@@ -280,6 +280,18 @@ fn the_hands_are_on_the_raised_arms_and_a_hand_left_by_the_hip_is_caught() {
     assert!(issues[0].message.contains("round (0.20, 0.8"), "{}", issues[0].message);
 }
 
+/// Writes the hand close-ups of a body preset (HAND_BODY, standard) to HAND_OUT.
+#[test]
+#[ignore]
+fn print_hand_closeups() {
+    let name = std::env::var("HAND_BODY").unwrap_or("standard".into());
+    let rig = build_rig(&spec(&name)).unwrap();
+    let loaded = through_file(&rig, &name);
+    let image = super::pose::hand_closeups(&rig, &loaded).unwrap();
+    let out = std::env::var("HAND_OUT").unwrap_or("hands.png".into());
+    std::fs::write(&out, image.png().unwrap()).unwrap();
+}
+
 #[test]
 fn a_sphere_is_thinned_and_cut_and_stays_whole() {
     // A UV sphere as welded triangles.
@@ -566,6 +578,57 @@ fn assemble_writes_the_model_a_report_and_a_sheet_and_mcp_does_the_same() {
     assert_eq!(content[1]["type"], "image");
     let listed = crate::mcp::handle(&serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }).to_string()).unwrap();
     assert!(listed["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "assemble"));
+}
+
+/// A consumer that dresses VRoid models by material name (`_SKIN`, `Face_`, `HAIR`, `_CLOTH`)
+/// and shades with the main texture times `_ShadeColor` sees each piece as it was designed;
+/// MToon, shade texture times `_ShadeColor`, still draws the painted shade.
+#[test]
+fn the_vrm_materials_say_what_they_are_and_carry_their_shade() {
+    let wearer = crate::Wearer::new("standard").unwrap();
+    let rig = build_rig_with(&spec("standard"), vec![("accessory".into(), "kit".into(), hand_made_part(&wearer))], STEP).unwrap();
+    let path = scratch("material_names").join("model.vrm");
+    std::fs::write(&path, vrm::write(&rig).unwrap()).unwrap();
+    let glb = tametsume_character::glb::Glb::read(&path).unwrap();
+    let names: Vec<String> = glb.list("materials").iter().map(|m| m["name"].as_str().unwrap().to_string()).collect();
+    let find = |pick: &dyn Fn(&str) -> bool| names.iter().position(|n| pick(n)).unwrap_or_else(|| panic!("{names:?}"));
+    let face = find(&|n| n.starts_with("Face_") && n.ends_with("_SKIN"));
+    find(&|n| n.starts_with("Body_") && n.ends_with("_SKIN"));
+    let hair = find(&|n| n.contains("HAIR"));
+    let part = find(&|n| n.starts_with("Accessory_kit") && n.ends_with("_CLOTH"));
+    for (i, n) in names.iter().enumerate() {
+        let roles = ["_SKIN", "_HAIR", "_CLOTH", "_FACE"].iter().filter(|r| n.ends_with(*r)).count();
+        assert_eq!(roles, 1, "{n}");
+        assert_eq!(glb.json["extensions"]["VRM"]["materialProperties"][i]["name"].as_str(), Some(n.as_str()));
+        assert!(glb.json["materials"][i]["extras"]["role"].is_string(), "{n}");
+    }
+    let to_linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let image = |i: usize| {
+        let at = glb.json["textures"][i]["source"].as_u64().unwrap() as usize;
+        tametsume_character::matching::decode_png(glb.image(at)).unwrap()
+    };
+    let middle = |img: &Image| -> [f32; 3] {
+        std::array::from_fn(|c| {
+            let mut l: Vec<u8> = img.pixels.chunks(4).filter(|p| p[3] > 128).map(|p| p[c]).collect();
+            l.sort_unstable();
+            to_linear(l[l.len() / 2] as f32 / 255.0)
+        })
+    };
+    for (i, what) in [(face, "face"), (hair, "hair"), (part, "part")] {
+        let props = &glb.json["extensions"]["VRM"]["materialProperties"][i];
+        let k: Vec<f32> = (0..3).map(|c| to_linear(props["vectorProperties"]["_ShadeColor"][c].as_f64().unwrap() as f32)).collect();
+        assert!(k.iter().any(|v| *v < 0.95), "{what}: a white _ShadeColor {k:?}");
+        let m = &rig.materials[i];
+        let designed = middle(&rig.textures[m.shade].1);
+        let lit = middle(&image(props["textureProperties"]["_MainTex"].as_u64().unwrap() as usize));
+        let shade = middle(&image(props["textureProperties"]["_ShadeTexture"].as_u64().unwrap() as usize));
+        for c in 0..3 {
+            // Main texture only: the designed shade, as near as one colour per material can.
+            assert!((lit[c] * k[c] - designed[c]).abs() < 0.03 + 0.1 * designed[c], "{what} main-only {c}: {} vs {}", lit[c] * k[c], designed[c]);
+            // MToon: the painted shade texture back.
+            assert!((shade[c] * k[c] - designed[c]).abs() < 0.01 + 0.03 * designed[c], "{what} MToon {c}: {} vs {}", shade[c] * k[c], designed[c]);
+        }
+    }
 }
 
 #[test]

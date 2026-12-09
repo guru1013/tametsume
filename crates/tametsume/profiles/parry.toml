@@ -1,0 +1,7 @@
+# A short beat that knocks the blow aside, landing from wherever the guard was.
+base = "katana_cut"
+off = ["flat_cut", "swing_scoop"]
+hit_by_s = 0.17
+[basis]
+off = "a parry meets the blow on the flat or the back of the blade, raised diagonally (ZNKR uke nagashi: blade raised diagonally, edge facing back [Q]): flat_cut and a rising path are its purpose. The tuck and the grip stay judged: the rejected parry is caught by both"
+hit_by_s = "game parry windows: SF3 10 f (0.167 s), DMC5 5/60 s, Sekiro 12 f, Elden Ring Buckler active from 0.17 s [S/S?]; research note: contact at or under 0.10 s, warn above 0.17 [D]"
