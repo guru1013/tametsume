@@ -40,6 +40,12 @@ chest_turn = [-20, 8, 0]
 left_foot_turn = [30, 0]
 right_foot_turn = [45, 40]
 
+# The heel and then the toes leave the floor where they stood, before the turn starts.
+[poses.lift]
+from = "load"
+right_foot = [0.18, 0.20, -0.22]
+right_foot_turn = [45, 50]
+
 # A quarter round on the standing foot, the right knee starting to rise.
 [poses.pivot]
 from = "load"
@@ -129,6 +135,12 @@ hips = [0.08, -0.12, 0.05]
 left_foot = [0.054, 0.22, 0.159]
 right_foot = [-0.063, 0.101, -0.2]
 
+# The kicking foot reaches down with the toes first, so it lands where it stays.
+[poses.reach]
+from = "step"
+right_foot = [-0.063, 0.15, -0.2]
+right_foot_turn = [0, 15]
+
 [poses.end]
 from = "guard"
 spin = 360
@@ -140,6 +152,10 @@ pose = "guard"
 t = 0.10
 pose = "load"
 ease = "out"
+[[keys]]
+t = 0.125
+pose = "lift"
+ease = "linear"
 [[keys]]
 t = 0.16
 pose = "pivot"
@@ -170,8 +186,12 @@ pose = "rechamber"
 t = 0.86
 pose = "retract"
 [[keys]]
+t = 0.90
+pose = "reach"
+[[keys]]
 t = 0.95
 pose = "step"
+ease = "in"
 [[keys]]
 t = 1.05
 pose = "end"
