@@ -9,7 +9,7 @@ use tametsume::skeleton::Skeleton;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--kind name] [--profile file.toml]
+const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--kind name] [--profile file.toml] [--check]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--skeleton ...] [--length m] [--handle m]
        tametsume look <motion.toml | clip.json> <frame>... [--out dir] [--skeleton ...]
        tametsume mcp";
@@ -29,8 +29,8 @@ fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err("ffmpeg failed".into()) }
 }
 
-fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, set: &[(String, f32)], harness: &Harness) -> Result<(bool, Clip), String> {
-    let built = tametsume::build_as(Path::new(path), out, skeleton, set, harness)?;
+fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, check: bool, set: &[(String, f32)], harness: &Harness) -> Result<(bool, Clip), String> {
+    let built = tametsume::build_media(Path::new(path), out, skeleton, set, harness, !check)?;
     if video {
         video_of(&built.clip, out)?;
     }
@@ -58,6 +58,7 @@ fn run() -> Result<bool, String> {
     let mut set = Vec::new();
     let mut combo = false;
     let (mut kind, mut profile) = (None, None::<PathBuf>);
+    let mut check = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--out" => out = args.next().ok_or(USAGE)?.into(),
@@ -76,6 +77,8 @@ fn run() -> Result<bool, String> {
             }
             // One more video: the given motions in order, each cut at its `cancel`.
             "--combo" => combo = true,
+            // Only the report and the clip: no sheet, no VRMA. For searches over many variants.
+            "--check" => check = true,
             // `--weight 0.5` is short for `--set weight=0.5`.
             "--weight" | "--set" => {
                 let value = args.next().ok_or(USAGE)?;
@@ -140,7 +143,7 @@ fn run() -> Result<bool, String> {
             println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report }));
             continue;
         }
-        let (good, clip) = build(path, &out, &skeleton, video, &set, &harness)?;
+        let (good, clip) = build(path, &out, &skeleton, video, check, &set, &harness)?;
         ok &= good;
         clips.push(clip);
     }

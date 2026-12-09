@@ -243,6 +243,54 @@ pub fn smears(clip: &Clip) -> serde_json::Value {
     serde_json::Value::Array(list)
 }
 
+/// Degrees between the weapon hand's forearm and the weapon over the clip: the 5th, 50th and
+/// 95th percentile. Captured katana cuts hold 71 / 79 / 107. Empty when nothing is held.
+pub fn grip_band(clip: &Clip) -> Vec<f32> {
+    if matches!(clip.frames.first().map(|f| f.kind), None | Some(crate::spec::Kind::Empty)) {
+        return Vec::new();
+    }
+    let mut all: Vec<f32> = clip.frames.iter().map(|f| f.grip_deg).collect();
+    all.sort_by(f32::total_cmp);
+    let at = |p: f32| all[((all.len() - 1) as f32 * p).round() as usize].round();
+    vec![at(0.05), at(0.5), at(0.95)]
+}
+
+/// Each key as solved: which way the chest faces in the world (degrees, positive to the right),
+/// where each hand sits seen from the chest (`[right, up, forward]` metres, as `arms = "chest"`
+/// writes them, in the authored body's size) and the blade's angle to the forearm.
+pub fn key_report(clip: &Clip) -> serde_json::Value {
+    let last = clip.frames.len() - 1;
+    let scale = 0.91 / clip.skeleton.rest[Bone::Hips as usize].y;
+    let round = |v: f32| (v * 100.0).round() / 100.0;
+    let side = |v: Vec3| [round(v.x), round(v.y), round(-v.z)];
+    let list: Vec<_> = clip
+        .key_times
+        .iter()
+        .zip(&clip.key_poses)
+        .map(|(&t, name)| {
+            let i = ((t * FPS as f32).round() as usize).min(last);
+            let (pose, frame) = (&clip.poses[i], &clip.frames[i]);
+            let facing = frame.rotation[Bone::UpperChest as usize] * Vec3::NEG_Z;
+            let carry = Vec3::new(pose.hips.x, 0.0, pose.hips.z);
+            let seen = |bone: Bone| {
+                let floor = frame.position[bone as usize] - carry;
+                let mut scaled = *pose;
+                scaled.hips *= scale;
+                crate::pose::to_chest(&scaled, floor * scale)
+            };
+            serde_json::json!({
+                "t": round(t),
+                "pose": name,
+                "chest_yaw_deg": facing.x.atan2(-facing.z).to_degrees().round(),
+                "right_hand_from_chest": side(seen(Bone::RHand)),
+                "left_hand_from_chest": side(seen(Bone::LHand)),
+                "grip_deg": frame.grip_deg.round(),
+            })
+        })
+        .collect();
+    serde_json::Value::Array(list)
+}
+
 /// Scale authored positions to the target body. Weapons keep their real size.
 fn fit(keys: &mut [Key], skeleton: &Skeleton, authored_hips: Option<f32>) {
     let reference = Skeleton::default();
@@ -251,6 +299,7 @@ fn fit(keys: &mut [Key], skeleton: &Skeleton, authored_hips: Option<f32>) {
     let ankle = Bone::LFoot as usize;
     let (from, to) = (reference.rest[ankle].y, skeleton.rest[ankle].y);
     for key in keys {
+        key.via = key.via.map(|v| v * scale);
         let p = &mut key.pose;
         p.hips *= scale;
         p.right_hand *= scale;

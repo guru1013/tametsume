@@ -149,6 +149,13 @@ mine.clip.json ual:sword_b`) and on kendo film (UEDA92, n=10):
 - Blade span 155 to 175 degrees through the hit, in 0.1 to 0.17 s, tip 60 to 83 m/s (real kendo
   strikes reach 20 to 30 m/s; the mocap is game motion). Put the keys inside the swing, not only
   at its ends.
+- Shaping the swing: `arc = "front"` on a key sends the hand and blade round in front of the
+  body into it, `long` the other way round; `via` names a point the hand passes half way. `grip = <deg>`
+  sets the angle the blade leaves the fist at, off the forearm. `right_knee` and
+  `left_knee` aim a lunge's knees (the back knee down and in), which keeps the hips inside their
+  range. `arms = "chest"` writes the hands as seen from the chest, so a deeper drop or turn
+  carries them along. Keys copied from capture every frame or two play as written; set
+  `[feel] leads = false` for sparser copies.
 
 ## Weight and strength
 

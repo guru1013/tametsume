@@ -1,7 +1,7 @@
 //! Sample the keyed poses over time, with overlapping action and follow-through.
 
 use crate::pose::{Pose, resolve};
-use crate::spec::{Ease, MotionSpec};
+use crate::spec::{Arc, Ease, MotionSpec};
 use glam::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -14,6 +14,10 @@ pub struct Key {
     pub hit: bool,
     /// The end of a `hold`: nothing may start moving before it.
     pub held: bool,
+    /// A point the weapon hand passes through on its way here.
+    pub via: Option<Vec3>,
+    /// Which way round the hand and blade swing into this key.
+    pub arc: Arc,
 }
 
 pub fn keys(spec: &MotionSpec) -> Result<Vec<Key>, String> {
@@ -32,6 +36,8 @@ pub fn keys(spec: &MotionSpec) -> Result<Vec<Key>, String> {
             follow: k.follow,
             hit: k.hit,
             held: k.held,
+            via: k.via.map(crate::pose::model),
+            arc: k.arc.unwrap_or(Arc::Short),
         });
     }
     // A key that is held still has no follow-through: the wobble would creep through the hold.
@@ -53,15 +59,33 @@ fn ease(e: Ease, x: f32) -> f32 {
     }
 }
 
-/// Travel along an arc around `pivot`, so a hand swings instead of cutting through the body.
-fn arc(a: Vec3, b: Vec3, pivot: Vec3, x: f32) -> Vec3 {
-    let (u, v) = (a - pivot, b - pivot);
+/// Travel along an arc around a pivot that moves from `pa` to `pb` (the shoulder, carried by
+/// the trunk), so a hand swings instead of cutting through the body.
+fn arc(a: Vec3, b: Vec3, [pa, pb]: [Vec3; 2], x: f32, way: Arc) -> Vec3 {
+    let (u, v) = (a - pa, b - pb);
     let (lu, lv) = (u.length(), v.length());
+    let pivot = pa.lerp(pb, x);
     if lu < 1e-4 || lv < 1e-4 {
         return a.lerp(b, x);
     }
-    let q = turn_between(u, v);
-    pivot + Quat::IDENTITY.slerp(q, x) * (u / lu) * (lu + (lv - lu) * x)
+    let (axis, angle) = turn_way(u, v, way);
+    pivot + Quat::from_axis_angle(axis, angle * x) * (u / lu) * (lu + (lv - lu) * x)
+}
+
+/// Axis and angle from direction `a` to `b`, the way round `way` asks for.
+fn turn_way(a: Vec3, b: Vec3, way: Arc) -> (Vec3, f32) {
+    let (axis, angle) = turn_between(a, b).to_axis_angle();
+    if angle < 1e-4 || way == Arc::Short {
+        return (axis, angle);
+    }
+    let long = (-axis, std::f32::consts::TAU - angle);
+    let forward = |(axis, angle): (Vec3, f32)| -(Quat::from_axis_angle(axis, angle * 0.5) * a.normalize()).z;
+    match way {
+        Arc::Long => long,
+        Arc::Front if forward(long) > forward((axis, angle)) => long,
+        Arc::Back if forward(long) < forward((axis, angle)) => long,
+        _ => (axis, angle),
+    }
 }
 
 /// The turn that takes direction `a` to `b`. For nearly opposite directions any axis would do,
@@ -230,12 +254,28 @@ fn after_holds(keys: &[Key], t: f32, offset: f32) -> f32 {
 /// Pelvis height of the body positions are written for.
 const STANDING_HIPS: f32 = 0.91;
 
-/// Shoulder height used as the pivot for hand arcs.
-const PIVOT: Vec3 = Vec3::new(0.0, 1.22, 0.0);
+/// The middle of the shoulder line over the floor under the pelvis, carried by the hips and
+/// chest: the pivot of a shaped hand arc.
+fn pivot(pose: &Pose) -> Vec3 {
+    crate::pose::chest_of(pose).1
+}
+
+/// How far apart the keys sit around `t`, in seconds, smoothly: dense keys copied from capture
+/// already hold their own lead and lag, and the ones added here would blur them.
+fn spacing(keys: &[Key], t: f32) -> f32 {
+    const WIDTH: f32 = 0.1;
+    let near: f32 = keys.iter().map(|k| (1.0 - (k.t - t).abs() / WIDTH).max(0.0)).sum();
+    if near <= 0.0 { f32::INFINITY } else { WIDTH / near }
+}
 
 /// `cycle` is the length of a loop in seconds, with `keys` repeated around it.
 pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Pose {
     let f = &spec.feel;
+    // Leads and drags fade out where the keys sit two frames apart or closer.
+    let fps = crate::compile::FPS as f32;
+    let fade = if f.leads { ((spacing(keys, t) * fps - 1.5) / 1.5).clamp(0.0, 1.0) } else { 0.0 };
+    let (hips_lead, chest_lead) = (f.hips_lead * fade, f.chest_lead * fade);
+    let (blade_drag, head_drag) = (f.blade_drag * fade, f.head_drag * fade);
     let at = |t: f32| {
         let (i, x) = locate(keys, t, f.tsume);
         (&keys[i].pose, &keys[i + 1].pose, x)
@@ -252,26 +292,47 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     // Around a hit the lead of each part follows the kinetic chain; `chain = 0` keeps it fixed.
     let brake = 0.7 * f.chain.clamp(0.0, 1.0);
     let part = |lead: f32| at(t + after_holds(keys, t, chain_offset(keys, t, lead * ramp, brake)));
-    let (a, b, x) = part(f.hips_lead);
+    let (a, b, x) = part(hips_lead);
     let mut out = Pose {
         hips: v(a.hips, b.hips, x),
         hips_turn: v(a.hips_turn, b.hips_turn, x),
         ..Pose::default()
     };
     // The twist climbs the spine: waist first, then the ribs.
-    let (a, b, x) = part(f.chest_lead * 1.7);
+    let (a, b, x) = part(chest_lead * 1.7);
     out.waist_turn = v(a.waist_turn, b.waist_turn, x);
-    let (a, b, x) = part(f.chest_lead * 0.6);
+    let (a, b, x) = part(chest_lead * 0.6);
     out.chest_turn = v(a.chest_turn, b.chest_turn, x);
+    let (i, _) = locate(keys, t, f.tsume);
+    let into = &keys[(i + 1).min(keys.len() - 1)];
     let (a, b, x) = at(t);
     out.spin = turning(keys, t, |p| p.spin);
     out.flip = turning(keys, t, |p| p.flip);
     out.tumble = turning(keys, t, |p| p.tumble);
-    out.right_hand = arc(a.right_hand, b.right_hand, PIVOT, x);
-    out.left_hand = arc(a.left_hand, b.left_hand, PIVOT, x);
+    // A key that shapes its arc swings the hand about the chest where the trunk has carried it;
+    // otherwise about a fixed point at standing chest height, as before.
+    let old = into.via.is_none() && into.arc == Arc::Short;
+    let pivots = || if old { [Vec3::new(0.0, 1.22, 0.0); 2] } else { [pivot(a), pivot(b)] };
+    out.right_hand = match into.via {
+        // Through the point written, half way there.
+        Some(via) => {
+            let [pa, pb] = pivots();
+            let mid = pa.lerp(pb, 0.5);
+            if x < 0.5 {
+                arc(a.right_hand, via, [pa, mid], x * 2.0, into.arc)
+            } else {
+                arc(via, b.right_hand, [mid, pb], x * 2.0 - 1.0, into.arc)
+            }
+        }
+        None => arc(a.right_hand, b.right_hand, pivots(), x, into.arc),
+    };
+    out.left_hand = arc(a.left_hand, b.left_hand, pivots(), x, Arc::Short);
     out.right_elbow = dir(a.right_elbow, b.right_elbow, x);
     out.left_elbow = dir(a.left_elbow, b.left_elbow, x);
     out.two_handed = a.two_handed + (b.two_handed - a.two_handed) * x;
+    out.grip = a.grip + (b.grip - a.grip) * x;
+    out.grip_firm = a.grip_firm + (b.grip_firm - a.grip_firm) * x;
+    out.knees = [a.knees[0].lerp(b.knees[0], x), a.knees[1].lerp(b.knees[1], x)];
     out.air = a.air + (b.air - a.air) * x;
     for s in 0..2 {
         // A moving foot lifts off the floor; a foot that stays put stays exactly put.
@@ -314,10 +375,12 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     // (Making it whip faster through the hit was tried: swords already turn about as fast in
     // a frame as reference attacks ever do, and it broke `blink_swing` and the edge.)
     let near = keys.iter().filter(|k| k.hit).map(|k| ((t - k.t).abs() / 0.1).min(1.0)).fold(1.0, f32::min);
-    let (a, b, x) = at(t - f.blade_drag * near);
-    out.blade = dir(a.blade, b.blade, x);
+    let (a, b, x) = at(t - blade_drag * near);
+    let (i, _) = locate(keys, t - blade_drag * near, f.tsume);
+    let (axis, angle) = turn_way(a.blade, b.blade, keys[(i + 1).min(keys.len() - 1)].arc);
+    out.blade = (Quat::from_axis_angle(axis, angle * x) * a.blade).normalize();
     out.left_blade = dir(a.left_blade, b.left_blade, x);
-    let (a, b, x) = at(t - f.head_drag);
+    let (a, b, x) = at(t - head_drag);
     out.head_turn = v(a.head_turn, b.head_turn, x);
 
     // Follow-through travels down the chain with the same ordering.

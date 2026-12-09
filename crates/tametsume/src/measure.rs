@@ -167,6 +167,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
             blade_off: 0.0,
             head: weapon.head,
             haft_gap: 0.0,
+            grip_deg: if empty { 0.0 } else { (wrist - elbow).angle_between(blade).to_degrees() },
         });
         poses.push(Pose {
             hips: position[0] - skeleton.rest[0],
@@ -215,7 +216,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
 }
 
 /// Rotation vector of `q` in degrees: axis times angle, the short way round.
-fn degrees_of(q: Quat) -> Vec3 {
+pub(crate) fn degrees_of(q: Quat) -> Vec3 {
     let q = if q.w < 0.0 { -q } else { q };
     let s = Vec3::new(q.x, q.y, q.z);
     let length = s.length();
