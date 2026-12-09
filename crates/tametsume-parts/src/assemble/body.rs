@@ -6,7 +6,7 @@
 use glam::{Vec3, vec3};
 use std::collections::HashMap;
 use tametsume_character::curve::smooth;
-use tametsume_character::figure::{Face, Loft, Mannequin, Point, Preset};
+use tametsume_character::figure::{Loft, Mannequin, Point, Preset};
 
 pub const COUNT: usize = 52;
 /// Bones before the fingers.
@@ -64,13 +64,7 @@ pub fn finger(side: usize, digit: usize, joint: usize) -> usize {
 /// Where each finger joint sits from the left wrist when the left hand is 0.067 m from wrist
 /// to middle knuckle: thumb, index, middle, ring, little, three joints each. The motion
 /// tool's own table; a test compares it with that file.
-pub const FINGERS: [[f32; 3]; 15] = [
-    [-0.008, -0.010, -0.015], [-0.040, -0.013, -0.043], [-0.062, -0.013, -0.060],
-    [-0.065, 0.0, -0.020], [-0.097, 0.0, -0.020], [-0.118, 0.0, -0.020],
-    [-0.067, 0.0, -0.002], [-0.102, 0.0, -0.002], [-0.124, 0.0, -0.002],
-    [-0.065, 0.0, 0.015], [-0.097, 0.0, 0.015], [-0.118, 0.0, 0.015],
-    [-0.061, 0.0, 0.030], [-0.088, 0.0, 0.030], [-0.105, 0.0, 0.030],
-];
+pub const FINGERS: [[f32; 3]; 15] = tametsume_character::hand::FINGERS;
 
 fn mirror(v: Vec3) -> Vec3 {
     vec3(-v.x, v.y, v.z)
@@ -135,142 +129,7 @@ pub fn t_pose(preset: &'static Preset, points: &[Point]) -> (Mannequin, Vec<Poin
 
 // ---- The surface -------------------------------------------------------------------------------
 
-/// Indexed triangles with welded corners.
-#[derive(Clone, Default)]
-pub struct Soup {
-    pub p: Vec<Vec3>,
-    pub t: Vec<[u32; 3]>,
-}
-
-fn key(p: Vec3) -> [i32; 3] {
-    [p.x, p.y, p.z].map(|v| (v * 1e5).round() as i32)
-}
-
-pub fn weld(faces: &[Face]) -> Soup {
-    let mut at: HashMap<[i32; 3], u32> = HashMap::new();
-    let mut soup = Soup::default();
-    for (corners, _) in faces {
-        let ids = corners.map(|c| {
-            *at.entry(key(c)).or_insert_with(|| {
-                soup.p.push(c);
-                soup.p.len() as u32 - 1
-            })
-        });
-        if ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2] {
-            soup.t.push(ids);
-        }
-    }
-    soup
-}
-
-fn normal_of(p: &[Vec3], t: [u32; 3]) -> Vec3 {
-    let [a, b, c] = t.map(|i| p[i as usize]);
-    (b - a).cross(c - a)
-}
-
-/// Collapse short edges of a closed surface, keeping it a closed surface and the shape.
-pub fn decimate(s: &mut Soup, edge: f32) {
-    let n = s.p.len();
-    let mut around: Vec<Vec<u32>> = vec![Vec::new(); n];
-    for (i, t) in s.t.iter().enumerate() {
-        for &v in t {
-            around[v as usize].push(i as u32);
-        }
-    }
-    let mut live_t = vec![true; s.t.len()];
-    let mut live_v = vec![true; n];
-    for _ in 0..20 {
-        let mut edges: Vec<(f32, u32, u32)> = Vec::new();
-        for (i, t) in s.t.iter().enumerate().filter(|(i, _)| live_t[*i]) {
-            let _ = i;
-            for k in 0..3 {
-                let (a, b) = (t[k], t[(k + 1) % 3]);
-                let length = s.p[a as usize].distance(s.p[b as usize]);
-                if a < b && length < edge {
-                    edges.push((length, a, b));
-                }
-            }
-        }
-        edges.sort_by(|x, y| x.0.total_cmp(&y.0));
-        let mut touched = vec![false; n];
-        let mut done = 0;
-        for (_, a, b) in edges {
-            let (au, bu) = (a as usize, b as usize);
-            if !live_v[au] || !live_v[bu] || touched[au] || touched[bu] {
-                continue;
-            }
-            let ta: Vec<u32> = around[au].iter().copied().filter(|&t| live_t[t as usize]).collect();
-            let tb: Vec<u32> = around[bu].iter().copied().filter(|&t| live_t[t as usize]).collect();
-            let shared: Vec<u32> = ta.iter().copied().filter(|t| tb.contains(t)).collect();
-            if shared.len() != 2 {
-                continue;
-            }
-            let ring = |tris: &[u32], v: u32| -> Vec<u32> {
-                let mut out: Vec<u32> = tris.iter().flat_map(|&t| s.t[t as usize]).filter(|&x| x != v).collect();
-                out.sort_unstable();
-                out.dedup();
-                out
-            };
-            let (na, nb) = (ring(&ta, a), ring(&tb, b));
-            // Only the two corners opposite the edge may be shared, or the surface pinches.
-            if na.iter().filter(|x| nb.contains(x)).count() != 2 {
-                continue;
-            }
-            let to = (s.p[au] + s.p[bu]) * 0.5;
-            let mut fine = true;
-            for &t in ta.iter().chain(&tb).filter(|t| !shared.contains(t)) {
-                let old = s.t[t as usize];
-                let new = old.map(|v| if v == a || v == b { u32::MAX } else { v });
-                let place = |v: u32| if v == u32::MAX { to } else { s.p[v as usize] };
-                let (before, after) = (normal_of(&s.p, old), {
-                    let [x, y, z] = new.map(place);
-                    (y - x).cross(z - x)
-                });
-                // A sliver's normal is noise; only real triangles may not fold over.
-                if before.length_squared() > 1e-9 && before.normalize_or_zero().dot(after.normalize_or_zero()) < 0.1 {
-                    fine = false;
-                    break;
-                }
-            }
-            if !fine {
-                continue;
-            }
-            s.p[au] = to;
-            for &t in &tb {
-                if shared.contains(&t) {
-                    live_t[t as usize] = false;
-                } else {
-                    for v in &mut s.t[t as usize] {
-                        if *v == b {
-                            *v = a;
-                        }
-                    }
-                    around[au].push(t);
-                }
-            }
-            live_v[bu] = false;
-            touched[au] = true;
-            touched[bu] = true;
-            done += 1;
-        }
-        if done == 0 {
-            break;
-        }
-    }
-    let mut map = vec![u32::MAX; n];
-    let mut out = Soup::default();
-    for t in s.t.iter().enumerate().filter(|(i, _)| live_t[*i]).map(|(_, t)| *t) {
-        let ids = t.map(|v| {
-            if map[v as usize] == u32::MAX {
-                map[v as usize] = out.p.len() as u32;
-                out.p.push(s.p[v as usize]);
-            }
-            map[v as usize]
-        });
-        out.t.push(ids);
-    }
-    *s = out;
-}
+pub use tametsume_character::hand::{Soup, decimate, key, weld};
 
 /// Keep what lies below the plane `y`; the cut is closed by nothing and returned as the loop
 /// of vertices that now stands open, in the order the surface runs along it.

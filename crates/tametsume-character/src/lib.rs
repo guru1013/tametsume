@@ -20,6 +20,7 @@ pub mod glb;
 pub mod gltf;
 pub mod guide;
 pub mod hair;
+pub mod hand;
 pub mod head;
 pub mod matching;
 pub mod mcp;

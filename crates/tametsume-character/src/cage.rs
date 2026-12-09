@@ -650,36 +650,7 @@ pub fn skeleton(spec: &Spec) -> Skeleton {
     Skeleton::new(&spec.figure_preset())
 }
 
-/// How far along `dir` from `from` the last of `faces` is crossed (the outer side of a closed
-/// piece round `from`), if any face lies on that ray within 8 cm.
-fn farthest_hit(faces: &[Face], from: Vec3, dir: Vec3) -> Option<f32> {
-    let mut best: Option<f32> = None;
-    for (p, _) in faces {
-        let (e1, e2) = (p[1] - p[0], p[2] - p[0]);
-        let h = dir.cross(e2);
-        let det = e1.dot(h);
-        if det.abs() < 1e-12 {
-            continue;
-        }
-        let s = from - p[0];
-        let u = s.dot(h) / det;
-        if !(0.0..=1.0).contains(&u) {
-            continue;
-        }
-        let q = s.cross(e1);
-        let v = dir.dot(q) / det;
-        if v < 0.0 || u + v > 1.0 {
-            continue;
-        }
-        let t = e2.dot(q) / det;
-        if t > 0.0 && t < 0.08 {
-            best = Some(best.map_or(t, |b: f32| b.max(t)));
-        }
-    }
-    best
-}
-
-fn build(spec: &Spec, hands: &[Face]) -> Built {
+fn build(spec: &Spec) -> Built {
     let sk = skeleton(spec);
     let j = &sk.joints;
     let h = spec.height;
@@ -952,50 +923,12 @@ fn build(spec: &Spec, hands: &[Face]) -> Built {
                 p.x -= short * (0.5 - 0.5 * phi.sin());
             }
         }
-        if name == "wrist" {
-            // The figure's hand is set on the wrist: the loop takes at least the hand's own
-            // section a little past the wrist joint, so the forearm runs into the hand's back and
-            // palm without a step, and the cap closing the arm hides inside the hand.
-            let plane = hand + (tip - hand).normalize() * 0.012 * sc;
-            let c = ring.iter().map(|(p, _)| *p).sum::<Vec3>() / 8.0;
-            for (p, _) in &mut ring {
-                let d = (*p - c).normalize_or(Vec3::X);
-                let reach = (*p - c).length();
-                *p = match farthest_hit(hands, plane, d) {
-                    Some(r) => plane + d * (r - 0.0003),
-                    None => c + d * reach,
-                };
-            }
-        }
         arm_rings.push(ring);
     }
-    // The hand: loops taken off the figure's own hand at planes across it, so the forearm runs
-    // on into the palm and the fingers as one surface, with no second piece to meet at the wrist.
+    // The arm ends at the wrist in a low dome; the hand (`hand_of`) is a piece of its own that
+    // runs up over the forearm and covers it.
     let along = (tip - hand).normalize();
-    // How far the cap closing the arm domes out past its last loop.
-    let mut end_dome = 0.012 * sc;
-    if !hands.is_empty() {
-        let wrist = arm_rings.last().expect("a wrist loop").clone();
-        let c = wrist.iter().map(|(p, _)| *p).sum::<Vec3>() / 8.0;
-        let ways: Vec<Vec3> = wrist.iter().map(|(p, _)| {
-            let d = *p - c;
-            (d - along * d.dot(along)).normalize_or(Vec3::X)
-        }).collect();
-        let length = farthest_hit(hands, hand, along).unwrap_or(0.17 * sc);
-        let mut last = wrist.iter().map(|(p, _)| (*p - c).length()).collect::<Vec<f32>>();
-        for frac in [0.3f32, 0.55, 0.78] {
-            let plane = hand + along * (length * frac);
-            let ring: Vec<(Vec3, Weights)> = ways.iter().zip(last.iter_mut()).map(|(&d, r)| {
-                if let Some(hit) = farthest_hit(hands, plane, d) {
-                    *r = hit - 0.0003;
-                }
-                (plane + d * *r, only(HAND))
-            }).collect();
-            arm_rings.push(ring);
-        }
-        // The fingertips: the cap reaches most of the way from the last loop to the tip.
-        end_dome = length * (1.0 - 0.78) * 0.85;
-    }
+    let end_dome = 0.008 * sc;
     // The armhole's corners are drawn most of the way to the arm's own loop round the bone, so
     // the chest and the back run into the arm as one rounded cap. Left where the trunk puts
     // them, the surface sags in from the shoulder's top to the armpit, and the light draws a
@@ -1121,8 +1054,8 @@ pub struct Body {
     pub head: f32,
 }
 
-pub fn body(spec: &Spec, hands: &[Face]) -> Body {
-    let Built { mut cage, mut bare, free } = build(spec, hands);
+pub fn body(spec: &Spec) -> Body {
+    let Built { mut cage, mut bare, free } = build(spec);
     // Cages are fitted against where they were placed: the loops are where the surface goes.
     // The arm faces in the bare cage were dropped and its armhole closed from the same points,
     // so both fit to their own vertices.
@@ -2039,7 +1972,7 @@ fn reach_at(r: &Ring, x: f32, square: f32) -> f32 {
 
 /// The cage as a skinned glTF the avatar code reads: a node per bone with the VRM humanoid
 /// names, one mesh of the smooth surface with four weights a vertex.
-pub fn glb(body: &Body, smooth: &Smooth) -> crate::glb::Glb {
+pub fn glb(body: &Body, smooth: &Smooth, hand: &crate::hand::Skin) -> crate::glb::Glb {
     use crate::glb::Glb;
     let j = &body.skeleton.joints;
     let mirror = |p: Vec3| vec3(-p.x, p.y, p.z);
@@ -2079,7 +2012,23 @@ pub fn glb(body: &Body, smooth: &Smooth) -> crate::glb::Glb {
     let joint_of: Vec<usize> = BONES.iter().map(|b| bones.iter().position(|x| x.0 == *b).expect("a bone")).collect();
     let mesh = &smooth.mesh;
     let (mut joints, mut weights) = (Vec::new(), Vec::new());
-    for w in &mesh.weights {
+    // The hands after the cage: the forearm's share to the forearm, the rest (the fingers have
+    // no bones here) to the hand.
+    let right = hand.mirrored();
+    let hand_weights = |side: usize, w: &[f32; crate::hand::BONES]| -> Weights {
+        let mut out = [0.0; NB];
+        out[LOWER_ARM + side * 6] = w[crate::hand::FOREARM];
+        out[HAND + side * 6] = 1.0 - w[crate::hand::FOREARM];
+        out
+    };
+    let all_weights: Vec<Weights> = mesh
+        .weights
+        .iter()
+        .copied()
+        .chain(hand.weights.iter().map(|w| hand_weights(0, w)))
+        .chain(right.weights.iter().map(|w| hand_weights(1, w)))
+        .collect();
+    for w in &all_weights {
         let mut list: Vec<(usize, f32)> = w.iter().copied().enumerate().filter(|x| x.1 > 1e-4).collect();
         list.sort_by(|a, b| b.1.total_cmp(&a.1));
         list.truncate(4);
@@ -2093,15 +2042,23 @@ pub fn glb(body: &Body, smooth: &Smooth) -> crate::glb::Glb {
         joints.push(jj);
         weights.push(ww);
     }
-    let indices: Vec<u32> = mesh.faces.iter().flat_map(|f| [f[0], f[1], f[2], f[0], f[2], f[3]]).collect();
+    let mut indices: Vec<u32> = mesh.faces.iter().flat_map(|f| [f[0], f[1], f[2], f[0], f[2], f[3]]).collect();
+    let mut positions = mesh.positions.clone();
+    let mut normals = smooth.normals.clone();
+    for h in [hand, &right] {
+        let base = positions.len() as u32;
+        positions.extend(&h.positions);
+        normals.extend(&h.normals);
+        indices.extend(h.triangles.iter().flatten().map(|i| i + base));
+    }
     let mut g = Glb { json: json!({ "asset": { "version": "2.0", "generator": "tametsume-character cage" }, "buffers": [{}] }), views: Vec::new() };
     let floats = |g: &mut Glb, values: Vec<f32>, kind: &str, count: usize| {
         let view = g.add_view(values.iter().flat_map(|v| v.to_le_bytes()).collect(), None);
         g.push("accessors", json!({ "bufferView": view, "componentType": 5126, "count": count, "type": kind }))
     };
-    let n = mesh.positions.len();
-    let position = floats(&mut g, mesh.positions.iter().flat_map(|p| p.to_array()).collect(), "VEC3", n);
-    let normal = floats(&mut g, smooth.normals.iter().flat_map(|p| p.to_array()).collect(), "VEC3", n);
+    let n = positions.len();
+    let position = floats(&mut g, positions.iter().flat_map(|p| p.to_array()).collect(), "VEC3", n);
+    let normal = floats(&mut g, normals.iter().flat_map(|p| p.to_array()).collect(), "VEC3", n);
     let uv = floats(&mut g, vec![0.0; n * 2], "VEC2", n);
     let weight = floats(&mut g, weights.iter().flatten().copied().collect(), "VEC4", n);
     let view = g.add_view(joints.iter().flatten().flat_map(|v| v.to_le_bytes()).collect(), None);
@@ -2248,30 +2205,108 @@ pub struct Made {
     pub body: Body,
     pub full: Smooth,
     pub bare: Smooth,
-    /// The surface to draw: the cage's and the figure's hands and toes.
+    /// The surface to draw: the cage's, then both hands, then the figure's toes.
     pub drawn: Vec<Face>,
     pub mannequin: Mannequin,
+    /// The left hand (`crate::hand`), set on the cage's wrist; the right is it mirrored.
+    pub hand: crate::hand::Skin,
+}
+
+/// The left hand on a built cage (`skin`, its smooth surface as drawn), hanging at the side
+/// with the palm to the thigh, the back of the hand turned a little forward and the fingers a
+/// little curled, as a hand at rest. Over the last few centimetres of the forearm it lies just
+/// outside the cage's own surface and takes the cage's normals there, so the two read as one
+/// skin; the cage's arm ends in a dome inside it.
+pub fn hand_of(skeleton: &Skeleton, skin: &[Face]) -> crate::hand::Skin {
+    use crate::hand::{self, Hand};
+    let j = &skeleton.joints;
+    let (wrist, knuckle) = (j["Hand"], j["MiddleProximal"]);
+    let along = (knuckle - wrist).normalize_or(-Vec3::Y);
+    let (front, outer) = figure::frame(along, -Vec3::X);
+    // As the figure's own hand: the back turned 35 degrees toward the front, the thumb in front.
+    let (sin, cos) = 35f32.to_radians().sin_cos();
+    let (front, outer) = (front * cos - outer * sin, outer * cos + front * sin);
+    // The hand bent a little out from the wrist, so the palm and the curled fingers keep the
+    // room a sleeve needs from the thigh (`hip_clearance`).
+    let (s, c) = 12f32.to_radians().sin_cos();
+    let out = (-Vec3::X - along * along.dot(-Vec3::X)).normalize_or(outer);
+    let along = (along * c + out * s).normalize();
+    let (front, outer) = (front - along * along.dot(front), outer - along * along.dot(outer));
+    let (front, outer) = (front.normalize(), outer.normalize());
+    let knuckle = wrist + along * wrist.distance(knuckle);
+    // A little larger than the figure's wrist-to-knuckle: the anime hand reads at full size.
+    let joints = hand::joints(wrist, along, outer, -front, wrist.distance(knuckle) * 1.08, 0.2);
+    // A piece of the skin, not closed: inside or out by the smooth normal at the nearest point.
+    let field = MeshField::new(skin.iter().map(|f| f.0).collect());
+    let nearest = |p: Vec3, reach: f32| {
+        field.nearest(p, reach).map(|(t, d)| {
+            let ([a, b, c], normals) = skin[t];
+            let at = closest(p, [a, b, c]);
+            let w = barycentric(at, a, b, c);
+            let n = (normals[0] * w.x + normals[1] * w.y + normals[2] * w.z).normalize_or(Vec3::Y);
+            (if (p - at).dot(n) < 0.0 { -d } else { d }, n)
+        })
+    };
+    const OVER: f32 = 0.0004;
+    let hand = Hand::new(wrist, joints, outer, |p: Vec3| nearest(p, 0.04).map_or(0.04, |x| x.0) - OVER);
+    let mut made = hand.skin(0.0014, 0.0036);
+    for (p, n) in made.positions.iter().zip(made.normals.iter_mut()) {
+        // On the forearm: the cage's own smooth normal, which the hand's (one face's) would
+        // break into facets.
+        if let Some((d, cage)) = nearest(*p, 0.003) {
+            let on = crate::curve::smooth(OVER + 0.0012, OVER + 0.0002, d.abs());
+            *n = n.lerp(cage, on).normalize_or(*n);
+        }
+    }
+    made
+}
+
+/// The weights of `p` (on the triangle) at its corners.
+fn barycentric(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    let (v0, v1, v2) = (b - a, c - a, p - a);
+    let (d00, d01, d11, d20, d21) = (v0.dot(v0), v0.dot(v1), v1.dot(v1), v2.dot(v0), v2.dot(v1));
+    let den = (d00 * d11 - d01 * d01).max(1e-20);
+    let v = (d11 * d20 - d01 * d21) / den;
+    let w = (d00 * d21 - d01 * d20) / den;
+    vec3(1.0 - v - w, v, w)
 }
 
 pub fn make(spec: &Spec, levels: usize) -> Made {
     let fp = spec.figure_preset();
     let mannequin = Mannequin::new(&fp, &figure::resolve(&fp, &BTreeMap::new()).expect("cage skeleton"));
-    let small = hands_and_toes(&mannequin);
-    let body = body(spec, &small);
+    let toes: Vec<Face> = hands_and_toes(&mannequin).into_iter().filter(|f| f.0[0].y < 0.3 * spec.height).collect();
+    let body = body(spec);
     let full = smooth(&body.cage, levels);
     let bare = smooth(&body.bare, levels);
     let mut drawn = full.triangles();
-    // The hands are the cage's own, taken off the figure's; its toes are set on the ball.
-    drawn.extend(small.into_iter().filter(|f| f.0[0].y < 0.3 * spec.height));
-    Made { body, full, bare, drawn, mannequin }
+    // Only the left forearm near the wrist: the hand needs no more of the cage.
+    let wrist = body.skeleton.joints["Hand"];
+    let fore = |v: u32| {
+        let w = &full.mesh.weights[v as usize];
+        w[LOWER_ARM] + w[HAND] > 0.5
+    };
+    let near: Vec<Face> = full
+        .corners()
+        .iter()
+        .zip(&drawn)
+        .filter(|(t, f)| f.0[0].x < 0.0 && f.0[0].distance(wrist) < 0.09 * spec.height / 1.6 && t.iter().all(|&v| fore(v)))
+        .map(|(_, f)| *f)
+        .collect();
+    let hand = hand_of(&body.skeleton, &near);
+    let mut hands = hand.faces();
+    hands.extend(hand.mirrored().faces());
+    // The hands are set on the wrists, the toes on the balls.
+    drawn.extend(hands);
+    drawn.extend(toes);
+    Made { body, full, bare, drawn, mannequin, hand }
 }
 
 /// A built cage as the things worn on it read it: the skin with and without the arms, which
 /// bones carry each place of it, and the left leg and foot alone.
 pub struct Skin {
     full: MeshField,
-    /// The toes: closed pieces apart from the cage, which they overlap at the ball, so they are
-    /// a field of their own and the skin is the union.
+    /// The hands and toes: closed pieces apart from the cage, which they overlap at the wrist and
+    /// the ball, so they are a field of their own and the skin is the union.
     toes: MeshField,
     bare: MeshField,
     /// Per triangle of `full`: the share of it the left and the right arm carry.
@@ -2293,7 +2328,7 @@ impl Skin {
         let height = made.body.spec.height;
         let toes = &made.drawn[corners.len()..];
         let mut left_leg: Vec<Face> = corners.iter().zip(made.full.triangles()).filter(|(t, _)| share(t, UPPER_LEG) > 0.5).map(|(_, f)| f).collect();
-        left_leg.extend(toes.iter().filter(|f| f.0[0].x < 0.0).cloned());
+        left_leg.extend(toes.iter().filter(|f| f.0[0].x < 0.0 && f.0[0].y < 0.3 * height).cloned());
         Skin {
             toes: MeshField::new(toes.iter().map(|f| f.0).collect()),
             bare: MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect()),
@@ -2600,7 +2635,7 @@ pub const SHOULDER_STROKES: usize = 80;
 /// The cage as the motion tool reads it, and the surface posed by its own skin weights.
 pub fn skinning(made: &Made) -> (Value, Vec<Face>, f32) {
     use crate::body::{Pose, Rig, Surface, sidecar, skinned};
-    let g = glb(&made.body, &made.full);
+    let g = glb(&made.body, &made.full, &made.hand);
     let rig = Rig::new(&g);
     let surface = Surface::read(&g);
     let table = sidecar(&g, &crate::body::Body::default());
@@ -2876,6 +2911,31 @@ mod tests {
             let bottom: Vec<&Image> = cells[4..].iter().collect();
             let sheet = stack(&[&stack(&top[..2], 2, false), &stack(&top[2..], 2, false), &stack(&bottom, 2, false)], 2, true);
             std::fs::write(out.join(format!("close_{}.png", s.name)), sheet.png().expect("png")).expect("write");
+        }
+    }
+
+    /// The left hand of every preset (or CAGE_PRESET) close, from the outside, the front, the
+    /// inside (the palm), the back and from below, with the whole figure, into CAGE_OUT
+    /// (`out/cage/` by default) as `hands_<preset>.png`.
+    #[test]
+    #[ignore]
+    fn print_hands() {
+        let only = std::env::var("CAGE_PRESET").ok();
+        let out = std::env::var("CAGE_OUT").map_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/cage"), std::path::PathBuf::from);
+        std::fs::create_dir_all(&out).expect("out");
+        for s in specs().iter().filter(|s| only.as_deref().is_none_or(|n| n == s.name)) {
+            let made = make(s, 3);
+            let j = &made.body.skeleton.joints;
+            let c = j["Hand"].lerp(j["MiddleProximal"], 0.85);
+            let r = 0.085 * s.height / 1.62;
+            let mut cells = Vec::new();
+            for yaw in [-90.0f32, 0.0, 90.0, 180.0] {
+                cells.push(picture(&made.drawn, c - Vec3::splat(r), c + Vec3::splat(r), yaw, 300, 300, &format!("HAND {yaw:.0}")));
+            }
+            let row: Vec<&Image> = cells.iter().collect();
+            let hands = stack(&row, 4, false);
+            let whole = whole(&made.drawn, s.height, &s.name.to_uppercase());
+            std::fs::write(out.join(format!("hands_{}.png", s.name)), stack(&[&whole, &hands], 1, true).png().expect("png")).expect("write");
         }
     }
 

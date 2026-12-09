@@ -1073,34 +1073,6 @@ fn hand_clip(l: &vrm::Loaded, i: usize) -> Clip {
 }
 
 #[test]
-#[ignore = "debug"]
-fn debug_worst_edge() {
-    let l = &fixture().loaded;
-    let rest = l.rest().unwrap();
-    let mesh = l.mesh("body").unwrap();
-    let clip = cut_clip();
-    for f in 0..clip.rotations.len() {
-        let pose = forward(&rest, &clip, f);
-        let (placed, _) = skin_mesh(&rest, &pose, mesh);
-        let mut worst = (0.0, 0, 0);
-        for t in mesh.indices.chunks(3) {
-            for k in 0..3 {
-                let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
-                let l0 = mesh.positions[a].distance(mesh.positions[b]);
-                if l0 > 0.003 {
-                    let r = placed[a].distance(placed[b]) / l0;
-                    if r > worst.0 {
-                        worst = (r, a, b);
-                    }
-                }
-            }
-        }
-        let (r, a, b) = worst;
-        eprintln!("frame {f}: {r} {:?} {:?} / {:?} {:?} / {:?} {:?}", mesh.positions[a] - rest[body::R_HAND], mesh.positions[b] - rest[body::R_HAND], mesh.joints[a], mesh.weights[a], mesh.joints[b], mesh.weights[b]);
-    }
-}
-
-#[test]
 #[ignore = "writes pictures of the right hand on a clip: ASSEMBLE_OUT=dir ASSEMBLE_CLIP=file ASSEMBLE_PART=weapon.toml ASSEMBLE_FRAMES=a,b"]
 fn hand_on_clip() {
     let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
