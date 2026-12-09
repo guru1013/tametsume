@@ -1,4 +1,6 @@
 //! `tametsume <motion.toml>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]`
+//! `tametsume compare <clip.json> <reference.clip.json | ual:sword_a> [--skeleton ...]` puts the
+//! numbers of how a body and a sword move side by side.
 //! `tametsume mcp` serves the Model Context Protocol on stdin and stdout.
 
 use tametsume::compile::{Clip, FPS, join};
@@ -6,7 +8,9 @@ use tametsume::skeleton::Skeleton;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume <motion.toml>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo]
+const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m]
+       tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--skeleton ...] [--length m] [--handle m]
+       tametsume look <motion.toml | clip.json> <frame>... [--out dir] [--skeleton ...]
        tametsume mcp";
 
 fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
@@ -40,7 +44,13 @@ fn run() -> Result<bool, String> {
         tametsume::mcp::serve(input, output).map_err(|e| e.to_string())?;
         return Ok(true);
     }
+    let compare = args.peek().is_some_and(|a| a == "compare");
+    let look = args.peek().is_some_and(|a| a == "look");
+    if compare || look {
+        args.next();
+    }
     let mut files = Vec::new();
+    let (mut length, mut handle) = (None, None);
     let mut out = PathBuf::from("out");
     let mut skeleton = Skeleton::default();
     let mut video = false;
@@ -54,6 +64,11 @@ fn run() -> Result<bool, String> {
                 skeleton = Skeleton::open(path.as_ref())?;
             }
             "--video" => video = true,
+            // The weapon a finished clip held, when the file does not say.
+            "--length" | "--handle" => {
+                let value: f32 = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("{arg}: {e}"))?;
+                if arg == "--length" { length = Some(value) } else { handle = Some(value) }
+            }
             // One more video: the given motions in order, each cut at its `cancel`.
             "--combo" => combo = true,
             // `--weight 0.5` is short for `--set weight=0.5`.
@@ -71,14 +86,45 @@ fn run() -> Result<bool, String> {
     if files.is_empty() {
         return Err(USAGE.into());
     }
+    let weapon = (length.is_some() || handle.is_some()).then(|| {
+        let d = tametsume::spec::Weapon::default();
+        tametsume::spec::Weapon { length: length.unwrap_or(d.length), handle: handle.unwrap_or(d.handle), ..d }
+    });
+    let read = |path: &str| -> Result<Clip, String> {
+        let text = tametsume::measure::read(path)?;
+        let mut clip = tametsume::measure::import(&text, &skeleton, weapon).map_err(|e| format!("{path}: {e}"))?;
+        if let Some((_, t)) = set.iter().find(|(name, _)| name == "tsume") {
+            clip.tsume = *t;
+        }
+        Ok(clip)
+    };
+    if look {
+        // A motion or a finished clip, then the frames to show.
+        let (path, picked) = files.split_first().ok_or(USAGE)?;
+        let clip = if path.ends_with(".toml") { tametsume::load(Path::new(path), &skeleton, &set)?.clip } else { read(path)? };
+        let picked: Vec<usize> =
+            picked.iter().map(|f| f.parse().map_err(|e| format!("frame `{f}`: {e}"))).collect::<Result<_, _>>()?;
+        let labels: Vec<String> = picked.iter().map(|&i| tametsume::measure::label(&clip, i)).collect();
+        std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        let file = out.join(format!("{}.look.png", clip.name));
+        tametsume::preview::closeups(&clip, &picked, &labels).save(&file)?;
+        println!("{}", serde_json::json!({ "look": file.display().to_string(), "frames": picked, "labels": labels }));
+        return Ok(true);
+    }
+    if compare {
+        let [a, reference] = &files[..] else { return Err(USAGE.into()) };
+        println!("{}", tametsume::measure::compare(&read(a)?, &read(reference)?));
+        return Ok(true);
+    }
     let mut ok = true;
     let mut clips = Vec::new();
     for path in &files {
         // A finished clip, ours or anyone's: only judge it.
-        if path.ends_with(".json") {
-            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        if path.ends_with(".json") || path.starts_with("ual:") {
+            let text = tametsume::measure::read(path)?;
             let found = tametsume::judge(&text, &skeleton).map_err(|e| format!("{path}: {e}"))?;
-            println!("{}", serde_json::json!({ "clip": path, "joint_limits": found }));
+            let report = tametsume::check::check(&read(path)?, None);
+            println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report }));
             continue;
         }
         let (good, clip) = build(path, &out, &skeleton, video, &set)?;

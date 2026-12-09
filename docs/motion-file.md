@@ -129,6 +129,8 @@ At least two `[[keys]]`, in time order.
 | `stop` | suggested hit-stop for the game, seconds: about 0.13 light, 0.2 heavy, 0.27 finisher (8, 12, 16 frames at 60 fps). Written to clip.json `stops` for the game to freeze on; the clip itself is not lengthened |
 | `hold` | seconds to stay on this pose before moving on, so a game frame lands on it (an aim, a contact); the same as a second key on the same pose, but drift leaves it still. The trunk may stir a few millimetres at its end, leading into the next move |
 | `release` | `true` where the hands let go of something thrown |
+| `tuck_ok` | `true` where the weapon is meant to lie against the body, from the key before this one to the key after: a draw from or return to a sheath. Silences `blade_tucked` there |
+| `plane` | at a `hit`, the plane the cut is meant to travel in: `level`, `diagonal_down`, `diagonal_up` or `vertical`. A rising one (`diagonal_up`, `vertical`) silences `swing_scoop` |
 
 clip.json lists each hit and release under `events`: the time and frame, both hands, the point between them, the weapon tip, and the velocities of the hands and the tip, all `[right, up, forward]` in metres of the target body. A game launches a thrown object or spawns a hit effect from these, so it does not hard-code times.
 
@@ -149,7 +151,10 @@ come off square. In a game, copy both from how the weapon model is attached. `ma
 kilograms and matters only with `[physics]` (by kind if left out: sword 1.1, hammer 6, staff 1.5,
 pistol 0.9). `edge` is the way the cutting side or a hammer's face points, in the weapon's own frame: `[0, 0, 1]` runs from the grip to the tip and `[0, -1, 0]`, the default, is the side the knuckles face; a weapon file gives it as `frame.edge`, and `flat_cut` judges the blow by it. For a pistol, `fires` is the fixed way a game sends the shot, `[right, up, forward]` in the body's frame, for a game that fires straight ahead (say) rather than down the barrel; left out, the shot is taken to go where `blade` aims at the hit. The report's `shots` gives the muzzle and barrel at each hit, and `muzzle_off` warns when the barrel misses the shot's direction by more than 5 degrees. `empty` (or `none`) is a bare hand for punches, slaps and swats: the hand follows the
 forearm, `blade`, `length` and `handle` are ignored, and `two_handed` is refused. Shape it with
-`right_fingers` (relaxed unless set).
+`right_fingers` (relaxed unless set). `grip_band = [lo, hi]` is the range of degrees between the
+forearm and the blade that `grip_off` accepts, and `deviation_band` the wrist's sideways bend
+(negative toward the little finger); left out, a sword is held as sword mocap holds it, 40 to 113
+and -53 to 30. A weapon held another way (a reverse grip, a dagger, a great hammer) gives its own.
 
 `[physics]`: leave it out and the motion is played as drawn. With it, the written poses become the
 goal of a body with limited strength, carrying real masses under gravity. A body strong enough

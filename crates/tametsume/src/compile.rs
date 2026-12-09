@@ -49,6 +49,13 @@ pub struct Clip {
     pub tsume: f32,
     /// `[float]`: weightless the whole motion, so ground-driven measures do not apply.
     pub floating: bool,
+    /// Seconds between which a key with `tuck_ok` lets the weapon lie against the body.
+    pub tuck_ok: Vec<[f32; 2]>,
+    /// The plane asked for each of `hits`, if any.
+    pub planes: Vec<Option<crate::spec::Plane>>,
+    /// Blade-to-forearm angles and wrist deviations, degrees, the weapon is held within.
+    pub grip_band: [f32; 2],
+    pub deviation_band: [f32; 2],
 }
 
 pub const TAIL: usize = 7;
@@ -188,6 +195,20 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         },
         tsume: spec.feel.tsume,
         floating: spec.float.is_some(),
+        tuck_ok: spec
+            .keys
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| k.tuck_ok)
+            .map(|(i, _)| {
+                // From the key before to the key after: the way into the pose and out of it.
+                let t = |j: usize| (spec.keys[j].t - spec.keys[0].t).clamp(0.0, end - start);
+                [t(i.saturating_sub(1)), t((i + 1).min(spec.keys.len() - 1))]
+            })
+            .collect(),
+        planes: spec.keys.iter().filter(|k| k.hit).map(|k| k.plane).collect(),
+        grip_band: spec.weapon.grip_band.unwrap_or(crate::measure::GRIP_BAND),
+        deviation_band: spec.weapon.deviation_band.unwrap_or(crate::measure::DEVIATION_BAND),
     })
 }
 
@@ -269,6 +290,10 @@ pub fn join(clips: &[Clip]) -> Clip {
         weapon_mass: clips.first().map_or(1.1, |c| c.weapon_mass),
         tsume: clips.iter().map(|c| c.tsume).fold(0.0, f32::max),
         floating: clips.iter().all(|c| c.floating),
+        tuck_ok: Vec::new(),
+        planes: Vec::new(),
+        grip_band: clips.first().map_or(crate::measure::GRIP_BAND, |c| c.grip_band),
+        deviation_band: clips.first().map_or(crate::measure::DEVIATION_BAND, |c| c.deviation_band),
     };
     for (i, clip) in clips.iter().enumerate() {
         // The cancel frame itself is dropped: it is the next clip's first frame.
@@ -282,7 +307,9 @@ pub fn join(clips: &[Clip]) -> Clip {
             out.hits.push(t + offset);
             out.stops.push(*stop);
             out.strikes.push(clip.strike(i));
+            out.planes.push(clip.planes.get(i).copied().flatten());
         }
+        out.tuck_ok.extend(clip.tuck_ok.iter().map(|[a, b]| [a + offset, b + offset]));
         out.key_times.extend(clip.key_times.iter().filter(kept).map(|t| t + offset));
         let named = clip.key_times.iter().zip(&clip.key_poses).filter(|(t, _)| kept(t));
         out.key_poses.extend(named.map(|(_, pose)| pose.clone()));
@@ -294,7 +321,7 @@ pub fn join(clips: &[Clip]) -> Clip {
 }
 
 /// A hanging chain driven by the head: shows drag and whip the way hair will behave.
-fn ponytail(frames: &[Solved]) -> Vec<[Vec3; TAIL]> {
+pub(crate) fn ponytail(frames: &[Solved]) -> Vec<[Vec3; TAIL]> {
     const SEGMENT: f32 = 0.07;
     let root = |f: &Solved| {
         f.position[Bone::Head as usize]
@@ -366,6 +393,18 @@ fn events(clip: &Clip) -> Vec<serde_json::Value> {
         .collect()
 }
 
+fn kind_name(kind: crate::spec::Kind) -> &'static str {
+    use crate::spec::Kind::*;
+    match kind {
+        Sword => "sword",
+        Dual => "dual",
+        Hammer => "hammer",
+        Staff => "staff",
+        Pistol => "pistol",
+        Empty => "empty",
+    }
+}
+
 /// The file the game imports: every bone's rotation away from the T-pose, per frame.
 pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
     let hips = Bone::Hips as usize;
@@ -385,6 +424,13 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         "smears": smears(clip),
         "stepped": clip.stepped,
         "loop": clip.looping,
+        // What the right hand holds, so a reader of the file can put it back: grip to tip and
+        // grip to butt, metres.
+        "weapon": clip.frames.first().map(|f| serde_json::json!({
+            "kind": kind_name(f.kind),
+            "length": round(f.tip.distance(f.grip)),
+            "handle": round(f.pommel.distance(f.grip)),
+        })),
         "bones": NAMES,
         // Weights per frame of each expression the motion uses.
         "face": clip.face.iter().map(|(name, w)| (name.clone(), serde_json::json!(w.iter().map(|v| round(*v)).collect::<Vec<_>>())))

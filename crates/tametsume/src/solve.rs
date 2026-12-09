@@ -107,7 +107,7 @@ struct Arm {
 }
 
 /// What the next frame needs in order to move on smoothly from this one.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct ArmMemory {
     /// Degrees the elbow was swung from the authored hint.
     swivel: f32,
@@ -461,7 +461,7 @@ impl Step {
 
 /// Where a closed fist holds a haft, from the wrist, in the hand's own frame: level with
 /// the knuckles and a third of that length into the palm. `side` 0 is left.
-fn palm(skeleton: &Skeleton, side: usize) -> Vec3 {
+pub(crate) fn palm(skeleton: &Skeleton, side: usize) -> Vec3 {
     let hand = if side == 0 { Bone::LHand } else { Bone::RHand } as usize;
     let knuckle = skeleton.rest[finger(side, 2, 0)].x - skeleton.rest[hand].x;
     Vec3::new(knuckle * 1.04, -knuckle.abs() * 0.31, 0.0)

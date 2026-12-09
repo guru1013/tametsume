@@ -1797,3 +1797,146 @@ fn staging_reports_the_line_of_action_the_shoulder_line_and_the_hip_drop() {
     let tilted = staging("hips_turn = [0, 0, 10]\nchest_turn = [0, 0, -25]").contrapposto_deg[1][1];
     assert!(level < 5.0 && tilted > 20.0, "level {level}, tilted {tilted}");
 }
+
+/// A built-in mocap clip read back on the built-in body.
+fn reference(name: &str) -> crate::compile::Clip {
+    let text = crate::measure::read(name).unwrap();
+    crate::measure::import(&text, &Skeleton::default(), None).unwrap()
+}
+
+fn codes(clip: &crate::compile::Clip) -> Vec<&'static str> {
+    check(clip, None).issues.iter().map(|i| i.code).collect()
+}
+
+/// Every motion file shipped with the tool.
+fn shipped() -> Vec<PathBuf> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions");
+    let mut out = Vec::new();
+    for dir in ["anime/attack", "anime/air", "anime/float", "anime/study", "katana", "hammer"] {
+        for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "toml") {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_mocap_clip_read_back_measures_as_it_was_captured() {
+    // What the clips' supplier measured on its own body for UAL Sword_Regular A, B and C: hips
+    // below standing, chest yaw range, twist, blade span and peak tip speed.
+    let measured = [
+        ("ual:sword_a", 28.2, 225.0, 60.0, 164.0, 60.0),
+        ("ual:sword_b", 38.5, 253.0, 76.0, 173.0, 83.0),
+        ("ual:sword_c", 32.5, 542.0, 77.0, 156.0, 65.0),
+    ];
+    for (name, drop, chest, twist, span, tip) in measured {
+        let m = crate::measure::measures(&reference(name));
+        assert!((m.hips_below_standing_cm - drop).abs() < 1.0, "{name}: {}", m.hips_below_standing_cm);
+        assert!((m.chest_yaw_range - chest).abs() <= 2.0, "{name}: {}", m.chest_yaw_range);
+        assert!((m.twist_max - twist).abs() <= 2.0, "{name}: {}", m.twist_max);
+        assert!((m.swings[0].span_deg - span).abs() <= 3.0, "{name}: {:?}", m.swings[0]);
+        assert!((m.swings[0].peak_tip_mps - tip).abs() <= 3.0, "{name}: {:?}", m.swings[0]);
+    }
+}
+
+#[test]
+fn a_blade_along_the_flank_under_the_arm_is_tucked_and_mocap_and_shipped_clips_are_not() {
+    for name in ["ual:sword_a", "ual:sword_b", "ual:sword_c"] {
+        assert_eq!(check(&reference(name), None).tucked_frames, 0, "{name}");
+    }
+    for path in shipped() {
+        let clip = load(&path, &Skeleton::default(), &[]).unwrap().clip;
+        assert!(!codes(&clip).contains(&"blade_tucked"), "{}", path.display());
+    }
+    // The coil a game owner rejected: the fist at the right hip, the sword pointing back past
+    // the flank, under the arm, for a held moment. A sheath draw may say so.
+    let motion = |ok: &str| {
+        format!(
+            "name = \"coil\"\n[poses.guard]\nright_hand = [0.25, 1.0, 0.35]\nblade = [0.0, 0.3, 1.0]\n\
+             [poses.coil]\nright_hand = [0.2, 0.95, 0.15]\nright_elbow = [0.6, -0.8, 0.2]\nblade = [-0.15, 0.1, -1.0]\n\
+             [[keys]]\nt = 0\npose = \"guard\"\n[[keys]]\nt = 0.2\npose = \"coil\"\nhold = 0.1\n{ok}\n[[keys]]\nt = 0.5\npose = \"guard\"\n"
+        )
+    };
+    let clip = |ok: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&motion(ok)).unwrap();
+        crate::compile::compile(&spec, &Skeleton::default(), None).unwrap()
+    };
+    let report = check(&clip(""), None);
+    let found = report.issues.iter().find(|i| i.code == "blade_tucked").expect("the tuck is not caught");
+    assert!(found.message.contains("pocket"), "{}", found.message);
+    assert!(!codes(&clip("tuck_ok = true")).contains(&"blade_tucked"));
+}
+
+#[test]
+fn the_grip_band_holds_the_mocap_and_catches_a_blade_along_the_forearm() {
+    let (mut angles, mut deviations) = (Vec::new(), Vec::new());
+    for name in ["ual:sword_a", "ual:sword_b", "ual:sword_c"] {
+        let clip = reference(name);
+        assert!(!codes(&clip).contains(&"grip_off"), "{name}");
+        for f in &clip.frames {
+            let (angle, wrist) = crate::measure::grip(f).unwrap();
+            angles.push(angle);
+            deviations.push(wrist.y);
+        }
+    }
+    // As the clips' supplier measured them: 45 / 78 / 107 and -48 / -13 / 18.
+    let [a, d] = [&angles, &deviations].map(|v| crate::measure::percentiles(v));
+    for (got, want) in a.iter().chain(&d).zip([45.0, 78.0, 107.0, -48.0, -13.0, 18.0]) {
+        assert!((got - want).abs() <= 2.0, "{a:?} {d:?}");
+    }
+    // This tool's solver holds a katana 30 to 40 degrees off the forearm: the handle points
+    // back at the elbow, the grip a game owner called awkward.
+    let file = path("slash_b");
+    let clip = load(&file, &Skeleton::default(), &[]).unwrap().clip;
+    assert!(check(&clip, None).grip.unwrap().blade_forearm_deg[1] < 40.0);
+    assert!(codes(&clip).contains(&"grip_off"));
+    // A weapon held another way says so in its `[weapon]`.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let text = if text.contains("[weapon]") {
+        text.replace("[weapon]", "[weapon]\ngrip_band = [20, 120]\ndeviation_band = [-60, 40]")
+    } else {
+        format!("{text}\n[weapon]\ngrip_band = [20, 120]\ndeviation_band = [-60, 40]\n")
+    };
+    let spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    assert!(!codes(&clip).contains(&"grip_off"));
+}
+
+#[test]
+fn a_cut_that_rises_steeply_through_the_hit_is_a_scoop_unless_it_says_so() {
+    for name in ["ual:sword_a", "ual:sword_b", "ual:sword_c"] {
+        let clip = reference(name);
+        let rise = crate::measure::swings(&clip)[0].rise_deg;
+        assert!(rise.abs() < 35.0, "{name}: {rise}");
+        assert!(!codes(&clip).contains(&"swing_scoop"), "{name}");
+    }
+    let motion = |plane: &str| {
+        format!(
+            "name = \"scoop\"\n[poses.low]\nright_hand = [0.2, 0.8, 0.35]\nblade = [0.0, 0.2, 1.0]\n\
+             [poses.up]\nright_hand = [0.2, 1.3, 0.35]\nright_elbow = [0.8, -0.4, -0.2]\nblade = [0.0, 0.6, 1.0]\n\
+             [[keys]]\nt = 0\npose = \"low\"\n[[keys]]\nt = 0.15\npose = \"up\"\nease = \"in\"\nhit = true\n{plane}\n[[keys]]\nt = 0.4\npose = \"up\"\n"
+        )
+    };
+    let clip = |plane: &str| {
+        let spec: crate::spec::MotionSpec = toml::from_str(&motion(plane)).unwrap();
+        crate::compile::compile(&spec, &Skeleton::default(), None).unwrap()
+    };
+    let scoop = clip("");
+    assert!(crate::measure::swings(&scoop)[0].rise_deg > crate::check::SCOOP, "{:?}", crate::measure::swings(&scoop));
+    assert!(codes(&scoop).contains(&"swing_scoop"));
+    assert!(!codes(&clip("plane = \"diagonal_up\"")).contains(&"swing_scoop"));
+}
+
+#[test]
+fn a_swing_plane_is_fitted_to_the_tip_path() {
+    // Points on an arc tipped 30 degrees from level: the fit finds that plane.
+    let tilt = 30f32.to_radians();
+    let normal = glam::Vec3::new(0.0, tilt.cos(), tilt.sin());
+    let up = normal.cross(glam::Vec3::X);
+    let points: Vec<glam::Vec3> = (0..8).map(|i| (glam::Vec3::X * (i as f32 * 0.3).cos() + up * (i as f32 * 0.3).sin()) * 1.2).collect();
+    let found = crate::measure::plane_normal(&points);
+    assert!(found.dot(normal).abs() > 0.999, "{found}");
+}

@@ -70,6 +70,14 @@ pub struct Report {
     pub shots: Vec<Shot>,
     /// Per hit: how hard the blow lands, for the game to scale hit-stop, shake and knockback.
     pub impact: Vec<Impact>,
+    /// Held weapons only: how it sits in the hand (`grip_off`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grip: Option<Grip>,
+    /// Per hit the weapon lands: the plane, height and arc of the cut (`swing_scoop`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub swings: Vec<crate::measure::Swing>,
+    /// Frames with the weapon in the pocket between the arm and the trunk (`blade_tucked`).
+    pub tucked_frames: usize,
     pub issues: Vec<Issue>,
 }
 
@@ -290,6 +298,19 @@ fn edge_off_with(frames: &[Solved], hit: f32, edge_of: impl Fn(&Solved) -> Vec3)
 /// The furthest a hand travels past the chest in one 60 fps frame, in arm lengths. A library
 /// of 112 professional clips, sword attacks included, tops out at 0.70.
 const HAND_STEP: f32 = 0.75;
+
+/// Degrees above level the tip may travel through a hit before the cut reads as a scoop.
+pub const SCOOP: f32 = 45.0;
+
+/// The weapon in the hand, every frame: degrees between the forearm and the blade, and the
+/// wrist's sideways bend (negative toward the little finger), with their 5th, 50th and 95th
+/// percentiles. Sword mocap: 45 / 78 / 108 and -48 / -12 / 18.
+#[derive(Serialize)]
+pub struct Grip {
+    pub blade_forearm_deg: [f32; 3],
+    pub wrist_deviation_deg: [f32; 3],
+    pub per_frame: Vec<[i16; 2]>,
+}
 
 /// Whether a shoulder jump is mostly roll: the upper arm points much where it did.
 fn rolled_over(frames: &[Solved], v: &crate::limits::Violation) -> bool {
@@ -1129,6 +1150,73 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
+    let hit_frames: Vec<usize> = clip.hits.iter().map(|&t| ((t * FPS as f32).round() as usize).min(frames.len() - 1)).collect();
+    // A sword under the armpit or along the ribs: seen by a game owner on a parry that passed
+    // every other check (a coil with the blade level across the hips, under the raised arm).
+    let allowed = |i: usize| clip.tuck_ok.iter().any(|[a, b]| (a * FPS as f32).round() as usize <= i && i <= (b * FPS as f32).round() as usize);
+    let tucks: Vec<(usize, (f32, f32, &str))> = frames
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !allowed(*i))
+        .filter_map(|(i, f)| Some((i, crate::measure::tucked(f, &clip.skeleton)?)))
+        .collect();
+    let runs = |found: &[usize]| {
+        let mut best: (usize, usize) = (0, 0);
+        let mut start = 0;
+        for (k, &i) in found.iter().enumerate() {
+            if k == 0 || found[k - 1] + 1 != i {
+                start = i;
+            }
+            if i + 1 - start > best.1 {
+                best = (start, i + 1 - start);
+            }
+        }
+        best
+    };
+    let tucked_at: Vec<usize> = tucks.iter().map(|t| t.0).collect();
+    let (start, longest) = runs(&tucked_at);
+    let at_hit = tucked_at.iter().find(|i| hit_frames.contains(i));
+    if longest >= 2 || at_hit.is_some() {
+        let (i, (length, depth, part)) = tucks.iter().copied().max_by(|a, b| a.1.0.total_cmp(&b.1.0)).unwrap_or((start, (0.0, 0.0, "blade")));
+        issue("warning", "blade_tucked", at_hit.copied().unwrap_or(i) as f32 * dt, format!(
+            "the {part} lies in the pocket between the arm and the trunk on {} frames ({:.0} cm of the weapon at worst, {:.0} cm deep); hold `right_hand` further out from the body or turn `blade` so the weapon points away from it. A draw from or return to a sheath may say `tuck_ok = true` on its key",
+            tucked_at.len(), length * 100.0, depth * 100.0));
+    }
+
+    // The blade against the forearm and the wrist, against how sword mocap holds them: a game
+    // owner called the grip on that same parry awkward.
+    let grips: Vec<Option<(f32, Vec3)>> = frames.iter().map(crate::measure::grip).collect();
+    let (band, bend) = (clip.grip_band, clip.deviation_band);
+    let off = |g: &(f32, Vec3)| !(band[0]..=band[1]).contains(&g.0) || !(bend[0]..=bend[1]).contains(&g.1.y);
+    // The band is a katana's; a hammer or staff is held across the fist another way.
+    let sword = matches!(frames[0].kind, Kind::Sword | Kind::Dual);
+    let out: Vec<usize> = (0..frames.len()).filter(|&i| sword && grips[i].as_ref().is_some_and(off)).collect();
+    let (_, longest) = runs(&out);
+    let at_hit = out.iter().find(|i| hit_frames.contains(i));
+    if longest >= 3 || at_hit.is_some() {
+        let worst = |i: &usize| {
+            let (angle, wrist) = grips[*i].unwrap_or_default();
+            (band[0] - angle).max(angle - band[1]).max(bend[0] - wrist.y).max(wrist.y - bend[1])
+        };
+        let i = at_hit.copied().unwrap_or_else(|| out.iter().copied().max_by(|a, b| worst(a).total_cmp(&worst(b))).unwrap_or(0));
+        let (angle, wrist) = grips[i].unwrap_or_default();
+        issue("warning", "grip_off", i as f32 * dt, format!(
+            "the blade leaves the fist {angle:.0} degrees off the forearm with the wrist bent {:.0} degrees sideways ({} frames outside the {:.0} to {:.0} and {:.0} to {:.0} sword mocap holds{}); turn `blade` more across the forearm, or move `right_elbow` so the forearm points where the blade can leave the fist square to it",
+            wrist.y, out.len(), band[0], band[1], bend[0], bend[1], if at_hit.is_some() { ", one of them the hit" } else { "" }));
+    }
+
+    // A cut that rises steeply through the contact reads as a scoop: the same parry's "swing
+    // angle" the owner called awkward rose 83 degrees there; the three mocap cuts rise at most 33.
+    let swings = crate::measure::swings(clip);
+    for (n, s) in swings.iter().enumerate() {
+        let rising = matches!(clip.planes.get(n).copied().flatten(), Some(crate::spec::Plane::DiagonalUp | crate::spec::Plane::Vertical));
+        if s.rise_deg > SCOOP && !rising {
+            issue("hint", "swing_scoop", s.t, format!(
+                "the tip travels {:.0} degrees upward through the hit, so the cut reads as a scoop; sword mocap crosses the contact between 31 down and 33 up. Bring the blade in level or from above (a wind-up higher than the hit), or say `plane = \"diagonal_up\"` on the hit key if a rising cut is meant",
+                s.rise_deg));
+        }
+    }
+
     // Say which poses to edit: a time alone does not tell the author where to look.
     for found in &mut issues {
         if let Some(place) = place(clip, found.t) {
@@ -1174,7 +1262,16 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             });
         }
     }
+    let held: Vec<(f32, Vec3)> = grips.iter().flatten().copied().collect();
+    let grip = (!held.is_empty()).then(|| Grip {
+        blade_forearm_deg: crate::measure::percentiles(&held.iter().map(|g| g.0).collect::<Vec<_>>()).map(f32::round),
+        wrist_deviation_deg: crate::measure::percentiles(&held.iter().map(|g| g.1.y).collect::<Vec<_>>()).map(f32::round),
+        per_frame: held.iter().map(|g| [g.0.round() as i16, g.1.y.round() as i16]).collect(),
+    });
     Report {
+        grip,
+        swings,
+        tucked_frames: tucks.len(),
         shots,
         impact,
         body: clip.skeleton.volumes,

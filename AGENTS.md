@@ -87,6 +87,21 @@ it keeps creeping (`drift`).
   pose looks unfinished. Check the close-up row at the bottom of the sheet.
 - A long weapon has two ends: the butt points opposite the head. Check where it goes.
 
+## How a katana is held and swung
+
+Measured on three CC0 mocap cuts (`ual:sword_a/b/c`; `tametsume compare mine.clip.json ual:sword_b`):
+
+- The blade leaves the fist 45 to 108 degrees off the forearm (median 78), the wrist bent -48 to
+  18 sideways. Under 40 the handle points back at the elbow (`grip_off`).
+- The blade and handle stay outside the body line: never along the flank or under the arm
+  (`blade_tucked`).
+- The tip crosses the contact in one plane, between 31 degrees down and 33 up (`swings`,
+  `swing_scoop`).
+- Pelvis 28 to 39 cm below standing, feet 0.8 to 1.0 m apart at the widest.
+- Chest yaw range 225 to 250 degrees over a cut, chest-against-hips twist peaking at 60 to 77.
+- Blade span 155 to 175 degrees through the hit, in 0.1 to 0.17 s, tip 60 to 83 m/s. Put the
+  keys inside the swing, not only at its ends.
+
 ## Weight and strength
 
 For a heavy weapon, a tired or small fighter or a robot's burden, add `[physics]` and
@@ -159,6 +174,9 @@ The sheet cannot show a face; check it on the character.
 | `stiff_spine` | under `tsume` the spine stays straight: the trunk may tilt from the hips, but it reads as a post. Coil `chest_turn` (pitch and roll) 30 degrees or more away from the target in the gather and through the other way at the hit. Trunk changes move the shoulders, so re-check `out_of_reach` and the elbow hints after |
 | `upright_trunk` | under `tsume` the trunk stays within 20 degrees of upright gathered and at the hit, which reads as standing. Pitch `hips_turn` and `chest_turn` forward into the blow or back into the gather |
 | `end_gap` | the last frame is not where the motion named in `then` begins. Key that motion's first pose last; if it already is, the arm or blade still differs: check the elbow hint and `blade` of that key |
+| `blade_tucked` | 15 cm or more of the blade or handle lies in the pocket the arms close over the trunk (beside the ribs, under the armpit, along the flank), for 2 frames or at a hit. A game owner rejected a parry for exactly this although every other check passed. Hold `right_hand` out from the body or turn `blade` away from it. Only a sheath draw keys `tuck_ok = true` |
+| `grip_off` | the blade leaves the fist at an angle to the forearm, or with a wrist bend, that sword mocap never holds (40 to 113 degrees, deviation -53 to 30) for 3 frames or at a hit. Under 40 the handle points back at the elbow and into the body. Turn `blade` more across the forearm or move `right_elbow`; a weapon held another way gives `[weapon] grip_band` |
+| `swing_scoop` | (hint) the tip travels more than 45 degrees upward through the hit, so the cut reads as a scoop; mocap cuts cross between 31 down and 33 up. Bring the blade in level or from above, or write `plane = "diagonal_up"` on the hit key if a rising cut is meant |
 
 ## Finishing
 
@@ -166,8 +184,14 @@ Passing the checks means nothing is broken, not that it looks good. `silhouette_
 particular is easy to raise by splaying limbs; never tune a pose to a number. Have someone who
 does not know which clip is yours compare it with the motion it replaces.
 
-`tametsume other.clip.json` runs the joint-limit check on any clip in this format, which is how
-to test a new check against motion made by professionals before believing it.
+`tametsume other.clip.json` runs the joint-limit check and the whole report on any clip in this
+format (`--length` and `--handle` say what it holds if the file does not), which is how to test a
+new check against motion made by professionals before believing it. `ual:sword_a`, `ual:sword_b`
+and `ual:sword_c` name three built-in CC0 mocap sword cuts.
+
+`tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a
+tuck by eye: the game camera, then the weapon hand up close from the front and from her right,
+each frame captioned `HIT`, `TUCK` or `GRIP` where those apply.
 
 Measurements and a mannequin are not the final check. Play the clip on the real character,
 next to the motion it replaces, at the same moments, and say honestly which ones are better.

@@ -126,6 +126,8 @@ fn held_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<KeySpec>, D::
             release: false,
             stop: 0.0,
             hold: 0.0,
+            tuck_ok: k.tuck_ok,
+            plane: None,
             held: true,
         });
         out.push(k);
@@ -165,9 +167,30 @@ pub struct KeySpec {
     /// hands are and how fast they move, for the game to launch it from.
     #[serde(default)]
     pub release: bool,
+    /// The weapon may lie in the pocket between the arm and the trunk from the key before this
+    /// one to the key after (a draw from or return to a sheath): no `blade_tucked` there.
+    #[serde(default)]
+    pub tuck_ok: bool,
+    /// At a hit: the plane the cut should travel in, checked by `swing_plane`.
+    #[serde(default)]
+    pub plane: Option<Plane>,
     /// Made by `hold`, not written.
     #[serde(skip)]
     pub held: bool,
+}
+
+/// The plane a cut travels in, as a hit key may ask for it.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Plane {
+    /// Within 25 degrees of level.
+    Level,
+    /// 25 to 70 degrees, the tip falling through the hit (kesa-giri).
+    DiagonalDown,
+    /// 25 to 70 degrees, the tip rising through the hit (kiri-age).
+    DiagonalUp,
+    /// Over 65 degrees: straight down or up.
+    Vertical,
 }
 
 #[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
@@ -214,11 +237,18 @@ pub struct Weapon {
     /// than down the barrel. Left out, the shot goes where `blade` aims at the hit. Either way
     /// `muzzle_off` warns when the barrel points elsewhere.
     pub fires: Option<[f32; 3]>,
+    /// Degrees between the forearm and the blade that `grip_off` accepts, and the wrist's
+    /// deviation (negative toward the little finger). Left out: the band measured on sword mocap.
+    pub grip_band: Option<[f32; 2]>,
+    pub deviation_band: Option<[f32; 2]>,
 }
 
 impl Default for Weapon {
     fn default() -> Self {
-        Self { kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0, edge: [0.0, -1.0, 0.0], fires: None }
+        Self {
+            kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0,
+            edge: [0.0, -1.0, 0.0], fires: None, grip_band: None, deviation_band: None,
+        }
     }
 }
 

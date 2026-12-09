@@ -8,6 +8,7 @@ pub mod face;
 pub mod hand;
 pub mod limits;
 pub mod mcp;
+pub mod measure;
 pub mod physics;
 pub mod volumes;
 pub mod pose;
