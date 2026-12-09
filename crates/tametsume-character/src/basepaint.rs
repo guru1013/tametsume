@@ -34,6 +34,16 @@ pub struct MaterialPaint {
     pub name: String,
     pub color: Option<[u8; 3]>,
     pub shade_color: Option<[u8; 3]>,
+    /// `[base.material."<name>".trim]`: the texture's other colours (a collar, a turtleneck, a
+    /// stripe), which `color` keeps as they are.
+    pub trim: Option<Trim>,
+}
+
+/// A colour for the trims of a texture, and optionally which trim, by a colour near it.
+#[derive(Clone, Copy, Debug)]
+pub struct Trim {
+    pub color: [u8; 3],
+    pub like: Option<[u8; 3]>,
 }
 
 pub fn parse_materials(value: &toml::Value) -> Result<Vec<MaterialPaint>, String> {
@@ -45,8 +55,22 @@ pub fn parse_materials(value: &toml::Value) -> Result<Vec<MaterialPaint>, String
             if name.is_empty() {
                 return Err("`[base.material.\"\"]`: give (part of) a material name".into());
             }
-            let mut out = MaterialPaint { name: name.clone(), color: None, shade_color: None };
+            let mut out = MaterialPaint { name: name.clone(), color: None, shade_color: None, trim: None };
             for (k, v) in fields {
+                if k == "trim" {
+                    let t = v.as_table().ok_or_else(|| format!("`[base.material.\"{name}\".trim]` must be a table with `color` and optionally `like`"))?;
+                    let colour = |key: &str| -> Result<Option<[u8; 3]>, String> {
+                        t.get(key)
+                            .map(|v| v.as_str().and_then(parse_color).ok_or_else(|| format!("`base.material.\"{name}\".trim.{key}` must be a colour like \"#a1b2c3\"")))
+                            .transpose()
+                    };
+                    if let Some(other) = t.keys().find(|k| *k != "color" && *k != "like") {
+                        return Err(format!("`[base.material.\"{name}\".trim]` takes `color` and `like`, not `{other}`"));
+                    }
+                    let color = colour("color")?.ok_or_else(|| format!("`[base.material.\"{name}\".trim]` needs `color`"))?;
+                    out.trim = Some(Trim { color, like: colour("like")? });
+                    continue;
+                }
                 let c = v
                     .as_str()
                     .and_then(parse_color)
@@ -54,7 +78,7 @@ pub fn parse_materials(value: &toml::Value) -> Result<Vec<MaterialPaint>, String
                 match k.as_str() {
                     "color" => out.color = Some(c),
                     "shade_color" => out.shade_color = Some(c),
-                    _ => return Err(format!("`[base.material.\"{name}\"]` takes `color` and `shade_color`, not `{k}`")),
+                    _ => return Err(format!("`[base.material.\"{name}\"]` takes `color`, `shade_color` and `[trim]`, not `{k}`")),
                 }
             }
             Ok(out)
@@ -68,6 +92,8 @@ pub struct Painted {
     pub colours: Vec<Value>,
     pub legwear: Option<Value>,
     pub issues: Vec<Value>,
+    /// What the face strokes came to (`[base]` lash, iris, highlight, brow, mouth and nose keys).
+    pub face: Option<Value>,
 }
 
 pub fn hex(c: [u8; 3]) -> String {
@@ -150,20 +176,73 @@ pub fn hue_shift(what: &str, multiplier: [u8; 3], lit: [u8; 3]) -> Option<Value>
 /// the main colour spread apart) or its lightness does by much more than a fold makes: a white
 /// shirt showing in the neck of a navy vest stays white.
 pub fn cloth_shifted(image: &Image, target: [u8; 3]) -> Image {
+    cloth_and_trim(image, Some(target), None)
+}
+
+/// How much each texel is the cloth's main colour (1) rather than a trim of another (0): painted
+/// folds run to about a quarter and four times the lightness of the cloth, and keep its hue.
+fn cloth_weights(image: &Image) -> (Vec<f32>, [f32; 3]) {
     let usual = median_color(image).map(|v| linear(v as f32 / 255.0).max(0.004));
     let usual_luma = 0.2126 * usual[0] + 0.7152 * usual[1] + 0.0722 * usual[2];
-    let gain: [f32; 3] = std::array::from_fn(|i| linear(target[i] as f32 / 255.0) / usual[i]);
+    let weights = image
+        .pixels
+        .chunks(4)
+        .map(|p| {
+            let c: [f32; 3] = std::array::from_fn(|i| linear(p[i] as f32 / 255.0));
+            let logs: [f32; 3] = std::array::from_fn(|i| (c[i].max(0.004) / usual[i]).ln());
+            let spread = logs.iter().fold(f32::MIN, |a, v| a.max(*v)) - logs.iter().fold(f32::MAX, |a, v| a.min(*v));
+            let luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            let apart = (luma.max(0.002) / usual_luma).ln().abs() * 0.4;
+            1.0 - smooth(0.5, 0.9, spread.max(apart))
+        })
+        .collect();
+    (weights, usual)
+}
+
+/// The cloth's main colour moved to `main` and its trims to `trim`, each keeping its painting.
+/// A trim with `like` is only the texels near that colour; other trims stay.
+pub fn cloth_and_trim(image: &Image, main: Option<[u8; 3]>, trim: Option<Trim>) -> Image {
+    let (weights, usual) = cloth_weights(image);
+    let lin = |p: &[u8]| -> [f32; 3] { std::array::from_fn(|i| linear(p[i] as f32 / 255.0)) };
+    // How near a texel is to the trim asked for, in the same log measure.
+    let near = |c: [f32; 3]| -> f32 {
+        let Some(like) = trim.and_then(|t| t.like) else { return 1.0 };
+        let like = like.map(|v| linear(v as f32 / 255.0).max(0.004));
+        let d = (0..3).map(|i| (c[i].max(0.004) / like[i]).ln().abs()).fold(0.0f32, f32::max);
+        1.0 - smooth(0.4, 0.8, d)
+    };
+    // The trim's own usual colour: the median of the texels that are trim.
+    let trim_gain = trim.map(|t| {
+        let mut picked = Image::new(1, 1, [0; 3]);
+        let mut list: Vec<[u8; 3]> = Vec::new();
+        for (p, w) in image.pixels.chunks(4).zip(&weights) {
+            if p[3] > 128 && (1.0 - w) * near(lin(p)) > 0.5 {
+                list.push([p[0], p[1], p[2]]);
+            }
+        }
+        if !list.is_empty() {
+            picked = Image::new(list.len(), 1, [0; 3]);
+            for (k, c) in list.iter().enumerate() {
+                picked.put(k, 0, *c);
+            }
+        }
+        let own = median_color(&picked).map(|v| linear(v as f32 / 255.0).max(0.004));
+        std::array::from_fn::<f32, 3, _>(|i| linear(t.color[i] as f32 / 255.0) / own[i])
+    });
+    let main_gain = main.map(|m| std::array::from_fn::<f32, 3, _>(|i| linear(m[i] as f32 / 255.0) / usual[i]));
     let mut out = image.clone();
-    for p in out.pixels.chunks_mut(4) {
-        let c: [f32; 3] = std::array::from_fn(|i| linear(p[i] as f32 / 255.0));
-        let logs: [f32; 3] = std::array::from_fn(|i| (c[i].max(0.004) / usual[i]).ln());
-        let spread = logs.iter().fold(f32::MIN, |a, v| a.max(*v)) - logs.iter().fold(f32::MAX, |a, v| a.min(*v));
-        // Painted folds run to about a quarter and four times the lightness of the cloth.
-        let luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-        let apart = (luma.max(0.002) / usual_luma).ln().abs() * 0.4;
-        let w = 1.0 - smooth(0.5, 0.9, spread.max(apart));
+    for (p, w) in out.pixels.chunks_mut(4).zip(&weights) {
+        let c = lin(p);
+        let t = (1.0 - w) * near(c);
         for i in 0..3 {
-            p[i] = byte(srgb(c[i] * (1.0 + (gain[i] - 1.0) * w)));
+            let mut k = 1.0;
+            if let Some(g) = main_gain {
+                k += (g[i] - 1.0) * w;
+            }
+            if let Some(g) = trim_gain {
+                k += (g[i] - 1.0) * t;
+            }
+            p[i] = byte(srgb(c[i] * k));
         }
     }
     out
@@ -406,8 +485,9 @@ pub fn recolour(glb: &mut Glb, c: &Character) -> Result<Painted, String> {
         if let Some(own) = own
             && !line_part(&prim.name)
         {
-            if let Some(color) = own.color {
-                plan.repaint = Some(Box::new(move |i: &Image| cloth_shifted(i, color)));
+            if own.color.is_some() || own.trim.is_some() {
+                let (color, trim) = (own.color, own.trim);
+                plan.repaint = Some(Box::new(move |i: &Image| cloth_and_trim(i, color, trim)));
             }
             if let Some(shade) = own.shade_color {
                 plan.shade = Some(shade);
@@ -787,6 +867,270 @@ pub fn flat_picture(model: &crate::mesh::Model, painted: &Painted) -> Image {
     }
     out.blit(&swatch, 0, cell_h);
     out
+}
+
+/// Which materials are what: each material the figure is drawn with (the face's strokes left
+/// out), numbered, with its texture's median colour and where on the body it sits, as fractions
+/// of the figure's height from the floor, and the figure drawn once per material with only that
+/// material in colour. `model` must be `base::model` of `glb`, whose primitives it follows.
+pub fn material_map(glb: &Glb, model: &crate::mesh::Model) -> Result<(Value, Image), String> {
+    use crate::render::{Renderer, View};
+    let prims = primitives(glb);
+    let (low, high) = model
+        .primitives
+        .iter()
+        .flat_map(|p| p.mesh.positions.iter().map(|q| q.y))
+        .fold((f32::MAX, f32::MIN), |(l, h), y| (l.min(y), h.max(y)));
+    let tall = (high - low).max(1e-4);
+    let mut names: Vec<String> = Vec::new();
+    for p in &prims {
+        let stroke = p.name.contains("_FACE") || p.name.contains("_EYE");
+        if !stroke && !names.contains(&p.name) {
+            names.push(p.name.clone());
+        }
+    }
+    let mut list = Vec::new();
+    for (number, name) in names.iter().enumerate() {
+        let mine: Vec<usize> = prims.iter().enumerate().filter(|(_, p)| &p.name == name).map(|(i, _)| i).collect();
+        let ys: Vec<f32> = mine.iter().filter_map(|&i| model.primitives.get(i)).flat_map(|p| p.mesh.positions.iter().map(|q| (q.y - low) / tall)).collect();
+        let xs: Vec<f32> = mine.iter().filter_map(|&i| model.primitives.get(i)).flat_map(|p| p.mesh.positions.iter().map(|q| q.x)).collect();
+        let (bottom, top) = ys.iter().fold((f32::MAX, f32::MIN), |(l, h), y| (l.min(*y), h.max(*y)));
+        let m = prims[mine[0]].material;
+        let colour = main_texture(glb, m).map(|t| decode_png(glb.image(image_of(glb, t)))).transpose()?.map(|i| hex(median_color(&i)));
+        let left = xs.iter().filter(|x| **x > 0.02).count();
+        let right = xs.iter().filter(|x| **x < -0.02).count();
+        let side = if left > 4 * right.max(1) { "left" } else if right > 4 * left.max(1) { "right" } else { "both sides" };
+        let round = |v: f32| (v as f64 * 100.0).round() / 100.0;
+        list.push(json!({
+            "number": number + 1,
+            "material": name,
+            "texture_median": colour,
+            "height_from": round(bottom.max(0.0)),
+            "height_to": round(top.min(1.0)),
+            "side": side,
+            "triangles": mine.iter().filter_map(|&i| model.primitives.get(i)).map(|p| p.mesh.indices.len() / 3).sum::<usize>(),
+        }));
+    }
+    // The pictures: every other material a flat pale grey.
+    let (cell_w, cell_h, columns) = (240usize, 420usize, 6usize);
+    let rows = names.len().div_ceil(columns).max(1);
+    let mut out = Image::new(columns * cell_w, rows * (cell_h + 30), [236, 236, 240]);
+    let body = View { target: glam::vec3(0.0, (low + high) / 2.0, 0.0), half: tall / 2.0 * 1.04, ..View::face(20.0, cell_w, cell_h) };
+    for (k, name) in names.iter().enumerate() {
+        let mut figure = unlit(model, 10.0);
+        let grey = figure.textures.len();
+        figure.textures.push(("grey", Image::new(4, 4, [205, 205, 210])));
+        let mut flat = figure.materials[0];
+        flat.lit = grey;
+        flat.shade = grey;
+        flat.surface = crate::mesh::Surface { toon: Some((1.0, 10.0)), ..Default::default() };
+        flat.outline_width = 0.0;
+        figure.materials.push(flat);
+        let flat_slot = figure.materials.len() - 1;
+        for (i, p) in figure.primitives.iter_mut().enumerate() {
+            let other = prims.get(i).is_none_or(|q| &q.name != name);
+            let stroke = prims.get(i).is_some_and(|q| q.name.contains("_FACE") || q.name.contains("_EYE"));
+            if other && !stroke {
+                p.material = flat_slot;
+            }
+        }
+        let picture = Renderer::new(&figure).picture(&body);
+        let (x, y) = ((k % columns) * cell_w, (k / columns) * (cell_h + 30));
+        out.blit(&picture, x, y);
+        let short: String = name.split(" (").next().unwrap_or("").to_uppercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' }).collect();
+        let words: Vec<&str> = short.split_whitespace().collect();
+        // The distinguishing end of the name fits the cell.
+        let tail = words[words.len().saturating_sub(3)..].join(" ");
+        crate::sheet::label(&mut out, x + 4, y + cell_h + 8, &format!("{} {tail}", k + 1));
+    }
+    Ok((Value::Array(list), out))
+}
+
+/// Apply `op` to the texture of the first material whose name contains `part`, and to a shade
+/// texture of its own. `None` if there is no such material or texture; an issue if the texture
+/// is shared with other materials, which are then left alone.
+fn repaint_part(glb: &mut Glb, part: &str, key: &str, issues: &mut Vec<Value>, op: &dyn Fn(&Image) -> Image) -> Result<bool, String> {
+    let Some(m) = glb.list("materials").iter().position(|v| v["name"].as_str().is_some_and(|n| n.contains(part))) else {
+        return Ok(false);
+    };
+    let Some(texture) = main_texture(glb, m) else { return Ok(false) };
+    let image = image_of(glb, texture);
+    if shared(glb, image, |n| n.contains(part)) {
+        let message = format!("`{key}`: the `{part}` texture is shared with other materials, so it was left as it is");
+        issues.push(json!({ "level": "warning", "code": "face_paint_shared", "message": message }));
+        return Ok(false);
+    }
+    let painted = op(&decode_png(glb.image(image))?);
+    glb.set_image(image, painted.png()?);
+    if let Some(shade) = shade_image(glb, m)
+        && shade != image
+    {
+        let painted = op(&decode_png(glb.image(shade))?);
+        glb.set_image(shade, painted.png()?);
+    }
+    Ok(true)
+}
+
+fn main_image_of(glb: &Glb, part: &str) -> Result<Option<Image>, String> {
+    let Some(m) = glb.list("materials").iter().position(|v| v["name"].as_str().is_some_and(|n| n.contains(part))) else {
+        return Ok(None);
+    };
+    main_texture(glb, m).map(|t| decode_png(glb.image(image_of(glb, t)))).transpose()
+}
+
+fn rounded(v: f32) -> f64 {
+    (v as f64 * 10.0).round() / 10.0
+}
+
+/// The face strokes the `[base]` keys ask for, painted into VRoid's face textures. `None` when
+/// no key is given.
+pub fn face_ink(glb: &mut Glb, c: &Character, s: &crate::base::Source, issues: &mut Vec<Value>) -> Result<Option<Value>, String> {
+    use crate::faceink;
+    let given = |k: &str| c.given.contains(&k);
+    let keys = [
+        "base.lash_weight",
+        "base.lash_flick",
+        "base.iris_ring",
+        "eyes.highlight.scale",
+        "eyes.highlight.second",
+        "base.brow_thickness",
+        "base.mouth_length",
+        "base.mouth_thickness",
+        "base.nose_size",
+    ];
+    if !keys.iter().any(|k| given(k)) {
+        return Ok(None);
+    }
+    let mut out = serde_json::Map::new();
+    let missing = |what: &str, key: &str, issues: &mut Vec<Value>| {
+        let message = format!("`{key}`: the avatar has no `{what}` material with a texture, so nothing was painted");
+        issues.push(json!({ "level": "warning", "code": "face_part_missing", "message": message }));
+    };
+    let (weight, flick) = (c.num("base.lash_weight"), c.num("base.lash_flick"));
+    if given("base.lash_weight") || given("base.lash_flick") {
+        let done = std::cell::RefCell::new(faceink::LashDone::default());
+        let op = |i: &Image| {
+            let (image, d) = faceink::lash(i, weight, flick);
+            *done.borrow_mut() = d;
+            image
+        };
+        if repaint_part(glb, "FaceEyeline", "base.lash_weight", issues, &op)? {
+            if weight > 0.0 {
+                repaint_part(glb, "FaceEyelash", "base.lash_weight", issues, &|i: &Image| faceink::lashes_darker(i, weight))?;
+            }
+            let d = done.into_inner();
+            out.insert(
+                "lash".into(),
+                json!({ "rows_added_at_thickest": d.added.iter().map(|v| rounded(*v)).collect::<Vec<_>>(),
+                    "flick_texels": d.flick.iter().map(|v| rounded(*v)).collect::<Vec<_>>() }),
+            );
+        } else {
+            missing("FaceEyeline", "base.lash_weight", issues);
+        }
+    }
+    if given("base.iris_ring") {
+        let strength = c.num("base.iris_ring");
+        if repaint_part(glb, "EyeIris", "base.iris_ring", issues, &|i: &Image| faceink::iris_ring(i, strength))? {
+            out.insert("iris_ring".into(), json!(strength));
+        } else {
+            missing("EyeIris", "base.iris_ring", issues);
+        }
+    }
+    if given("eyes.highlight.scale") || given("eyes.highlight.second") {
+        let (scale, second) = (c.num("eyes.highlight.scale"), c.num("eyes.highlight.second"));
+        // The irises, as fractions of their texture: the highlight is laid out over it.
+        let irises: Vec<(Vec2, Vec2)> = main_image_of(glb, "EyeIris")?
+            .map(|iris| {
+                let size = vec2(iris.width as f32, iris.height as f32);
+                faceink::irises(&iris).iter().map(|i| (i.centre / size, i.half / size)).collect()
+            })
+            .unwrap_or_default();
+        if irises.is_empty() {
+            let message = "`eyes.highlight.scale`: no iris was found in the EyeIris texture to place the catch lights on";
+            issues.push(json!({ "level": "warning", "code": "face_part_missing", "message": message }));
+        } else {
+            let drawn = std::cell::Cell::new(0);
+            let op = |i: &Image| {
+                let size = vec2(i.width as f32, i.height as f32);
+                let at: Vec<faceink::Iris> = irises.iter().map(|(c, h)| faceink::Iris { centre: *c * size, half: *h * size }).collect();
+                let (image, n) = faceink::highlights(i, scale, second, &at);
+                drawn.set(n);
+                image
+            };
+            if repaint_part(glb, "EyeHighlight", "eyes.highlight.scale", issues, &op)? {
+                out.insert("highlight".into(), json!({ "scale": scale, "second": second, "blobs": drawn.get() }));
+            } else {
+                missing("EyeHighlight", "eyes.highlight.scale", issues);
+            }
+        }
+    }
+    if given("base.brow_thickness") {
+        let factor = c.num("base.brow_thickness");
+        if repaint_part(glb, "FaceBrow", "base.brow_thickness", issues, &|i: &Image| faceink::squeeze_columns(i, factor))? {
+            out.insert("brow_thickness".into(), json!(factor));
+        } else {
+            missing("FaceBrow", "base.brow_thickness", issues);
+        }
+    }
+    let mouth_keys = given("base.mouth_length") || given("base.mouth_thickness");
+    if mouth_keys || given("base.nose_size") {
+        let corners = (s.skin_uv("mouth_l"), s.skin_uv("mouth_r"));
+        let nose = s.skin_uv("nose");
+        let Some(skin) = main_image_of(glb, "_Face_00_SKIN")? else {
+            missing("_Face_00_SKIN", "base.mouth_length", issues);
+            return Ok(Some(Value::Object(out)));
+        };
+        let size = vec2(skin.width as f32, skin.height as f32);
+        let (Some(l), Some(r)) = corners else { return Ok(Some(Value::Object(out))) };
+        let (l, r) = (l * size, r * size);
+        let half_length = (l.distance(r) / 2.0).max(4.0);
+        let mut steps: Vec<(Vec2, Vec2, f32, f32)> = Vec::new();
+        if mouth_keys {
+            if s.mouth_from == "painted" {
+                let middle = (l + r) / 2.0;
+                let half = vec2(half_length * 1.35 + 4.0, (half_length * 0.5).max(6.0));
+                let centre = faceink::mark_centre(&skin, middle, half).map_or(middle, |m| vec2(middle.x, m.y));
+                steps.push((centre, half, c.num("base.mouth_length"), c.num("base.mouth_thickness")));
+                out.insert(
+                    "mouth".into(),
+                    json!({ "length": c.num("base.mouth_length"), "thickness": c.num("base.mouth_thickness"),
+                        "centre_texel": [rounded(centre.x), rounded(centre.y)], "half_length_texels": rounded(half_length) }),
+                );
+            } else {
+                let message = "`base.mouth_length` / `base.mouth_thickness`: no painted mouth line was found on the face texture, so there is none to change";
+                issues.push(json!({ "level": "warning", "code": "face_part_missing", "message": message }));
+            }
+        }
+        if given("base.nose_size")
+            && let Some(nose) = nose
+        {
+            let tip = nose * size;
+            let half = vec2(half_length * 0.45, half_length * 0.7).max(Vec2::splat(4.0));
+            match faceink::mark_centre(&skin, tip, half) {
+                Some(mark) => {
+                    steps.push((mark, half, c.num("base.nose_size"), c.num("base.nose_size")));
+                    out.insert("nose".into(), json!({ "size": c.num("base.nose_size"), "centre_texel": [rounded(mark.x), rounded(mark.y)] }));
+                }
+                None => {
+                    let message = "`base.nose_size`: no painted nose mark was found on the face texture";
+                    issues.push(json!({ "level": "warning", "code": "face_part_missing", "message": message }));
+                }
+            }
+        }
+        if !steps.is_empty() {
+            let op = |i: &Image| {
+                let mut image = i.clone();
+                for (centre, half, along, across) in &steps {
+                    // The skin and its shade texture may differ in size from the one measured.
+                    let k = vec2(i.width as f32, i.height as f32) / size;
+                    image = faceink::rescale_mark(&image, *centre * k, *half * k, *along, *across);
+                }
+                image
+            };
+            repaint_part(glb, "_Face_00_SKIN", "base.mouth_length", issues, &op)?;
+        }
+    }
+    Ok(Some(Value::Object(out)))
 }
 
 /// The images a primitive draws from, for tests.

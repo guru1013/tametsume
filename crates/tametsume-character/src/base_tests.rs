@@ -363,6 +363,129 @@ fn a_light_trim_keeps_its_colour_when_a_dark_cloth_is_recoloured() {
     assert!(fold[0] >= fold[2], "a fold of the vest turns brown too: {fold:?}");
 }
 
+/// A trim of another colour in the same texture (a turtleneck in the sweater's texture) takes
+/// its own colour, chosen by a colour near it, while the main cloth and other trims keep theirs.
+#[test]
+fn a_trim_takes_its_own_colour_and_only_the_one_named() {
+    use crate::basepaint::{Trim, cloth_and_trim};
+    let mut image = Image::new(100, 10, [0xc8, 0xcc, 0xe8]);
+    for y in 0..10 {
+        for x in 0..15 {
+            image.put(x, y, [0x1c, 0x22, 0x44]);
+        }
+        for x in 15..25 {
+            image.put(x, y, [0x30, 0x38, 0x60]);
+        }
+        for x in 90..100 {
+            image.put(x, y, [0xd0, 0x20, 0x20]);
+        }
+    }
+    let trim = Trim { color: [0x14, 0x14, 0x16], like: Some([0x1c, 0x22, 0x44]) };
+    let out = cloth_and_trim(&image, Some([0xf4, 0xf2, 0xee]), Some(trim));
+    assert!(distance(out.get(5, 5), [0x14, 0x14, 0x16]) < 8.0, "neck {:?}", out.get(5, 5));
+    // A fold of the neck keeps its own lighter tone.
+    assert!(out.get(20, 5)[1] > out.get(5, 5)[1], "{:?}", out.get(20, 5));
+    assert!(distance(out.get(60, 5), [0xf4, 0xf2, 0xee]) < 3.0, "sweater {:?}", out.get(60, 5));
+    assert!(distance(out.get(95, 5), [0xd0, 0x20, 0x20]) < 6.0, "the red stripe is another trim {:?}", out.get(95, 5));
+    // Without `like`, every trim moves; without a main colour, the main cloth stays.
+    let all = cloth_and_trim(&image, None, Some(Trim { color: [0x14, 0x14, 0x16], like: None }));
+    assert!(distance(all.get(60, 5), [0xc8, 0xcc, 0xe8]) < 3.0);
+    assert!(distance(all.get(95, 5), [0xd0, 0x20, 0x20]) > 30.0);
+    // Through the file.
+    let character = loads("trim", Options::default(), "[base.material.\"Tops\".trim]
+color = \"#141416\"
+like = \"#1c2244\"
+").unwrap();
+    let paint = &character.paint.materials[0];
+    assert_eq!(paint.trim.unwrap().like, Some([0x1c, 0x22, 0x44]));
+    assert!(loads("bad_trim", Options::default(), "[base.material.\"Tops\".trim]
+like = \"#1c2244\"
+").is_err());
+}
+
+/// Every image of the written file, by index.
+fn all_images(glb: &Glb) -> Vec<Vec<u8>> {
+    (0..glb.list("images").len()).map(|i| glb.image(i).to_vec()).collect()
+}
+
+/// The images drawn by materials whose name contains any of `parts`.
+fn images_drawn_by(glb: &Glb, parts: &[&str]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (m, value) in glb.list("materials").iter().enumerate() {
+        let name = value["name"].as_str().unwrap_or("");
+        if !parts.iter().any(|p| name.contains(p)) {
+            continue;
+        }
+        if let Some(t) = crate::base::main_texture(glb, m) {
+            out.push(crate::base::image_of(glb, t));
+        }
+        for t in glb.json["extensions"]["VRM"]["materialProperties"][m]["textureProperties"].as_object().into_iter().flat_map(|o| o.values()) {
+            if let Some(t) = t.as_u64() {
+                out.push(crate::base::image_of(glb, t as usize));
+            }
+        }
+    }
+    out
+}
+
+/// Each face key repaints only the texture of the part it names; every other image of the file
+/// keeps its bytes, and the report says what was done.
+#[test]
+fn each_face_key_changes_its_own_texture_and_nothing_else() {
+    let (plain, _) = built("face_plain", Options::default(), "");
+    let before = all_images(&plain);
+    let cases: [(&str, &[&str], &str); 5] = [
+        ("lash_weight = 1.0
+lash_flick = 1.0
+", &["FaceEyeline", "FaceEyelash"], "lash"),
+        ("iris_ring = 1.0
+", &["EyeIris"], "iris_ring"),
+        ("brow_thickness = 0.5
+", &["FaceBrow"], "brow_thickness"),
+        ("mouth_length = 0.5
+mouth_thickness = 0.6
+", &["_Face_00_SKIN"], "mouth"),
+        ("[eyes.highlight]
+scale = 1.4
+", &["EyeHighlight"], "highlight"),
+    ];
+    for (k, (extra, parts, entry)) in cases.into_iter().enumerate() {
+        let (glb, report) = built(&format!("face_{k}"), Options::default(), extra);
+        let after = all_images(&glb);
+        assert_eq!(after.len(), before.len());
+        let allowed = images_drawn_by(&glb, parts);
+        for (i, (a, b)) in after.iter().zip(&before).enumerate() {
+            if !allowed.contains(&i) {
+                assert!(a == b, "`{extra}` changed image {i}, which {parts:?} do not draw");
+            }
+        }
+        if entry == "highlight" {
+            // The fixture has no EyeHighlight: said so, nothing painted.
+            assert!(issue_codes(&report).contains(&"face_part_missing".to_string()), "{report}");
+            continue;
+        }
+        assert!(report["face_paint"][entry].is_object() || report["face_paint"][entry].is_number(), "{entry}: {report}");
+        if matches!(entry, "iris_ring" | "brow_thickness" | "mouth") {
+            assert!(allowed.iter().any(|&i| after[i] != before[i]), "`{extra}` changed nothing");
+        }
+    }
+    // With no face key the report has no face paint.
+    let (_, report) = built("face_none", Options::default(), "");
+    assert!(report["face_paint"].is_null());
+}
+
+/// The report lists the materials, numbered, with where on the figure each sits.
+#[test]
+fn the_report_maps_each_material_to_where_it_sits() {
+    let (_, report) = built("map", Options::default(), "");
+    let list = report["materials"].as_array().unwrap();
+    let find = |part: &str| list.iter().find(|m| m["material"].as_str().unwrap().contains(part)).unwrap_or_else(|| panic!("{part}: {report}"));
+    let (shoes, tops) = (find("Shoes"), find("Tops"));
+    assert!(shoes["height_to"].as_f64().unwrap() < tops["height_from"].as_f64().unwrap(), "{shoes} {tops}");
+    assert!(list.iter().all(|m| !m["material"].as_str().unwrap().contains("_EYE")));
+    assert_eq!(list[0]["number"], 1);
+}
+
 /// A material shaded from a bluer texture of its own is shaded from its main texture once a
 /// shade colour is given, so that a shader reading only the main texture times `_ShadeColor`
 /// shows the colour asked for, as MToon does.
@@ -464,4 +587,57 @@ fn toon(model: &crate::mesh::Model, path: &Path) {
         image.blit(&renderer.picture(&view), k * 504, 0);
     }
     std::fs::write(path, image.png().unwrap()).unwrap();
+}
+
+/// Builds each `[base]` file named in `TAMETSUME_REAL` (separated by `;`) into
+/// `TAMETSUME_REAL_OUT` and pictures its face: a close-up from the front and from a little to
+/// the side, and the game's camera from above with the figure about 70 pixels tall, beside it
+/// four times enlarged. For checking face paint on a real avatar, which no test may ship.
+#[test]
+#[ignore]
+fn real_face_pictures() {
+    use crate::render::{Renderer, View};
+    let (Ok(files), Ok(out)) = (std::env::var("TAMETSUME_REAL"), std::env::var("TAMETSUME_REAL_OUT")) else { return };
+    let directory = PathBuf::from(out);
+    for file in files.split(';').filter(|f| !f.is_empty()) {
+        let toml = PathBuf::from(file);
+        let name = toml.file_stem().unwrap().to_string_lossy().into_owned();
+        let built = crate::build_with(&toml, &directory, false).unwrap();
+        std::fs::write(directory.join(format!("{name}.report.pretty.json")), serde_json::to_string_pretty(&built.report).unwrap()).unwrap();
+        let model = &built.model;
+        let all = || model.primitives.iter().flat_map(|p| p.mesh.positions.iter());
+        let (low, high) = all().fold((f32::MAX, f32::MIN), |(l, h), q| (l.min(q.y), h.max(q.y)));
+        let tall = high - low;
+        // The eyes: the lines over them are the face's only blended strokes high on the head.
+        let face: Vec<glam::Vec3> = model
+            .primitives
+            .iter()
+            .filter(|p| matches!(p.part, crate::mesh::Part::Face))
+            .flat_map(|p| p.mesh.positions.iter().copied())
+            .filter(|q| q.y > high - tall * 0.16)
+            .collect();
+        let (top, bottom) = face.iter().fold((f32::MIN, f32::MAX), |(t, b), q| (t.max(q.y), b.min(q.y)));
+        let centre = glam::vec3(0.0, bottom + (top - bottom) * 0.42, 0.0);
+        let renderer = Renderer::new(model);
+        let light = (-40.0, 40.0);
+        let size = 560;
+        let mut image = Image::new(size * 2 + 8, size, [20, 20, 24]);
+        for (k, yaw) in [0.0f32, 25.0].into_iter().enumerate() {
+            let view = View { yaw, pitch: 0.0, target: centre, half: (top - bottom) * 0.42, width: size, height: size, light };
+            image.blit(&renderer.picture(&view), k * (size + 8), 0);
+        }
+        std::fs::write(directory.join(format!("{name}.face.png")), image.png().unwrap()).unwrap();
+        // The game's camera: the figure about 70 pixels tall.
+        let (w, h) = (64, 84);
+        let small = renderer.picture(&View { yaw: 20.0, pitch: 40.0, target: glam::vec3(0.0, low + tall * 0.5, 0.0), half: tall * 0.6, width: w, height: h, light });
+        let scale = 4;
+        let mut game = Image::new(w + 8 + w * scale, h * scale, [20, 20, 24]);
+        game.blit(&small, 0, 0);
+        for y in 0..h * scale {
+            for x in 0..w * scale {
+                game.put(w + 8 + x, y, small.get(x / scale, y / scale));
+            }
+        }
+        std::fs::write(directory.join(format!("{name}.game.png")), game.png().unwrap()).unwrap();
+    }
 }

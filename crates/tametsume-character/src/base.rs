@@ -801,6 +801,15 @@ impl Source {
         json!({ "found_by": self.mouth_from, "y_m": (y as f64 * 10_000.0).round() / 10_000.0 })
     }
 
+    /// Where a found spot of the face (`mouth_l`, `mouth_r`, `nose`, ...) lies in the face skin's
+    /// texture, in uv.
+    pub(crate) fn skin_uv(&self, name: &str) -> Option<Vec2> {
+        let spot = self.spots.get(name)?;
+        let skin = primitives(&self.glb).into_iter().find(|p| p.name.contains("_Face_00_SKIN"))?;
+        let uvs: Vec<Vec2> = self.glb.numbers(skin.uv).chunks(2).map(|c| vec2(c[0], c[1])).collect();
+        Some((0..3).map(|k| uvs[spot.vertices[k]] * spot.weights[k]).sum())
+    }
+
     /// Eye centre to chin, in head heights.
     pub fn span(&self, c: &Character) -> (f32, f32) {
         let face = self.deformed_face(&Shape::new(c));
@@ -1079,7 +1088,8 @@ pub fn assemble_painted(c: &Character) -> Result<(Glb, crate::basepaint::Painted
         }
     }
     move_bones(&mut glb, &moved);
-    let painted = crate::basepaint::recolour(&mut glb, c)?;
+    let mut painted = crate::basepaint::recolour(&mut glb, c)?;
+    painted.face = crate::basepaint::face_ink(&mut glb, c, &s, &mut painted.issues)?;
     Ok((glb, painted))
 }
 

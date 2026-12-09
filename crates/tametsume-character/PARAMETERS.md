@@ -61,6 +61,8 @@ the character's own.
 | key | default | safe | limits | meaning |
 |---|---|---|---|---|
 | `size` | 0.55 | 0.2..0.8 | 0..1 | Size of the main catch light. |
+| `scale` | 1 | 0.6..1.8 | 0.3..2.5 | With `[base]`: the EyeHighlight texture repainted as one soft blob high on each iris, 1 about a third of the iris across, and a second below (`second`). |
+| `second` | 0.4 | 0..0.6 | 0..1 | With `[base]` and `scale`: the second catch light, low across the iris, this times the first; 0 none. |
 | `count` | 2 | 1..3 | 0..3 | Number of catch lights. |
 
 ## [eyes.lash]
@@ -106,6 +108,13 @@ the character's own.
 | `chin_length` | 0 | -1..1 | -1.5..1.5 | With `[base]`: shorter to longer chin. |
 | `jaw_width` | 0 | -1..1 | -1.5..1.5 | With `[base]`: narrower to wider jaw. |
 | `nose_depth` | 0 | -1..1 | -1.5..1.5 | With `[base]`: flatter to more prominent nose. |
+| `lash_weight` | 0 | 0..1 | 0..1.6 | With `[base]`: the upper lid line grown upward in its texture, most in the middle of the eye; 1 about twice as thick there. |
+| `lash_flick` | 0 | 0..1 | 0..1.6 | With `[base]`: a tapering stroke out and up from the lid line's outer end; 1 about a quarter of the eye's width. |
+| `iris_ring` | 0 | 0..1 | 0..1 | With `[base]`: a dark band inside the iris outline; 1 takes it to about a sixth of its brightness. |
+| `brow_thickness` | 1 | 0.4..1.2 | 0.25..1.6 | With `[base]`: brow strokes thinner or thicker across, keeping their length. |
+| `mouth_length` | 1 | 0.5..1.2 | 0.3..1.5 | With `[base]`: the mouth line painted on the face skin, shorter or longer. |
+| `mouth_thickness` | 1 | 0.5..1.2 | 0.3..1.5 | With `[base]`: the mouth line thinner or thicker. |
+| `nose_size` | 1 | 0.4..1.2 | 0.2..1.5 | With `[base]`: the nose mark painted on the face skin, smaller or larger. |
 | `hair_length` | 1 | 0.55..1.35 | 0.3..1.8 | With `[base]`: hair below the eyes, shorter to longer. |
 | `hair_volume` | 1 | 0.9..1.15 | 0.8..1.35 | With `[base]`: hair closer to the head or fuller. |
 

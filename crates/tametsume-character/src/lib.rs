@@ -13,6 +13,7 @@ pub mod curve;
 pub mod datalog;
 pub mod expressions;
 pub mod face_template;
+pub mod faceink;
 pub mod figure;
 pub mod glb;
 pub mod gltf;
@@ -148,9 +149,11 @@ fn build_on_base(character: &registry::Character, out: &Path, start: std::time::
     }
     sheet.blit(&strands::picture(&model, &glb, &source.strand_numbers, (600, 720)), 0, 724);
     write(&file(".sheet.png"), &sheet.png()?)?;
+    let (materials, map) = basepaint::material_map(&glb, &model)?;
     let flat_file = if flat {
         let path = file(".flat.png");
         write(&path, &basepaint::flat_picture(&model, &painted).png()?)?;
+        write(&file(".materials.png"), &map.png()?)?;
         Some(path.display().to_string())
     } else {
         None
@@ -173,6 +176,8 @@ fn build_on_base(character: &registry::Character, out: &Path, start: std::time::
         "mouth": source.mouth(),
         "colours": painted.colours,
         "legwear": painted.legwear,
+        "face_paint": painted.face,
+        "materials": materials,
         "hair_strands": strands::report(&glb, &source.strand_numbers),
         "flat": flat_file,
         "body": shaped,
