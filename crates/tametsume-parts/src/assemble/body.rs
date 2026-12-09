@@ -66,6 +66,12 @@ pub fn finger(side: usize, digit: usize, joint: usize) -> usize {
 /// tool's own table; a test compares it with that file.
 pub const FINGERS: [[f32; 3]; 15] = tametsume_character::hand::FINGERS;
 
+/// The hand's size against the skeleton's: the standard figure's as it is, and
+/// with the preset's `scale.hand` (a man's 1.1 to 1.2) somewhat over.
+pub fn hand_size(preset: &Preset) -> f32 {
+    preset.hand_scale().powf(0.6)
+}
+
 fn mirror(v: Vec3) -> Vec3 {
     vec3(-v.x, v.y, v.z)
 }
@@ -95,7 +101,7 @@ pub fn t_pose(preset: &'static Preset, points: &[Point]) -> (Mannequin, Vec<Poin
     m.lofts[1] = Loft::new(1, &m.skeleton, &points, preset.exponent);
     // The arm ends a little before the wrist, inside the hand's own forearm (`hand`).
     let wrist = m.skeleton.joints["Hand"];
-    let m = m.arms_ending_at(wrist + Vec3::X * super::hand::BODY_CUT * palm / 0.067, -Vec3::X);
+    let m = m.arms_ending_at(wrist + Vec3::X * super::hand::BODY_CUT * palm / 0.067 * hand_size(preset), -Vec3::X);
 
     let j = &m.skeleton.joints;
     let mut out = [Vec3::ZERO; COUNT];
@@ -107,7 +113,11 @@ pub fn t_pose(preset: &'static Preset, points: &[Point]) -> (Mannequin, Vec<Poin
     out[HEAD] = at("head");
     out[UPPER_CHEST] = out[CHEST].lerp(out[NECK], 0.5);
     let (ua, la, ha) = (at("UpperArm"), at("LowerArm"), at("Hand"));
-    let size = ha.distance(at("MiddleProximal")) / 0.067;
+    // The skeleton's hand goes with the height alone; an anime woman's hand is drawn smaller
+    // and a man's bigger (research_notes/character/benchmark.md), which the preset's thicker
+    // or thinner hand (`scale.hand`) says.
+    let size = ha.distance(at("MiddleProximal")) / 0.067 * hand_size(preset);
+    let table = tametsume_character::hand::table(0.35);
     for side in 0..2 {
         let flip = |v: Vec3| if side == 0 { v } else { mirror(v) };
         let first = L_SHOULDER + side * 4;
@@ -115,7 +125,7 @@ pub fn t_pose(preset: &'static Preset, points: &[Point]) -> (Mannequin, Vec<Poin
         out[first + 1] = flip(ua);
         out[first + 2] = flip(la);
         out[first + 3] = flip(ha);
-        for (i, offset) in FINGERS.iter().enumerate() {
+        for (i, offset) in table.iter().enumerate() {
             out[BODY + side * 15 + i] = flip(ha + Vec3::from_array(*offset) * size);
         }
         let leg = L_UPPER_LEG + side * 4;

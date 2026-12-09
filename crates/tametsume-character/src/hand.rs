@@ -42,14 +42,44 @@ pub const FINGERS: [[f32; 3]; 15] = [
     [-0.061, 0.0, 0.030], [-0.088, 0.0, 0.030], [-0.105, 0.0, 0.030],
 ];
 
+/// The anime hand's fingers against the motion tool's table: past the knuckles the four fingers
+/// are this share as long, and the thumb past its root [`THUMB_LENGTH`] (an anime hand is
+/// drawn with shorter, softer fingers than a real adult's; research_notes/character/benchmark.md).
+pub const LENGTH: f32 = 0.88;
+pub const THUMB_LENGTH: f32 = 0.92;
+/// Degrees each finger (index to little) leans in toward the middle finger about its knuckle,
+/// so the four lie together at rest rather than fanned; a gesture spreads them. A hand whose
+/// fingers have bones takes only part of it ([`table`]): fingers meshed touching tear and
+/// clump where they curl together.
+const GATHER: [f32; 4] = [3.0, 0.0, -3.0, -6.0];
+
+/// The motion tool's table ([`FINGERS`]) made an anime hand: the same knuckles, the fingers
+/// shorter ([`LENGTH`]) and gathered in by `gather` of [`GATHER`]. Where the bones of a body's hand go.
+pub fn table(gather: f32) -> [[f32; 3]; 15] {
+    let mut out = FINGERS;
+    for d in 0..5 {
+        let root = Vec3::from(FINGERS[d * 3]);
+        let share = if d == 0 { THUMB_LENGTH } else { LENGTH };
+        let (sin, cos) = if d == 0 { (0.0, 1.0) } else { (GATHER[d - 1] * gather).to_radians().sin_cos() };
+        for k in 1..3 {
+            let v = (Vec3::from(FINGERS[d * 3 + k]) - root) * share;
+            // The table runs toward -x: leaning toward +z (the little finger) turns -x into +z.
+            let v = vec3(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
+            out[d * 3 + k] = (root + v).to_array();
+        }
+    }
+    out
+}
+
 /// The finger joints of a hand at `wrist` whose middle knuckle is `palm` metres along `along`,
 /// the back facing `back` and the little finger toward `little`: the motion tool's table, the
 /// four fingers bent toward the palm by `curl` of a fist (0 straight, 0.2 a hand at rest).
 pub fn joints(wrist: Vec3, along: Vec3, back: Vec3, little: Vec3, palm: f32, curl: f32) -> [[Vec3; 3]; 5] {
     let size = palm / PALM;
+    let table = table(0.2);
     let local: [[Vec3; 3]; 5] = std::array::from_fn(|d| {
         let mut j: [Vec3; 3] = std::array::from_fn(|k| {
-            let o = FINGERS[d * 3 + k];
+            let o = table[d * 3 + k];
             vec3(-o[0], o[1], o[2]) * size
         });
         if d == 0 {
@@ -68,8 +98,8 @@ pub fn joints(wrist: Vec3, along: Vec3, back: Vec3, little: Vec3, palm: f32, cur
             j[2] = turn(j[2], root, 110.0 * curl, 90.0 * curl);
             j[2] = turn(j[2], j[1], 0.0, 75.0 * curl);
         } else {
-            // At rest the fingers lean in together, against the motion tool's spread.
-            let (sin, cos) = ([1.0f32, 0.1, -0.7, -1.5][d - 1] * 12.0 * curl).to_radians().sin_cos();
+            // Curled, the fingers lean in further together, as they do toward a fist.
+            let (sin, cos) = ([1.0f32, 0.1, -0.7, -1.5][d - 1] * 6.0 * curl).to_radians().sin_cos();
             let pivot = j[0];
             for p in j.iter_mut().skip(1) {
                 let v = *p - pivot;
@@ -111,15 +141,17 @@ pub const BONES: usize = 17;
 
 /// Radii, millimetres on a standard hand, at the knuckle, the middle and last joints and the
 /// tip: thumb (its root, knuckle, joint, tip), index, middle, ring, little.
+/// Anime fingers: a little thicker than a real hand's and tapering less, so the tips end soft
+/// and round rather than pointed.
 const RADII: [[f32; 4]; 5] = [
-    [9.5, 8.2, 7.4, 6.4],
-    [7.2, 6.6, 6.0, 5.3],
-    [7.4, 6.8, 6.1, 5.4],
-    [6.9, 6.3, 5.7, 5.0],
-    [6.1, 5.5, 5.0, 4.5],
+    [9.8, 8.6, 7.9, 7.1],
+    [7.7, 7.2, 6.7, 6.2],
+    [7.9, 7.4, 6.8, 6.3],
+    [7.4, 6.9, 6.4, 5.9],
+    [6.6, 6.1, 5.7, 5.3],
 ];
 /// Thickness of a finger over its width.
-const FLAT: f32 = 0.86;
+const FLAT: f32 = 0.9;
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
     let h = (k - (a - b).abs()).max(0.0) / k;
@@ -315,13 +347,14 @@ impl<'a> Hand<'a> {
         let little = self.digits[4].at[0];
         let pad = ellipsoid(q, vec3(little.x * 0.5, -5.0 * m, little.z - 5.0 * m), [Vec3::X, Vec3::Y, Vec3::Z], vec3(24.0, 7.5, 9.0) * m);
         palm = smin(palm, pad, 6.0 * m);
-        // Knuckle heads on the back.
+        // Knuckle heads on the back: low and blended wide, a soft rise rather than four knobs
+        // (an anime hand leaves the joints out; sharp ones inked as specks on the back).
         let mut heads = f32::MAX;
         for d in 1..5 {
             let at = self.digits[d].at[0];
-            heads = heads.min(ellipsoid(q, at + vec3(-1.0, 5.6, 0.0) * m, [Vec3::X, Vec3::Y, Vec3::Z], vec3(5.0, 3.0, 4.8) * m * self.digits[d].r[0] / (6.0 * m)));
+            heads = heads.min(ellipsoid(q, at + vec3(-1.0, 5.0, 0.0) * m, [Vec3::X, Vec3::Y, Vec3::Z], vec3(5.5, 2.6, 4.8) * m * self.digits[d].r[0] / (6.0 * m)));
         }
-        palm = smin(palm, heads, 2.5 * m);
+        palm = smin(palm, heads, 5.0 * m);
         // Fingers each on their own, each melted into the palm; the thumb onto its ball.
         let mut fingers = f32::MAX;
         for d in 1..5 {
@@ -675,27 +708,29 @@ mod tests {
     #[test]
     fn the_palm_has_real_thickness_and_the_fingers_stand_apart() {
         let hand = t_pose();
+        let table = table(0.2);
         let wrist = vec3(-0.53, 1.29, 0.0);
-        let knuckle = wrist + Vec3::X * FINGERS[6][0];
+        let knuckle = wrist + Vec3::X * table[6][0];
         // Through the middle of the palm, back to front: a slab, not a paddle.
         let middle = wrist.lerp(knuckle, 0.5) + Vec3::Z * 0.004;
         let thick = (-40..40).map(|k| middle + Vec3::Y * k as f32 * 0.0005).filter(|&p| hand.distance(p) < 0.0).count() as f32 * 0.0005;
         assert!(thick > 0.24 * PALM && thick < 0.4 * PALM, "palm {thick} thick");
         // Between the middle and ring fingers' middle joints is air.
-        let gap = wrist + (Vec3::from(FINGERS[7]) + Vec3::from(FINGERS[10])) * 0.5;
+        let gap = wrist + (Vec3::from(table[7]) + Vec3::from(table[10])) * 0.5;
         assert!(hand.distance(gap) > 0.0);
         // The thumb stands off the palm: between its tip and the index finger's root is air.
-        let tip = wrist + Vec3::from(FINGERS[2]);
-        assert!(hand.distance(tip.lerp(wrist + Vec3::from(FINGERS[3]), 0.5)) > 0.0);
+        let tip = wrist + Vec3::from(table[2]);
+        assert!(hand.distance(tip.lerp(wrist + Vec3::from(table[3]), 0.5)) > 0.0);
     }
 
     #[test]
     fn the_shares_sum_to_one_and_the_fingertips_go_with_their_last_bone() {
         let hand = t_pose();
+        let table = table(0.2);
         let wrist = vec3(-0.53, 1.29, 0.0);
         for d in 0..5 {
-            let joint = wrist + Vec3::from(FINGERS[d * 3 + 2]);
-            let tip = joint + (Vec3::from(FINGERS[d * 3 + 2]) - Vec3::from(FINGERS[d * 3 + 1])) * 0.6;
+            let joint = wrist + Vec3::from(table[d * 3 + 2]);
+            let tip = joint + (Vec3::from(table[d * 3 + 2]) - Vec3::from(table[d * 3 + 1])) * 0.6;
             let w = hand.weights(tip);
             assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-4);
             assert!(w[digit_bone(d, 2)] > 0.95, "digit {d}: {w:?}");

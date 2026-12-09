@@ -4,6 +4,7 @@
 
 use super::body::{self, COUNT, finger, top_four};
 use glam::{Vec3, vec3};
+use tametsume_character::curve::smooth;
 use tametsume_character::figure::Loft;
 use tametsume_character::hand::{self, Hand};
 
@@ -16,7 +17,9 @@ const EDGE: f32 = 0.0036;
 /// The left hand on the T-pose skeleton `j`, on the forearm `arm` (the figure's arm loft).
 pub fn left_hand<'a>(j: &[Vec3; COUNT], arm: &'a Loft) -> Hand<'a> {
     let joints: [[Vec3; 3]; 5] = std::array::from_fn(|d| std::array::from_fn(|k| j[finger(0, d, k)]));
-    Hand::new(j[body::L_HAND], joints, Vec3::Y, move |p| arm.distance(p))
+    // A little outside the arm's own skin, as on the cage body: lying exactly on it the two
+    // surfaces fight for the same pixels and the arm shows through in specks.
+    Hand::new(j[body::L_HAND], joints, Vec3::Y, move |p| arm.distance(p) - 0.0004)
 }
 
 /// The bone of the left side a hand bone is.
@@ -61,7 +64,18 @@ pub fn hands(j: &[Vec3; COUNT], arm: &Loft) -> Hands {
     // The end that starts inside the forearm keeps the forearm's normals and draws no outline,
     // or its rim would show as a line round the arm.
     let start = hand.start();
-    let normals: Vec<Vec3> = soup.p.iter().zip(&made.normals).map(|(&p, &n)| if hand.local(p).x < start + 0.006 { forearm_normal(arm, p) } else { n }).collect();
+    // The normals ease in over the first centimetre or so: a step drew a ring round the
+    // forearm where the hand's own normals began. (An eased outline pokes through the arm.)
+    let mm = hand.mm();
+    let normals: Vec<Vec3> = soup
+        .p
+        .iter()
+        .zip(&made.normals)
+        .map(|(&p, &n)| {
+            let own = smooth(start + 5.0 * mm, start + 14.0 * mm, hand.local(p).x);
+            forearm_normal(arm, p).lerp(n, own).normalize_or(n)
+        })
+        .collect();
     let outline: Vec<f32> = soup.p.iter().map(|&p| if hand.local(p).x < start + 0.0008 { 0.0 } else { 1.0 }).collect();
     let weights: Vec<[(u8, f32); 4]> = made
         .weights

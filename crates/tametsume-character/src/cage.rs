@@ -2217,7 +2217,7 @@ pub struct Made {
 /// little curled, as a hand at rest. Over the last few centimetres of the forearm it lies just
 /// outside the cage's own surface and takes the cage's normals there, so the two read as one
 /// skin; the cage's arm ends in a dome inside it.
-pub fn hand_of(skeleton: &Skeleton, skin: &[Face]) -> crate::hand::Skin {
+pub fn hand_of(skeleton: &Skeleton, skin: &[Face], size: f32) -> crate::hand::Skin {
     use crate::hand::{self, Hand};
     let j = &skeleton.joints;
     let (wrist, knuckle) = (j["Hand"], j["MiddleProximal"]);
@@ -2235,7 +2235,7 @@ pub fn hand_of(skeleton: &Skeleton, skin: &[Face]) -> crate::hand::Skin {
     let (front, outer) = (front.normalize(), outer.normalize());
     let knuckle = wrist + along * wrist.distance(knuckle);
     // A little larger than the figure's wrist-to-knuckle: the anime hand reads at full size.
-    let joints = hand::joints(wrist, along, outer, -front, wrist.distance(knuckle) * 1.08, 0.2);
+    let joints = hand::joints(wrist, along, outer, -front, wrist.distance(knuckle) * 1.08 * size, 0.2);
     // A piece of the skin, not closed: inside or out by the smooth normal at the nearest point.
     let field = MeshField::new(skin.iter().map(|f| f.0).collect());
     let nearest = |p: Vec3, reach: f32| {
@@ -2292,7 +2292,7 @@ pub fn make(spec: &Spec, levels: usize) -> Made {
         .filter(|(t, f)| f.0[0].x < 0.0 && f.0[0].distance(wrist) < 0.09 * spec.height / 1.6 && t.iter().all(|&v| fore(v)))
         .map(|(_, f)| *f)
         .collect();
-    let hand = hand_of(&body.skeleton, &near);
+    let hand = hand_of(&body.skeleton, &near, spec.hand_size);
     let mut hands = hand.faces();
     hands.extend(hand.mirrored().faces());
     // The hands are set on the wrists, the toes on the balls.
@@ -2936,6 +2936,41 @@ mod tests {
             let hands = stack(&row, 4, false);
             let whole = whole(&made.drawn, s.height, &s.name.to_uppercase());
             std::fs::write(out.join(format!("hands_{}.png", s.name)), stack(&[&whole, &hands], 1, true).png().expect("png")).expect("write");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn print_hand_ratios() {
+        use crate::hand::{FINGERS, PALM, table};
+        // Each digit's length from its knuckle to the end of the tip, metres of a standard hand.
+        let lengths = |t: &[[f32; 3]; 15], tips: [f32; 5]| -> [f32; 5] {
+            std::array::from_fn(|d| {
+                let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(t[d * 3 + k]));
+                let reach = if d == 0 { 0.7 } else { 0.8 };
+                a.distance(b) + b.distance(c) + b.distance(c) * reach + tips[d] * 0.001
+            })
+        };
+        let before = lengths(&FINGERS, [6.4, 5.3, 5.4, 5.0, 4.5]);
+        let after = lengths(&table(0.35), [7.1, 6.2, 6.3, 5.9, 5.3]);
+        for (name, l) in [("before", before), ("after", after)] {
+            println!("{name}: middle/palm {:.2}  little/ring {:.2}  hand/palm {:.2}", l[2] / PALM, l[4] / l[3], (PALM + l[2]) / PALM);
+        }
+        // Chin to mid forehead taken as 0.72 of the head height (height / heads).
+        for s in specs() {
+            let sk = skeleton(s);
+            let palm = sk.joints["Hand"].distance(sk.joints["MiddleProximal"]) * 1.08;
+            let face = 0.72 * s.height / s.heads;
+            let (b, a) = (palm * (PALM + before[2]) / PALM, palm * s.hand_size * (PALM + after[2]) / PALM);
+            println!("cage {:14} hand {:.0} -> {:.0} mm, hand/(chin..mid-forehead) {:.2} -> {:.2}", s.name, b * 1000.0, a * 1000.0, b / face, a / face);
+            if let Some(p) = figure::preset(&s.name) {
+                let sk = figure::Skeleton::new(p);
+                let palm = sk.joints["Hand"].distance(sk.joints["MiddleProximal"]);
+                let face = 0.72 * p.height / p.heads;
+                let size = p.hand_scale().powf(0.6);
+                let (b, a) = (palm * (PALM + before[2]) / PALM, palm * size * (PALM + after[2]) / PALM);
+                println!("assembled {:9} hand {:.0} -> {:.0} mm, hand/(chin..mid-forehead) {:.2} -> {:.2}", s.name, b * 1000.0, a * 1000.0, b / face, a / face);
+            }
         }
     }
 

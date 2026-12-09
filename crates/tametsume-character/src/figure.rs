@@ -189,6 +189,18 @@ pub fn preset(name: &str) -> Option<&'static Preset> {
     presets().iter().find(|p| p.0 == name).map(|p| &p.1)
 }
 
+impl Preset {
+    /// The preset's `scale.hand`: how thick its hand is against the standard's (its mean, if
+    /// written per point).
+    pub fn hand_scale(&self) -> f32 {
+        match self.scale.get("hand") {
+            Some(Scale::All(s)) => *s,
+            Some(Scale::Four(s)) => s.iter().sum::<f32>() / 4.0,
+            None => 1.0,
+        }
+    }
+}
+
 /// The preset every ratio is measured against: the points as written.
 pub fn standard() -> &'static Preset {
     preset("standard").expect("a standard preset")
