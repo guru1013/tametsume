@@ -145,6 +145,7 @@ pub fn finish(outfit: &garments::Outfit, wearer: &Wearer) -> Result<Part, String
             indices: s.mesh.indices.clone(),
             weights: s.weights.clone(),
             bone: 0,
+            shade: None,
         });
     }
     part.issues = verdict.issues;
