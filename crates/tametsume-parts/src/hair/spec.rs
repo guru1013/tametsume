@@ -69,7 +69,7 @@ pub const DEFS: &[Def] = &[
     d("tails.falloff", Number(0.0, 1.0), "0.5", "Spring bones: how much softer the tip joint is than the root joint."),
     d("sides.stiffness", Number(0.0, 4.0), "1.0", "Spring bones: pull back to the rest shape."),
     d("sides.drag", Number(0.0, 1.0), "0.4", "Spring bones: damping."),
-    d("back.style", Choice(&["hang", "gathered"]), "hang", "Falling free, or combed up into the tails' ties."),
+    d("back.style", Choice(&["hang", "gathered", "masses"]), "hang", "Falling free, or combed up into the tails' ties, or a few volume masses that each swing as one lump, with pointed tips coming out from under them that flick after."),
     d("back.length", Number(0.5, 3.0), "1.12", "Tips, head heights below the crown (1 is the chin). Unused when gathered."),
     d("back.volume", Number(0.0, 1.0), "0.5", "Thickness and swell."),
     d("back.clumps", Whole(3, 12), "5", "Large locks round the back; the hem has this many points."),
