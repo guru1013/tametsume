@@ -107,8 +107,22 @@ pub fn fk(wearer: &Wearer, locals: &Locals) -> Poses {
     out
 }
 
+/// The body as the mannequin stands, arms hanging at its sides: `Locals::default()` is the T
+/// a clip's rotations are made against, which holds the upper arms level under hair that hangs
+/// over the shoulders.
+pub fn hanging(wearer: &Wearer) -> Locals {
+    let mut locals = Locals::default();
+    for (upper, lower, hand) in [("leftUpperArm", "leftLowerArm", "leftHand"), ("rightUpperArm", "rightLowerArm", "rightHand")] {
+        let (u, l, h) = (arm_fix(wearer, upper), arm_fix(wearer, lower), arm_fix(wearer, hand));
+        locals.rot.insert(upper, u.inverse());
+        locals.rot.insert(lower, u * l.inverse());
+        locals.rot.insert(hand, l * h.inverse());
+    }
+    locals
+}
+
 /// A body that turns its head by `degrees` (about the vertical), holds, and turns back, then
-/// stands still: 60 frames a second.
+/// stands still, arms hanging: 60 frames a second.
 pub fn head_turn(wearer: &Wearer, degrees: f32) -> Vec<Poses> {
     let ease = |t: f32| t * t * (3.0 - 2.0 * t);
     (0..180)
@@ -116,7 +130,7 @@ pub fn head_turn(wearer: &Wearer, degrees: f32) -> Vec<Poses> {
             let t = f as f32 / 60.0;
             let k = ease((t / 0.3).clamp(0.0, 1.0)) - ease(((t - 0.5) / 0.3).clamp(0.0, 1.0));
             let a = (degrees * k).to_radians();
-            let mut locals = Locals::default();
+            let mut locals = hanging(wearer);
             locals.rot.insert("neck", Quat::from_rotation_y(a * 0.35));
             locals.rot.insert("head", Quat::from_rotation_y(a * 0.65));
             fk(wearer, &locals)
@@ -347,17 +361,29 @@ fn between(a: &Poses, b: &Poses, t: f32) -> Poses {
 /// that moves fast does not jump over a joint.
 pub const SUBSTEPS: usize = 8;
 
+/// How many frames' worth of steps the hair is given on the first pose before the run starts.
+const SETTLE: usize = 3;
+
 pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
     let dt = 1.0 / fps / SUBSTEPS as f32;
-    let mut now: Vec<Vec<Vec3>> = rig.chains.iter().map(|c| c.joints.iter().map(|&p| poses[0]["head"].apply(p)).collect()).collect();
+    // The run starts from the pose the hair was built in and moves into the first pose over the
+    // settling steps: a body that starts crouched or turned sweeps the hair aside rather than
+    // appearing round it.
+    let built: Poses = poses[0].iter().map(|(&name, p)| (name, Pose { rot: Quat::IDENTITY, origin: p.rest, rest: p.rest })).collect();
+    let mut now: Vec<Vec<Vec3>> = rig.chains.iter().map(|c| c.joints.clone()).collect();
     let mut before = now.clone();
     let mut frames = Vec::new();
     let mut rigid = Vec::new();
-    let mut previous = poses[0]["head"];
+    let mut previous = built["head"];
     let fastest = SPEED_LIMIT * rig.scale * dt;
     for f in 0..poses.len() {
-        for sub in 1..=SUBSTEPS {
-            let pose = if f == 0 { poses[0].clone() } else { between(&poses[f - 1], &poses[f], sub as f32 / SUBSTEPS as f32) };
+        // The first frame is reached over `SETTLE` frames' worth of steps, the last third held.
+        for sub in 1..=if f == 0 { SUBSTEPS * SETTLE } else { SUBSTEPS } {
+            let into = |sub: usize| {
+                let t = (sub as f32 / (SUBSTEPS * SETTLE * 2 / 3) as f32).min(1.0);
+                t * t * (3.0 - 2.0 * t)
+            };
+            let pose = if f == 0 { between(&built, &poses[0], into(sub)) } else { between(&poses[f - 1], &poses[f], sub as f32 / SUBSTEPS as f32) };
             let h = pose["head"];
             let capsules = posed(rig, &pose);
             for (k, chain) in rig.chains.iter().enumerate() {
@@ -384,8 +410,11 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
                     // The damping and the pull are per frame in the rule; per step here.
                     // The pull to rest falls along the chain: the root holds, the tip is free to curl.
                     let soft = 1.0 - chain.falloff * (i - 1) as f32 / (n - 2).max(1) as f32;
+                    // The pull to rest carries the weight the hair was styled under: at rest the two
+                    // cancel and the hair holds the shape it was built in; when the head tips,
+                    // gravity turns against it and the hair falls.
                     let step = (tail - before[k][i]) * (1.0 - chain.drag).powf(1.0 / SUBSTEPS as f32)
-                        + parent_rot * rest_dir * (chain.stiffness * soft * dt * rig.scale)
+                        + parent_rot * (rest_dir * (chain.stiffness * soft) + Vec3::Y * chain.gravity) * (dt * rig.scale)
                         + Vec3::NEG_Y * (chain.gravity * dt * rig.scale);
                     let mut next = limited(root, tail + step.clamp_length_max(fastest), length);
                     // Contact wins over length: hair stretches a little before it goes into the body.

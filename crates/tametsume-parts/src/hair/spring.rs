@@ -38,6 +38,9 @@ pub struct Capsule {
 /// How far a collider stands off the skin, so hair rests on it and not in it, metres.
 pub const HAIR_OFFSET: f32 = 0.005;
 
+/// From the hanging arm's axis to its inner skin, metres: a slender forearm's radius.
+const ARM_INNER: f32 = 0.035;
+
 /// How far from `from` (inside the body) along `dir` the skin is: marched out, then bisected.
 fn reach(wearer: &Wearer, from: Vec3, dir: Vec3) -> f32 {
     if wearer.distance(from) >= 0.0 {
@@ -90,7 +93,14 @@ pub fn colliders(wearer: &Wearer, head: &Head) -> Vec<Capsule> {
         round_part("neck", neck, headj, 0.08),
     ];
     // The trunk, a slice at a time: deep from the back to the chest, wide to the shoulder.
+    // No wider than the shoulder joint up top; lower down, no wider than where the hanging arm's
+    // inner side is, so a body with hips wider than its shoulders gets its hips covered.
     let shoulder = joint("leftUpperArm").x.abs() + 0.01;
+    let arm = [joint("leftUpperArm"), joint("leftLowerArm"), joint("leftHand")];
+    let arm_inner = |y: f32| {
+        let x = arm.windows(2).find(|s| y <= s[0].y && y >= s[1].y).map(|s| s[0].x.abs() + (s[1].x.abs() - s[0].x.abs()) * (s[0].y - y) / (s[0].y - s[1].y).max(1e-4));
+        x.map_or(shoulder, |x| (x - ARM_INNER).max(shoulder))
+    };
     for k in 0..11 {
         let y = neck.y - 0.02 - 0.04 * k as f32;
         // Front and back of the body here, at the middle and a little to each side (the chest
@@ -103,7 +113,7 @@ pub fn colliders(wearer: &Wearer, head: &Head) -> Vec<Capsule> {
         let r = (front + back) / 2.0;
         let z = chest.z + (front - back) / 2.0;
         let across = Vec3::new(0.0, y, z);
-        let wide = reach(wearer, across, Vec3::X).min(reach(wearer, across, Vec3::NEG_X)).min(shoulder);
+        let wide = reach(wearer, across, Vec3::X).min(reach(wearer, across, Vec3::NEG_X)).min(arm_inner(y));
         let half = (wide - r).max(0.0);
         out.push(Capsule { bone: "chest", a: Vec3::new(-half, y, z), b: Vec3::new(half, y, z), r: r + HAIR_OFFSET });
     }

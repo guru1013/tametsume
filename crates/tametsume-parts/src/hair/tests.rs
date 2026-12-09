@@ -806,9 +806,24 @@ fn straight_chains(count: usize) -> sim::Rig {
     sim::Rig { chains, colliders: vec![sim::Collider { bone: "head".into(), centre: vec3(0.0, 1.3, 0.0), tail: vec3(0.0, 1.3, 0.0), radius: 0.1 }], scale: 1.0, links: Vec::new() }
 }
 
+#[test]
+fn hanging_is_the_mannequin_s_own_pose_and_the_default_is_the_t() {
+    let wearer = Wearer::new("standard").unwrap();
+    let hanging = sim::fk(&wearer, &sim::hanging(&wearer));
+    for (bone, pose) in &hanging {
+        assert!(pose.apply(pose.rest + Vec3::Y * 0.1).distance(pose.rest + Vec3::Y * 0.1) < 1e-4, "{bone}");
+    }
+    // The clip's rest holds the arms level: the elbow is at shoulder height, far from where it hangs.
+    let t = sim::fk(&wearer, &sim::Locals::default());
+    let elbow = wearer.joint("leftLowerArm").unwrap();
+    let shoulder = wearer.joint("leftUpperArm").unwrap();
+    assert!((t["leftUpperArm"].apply(elbow).y - shoulder.y).abs() < 0.01);
+    assert!(t["leftUpperArm"].apply(elbow).distance(elbow) > 0.1);
+}
+
 fn still(frames: usize) -> Vec<sim::Poses> {
     let wearer = Wearer::new("standard").unwrap();
-    (0..frames).map(|_| sim::fk(&wearer, &sim::Locals::default())).collect()
+    (0..frames).map(|_| sim::fk(&wearer, &sim::hanging(&wearer))).collect()
 }
 
 fn run_of(rig: &sim::Rig, frames: Vec<Vec<Vec<Vec3>>>) -> sim::Run {
@@ -1251,7 +1266,10 @@ fn through_finds_a_joint_carried_across_the_forearm_and_not_one_going_round_it()
     let (_, _, rig) = rig_of("long_straight", "standard");
     let poses = still(3);
     let arm = sim::posed(&rig, &poses[0]).into_iter().find(|c| c.3 == "leftLowerArm").unwrap();
-    let (mid, across) = ((arm.0 + arm.1) * 0.5, (arm.1 - arm.0).any_orthonormal_vector() * (arm.2 + 0.01));
+    // Across the forearm away from the trunk, so that the turn round it stays clear of the hips.
+    let axis = (arm.1 - arm.0).normalize();
+    let out = Vec3::NEG_X - axis * Vec3::NEG_X.dot(axis);
+    let (mid, across) = ((arm.0 + arm.1) * 0.5, out.normalize() * (arm.2 + 0.01));
     let mut frames: Vec<Vec<Vec<Vec3>>> = (0..3).map(|_| rig.chains.iter().map(|c| c.joints.clone()).collect()).collect();
     *frames[1][0].last_mut().unwrap() = mid + across;
     *frames[2][0].last_mut().unwrap() = mid - across;
@@ -1268,7 +1286,7 @@ fn through_finds_a_joint_carried_across_the_forearm_and_not_one_going_round_it()
 fn hair_at_rest_sits_outside_the_body_and_stays_there() {
     for name in ["long_straight", "twin_tails", "ponytail", "hime_cut"] {
         let (_, wearer, rig) = rig_of(name, "standard");
-        let still: Vec<sim::Poses> = (0..120).map(|_| sim::fk(&wearer, &sim::Locals::default())).collect();
+        let still: Vec<sim::Poses> = (0..120).map(|_| sim::fk(&wearer, &sim::hanging(&wearer))).collect();
         let run = sim::simulate(&rig, &still, 60.0);
         let sway = sim::measure(&rig, &wearer, &still, &run);
         assert!(sway.into_body_mm <= 1.0, "{name}: {sway:?}");
