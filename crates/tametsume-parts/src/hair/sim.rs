@@ -363,11 +363,20 @@ fn between(a: &Poses, b: &Poses, t: f32) -> Poses {
 /// that moves fast does not jump over a joint.
 pub const SUBSTEPS: usize = 8;
 
+/// Steps per frame for this run: `SUBSTEPS`, or `TAMETSUME_HAIR_STEPS` (1 to 32). Game runtimes
+/// (Godot's SpringBoneSimulator3D, three-vrm, bevy_vrm) step springs once per frame, and on a
+/// fast bend that hair hangs visibly differently from the 8-step preview: set it to 1 to see the
+/// hair as the game will draw it.
+pub fn steps() -> usize {
+    std::env::var("TAMETSUME_HAIR_STEPS").ok().and_then(|v| v.parse().ok()).filter(|n: &usize| (1..=32).contains(n)).unwrap_or(SUBSTEPS)
+}
+
 /// How many frames' worth of steps the hair is given on the first pose before the run starts.
 const SETTLE: usize = 3;
 
 pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
-    let dt = 1.0 / fps / SUBSTEPS as f32;
+    let substeps = steps();
+    let dt = 1.0 / fps / substeps as f32;
     // The run starts from the pose the hair was built in and moves into the first pose over the
     // settling steps: a body that starts crouched or turned sweeps the hair aside rather than
     // appearing round it.
@@ -380,12 +389,12 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
     let fastest = SPEED_LIMIT * rig.scale * dt;
     for f in 0..poses.len() {
         // The first frame is reached over `SETTLE` frames' worth of steps, the last third held.
-        for sub in 1..=if f == 0 { SUBSTEPS * SETTLE } else { SUBSTEPS } {
+        for sub in 1..=if f == 0 { substeps * SETTLE } else { substeps } {
             let into = |sub: usize| {
-                let t = (sub as f32 / (SUBSTEPS * SETTLE * 2 / 3) as f32).min(1.0);
+                let t = (sub as f32 / (substeps * SETTLE * 2 / 3) as f32).min(1.0);
                 t * t * (3.0 - 2.0 * t)
             };
-            let pose = if f == 0 { between(&built, &poses[0], into(sub)) } else { between(&poses[f - 1], &poses[f], sub as f32 / SUBSTEPS as f32) };
+            let pose = if f == 0 { between(&built, &poses[0], into(sub)) } else { between(&poses[f - 1], &poses[f], sub as f32 / substeps as f32) };
             let h = pose["head"];
             let capsules = posed(rig, &pose);
             for (k, chain) in rig.chains.iter().enumerate() {
@@ -415,7 +424,7 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
                     // The pull to rest carries the weight the hair was styled under: at rest the two
                     // cancel and the hair holds the shape it was built in; when the head tips,
                     // gravity turns against it and the hair falls.
-                    let step = (tail - before[k][i]) * (1.0 - chain.drag).powf(1.0 / SUBSTEPS as f32)
+                    let step = (tail - before[k][i]) * (1.0 - chain.drag).powf(1.0 / substeps as f32)
                         + parent_rot * (rest_dir * (chain.stiffness * soft) + Vec3::Y * chain.gravity) * (dt * rig.scale)
                         + Vec3::NEG_Y * (chain.gravity * dt * rig.scale);
                     let mut next = limited(root, tail + step.clamp_length_max(fastest), length);

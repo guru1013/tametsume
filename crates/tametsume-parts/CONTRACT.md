@@ -37,3 +37,9 @@ right hand, blade or barrel along -Z.
 - Demonstrations use the mannequin presets (adult proportions) only.
 - No names of private projects, people or local paths in tracked files or commit messages.
 - Commit messages end with: `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`
+
+## Springs: the tool against the game
+The hair simulation steps each frame 8 times (`hair::sim::SUBSTEPS`), but game runtimes step
+VRM springs once per frame. On a fast bend the two hang visibly differently. To see the hair as
+a game will draw it, set `TAMETSUME_HAIR_STEPS=1`. Before calling a hair defect real or fixed,
+look at it both ways.
