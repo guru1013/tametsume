@@ -4,6 +4,7 @@ pub mod advise;
 pub mod anime;
 pub mod check;
 pub mod compile;
+pub mod dryrun;
 pub mod face;
 pub mod hand;
 pub mod limits;
@@ -46,7 +47,18 @@ fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], de
         return Err(fail("`after` chain is too long or forms a loop".into()));
     }
     let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-    let mut table: toml::Table = text.parse().map_err(|e: toml::de::Error| fail(e.to_string()))?;
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| fail(e.to_string()))?;
+    load_parsed(path, table, skeleton, set, depth, top)
+}
+
+/// `load` of a motion already read, such as a changed copy: `path` places the files its
+/// `after` and `then` name.
+pub fn load_table(path: &Path, table: toml::Table, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Loaded, String> {
+    load_parsed(path, table, skeleton, set, 0, true)
+}
+
+fn load_parsed(path: &Path, mut table: toml::Table, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32, top: bool) -> Result<Loaded, String> {
+    let fail = |e: String| format!("{}: {e}", path.display());
     if !set.is_empty() {
         let feel = table.entry("feel").or_insert(toml::Table::new().into());
         let feel = feel.as_table_mut().ok_or_else(|| fail("`feel` must be a table".into()))?;

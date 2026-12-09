@@ -243,5 +243,52 @@ and `ual:sword_c` name three built-in CC0 mocap sword cuts.
 tuck by eye: the game camera, then the weapon hand up close from the front and from her right,
 each frame captioned `HIT`, `TUCK` or `GRIP` where those apply.
 
+## Dry run
+
+A check is worth something only if it fires on the defects people actually see. `tametsume
+dryrun` tests that. It takes good motions, seeds one known defect into a copy of each in memory,
+compiles the copy and reports whether the report named it.
+
+```
+tametsume dryrun motions/katana motions/anime/attack --out out/dryrun [--defect edge_off_travel]... [--kind katana_cut]
+```
+
+- Each motion is judged by its own `kind` unless `--kind` or `--profile` says otherwise.
+- `dryrun.json` holds every case. `dryrun.md` holds the matrix (defect × motion), the gaps and the
+  warnings on the good corpus.
+- Each case that was not caught gets `gaps/<motion>__<defect>.png`. The top half is the good
+  motion and the bottom half the seeded one, at the frame the defect was put in, seen from the
+  game camera, three-quarter and side.
+
+The outcomes:
+
+- `caught`: an expected code is new as a warning or an error.
+- `hint`: an expected code is new, but only as a hint.
+- `other`: some other warning is new. The author is told something is wrong, but not what.
+- **MISSED**: nothing new above a hint.
+- `n/s`: the seed did not produce the defect on that motion, so the case proves nothing. Each
+  seed measures its own defect (edge angle, wrist deviation, held frames, trunk share, slide).
+
+Each case also gives `visible_pct`, the share of the game view that changed. A defect that
+changes a lot of pixels and is still missed matters most.
+
+Before you trust a new check, or a change to a profile:
+
+1. Run the dry run on the shipped motions. Every case that was `caught` must stay caught.
+2. The good corpus (the shipped clips and `ual:sword_a/b/c`) must keep zero false warnings.
+   A warning on a good motion that is not on the `KNOWN_DEFECTS` ledger in
+   `crates/tametsume/src/dryrun.rs` is a fault of the tool.
+3. A defect someone has seen in a clip becomes a new entry in `DEFECTS` before it becomes a
+   check. A missed defect goes on the gaps list with its picture, not straight into a new
+   threshold.
+
+The assembly checks have their own dry run. It builds a character with a katana and
+accessories, then seeds a scabbard through the thigh, cloth sunk under the skin, a sleeve left
+behind when the arms drop, the weapon's frame arrows left in the model, and a duplicate blade:
+
+```
+DRYRUN_OUT=out/parts cargo test --release -p tametsume-parts --test dryrun -- --ignored --nocapture
+```
+
 Measurements and a mannequin are not the final check. Play the clip on the real character,
 next to the motion it replaces, at the same moments, and say honestly which ones are better.
