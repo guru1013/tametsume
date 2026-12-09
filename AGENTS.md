@@ -12,7 +12,8 @@ cargo run --release -- my_move.toml --skeleton character.vrm
 marked. Open it and look; the numbers do not tell you whether a pose reads well. In each view the
 yellow floor arrow is the way she faces; the orange `R` is her right side and the blue `L` her left.
 The bottom row shows her hands from one fixed camera, with the handle when a hand is near it. A
-red `OFF` there means the second hand has left the haft.
+red `OFF` there means the second hand has left the haft; in a two-handed hold the left cell shows
+both hands on the handle, wrist to wrist along it in cm (`GAP`; about 10 is a fist apart).
 
 ## Before writing anything
 

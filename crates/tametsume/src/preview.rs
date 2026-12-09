@@ -421,6 +421,51 @@ fn hand_closeup(clip: &Clip, frame: usize, side: usize, w: usize, h: usize) -> I
     img
 }
 
+/// Both hands and the handle together, for a two-handed hold, framed on the middle of the handle
+/// from the side that keeps the hands apart, so the spacing of the hands on it reads. Captioned with
+/// the distance between the wrists along the handle, and `OFF` if the left hand has left it.
+fn grip_closeup(clip: &Clip, frame: usize, w: usize, h: usize) -> Image {
+    let f = &clip.frames[frame];
+    let (left, right) = (f.position[Bone::LHand as usize], f.position[Bone::RHand as usize]);
+    let axis = (f.tip - f.grip).normalize_or(Vec3::Y);
+    let guard = f.grip + axis * 0.05;
+    let mut img = Image::new(w * 2, h * 2);
+    // From whichever side shows the hands furthest apart, so neither hides behind the other.
+    let look = (f.pommel + guard + left + right) * 0.25;
+    let view = [35.0f32, -35.0, 90.0, -90.0, 145.0, -145.0]
+        .map(|yaw| View { yaw, pitch: 12.0 })
+        .into_iter()
+        .max_by(|a, b| {
+            let apart = |v: View| {
+                let c = Camera::new(v, w * 2, h * 2, look);
+                c.project(left).0.distance(c.project(right).0)
+            };
+            apart(*a).total_cmp(&apart(*b))
+        })
+        .unwrap_or(THREE_QUARTER);
+    let mut camera = Camera::new(view, w * 2, h * 2, look);
+    camera.scale = h as f32 * 2.0 / 0.55;
+    let mut prims = vec![
+        Prim::Capsule(f.pommel, guard, 0.015, [130, 100, 80]),
+        Prim::Capsule(guard, guard + axis * 0.15, 0.006, [225, 235, 245]),
+    ];
+    for side in 0..2 {
+        let color = [[80, 150, 240], [245, 140, 70]][side];
+        let wrist = [left, right][side];
+        let elbow = f.position[[Bone::LLowerArm, Bone::RLowerArm][side] as usize];
+        prims.push(Prim::Capsule(wrist.lerp(elbow, 0.35), wrist, 0.02, color));
+        hand_shape(&mut prims, f, side, wrist, color);
+    }
+    paint(&mut img, &camera, prims);
+    let scale = (h / 50).max(2);
+    let gap = (right - left).dot(axis).abs();
+    img.text(6, 6, &format!("GAP {:.0}", gap * 100.0), scale, [220, 220, 230]);
+    if f.haft_gap > 0.03 {
+        img.text(6, img.h - 8 * scale, &format!("OFF {:.0}", f.haft_gap * 100.0), scale, [255, 110, 110]);
+    }
+    img
+}
+
 /// Which way the character faces and which side is hers: an arrow on the floor from under the
 /// pelvis, `L` and `R` at her sides. Drawn over a view so no picture can be read mirrored.
 fn orientation(img: &mut Image, camera: &Camera, f: &Solved) {
@@ -497,7 +542,11 @@ pub fn sheet(clip: &Clip) -> Image {
         out.blit(&small.grow(GAME_SHRINK * 2), col * w, h * views.len());
         for side in 0..2 {
             let x = col * w + side * close_w;
-            out.blit(&hand_closeup(clip, frame, side, close_w, close_h), x, h * (views.len() + 1));
+            // Holding with both hands, the left cell frames both on the handle instead.
+            let both = side == 0 && !matches!(clip.frames[frame].kind, Kind::Empty)
+                && clip.poses.get(frame).is_some_and(|p| p.two_handed > 0.5);
+            let cell = if both { grip_closeup(clip, frame, close_w, close_h) } else { hand_closeup(clip, frame, side, close_w, close_h) };
+            out.blit(&cell, x, h * (views.len() + 1));
         }
         let hit = clip.hits.iter().any(|&x| (x - t).abs() < 1e-3);
         let label = format!("{t:.2}{}", if hit { " HIT" } else { "" });
