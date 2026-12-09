@@ -1,0 +1,5 @@
+# The last, heaviest blow of a combo: a long gathered hold before it.
+base = "katana_cut"
+tame_frames = 10
+[basis]
+tame_frames = "Williams: under 4 drawings at 24 fps (10 f60) a hold does not read; Avery 5 (12.5 f60) [S]; research note: finisher 10-12 f60 [D]. The accepted study finisher holds 12"

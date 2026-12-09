@@ -1,6 +1,7 @@
 # A floating palm blast: coil, then thrust the right palm out. With no ground to push from, the
 # hips and legs swing back against the chest's turn.
 name = "palm_blast"
+kind = "punch"
 then = "hover_idle.toml"
 
 [weapon]

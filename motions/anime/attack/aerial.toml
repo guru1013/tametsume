@@ -2,6 +2,7 @@
 # jump, the blade comes out of it overhead, one straight downward cut on the way down,
 # and a hard landing that buckles the knees and drives the point into the floor line.
 name = "anime_aerial"
+kind = "aerial"
 after = "launcher.toml"
 then = "idle.toml"
 

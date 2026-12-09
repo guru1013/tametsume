@@ -1,5 +1,6 @@
 # Finisher: raise high, hold, then drop the whole body into a straight cut.
 name = "katana_finisher"
+kind = "finisher"
 after = "slash_b.toml"
 
 [weapon]

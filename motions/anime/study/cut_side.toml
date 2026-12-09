@@ -3,6 +3,7 @@
 # the free hand reaching at the target. 詰め: the hips drive round first, the arm whips long
 # across the body, the free fist snaps back to the hip.
 name = "study_cut_side"
+kind = "katana_cut"
 cancel = 0.5
 then = "../attack/idle.toml"
 

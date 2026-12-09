@@ -5,6 +5,7 @@
 # crescent from trailing toes to the blade, straight up. It ends in the
 # air, blade cocked, feet tucked; the game moves the body up and plays aerial.toml.
 name = "anime_launcher"
+kind = "launcher_rise"
 cancel = 0.66
 
 [weapon]

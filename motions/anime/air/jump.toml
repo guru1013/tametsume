@@ -2,6 +2,7 @@
 # knees tucked, and a landing that sinks and holds before standing up.
 # The game carries the body up and down; the hips stay at standing height while `air = true`.
 name = "jump"
+kind = "acrobatics"
 
 [weapon]
 kind = "empty"

@@ -5,6 +5,7 @@
 # and head make one long line. The leg is held out as zanshin, pulled back in and set down,
 # finishing the turn into a guard. Bare hands (`kind = "empty"`).
 name = "anime_back_kick"
+kind = "kick"
 
 [weapon]
 kind = "empty"

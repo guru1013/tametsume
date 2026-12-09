@@ -3,6 +3,7 @@
 # open, and back to guard. The beat meets the blow on the flat of the blade (shinogi), so
 # `flat_cut` fires here: a parry is not a cut, and the warning is expected.
 name = "study_parry"
+kind = "parry"
 windup = false
 cancel = 0.3
 then = "../attack/idle.toml"

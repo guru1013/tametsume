@@ -53,9 +53,10 @@ pub struct Clip {
     pub tuck_ok: Vec<[f32; 2]>,
     /// The plane asked for each of `hits`, if any.
     pub planes: Vec<Option<crate::spec::Plane>>,
-    /// Blade-to-forearm angles and wrist deviations, degrees, the weapon is held within.
-    pub grip_band: [f32; 2],
-    pub deviation_band: [f32; 2],
+    /// The harness this motion is judged by: its `kind`, laid over with its `[checks]`.
+    pub profile: crate::profile::Profile,
+    /// The motion's own `[checks]`, kept so a clip can be judged again under another kind.
+    pub checks: toml::Table,
 }
 
 pub const TAIL: usize = 7;
@@ -207,8 +208,8 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
             })
             .collect(),
         planes: spec.keys.iter().filter(|k| k.hit).map(|k| k.plane).collect(),
-        grip_band: spec.weapon.grip_band.unwrap_or(crate::measure::GRIP_BAND),
-        deviation_band: spec.weapon.deviation_band.unwrap_or(crate::measure::DEVIATION_BAND),
+        profile: crate::profile::resolve(spec.kind.as_deref().unwrap_or("default"), std::slice::from_ref(&spec.checks))?,
+        checks: spec.checks.clone(),
     })
 }
 
@@ -292,8 +293,8 @@ pub fn join(clips: &[Clip]) -> Clip {
         floating: clips.iter().all(|c| c.floating),
         tuck_ok: Vec::new(),
         planes: Vec::new(),
-        grip_band: clips.first().map_or(crate::measure::GRIP_BAND, |c| c.grip_band),
-        deviation_band: clips.first().map_or(crate::measure::DEVIATION_BAND, |c| c.deviation_band),
+        profile: clips.first().map(|c| c.profile.clone()).unwrap_or_default(),
+        checks: toml::Table::new(),
     };
     for (i, clip) in clips.iter().enumerate() {
         // The cancel frame itself is dropped: it is the next clip's first frame.
@@ -431,6 +432,12 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
             "length": round(f.tip.distance(f.grip)),
             "handle": round(f.pommel.distance(f.grip)),
         })),
+        // What the motion is meant to be and the harness it was judged by, so `tametsume
+        // clip.json` judges it the same way: the kind, the motion's own `[checks]`, and the
+        // resolved profile with what each value rests on.
+        "kind": clip.profile.kind,
+        "checks": clip.checks,
+        "profile": clip.profile,
         "bones": NAMES,
         // Weights per frame of each expression the motion uses.
         "face": clip.face.iter().map(|(name, w)| (name.clone(), serde_json::json!(w.iter().map(|v| round(*v)).collect::<Vec<_>>())))

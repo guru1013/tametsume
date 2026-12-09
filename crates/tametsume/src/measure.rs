@@ -40,6 +40,10 @@ struct External {
     #[serde(default, rename = "loop")]
     looping: bool,
     weapon: Option<Held>,
+    kind: Option<String>,
+    #[serde(default)]
+    checks: toml::Table,
+    profile: Option<crate::profile::Profile>,
 }
 
 /// The built-in reference clips: Quaternius' Universal Animation Library 2 (CC0 1.0), sampled at
@@ -201,8 +205,12 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         floating: false,
         tuck_ok: Vec::new(),
         planes: Vec::new(),
-        grip_band: GRIP_BAND,
-        deviation_band: DEVIATION_BAND,
+        // A clip this tool wrote says what it was judged by; any other is a sword cut.
+        profile: match ext.profile {
+            Some(profile) => profile,
+            None => crate::profile::resolve(ext.kind.as_deref().unwrap_or("katana_cut"), std::slice::from_ref(&ext.checks))?,
+        },
+        checks: ext.checks,
     })
 }
 
@@ -231,17 +239,9 @@ pub fn grip(f: &Solved) -> Option<(f32, Vec3)> {
     Some((forearm.angle_between(blade).to_degrees(), wrist))
 }
 
-//// The blade-to-forearm angles and wrist deviations (degrees) `grip_off` accepts. The three
-/// built-in mocap clips (UAL Sword_Regular A, B and C, 181 frames on the built-in body) hold
-/// the blade 45 / 78 / 108 degrees off the forearm (5th / 50th / 95th percentile) with the
-/// wrist deviated -48 / -12 / 18; clip by clip they go as far as 43 to 108 degrees and -50 to
-/// +28 deviation for several frames running (B's flat swing, C's follow-through). The band is
-/// that reach, rounded out by 3 degrees, so that none of the three leaves it.
-pub const GRIP_BAND: [f32; 2] = [40.0, 113.0];
-pub const DEVIATION_BAND: [f32; 2] = [-53.0, 30.0];
-
-/// A frame's caption for `tametsume look`: its number and time, `HIT`, and `TUCK` or `GRIP`
-/// where the weapon is in the pocket or held outside the grip band.
+/// A frame's caption for `tametsume look`: its number and time, `HIT`, `TUCK` where the weapon
+/// is in the pocket, then the phase of the cut, the grip's angle (`A`) and wrist deviation
+/// (`D`), and `GRIP` where they are outside that phase's band.
 pub fn label(clip: &Clip, frame: usize) -> String {
     let frame = frame.min(clip.frames.len() - 1);
     let f = &clip.frames[frame];
@@ -249,12 +249,13 @@ pub fn label(clip: &Clip, frame: usize) -> String {
     if clip.hits.iter().any(|&t| (t * FPS as f32).round() as usize == frame) {
         text.push_str(" HIT");
     }
-    if tucked(f, &clip.skeleton).is_some() {
+    if tucked(f, &clip.skeleton, clip.profile.tuck_cm).is_some() {
         text.push_str(" TUCK");
     }
-    let (band, bend) = (clip.grip_band, clip.deviation_band);
     if let Some((angle, wrist)) = grip(f).filter(|_| matches!(f.kind, Kind::Sword | Kind::Dual)) {
-        if !(band[0]..=band[1]).contains(&angle) || !(bend[0]..=bend[1]).contains(&wrist.y) {
+        let phase = PHASES[phases(clip)[frame]];
+        text.push_str(&format!(" {} A{angle:.0} D{:.0}", phase.to_uppercase(), wrist.y));
+        if clip.profile.grip[phase].outside(angle, wrist.y).0 > 0.0 {
             text.push_str(" GRIP");
         }
     }
@@ -280,7 +281,7 @@ pub fn percentiles(values: &[f32]) -> [f32; 3] {
 /// weapon lying along it is, so the fist and a fist's width either side of it do not count.
 /// Gives the length inside (m), how deep the deepest point is (m, from the pocket's nearest
 /// face), and which end of the weapon it is.
-pub fn tucked(f: &Solved, skeleton: &Skeleton) -> Option<(f32, f32, &'static str)> {
+pub fn tucked(f: &Solved, skeleton: &Skeleton, least_cm: f32) -> Option<(f32, f32, &'static str)> {
     use Bone::*;
     if matches!(f.kind, Kind::Empty | Kind::Pistol) {
         return None;
@@ -291,7 +292,8 @@ pub fn tucked(f: &Solved, skeleton: &Skeleton) -> Option<(f32, f32, &'static str
     let origin = f.position[UpperChest as usize];
     let local = |p: Vec3| chest.inverse() * (p - origin);
     let armpit = local(f.position[RUpperArm as usize]).y.min(local(f.position[LUpperArm as usize]).y) - 0.06 * size;
-    let [side, belt, front, back, least] = POCKET.map(|v| v * size);
+    let [side, belt, front, back] = POCKET.map(|v| v * size);
+    let least = least_cm / 100.0 * size;
     let length = f.tip.distance(f.grip);
     let handle = f.pommel.distance(f.grip);
     let along = (f.tip - f.grip).normalize_or_zero();
@@ -316,11 +318,11 @@ pub fn tucked(f: &Solved, skeleton: &Skeleton) -> Option<(f32, f32, &'static str
 }
 
 /// The pocket's half-width, how far below the upper chest joint the belt is, how far in front
-/// of and behind the spine it reaches, and the least length of weapon inside it that counts,
-/// in metres of the built-in body. Chosen on the clip a game owner rejected for a sword under
+/// of and behind the spine it reaches,
+/// in metres of the built-in body (the least length inside that counts is the profile's `tuck_cm`). Chosen on the clip a game owner rejected for a sword under
 /// the armpit against the three mocap clips and every shipped clip: from 0.15 to 0.19 wide,
 /// 0.14 to 0.18 in front and 0.12 to 0.18 long it flags the rejected coil and nothing else.
-pub const POCKET: [f32; 5] = [0.17, 0.32, 0.16, 0.15, 0.15];
+pub const POCKET: [f32; 4] = [0.17, 0.32, 0.16, 0.15];
 
 /// One cut, from where the tip starts to race to where it has slowed again.
 #[derive(Serialize, Clone, Debug)]
@@ -389,6 +391,40 @@ pub(crate) fn plane_normal(points: &[Vec3]) -> Vec3 {
     }
     let smallest = (0..3).min_by(|&i, &j| a[i][i].total_cmp(&a[j][j])).unwrap_or(0);
     Vec3::new(v[0][smallest], v[1][smallest], v[2][smallest]).normalize_or(Vec3::Y)
+}
+
+/// The phases of a cut a frame can be in, as `phases` numbers them.
+pub const PHASES: [&str; 5] = ["guard", "windup", "swing", "impact", "follow"];
+
+/// Each frame's phase, read off the tip's speed round every weapon hit: `swing` while the tip
+/// races into the blow (over 30% of its peak) up to the hit, `impact` the hit frame and the
+/// two after it (the picture the game freezes on), `follow`
+/// from there until the tip has slowed and 0.3 s more (zanshin), `windup` the 0.4 s before the
+/// swing starts (the top, and a held gather), `guard` everything else.
+pub fn phases(clip: &Clip) -> Vec<usize> {
+    let n = clip.frames.len();
+    let mut phase = vec![0usize; n];
+    let fps = FPS as f32;
+    for s in swings(clip) {
+        let [a, h, b] = [s.from_t, s.t, s.to_t].map(|t| ((t * fps).round() as usize).min(n - 1));
+        for p in phase.iter_mut().take(a).skip(a.saturating_sub((0.4 * fps) as usize)) {
+            if *p == 0 {
+                *p = 1;
+            }
+        }
+        for p in phase.iter_mut().take(h).skip(a) {
+            *p = 2;
+        }
+        for p in phase.iter_mut().take((h + 3).min(n)).skip(h) {
+            *p = 3;
+        }
+        for p in phase.iter_mut().take((b.max(h + 2) + 1 + (0.3 * fps) as usize).min(n)).skip(h + 3) {
+            if *p != 3 {
+                *p = 4;
+            }
+        }
+    }
+    phase
 }
 
 /// The cut around each hit the weapon lands.
@@ -546,7 +582,7 @@ pub fn measures(clip: &Clip) -> Measures {
         peak_tip_mps: r(tip, 10.0),
         grip_deg: percentiles(&grips.iter().map(|g| g.0).collect::<Vec<_>>()).map(f32::round),
         wrist_deviation_deg: percentiles(&grips.iter().map(|g| g.1.y).collect::<Vec<_>>()).map(f32::round),
-        tucked_frames: frames.iter().filter(|f| tucked(f, &clip.skeleton).is_some()).count(),
+        tucked_frames: frames.iter().filter(|f| tucked(f, &clip.skeleton, clip.profile.tuck_cm).is_some()).count(),
         swings: swings(clip),
     }
 }

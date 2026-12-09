@@ -11,3 +11,7 @@ root travel; `check` gives the blade direction each frame. Hits: A 0.255 s, B 0.
 C 0.666 s.
 
 `tametsume compare mine.clip.json ual:sword_a` and `tametsume ual:sword_b` use them by name.
+
+Each file says it is a `katana_cut` with `"checks": {"off": ["foot_slide"]}`: the source moves the
+front foot in a glide (slide-step) rather than a lifted step, A 112 cm over the clip, C 82, B 9.
+It is the source's style, not a retarget error, so they are not judged for it.

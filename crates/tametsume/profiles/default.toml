@@ -1,0 +1,59 @@
+# The harness every kind starts from. A kind's own file changes only what that kind of motion
+# does differently, and says in [basis] why. Sources are cited by the keys of the research notes
+# (UEDA92 kendo film n=10, CARSON golf wrists n=12, OMNICONTROL foot skating on real mocap, ...);
+# [D] marks a value derived from them, [ref] one measured on reference clips.
+off = []
+grip_frames = 3
+tuck_cm = 15.0
+tuck_frames = 2
+scoop_deg = 45.0
+stiff_hit_drop_cm = 4.0
+stiff_hit_step_cm = 8.0
+blink_swing_deg = 70.0
+hand_step = 0.75
+foot_slide_step_cm = 0.83
+foot_slide_cm = 4.0
+tame_frames = 3
+spine_bend_deg = 30.0
+trunk_lean_deg = 20.0
+loop_s = [0.0, 1000.0]
+
+[joints]
+"wrist sideways" = [-45.0, 55.0]
+
+# The grip by phase of the cut (`measure::phases`): angle is degrees between the forearm and the
+# blade, 0 in line; deviation is the wrist's sideways bend, negative toward the little finger.
+[grip.guard]
+angle = [10.0, 130.0]
+deviation = [-55.0, 50.0]
+[grip.windup]
+angle = [10.0, 130.0]
+deviation = [-55.0, 50.0]
+[grip.swing]
+angle = [10.0, 130.0]
+deviation = [-55.0, 50.0]
+[grip.impact]
+angle = [10.0, 90.0]
+deviation = [-55.0, 0.0]
+[grip.follow]
+angle = [10.0, 130.0]
+deviation = [-55.0, 50.0]
+
+[basis]
+off = "every check judges every kind unless the kind says why not"
+grip = "The angle: UEDA92 kendo (n=10), converted from their 180 = in line: 30-50 off the forearm at kamae and at impact, about 120 at the top [S]; research note: anywhere in a two-handed clip 10 to 130, at the hit 20 to 70 [D]. The deviation: the furthest measured swings at two standard deviations, ulnar 55 from tennis contact 50+-2 (ISRAEL), radial 50 from golf pros' lead wrist at the top 24+-13 (CARSON) [S -> D]; active ROM (CHUNG ulnar 28, radial 19) is exceeded by every measured swing, so it is not the line. guard, windup, swing and follow keep that whole range: the wrist cocks toward the thumb at the top and rolls through it in the swing (CARSON radial-ulnar range used in a swing 63-73) [S]; no source bounds the follow-through. impact is the hit frame and the two after: the wrist is ulnar there in every measurement (CARSON impact ulnar 24+-9 both wrists [S]; kendo's right hand keeps adducting to impact, IMAFUKU [S]), so a wrist toward the thumb at the hit is the blade cocked back (research note [D]): deviation -55 to 0; the angle 10 to 90, the research note's 20 to 70 widened to the one-handed UAL mocap's 83 at impact [ref]. Measured per phase [ref]: the UAL mocap at impact holds 43-83 and -50..-7, the shipped anime clips 30-63 and -53..-11; the rejected parry's hit is at -57"
+grip_frames = "a single frame off band is a pass through, not a held grip; 3 frames (50 ms) is the shortest hold that reads at 60 fps [D]"
+tuck_cm = "no source measures blade-to-body distance (research note gap). From images [ref]: the rejected parry coil puts 26 cm of handle in the pocket under the arm; the three mocap cuts and every shipped clip put none of 15 cm there; the result holds from 12 to 18"
+tuck_frames = "the rejected coil holds the tuck 2 frames before the burst [ref]; one frame is a blade passing the flank"
+scoop_deg = "kendo strikes land with the tip still falling (MURASE17 strike instant) [S]; the three mocap cuts cross the contact between 31 down and 33 up [ref]; the rejected parry rose 83 [ref]. A hint, not a warning"
+stiff_hit_drop_cm = "research note: warn if the pelvis at the hit is under 4 cm below idle, ~30% of a fencing lunge's 13.8 cm drop (SCHIFF) [D]; the mocap cuts drop 28 to 39 cm [ref]"
+stiff_hit_step_cm = "long-standing value of this tool; a fencing stance is 41+-6 cm (AKBAS) [S]"
+blink_swing_deg = "real cuts turn the blade 17-33 degrees a 60 fps frame (1000-2000 deg/s) [S]; the fastest mocap cut (UAL B) 67 [ref]. 70 is the warning line; under tsume the crossing is a smear and only a hint"
+hand_step = "a library of 112 professional clips, sword attacks included, tops out at 0.70 arm lengths per 60 fps frame [ref]; about 2x the fastest measured punch (12 m/s) [S]"
+foot_slide_step_cm = "OMNICONTROL: a contact moving over 2.5 cm a 20 fps frame (0.5 m/s, 0.83 cm at 60 fps) flags 0% of real HumanML3D motion [S]; slower gates flag 5-24% of real contact frames [S]"
+foot_slide_cm = "research note: warn when the slid distance summed over the motion exceeds 4 cm [D]"
+tame_frames = "under tsume, a hint: an anime-look fighting game holds its key poses 1 to 4 frames; Western minimum holds are 10-12 f60 (Williams, Avery) [S] but lights start in 4 f (SF6) [S]. Kinds raise it only where every accepted clip of the kind passes"
+spine_bend_deg = "a blind comparison of study clips called every spine under 30 degrees of curve straight [ref]"
+trunk_lean_deg = "a measured fencing lunge leans 17.5 degrees on average: 20 asks no more than just past a real strike [S]"
+loop_s = "not judged except for loops of a kind that says so"
+joints = "wrist sideways toward the little finger 55, as the grip deviation (ISRAEL tennis contact 50+-2) [S -> D]; every other joint keeps the general body's range in limits.rs"

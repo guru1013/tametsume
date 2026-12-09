@@ -3,6 +3,7 @@
 # on twos so the turn reads as drawn frames, a long hit-stop, and a held pose (pose-stop)
 # before the recovery.
 name = "anime_combo_3"
+kind = "spin"
 after = "combo_2.toml"
 then = "idle.toml"
 

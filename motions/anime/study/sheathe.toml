@@ -4,6 +4,7 @@
 # last, then a final held beat. Slow and held, the opposite of a strike: the measure here is
 # how still the holds are.
 name = "study_sheathe"
+kind = "sheathe"
 
 [weapon]
 lean = 15

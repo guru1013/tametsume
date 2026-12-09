@@ -4,11 +4,12 @@
 //! `tametsume mcp` serves the Model Context Protocol on stdin and stdout.
 
 use tametsume::compile::{Clip, FPS, join};
+use tametsume::Harness;
 use tametsume::skeleton::Skeleton;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m]
+const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--kind name] [--profile file.toml]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--skeleton ...] [--length m] [--handle m]
        tametsume look <motion.toml | clip.json> <frame>... [--out dir] [--skeleton ...]
        tametsume mcp";
@@ -28,8 +29,8 @@ fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err("ffmpeg failed".into()) }
 }
 
-fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, set: &[(String, f32)]) -> Result<(bool, Clip), String> {
-    let built = tametsume::build(Path::new(path), out, skeleton, set)?;
+fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, set: &[(String, f32)], harness: &Harness) -> Result<(bool, Clip), String> {
+    let built = tametsume::build_as(Path::new(path), out, skeleton, set, harness)?;
     if video {
         video_of(&built.clip, out)?;
     }
@@ -56,6 +57,7 @@ fn run() -> Result<bool, String> {
     let mut video = false;
     let mut set = Vec::new();
     let mut combo = false;
+    let (mut kind, mut profile) = (None, None::<PathBuf>);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--out" => out = args.next().ok_or(USAGE)?.into(),
@@ -64,6 +66,9 @@ fn run() -> Result<bool, String> {
                 skeleton = Skeleton::open(path.as_ref())?;
             }
             "--video" => video = true,
+            // Judge as another kind of motion, or with a profile file laid over last.
+            "--kind" => kind = Some(args.next().ok_or(USAGE)?),
+            "--profile" => profile = Some(args.next().ok_or(USAGE)?.into()),
             // The weapon a finished clip held, when the file does not say.
             "--length" | "--handle" => {
                 let value: f32 = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("{arg}: {e}"))?;
@@ -90,9 +95,11 @@ fn run() -> Result<bool, String> {
         let d = tametsume::spec::Weapon::default();
         tametsume::spec::Weapon { length: length.unwrap_or(d.length), handle: handle.unwrap_or(d.handle), ..d }
     });
+    let harness = Harness::new(kind, profile.as_deref())?;
     let read = |path: &str| -> Result<Clip, String> {
         let text = tametsume::measure::read(path)?;
         let mut clip = tametsume::measure::import(&text, &skeleton, weapon).map_err(|e| format!("{path}: {e}"))?;
+        harness.apply(&mut clip)?;
         if let Some((_, t)) = set.iter().find(|(name, _)| name == "tsume") {
             clip.tsume = *t;
         }
@@ -101,7 +108,13 @@ fn run() -> Result<bool, String> {
     if look {
         // A motion or a finished clip, then the frames to show.
         let (path, picked) = files.split_first().ok_or(USAGE)?;
-        let clip = if path.ends_with(".toml") { tametsume::load(Path::new(path), &skeleton, &set)?.clip } else { read(path)? };
+        let clip = if path.ends_with(".toml") {
+            let mut clip = tametsume::load(Path::new(path), &skeleton, &set)?.clip;
+            harness.apply(&mut clip)?;
+            clip
+        } else {
+            read(path)?
+        };
         let picked: Vec<usize> =
             picked.iter().map(|f| f.parse().map_err(|e| format!("frame `{f}`: {e}"))).collect::<Result<_, _>>()?;
         let labels: Vec<String> = picked.iter().map(|&i| tametsume::measure::label(&clip, i)).collect();
@@ -127,7 +140,7 @@ fn run() -> Result<bool, String> {
             println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report }));
             continue;
         }
-        let (good, clip) = build(path, &out, &skeleton, video, &set)?;
+        let (good, clip) = build(path, &out, &skeleton, video, &set, &harness)?;
         ok &= good;
         clips.push(clip);
     }

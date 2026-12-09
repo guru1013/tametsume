@@ -146,13 +146,20 @@ const RIGHT: [&str; 13] = side_names!("right");
 /// Scan a clip's frames of bone rotations. Passing glances (under 3 frames) are ignored.
 /// Worst first.
 pub fn scan<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {
+    scan_with(frames, &std::collections::BTreeMap::new())
+}
+
+/// `scan` with some ranges replaced, by joint name without its side (`"hip flex"`): what a
+/// kind of motion asks of a trained body, such as a gymnast's tucked hip.
+pub fn scan_with<'a>(frames: impl Iterator<Item = &'a [Quat]>, ranges: &std::collections::BTreeMap<String, [f32; 2]>) -> Vec<Violation> {
     let mut found: Vec<Violation> = Vec::new();
     for (frame, rotations) in frames.enumerate() {
         if rotations.len() < BODY {
             continue;
         }
         for reading in read(rotations) {
-            let [lo, hi] = reading.range;
+            let bare = reading.joint.trim_start_matches("left ").trim_start_matches("right ");
+            let [lo, hi] = ranges.get(bare).copied().unwrap_or(reading.range);
             let limit = if reading.angle < lo { lo } else { hi };
             if reading.angle >= lo && reading.angle <= hi {
                 continue;

@@ -1,0 +1,6 @@
+# Dance: wide, high legs a trained dancer holds on purpose.
+[joints]
+"hip flex" = [-45.0, 180.0]
+"hip spread" = [-35.0, 80.0]
+[basis]
+joints = "ballet straight-leg hip flexion 155+-18 (PEERJ 2020, n=70) [S], 190 at +2 SD [D], capped by the reading's 180; hip abduction 80 is a placeholder: no measured athlete split was found"

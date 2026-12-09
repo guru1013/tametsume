@@ -151,10 +151,26 @@ come off square. In a game, copy both from how the weapon model is attached. `ma
 kilograms and matters only with `[physics]` (by kind if left out: sword 1.1, hammer 6, staff 1.5,
 pistol 0.9). `edge` is the way the cutting side or a hammer's face points, in the weapon's own frame: `[0, 0, 1]` runs from the grip to the tip and `[0, -1, 0]`, the default, is the side the knuckles face; a weapon file gives it as `frame.edge`, and `flat_cut` judges the blow by it. For a pistol, `fires` is the fixed way a game sends the shot, `[right, up, forward]` in the body's frame, for a game that fires straight ahead (say) rather than down the barrel; left out, the shot is taken to go where `blade` aims at the hit. The report's `shots` gives the muzzle and barrel at each hit, and `muzzle_off` warns when the barrel misses the shot's direction by more than 5 degrees. `empty` (or `none`) is a bare hand for punches, slaps and swats: the hand follows the
 forearm, `blade`, `length` and `handle` are ignored, and `two_handed` is refused. Shape it with
-`right_fingers` (relaxed unless set). `grip_band = [lo, hi]` is the range of degrees between the
-forearm and the blade that `grip_off` accepts, and `deviation_band` the wrist's sideways bend
-(negative toward the little finger); left out, a sword is held as sword mocap holds it, 40 to 113
-and -53 to 30. A weapon held another way (a reverse grip, a dagger, a great hammer) gives its own.
+`right_fingers` (relaxed unless set).
+
+`kind`, at the top under `name`: what the motion is meant to be (`katana_cut`, `finisher`,
+`iai_draw`, `sheathe`, `parry`, `launcher_rise`, `thrust`, `spin`, `aerial`, `acrobatics`, `kick`,
+`punch`, `guard`, `hit_react`, `dash`, `idle`, `dance`, `hammer_smash`; left out, `default`). It
+picks the profile in `crates/tametsume/profiles/` the motion is judged by: which checks apply and
+their limits, each with what it rests on. `--kind` and `--profile file.toml` override it from the
+command line.
+
+`[checks]`: this motion's own changes to its profile, with a comment saying why. `off = [codes]`
+stops judging those codes, `on = [codes]` brings back ones the kind turned off, and any profile
+value can be set: `tuck_cm`, `scoop_deg`, `foot_slide_cm`, `[checks.joints] "hip flex" = [-45, 160]`,
+or a phase's grip band, `[checks.grip.impact] angle = [10, 90]` and `deviation = [-55, 10]`
+(degrees between forearm and blade, 0 in line; wrist bend, negative toward the little finger).
+The phases are `guard`, `windup`, `swing`, `impact` (the hit and two frames after) and `follow`.
+
+```toml
+[checks]
+off = ["foot_slide"]   # the front foot glides on purpose (a slide-step)
+```
 
 `[physics]`: leave it out and the motion is played as drawn. With it, the written poses become the
 goal of a body with limited strength, carrying real masses under gravity. A body strong enough

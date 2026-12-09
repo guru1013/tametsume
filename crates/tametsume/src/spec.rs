@@ -237,17 +237,13 @@ pub struct Weapon {
     /// than down the barrel. Left out, the shot goes where `blade` aims at the hit. Either way
     /// `muzzle_off` warns when the barrel points elsewhere.
     pub fires: Option<[f32; 3]>,
-    /// Degrees between the forearm and the blade that `grip_off` accepts, and the wrist's
-    /// deviation (negative toward the little finger). Left out: the band measured on sword mocap.
-    pub grip_band: Option<[f32; 2]>,
-    pub deviation_band: Option<[f32; 2]>,
 }
 
 impl Default for Weapon {
     fn default() -> Self {
         Self {
             kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0,
-            edge: [0.0, -1.0, 0.0], fires: None, grip_band: None, deviation_band: None,
+            edge: [0.0, -1.0, 0.0], fires: None,
         }
     }
 }
@@ -315,6 +311,13 @@ fn yes() -> bool {
 #[serde(deny_unknown_fields)]
 pub struct MotionSpec {
     pub name: String,
+    /// What the motion is meant to be (`katana_cut`, `parry`, `idle`, ...): picks the profile
+    /// of checks and limits it is judged by. Left out: `default`.
+    pub kind: Option<String>,
+    /// Per-motion changes to that profile: `off = ["code", ...]`, `on = [...]`, or any of its
+    /// values (`grip_band = [30, 120]`). Say why in a comment.
+    #[serde(default)]
+    pub checks: toml::Table,
     /// Hips height (m) of the body the positions were written for. They are scaled to the
     /// target skeleton, so one file fits characters of any size. Default: the built-in body.
     pub authored_hips: Option<f32>,

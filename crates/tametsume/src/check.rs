@@ -295,13 +295,6 @@ fn edge_off_with(frames: &[Solved], hit: f32, edge_of: impl Fn(&Solved) -> Vec3)
     Some((sum / weight, fastest.2 as f32 / FPS as f32))
 }
 
-/// The furthest a hand travels past the chest in one 60 fps frame, in arm lengths. A library
-/// of 112 professional clips, sword attacks included, tops out at 0.70.
-const HAND_STEP: f32 = 0.75;
-
-/// Degrees above level the tip may travel through a hit before the cut reads as a scoop.
-pub const SCOOP: f32 = 45.0;
-
 /// The weapon in the hand, every frame: degrees between the forearm and the blade, and the
 /// wrist's sideways bend (negative toward the little finger), with their 5th, 50th and 95th
 /// percentiles. Sword mocap: 45 / 78 / 108 and -48 / -12 / 18.
@@ -309,7 +302,17 @@ pub const SCOOP: f32 = 45.0;
 pub struct Grip {
     pub blade_forearm_deg: [f32; 3],
     pub wrist_deviation_deg: [f32; 3],
-    pub per_frame: Vec<[i16; 2]>,
+    /// Per frame: angle, deviation, and the phase (its index in `measure::PHASES`).
+    pub per_frame: Vec<[i16; 3]>,
+    /// The 5th, 50th and 95th percentiles in each phase of the cut.
+    pub by_phase: std::collections::BTreeMap<String, PhaseGrip>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct PhaseGrip {
+    pub frames: usize,
+    pub angle: [f32; 3],
+    pub deviation: [f32; 3],
 }
 
 /// Whether a shoulder jump is mostly roll: the upper arm points much where it did.
@@ -792,13 +795,15 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
                 // Or written on the floor in both frames: a foot a few millimetres up because the
                 // leg is short is still meant to stand, and a spin must not drag it round.
                 let ankle = clip.skeleton.rest[foot as usize].y + 0.003;
-                let written = |j: usize| clip.poses.get(j).is_some_and(|q| q.feet[side].y < ankle && q.foot_turn[side].y.abs() < 1.0);
+                // A finished clip read back has no written feet, only where they went.
+                let authored = !clip.key_times.is_empty();
+                let written = |j: usize| authored && clip.poses.get(j).is_some_and(|q| q.feet[side].y < ankle && q.foot_turn[side].y.abs() < 1.0);
                 let down = (last.position[toe as usize].y < floor && p(toe).y < floor) || (written(i - 1) && written(i));
                 if f.air < 0.5 && down {
                     // Pivoting on the heel or the toes is not sliding: both ends must travel.
                     let travel = |b: Bone| ((p(b) - last.position[b as usize]) * Vec3::new(1.0, 0.0, 1.0)).length();
                     let moved = travel(foot).min(travel(toe));
-                    if moved > 0.004 {
+                    if moved > clip.profile.foot_slide_step_cm / 100.0 {
                         let s = &mut slid[side];
                         s.0 += moved;
                         if moved > s.1 {
@@ -872,7 +877,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             "wrist bends {:.0} degrees; point `blade` more across the forearm or move `right_elbow`", wrist.0));
     }
     let slide = slid[0].0 + slid[1].0;
-    if slide > 0.04 {
+    if slide > clip.profile.foot_slide_cm / 100.0 {
         let (worse, other) = if slid[0].0 >= slid[1].0 { (0, 1) } else { (1, 0) };
         let [name, rest] = [["left", "right"][worse], ["left", "right"][other]];
         issue("warning", "foot_slide", slid[worse].2, format!(
@@ -1002,7 +1007,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
-    let broken = crate::limits::scan(frames.iter().map(|f| &f.rotation[..]));
+    let broken = crate::limits::scan_with(frames.iter().map(|f| &f.rotation[..]), &clip.profile.joints);
     for v in broken.iter().take(4) {
         issue("warning", "joint_limit", v.frame as f32 * dt, format!(
             "{} reaches {:.0} degrees, past {:.0}, for {} frames", v.joint, v.angle, v.limit, v.frames));
@@ -1047,7 +1052,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             (along(&frames[i - 1]).angle_between(along(&frames[i])).to_degrees(), i)
         };
         if let Some((degrees, i)) = (1..frames.len()).map(turn).max_by(|a, b| a.0.total_cmp(&b.0)) {
-            if degrees > 70.0 && frames[0].kind != Kind::Pistol {
+            if degrees > clip.profile.blink_swing_deg && frames[0].kind != Kind::Pistol {
                 issue(fast, "blink_swing", i as f32 * dt, format!(
                     "the weapon turns {degrees:.0} degrees in one frame, so the arc is never seen; give the swing more time (start it earlier, keep the hit where it is) or ease it with `in`{smear}"));
             }
@@ -1061,10 +1066,10 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             let arm = first[upper as usize].distance(first[lower as usize]) + first[lower as usize].distance(first[hand as usize]);
             let travel = (1..frames.len()).map(|i| (at(&frames[i - 1]).distance(at(&frames[i])), i));
             if let Some((metres, i)) = travel.max_by(|a, b| a.0.total_cmp(&b.0)) {
-                if metres > arm * HAND_STEP {
+                if metres > arm * clip.profile.hand_step {
                     issue(fast, "hand_jump", i as f32 * dt, format!(
                         "the {side} hand crosses {:.0} cm in one frame, and no more than {:.0} cm reads as movement for this arm; give those two keys more time or bring their `{side}_hand` closer{smear}",
-                        metres * 100.0, arm * HAND_STEP * 100.0));
+                        metres * 100.0, arm * clip.profile.hand_step * 100.0));
                 }
             }
         }
@@ -1101,9 +1106,27 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         let at = &frames[((hit * FPS as f32).round() as usize).min(frames.len() - 1)];
         let spread = |f: &Solved| f.position[LFoot as usize].distance(f.position[RFoot as usize]);
         let drop = frames[0].position[Hips as usize].y - at.position[Hips as usize].y;
-        if at.air < 0.5 && drop < 0.04 && spread(at) - spread(&frames[0]) < 0.08 && frames[0].kind != Kind::Pistol {
+        if at.air < 0.5 && drop < clip.profile.stiff_hit_drop_cm / 100.0 && spread(at) - spread(&frames[0]) < clip.profile.stiff_hit_step_cm / 100.0 && frames[0].kind != Kind::Pistol {
             issue("hint", "stiff_hit", hit,
                 "the hit stands like the first pose; drop the hips, widen the stance or step into it".into());
+        }
+    }
+
+    // A parry that lands after the blow it meets has met nothing.
+    if let (Some(by), Some(&hit)) = (clip.profile.hit_by_s, clip.hits.first())
+        && hit > by + 0.001
+    {
+        issue("warning", "late_hit", hit, format!(
+            "the hit lands at {hit:.2} s; a {} must land by {by:.2} s (game parry windows open 0.08 to 0.17 s after the input): move the hit key earlier and take the travel from the first pose",
+            clip.profile.kind));
+    }
+    if clip.looping {
+        let seconds = (frames.len() - 1) as f32 * dt;
+        let [short, long] = clip.profile.loop_s;
+        if !(short..=long).contains(&seconds) {
+            issue("hint", "loop_length", 0.0, format!(
+                "the loop runs {seconds:.1} s; a {} loop runs {short} to {long} s (one breath is 3 to 5 s, under 1.5 reads as panting)",
+                clip.profile.kind));
         }
     }
 
@@ -1116,7 +1139,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             // fighting game holds its key poses 1 to 4 frames at 60 fps, while a drawing on
             // twos would argue for 5. Raising it would flag four of the shipped anime clips
             // (3 to 4 frames) on the less direct of the two for a game.
-            if st.held_frames < 3 {
+            if st.held_frames < clip.profile.tame_frames {
                 issue("hint", "no_tame", st.gather_t, format!(
                     "the body holds still for {} frames before the burst; anime action holds the gathered pose for 3 or more (0.05 s): key the wind-up pose a second time with `hold`",
                     st.held_frames));
@@ -1127,7 +1150,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             // examples called every spine under 30 degrees of curve straight, and the one that
             // folded 45 degrees the clearest gather. 30 is a floor, not enough: raising one cut
             // from 20 to 38 was judged only slightly better and still not curved.
-            if st.bend_deg[0].max(st.bend_deg[1]) < 30.0 {
+            if st.bend_deg[0].max(st.bend_deg[1]) < clip.profile.spine_bend_deg {
                 issue("hint", "stiff_spine", st.t, format!(
                     "the spine curves {:.0} degrees gathered and {:.0} at the hit, which reads as a straight post; coil it 30 or more away from the target in the gather (`chest_turn` pitch or roll against `hips_turn`) and let it whip through the other way into the hit",
                     st.bend_deg[0], st.bend_deg[1]));
@@ -1135,7 +1158,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             // A measured fencing lunge leans 17.5 degrees on average: 20 asks for no more than
             // just past a real strike. Spins stand near upright by nature (the study spin cut
             // leans 20 to 21), so a higher floor would flag them.
-            if st.lean_deg[0].max(st.lean_deg[1]) < 20.0 {
+            if st.lean_deg[0].max(st.lean_deg[1]) < clip.profile.trunk_lean_deg {
                 issue("hint", "upright_trunk", st.t, format!(
                     "the trunk leans {:.0} degrees gathered and {:.0} at the hit, which reads as standing up; lean the pelvis and chest 30 degrees or more into the gather or the blow (`hips_turn` and `chest_turn` pitch)",
                     st.lean_deg[0], st.lean_deg[1]));
@@ -1158,7 +1181,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         .iter()
         .enumerate()
         .filter(|(i, _)| !allowed(*i))
-        .filter_map(|(i, f)| Some((i, crate::measure::tucked(f, &clip.skeleton)?)))
+        .filter_map(|(i, f)| Some((i, crate::measure::tucked(f, &clip.skeleton, clip.profile.tuck_cm)?)))
         .collect();
     let runs = |found: &[usize]| {
         let mut best: (usize, usize) = (0, 0);
@@ -1176,7 +1199,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     let tucked_at: Vec<usize> = tucks.iter().map(|t| t.0).collect();
     let (start, longest) = runs(&tucked_at);
     let at_hit = tucked_at.iter().find(|i| hit_frames.contains(i));
-    if longest >= 2 || at_hit.is_some() {
+    if longest >= clip.profile.tuck_frames || at_hit.is_some() {
         let (i, (length, depth, part)) = tucks.iter().copied().max_by(|a, b| a.1.0.total_cmp(&b.1.0)).unwrap_or((start, (0.0, 0.0, "blade")));
         issue("warning", "blade_tucked", at_hit.copied().unwrap_or(i) as f32 * dt, format!(
             "the {part} lies in the pocket between the arm and the trunk on {} frames ({:.0} cm of the weapon at worst, {:.0} cm deep); hold `right_hand` further out from the body or turn `blade` so the weapon points away from it. A draw from or return to a sheath may say `tuck_ok = true` on its key",
@@ -1186,23 +1209,35 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     // The blade against the forearm and the wrist, against how sword mocap holds them: a game
     // owner called the grip on that same parry awkward.
     let grips: Vec<Option<(f32, Vec3)>> = frames.iter().map(crate::measure::grip).collect();
-    let (band, bend) = (clip.grip_band, clip.deviation_band);
-    let off = |g: &(f32, Vec3)| !(band[0]..=band[1]).contains(&g.0) || !(bend[0]..=bend[1]).contains(&g.1.y);
-    // The band is a katana's; a hammer or staff is held across the fist another way.
+    // Each phase of a cut holds the sword its own way: cocked at the top, wrist rolling
+    // through into the blow, in line at the impact.
+    let phase = crate::measure::phases(clip);
+    let band = |i: usize| clip.profile.grip[crate::measure::PHASES[phase[i]]];
+    let outside = |i: usize| grips[i].map_or((0.0, "angle"), |(a, w)| band(i).outside(a, w.y));
+    // The bands are a katana's; a hammer or staff is held across the fist another way.
     let sword = matches!(frames[0].kind, Kind::Sword | Kind::Dual);
-    let out: Vec<usize> = (0..frames.len()).filter(|&i| sword && grips[i].as_ref().is_some_and(off)).collect();
+    let out: Vec<usize> = (0..frames.len()).filter(|&i| sword && outside(i).0 > 0.0).collect();
     let (_, longest) = runs(&out);
     let at_hit = out.iter().find(|i| hit_frames.contains(i));
-    if longest >= 3 || at_hit.is_some() {
-        let worst = |i: &usize| {
-            let (angle, wrist) = grips[*i].unwrap_or_default();
-            (band[0] - angle).max(angle - band[1]).max(bend[0] - wrist.y).max(wrist.y - bend[1])
-        };
-        let i = at_hit.copied().unwrap_or_else(|| out.iter().copied().max_by(|a, b| worst(a).total_cmp(&worst(b))).unwrap_or(0));
+    if longest >= clip.profile.grip_frames || at_hit.is_some() {
+        let i = at_hit.copied().unwrap_or_else(|| out.iter().copied().max_by(|a, b| outside(*a).0.total_cmp(&outside(*b).0)).unwrap_or(0));
         let (angle, wrist) = grips[i].unwrap_or_default();
+        let (b, name) = (band(i), crate::measure::PHASES[phase[i]]);
+        let (by, what) = outside(i);
+        let said = if what == "deviation" {
+            let side = if wrist.y < 0.0 { "ulnar (toward the little finger)" } else { "radial (toward the thumb)" };
+            format!("{name}: the wrist bent {:.0} degrees {side}, {by:.0} past the {:.0} to {:.0} the {name} phase holds", wrist.y.abs(), b.deviation[0], b.deviation[1])
+        } else {
+            format!("{name}: the blade {angle:.0} degrees off the forearm, {by:.0} past the {:.0} to {:.0} the {name} phase holds", b.angle[0], b.angle[1])
+        };
+        let phases_out: Vec<&str> = {
+            let mut names: Vec<&str> = out.iter().map(|&i| crate::measure::PHASES[phase[i]]).collect();
+            names.dedup();
+            names
+        };
         issue("warning", "grip_off", i as f32 * dt, format!(
-            "the blade leaves the fist {angle:.0} degrees off the forearm with the wrist bent {:.0} degrees sideways ({} frames outside the {:.0} to {:.0} and {:.0} to {:.0} sword mocap holds{}); turn `blade` more across the forearm, or move `right_elbow` so the forearm points where the blade can leave the fist square to it",
-            wrist.y, out.len(), band[0], band[1], bend[0], bend[1], if at_hit.is_some() { ", one of them the hit" } else { "" }));
+            "{said} ({} frames out, in {}{}); turn `blade` more across the forearm, or move `right_elbow` so the forearm points where the blade can leave the fist",
+            out.len(), phases_out.join(", "), if at_hit.is_some() { ", one of them the hit" } else { "" }));
     }
 
     // A cut that rises steeply through the contact reads as a scoop: the same parry's "swing
@@ -1210,7 +1245,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     let swings = crate::measure::swings(clip);
     for (n, s) in swings.iter().enumerate() {
         let rising = matches!(clip.planes.get(n).copied().flatten(), Some(crate::spec::Plane::DiagonalUp | crate::spec::Plane::Vertical));
-        if s.rise_deg > SCOOP && !rising {
+        if s.rise_deg > clip.profile.scoop_deg && !rising {
             issue("hint", "swing_scoop", s.t, format!(
                 "the tip travels {:.0} degrees upward through the hit, so the cut reads as a scoop; sword mocap crosses the contact between 31 down and 33 up. Bring the blade in level or from above (a wind-up higher than the hit), or say `plane = \"diagonal_up\"` on the hit key if a rising cut is meant",
                 s.rise_deg));
@@ -1262,11 +1297,25 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             });
         }
     }
+    // What this kind of motion does on purpose is not judged.
+    issues.retain(|i| clip.profile.judges(i.code));
     let held: Vec<(f32, Vec3)> = grips.iter().flatten().copied().collect();
     let grip = (!held.is_empty()).then(|| Grip {
         blade_forearm_deg: crate::measure::percentiles(&held.iter().map(|g| g.0).collect::<Vec<_>>()).map(f32::round),
         wrist_deviation_deg: crate::measure::percentiles(&held.iter().map(|g| g.1.y).collect::<Vec<_>>()).map(f32::round),
-        per_frame: held.iter().map(|g| [g.0.round() as i16, g.1.y.round() as i16]).collect(),
+        per_frame: grips.iter().zip(&phase).filter_map(|(g, &p)| g.map(|g| [g.0.round() as i16, g.1.y.round() as i16, p as i16])).collect(),
+        by_phase: crate::measure::PHASES
+            .iter()
+            .enumerate()
+            .filter_map(|(p, name)| {
+                let at: Vec<(f32, Vec3)> = grips.iter().zip(&phase).filter(|(_, q)| **q == p).filter_map(|(g, _)| *g).collect();
+                (!at.is_empty()).then(|| {
+                    let angle = crate::measure::percentiles(&at.iter().map(|g| g.0).collect::<Vec<_>>()).map(f32::round);
+                    let deviation = crate::measure::percentiles(&at.iter().map(|g| g.1.y).collect::<Vec<_>>()).map(f32::round);
+                    (name.to_string(), PhaseGrip { frames: at.len(), angle, deviation })
+                })
+            })
+            .collect(),
     });
     Report {
         grip,

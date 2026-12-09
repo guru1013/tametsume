@@ -503,7 +503,13 @@ pub fn closeups(clip: &Clip, frames: &[usize], labels: &[String]) -> Image {
         out.blit(&grip_view(clip, frame, View { yaw: 90.0, pitch: 10.0 }, 1.0, w, h), col * w, h * 2);
         let hit = clip.hits.iter().any(|&x| (x * FPS as f32).round() as usize == frame);
         let text = labels.get(col).cloned().unwrap_or_else(|| format!("F{frame}{}", if hit { " HIT" } else { "" }));
-        out.text(col * w + 6, 6, &text, 2, if hit { [255, 110, 110] } else { [220, 220, 230] });
+        // Two lines: the frame, then the phase and the grip.
+        let off = text.contains("GRIP") || text.contains("TUCK") || hit;
+        let colour = if off { [255, 110, 110] } else { [220, 220, 230] };
+        let words: Vec<&str> = text.split(' ').collect();
+        let cut = words.len().min(if words.get(2) == Some(&"HIT") { 3 } else { 2 });
+        out.text(col * w + 6, 6, &words[..cut].join(" "), 2, colour);
+        out.text(col * w + 6, 20, &words[cut..].join(" "), 2, colour);
         for y in 0..out.h {
             out.put(col * w, y, [70, 74, 92], 1.0);
         }

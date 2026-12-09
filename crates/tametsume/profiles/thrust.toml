@@ -1,0 +1,5 @@
+# A straight stab: no arc, so no swing plane to judge.
+base = "katana_cut"
+off = ["swing_scoop"]
+[basis]
+off = "research note: a thrust has no vertical criterion; judge it by flat_cut and the line [D]"
