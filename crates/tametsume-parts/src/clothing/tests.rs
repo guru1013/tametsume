@@ -792,3 +792,21 @@ fn cloth_debug() {
         }
     }
 }
+
+#[test]
+fn hem_ragged_fires_on_the_unevened_walk_and_the_shipped_hem_is_even() {
+    let (outfit, _) = skirt_swing();
+    let w = wearer("standard");
+    let walk = checks::poses().into_iter().find(|p| p.name == "walk").unwrap();
+    // As it was before the hem was evened: every other pleat corner lifted by the thigh turns it ragged.
+    let raw = motion::simulate_with(&outfit, &w, &walk, 30, 15, 45, false);
+    let raw = raw.iter().find(|s| outfit.garments[s.garment].kind == spec::Kind::Skirt).unwrap();
+    let (bad, worst, _, standing) = checks::walk_hem_rough(&outfit, raw).unwrap();
+    assert!(bad > 5 && worst > 2.0 * checks::HEM_RAGGED_MM && standing < 0.6, "{bad} {worst} {standing}");
+    // The shipped walk keeps its hem to a clean line, with no more bend than a thigh gives it.
+    let (_, sw) = skirt_swing();
+    let (bad, worst, _, _) = checks::walk_hem_rough(&outfit, &sw).unwrap();
+    assert!(bad == 0, "{bad} {worst}");
+    let v = verdict(&outfit, &w, &["walk"]);
+    assert!(!fired(&v, "hem_ragged"), "{:?}", v.issues.iter().map(|i| (&i.code, &i.message)).collect::<Vec<_>>());
+}

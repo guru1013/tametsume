@@ -51,6 +51,7 @@ Issues (error unless marked warning; each message says what to change):
   layer_poke           an inner garment lies against the outer one below the chest (within 1.5 mm or outside it): the two fight for the pixel
   flare_lost           a pleated skirt hangs with under 80 percent of the hem flare it was cut with (or collapses under 70 percent of it for over five frames of the walk): the pleats went slack
   hem_front_narrow     (warning) walking, a flared skirt seen from the front closes under 80 percent of its standing width-to-depth for over five frames: the legs push it into a tube
+  hem_ragged           walking, the front of a skirt's hem bends over 2 mm from corner to corner (second difference of its height along the hem) for over five frames: a ragged edge
   layer_order_motion   walking, a skirt comes out over the jacket or coat worn over it where they overlap: its top is not held to the hips
   peplum               a fitted shirt or jacket stands over 2.5 cm further from the body above its hem than at the waist
   layers_cross_posed   (warning) the same in a pose

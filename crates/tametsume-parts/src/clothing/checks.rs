@@ -308,9 +308,9 @@ pub struct Verdict {
 }
 
 /// Every code this harness can report; the guide lists each.
-pub const CODES: [&str; 21] = [
+pub const CODES: [&str; 22] = [
     "skin_through", "bare_skin", "skin_posed", "fold_pinch", "layers_cross", "layers_cross_posed", "open_seam", "tears", "hem_in_legs",
-    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen", "body_hidden", "layer_poke", "flare_lost", "peplum", "layer_order_motion", "hem_front_narrow",
+    "arm_in_cloth", "hidden", "covered_up", "too_many_triangles", "cloth_unstable", "cloth_frozen", "body_hidden", "layer_poke", "flare_lost", "peplum", "layer_order_motion", "hem_front_narrow", "hem_ragged",
 ];
 
 fn issue(level: &'static str, code: &'static str, message: String) -> Issue {
@@ -727,6 +727,16 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
                     ));
                 }
             }
+            if let Some((bad, worst, f, standing)) = walk_hem_rough(outfit, &sw) {
+                report.push(json!({ "garment": sw.garment + 1, "walk_hem_rough_mm": worst, "standing_hem_rough_mm": standing, "frames_ragged": bad }));
+                if bad > 5 {
+                    issues.push(issue(
+                        "error",
+                        "hem_ragged",
+                        format!("walking, the front of {}'s hem is ragged: its outline bends {:.1} mm from corner to corner (frame {}, {bad} frames over {:.1}; standing {:.1}); the hem needs more corners round it or a stiffer edge", label(outfit, sw.garment as u32), worst, f + 1, HEM_RAGGED_MM, standing),
+                    ));
+                }
+            }
             if sw.travelled < 0.004 {
                 issues.push(issue("warning", "cloth_frozen", format!("{} does not move when the body does: it is pinned or too stiff to swing", label(outfit, sw.garment as u32))));
             }
@@ -1077,6 +1087,62 @@ pub fn walk_front(outfit: &Outfit, sw: &super::motion::Swing) -> Option<(usize, 
         }
     }
     Some((bad, low.0, low.1, standing))
+}
+
+/// The most the front of a skirt's hem may bend from corner to corner (root mean square of the second
+/// difference of its height along the hem, in millimetres). Smooth cloth, a thigh lifting it, bends it
+/// about a millimetre; a pleat turned by a swinging leg lifts every other corner by several.
+pub const HEM_RAGGED_MM: f32 = 2.0;
+
+/// Walking: how ragged the hem's outline is from the front, frame by frame, in the hips' frame. The hem
+/// is the lowest corner at each heading round the skirt, taken in order from the front (-z), which is
+/// where the camera looks from. What is measured is how far each corner has moved up or down from where
+/// it stood, so a hem cut level, slanted or scalloped is not ragged at rest. Returns the frames over
+/// `HEM_RAGGED_MM`, the worst roughness in millimetres, its frame, and the roughness at the first frame.
+pub fn walk_hem_rough(outfit: &Outfit, sw: &super::motion::Swing) -> Option<(usize, f32, usize, f32)> {
+    // A pleated skirt's hem is one loop round the body; a divided skirt's is two.
+    if outfit.garments[sw.garment].kind != super::spec::Kind::Skirt || outfit.garments[sw.garment].pleats == 0 {
+        return None;
+    }
+    let angle = |i: usize| sw.rest[i].x.atan2(-sw.rest[i].z);
+    let bottom = sw.rest.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    // The lowest corner in each three degrees of heading, among those near the lowest edge.
+    let mut lowest: std::collections::BTreeMap<i32, usize> = Default::default();
+    for i in (0..sw.rest.len()).filter(|&i| sw.rest[i].y < bottom + 0.03) {
+        let a = angle(i);
+        if a.abs() < 1.75 {
+            let bin = (a.to_degrees() / 3.0).floor() as i32;
+            let e = lowest.entry(bin).or_insert(i);
+            if sw.rest[i].y < sw.rest[*e].y {
+                *e = i;
+            }
+        }
+    }
+    let front: Vec<usize> = lowest.into_values().collect();
+    if front.len() < 12 {
+        return None;
+    }
+    let rough = |at: &dyn Fn(usize) -> Vec3| -> f32 {
+        let d: Vec<f32> = front.iter().map(|&i| at(i).y - sw.rest[i].y).collect();
+        let sum: f32 = (1..d.len() - 1).map(|k| (d[k - 1] - 2.0 * d[k] + d[k + 1]).powi(2)).sum();
+        (sum / (d.len() - 2) as f32).sqrt() * 1000.0
+    };
+    let (mut bad, mut worst) = (0usize, (0.0f32, 0usize));
+    let mut first = 0.0;
+    for (f, frame) in sw.frames.iter().enumerate() {
+        let inv = sw.hips[f].inverse();
+        let r = rough(&|i| inv.transform_point3(frame[i]));
+        if f == 0 {
+            first = r;
+        }
+        if r > HEM_RAGGED_MM {
+            bad += 1;
+        }
+        if r > worst.0 {
+            worst = (r, f);
+        }
+    }
+    Some((bad, worst.0, worst.1, first))
 }
 
 /// For a fitted shirt, jacket or bodysuit: how far its cloth stands off the body at the chest and at

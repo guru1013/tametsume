@@ -109,6 +109,57 @@ fn closest_on_triangle(p: Vec3, t: [Vec3; 3]) -> (Vec3, [f32; 3]) {
 }
 
 pub fn simulate(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold: usize, kept: usize) -> Vec<Swing> {
+    simulate_with(outfit, wearer, pose, ramp, hold, kept, true)
+}
+
+/// How far up from its lowest edge a skirt's hem is kept smooth, and how much it is evened at the edge.
+const HEM_BAND: f32 = 0.05;
+const HEM_PASSES: usize = 3;
+
+/// The corners within `HEM_BAND` of the lowest edge, each with its neighbours in the same row (the
+/// ones beside it along the hem, not above or below) and how fully it is evened.
+fn hem_rows(rest: &[Vec3], indices: &[u32]) -> Vec<(usize, Vec<usize>, f32)> {
+    let bottom = rest.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    let mut near: Vec<Vec<usize>> = vec![Vec::new(); rest.len()];
+    for t in indices.chunks(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+            if (rest[a].y - rest[b].y).abs() < 0.006 && !near[a].contains(&b) {
+                near[a].push(b);
+                near[b].push(a);
+            }
+        }
+    }
+    (0..rest.len())
+        .filter(|&i| rest[i].y < bottom + HEM_BAND && !near[i].is_empty())
+        .map(|i| {
+            let t = ((bottom + HEM_BAND - rest[i].y) / HEM_BAND).clamp(0.0, 1.0);
+            (i, near[i].clone(), t * t * (3.0 - 2.0 * t))
+        })
+        .collect()
+}
+
+/// The hem's outline is made even: each corner's height goes part of the way to the mean of its
+/// neighbours along the hem. Pleats turned by a swinging thigh lift and drop alternate corners by
+/// a few millimetres each, which reads as a ragged edge, not as cloth. A corner moves only
+/// where it stays clear of the body.
+fn even_hem(rows: &[(usize, Vec<usize>, f32)], pos: &mut [Vec3], held: &[bool], body: &dyn Fn(Vec3) -> f32) {
+    for _ in 0..HEM_PASSES {
+        let before: Vec<f32> = pos.iter().map(|p| p.y).collect();
+        for (i, near, t) in rows {
+            if held[*i] {
+                continue;
+            }
+            let mean = near.iter().map(|&j| before[j]).sum::<f32>() / near.len() as f32;
+            let to = Vec3::new(pos[*i].x, before[*i] + (mean - before[*i]) * 0.5 * t, pos[*i].z);
+            if body(to) > 0.004 {
+                pos[*i] = to;
+            }
+        }
+    }
+}
+
+pub fn simulate_with(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold: usize, kept: usize, even: bool) -> Vec<Swing> {
     let Ok(rig) = Rig::new(wearer) else { return Vec::new() };
     let mut out = Vec::new();
     for g in 0..outfit.garments.len() {
@@ -157,6 +208,7 @@ pub fn simulate(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold
             }
             f
         };
+        let hem = if even && outfit.garments[g].kind == super::spec::Kind::Skirt { hem_rows(&rest, &indices) } else { Vec::new() };
         let mut cloth = Cloth::new(&rest, &rest, &indices, fab);
         for (i, &h) in held.iter().enumerate() {
             if h {
@@ -214,7 +266,11 @@ pub fn simulate(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize, hold
             }
             peak = peak.max(cloth.energy());
             if f % (total / kept.max(1)).max(1) == 0 || f + 1 == total {
-                frames.push(cloth.pos.clone());
+                let mut shown = cloth.pos.clone();
+                if !hem.is_empty() {
+                    even_hem(&hem, &mut shown, &held, &body);
+                }
+                frames.push(shown);
                 hips.push(m[bone("hips")]);
                 bones.push(m.clone());
             }
