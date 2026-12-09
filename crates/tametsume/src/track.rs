@@ -34,9 +34,18 @@ const GATHER: f32 = 5.0;
 const RELEASE: f32 = 4.0;
 /// How much stiffer (in frequency) a joint is on a pinned frame.
 const PIN_STIFF: f32 = 4.0;
-/// After a hit the springs loosen by this share of their frequency, over `LOOSE` frames.
-const RELAX: f32 = 0.3;
+/// After a hit the springs loosen by `[track] loosen` of their frequency, over this many frames.
 const LOOSE: f32 = 12.0;
+/// The pelvis on its legs: frequency (Hz) and damping of the knees' give, the most it sinks or
+/// rises (m) and tips (radians), and how much of the blow's momentum it takes per unit of
+/// `[track] root`.
+const ROOT_HZ: f32 = 3.5;
+const ROOT_ZETA: f32 = 0.4;
+const ROOT_SINK: f32 = 0.09;
+const ROOT_RISE: f32 = 0.015;
+const ROOT_TIP: f32 = 0.12;
+const ROOT_TAKE: f32 = 1.5;
+const ROOT_TIP_RATE: f32 = 2.5;
 /// Of the arms' and weapon's inertial load on the trunk, the part passed on. Anime keys stop
 /// a blade dead in one frame, which no body would; the whole of that reads as a lurch.
 const LOAD: f32 = 0.5;
@@ -223,8 +232,19 @@ pub struct Setup<'a> {
     pub gains: Track,
 }
 
-/// Simulated world rotation of each joint per frame, in the order of `JOINTS`.
-type Run = Vec<[Quat; JOINTS.len()]>;
+/// What the simulation did on one frame: each joint's world rotation, in the order of
+/// `JOINTS`, and how far the pelvis sank (m) and tipped (a turn about a level axis).
+#[derive(Clone, Copy)]
+struct Step {
+    q: [Quat; JOINTS.len()],
+    drop: f32,
+    tilt: Vec3,
+    /// How far each joint may stray, as a share of its `stray`: a softer spring is let go
+    /// further.
+    slack: [f32; JOINTS.len()],
+}
+
+type Run = Vec<Step>;
 
 /// Replace `frames` with what the tracked body does.
 pub fn apply(frames: &mut [Solved], setup: &Setup) {
@@ -237,6 +257,9 @@ pub fn apply(frames: &mut [Solved], setup: &Setup) {
     pins.extend(setup.fixed.iter().map(|&f| (f, false)));
     pins.push((0, false));
     pins.retain(|&(f, _)| f < frames.len());
+    // The pelvis is held by the same pins except the holds after the last blow: a held kick or
+    // zanshin is where the knees take the blow's weight.
+    let mut grounded = pins.clone();
     // A pose the keys hold still is held still: anime holds its gathered pose dead, so the
     // springs settle into it as they do into a hit, and the hold is exactly as compiled.
     for i in 1..frames.len() {
@@ -249,28 +272,47 @@ pub fn apply(frames: &mut [Solved], setup: &Setup) {
         if moved < STILL {
             pins.push((i - 1, false));
             pins.push((i, false));
+            if setup.hits.iter().any(|&(f, _)| f > i) {
+                grounded.push((i - 1, false));
+                grounded.push((i, false));
+            }
         }
     }
-    let run = simulate(&authored, setup, &pins);
+    let joints = simulate(&authored, setup, &pins);
+    let root = settle(&authored, setup, &grounded);
+    let slack = JOINTS.map(|j| match j.group {
+        Group::Trunk => (1.0 / setup.gains.trunk.max(0.01).sqrt()).clamp(1.0, 2.0),
+        Group::Head => (1.0 / setup.gains.head.max(0.01).sqrt()).clamp(1.0, 2.0),
+        Group::Arm => 1.0,
+    });
+    let run: Run = joints.into_iter().zip(root).map(|(q, (drop, tilt))| Step { q, drop, tilt, slack }).collect();
     let share = |i: usize| amount * (1.0 - pin_out(&pins, i));
-    // Where the simulation would take a hand on the weapon out of reach, or bend a joint further
-    // past its range or an arm deeper into the body than compiled, less of it is kept; and that
-    // share changes by at most a quarter a frame.
-    let mut cap: Vec<f32> = (0..frames.len())
-        .map(|i| {
-            let w = share(i);
-            if w <= 0.0 || fine(&authored[i], &run[i], setup, i, w) {
-                return 1.0;
-            }
-            let (mut lo, mut hi) = (0.0f32, 1.0f32);
-            for _ in 0..10 {
-                let mid = (lo + hi) * 0.5;
-                if fine(&authored[i], &run[i], setup, i, w * mid) { lo = mid } else { hi = mid }
-            }
-            lo
-        })
-        .collect();
-    ease(&mut cap);
+    let lowered = |i: usize| amount * (1.0 - pin_out(&grounded, i));
+    // How much of the simulation a frame can keep, found by halving: `ok(i, f)` says whether
+    // `f` of it is fine on frame `i`.
+    let most = |ok: &dyn Fn(usize, f32) -> bool| -> Vec<f32> {
+        let mut cap: Vec<f32> = (0..frames.len())
+            .map(|i| {
+                if ok(i, 1.0) {
+                    return 1.0;
+                }
+                let (mut lo, mut hi) = (0.0f32, 1.0f32);
+                for _ in 0..10 {
+                    let mid = (lo + hi) * 0.5;
+                    if ok(i, mid) { lo = mid } else { hi = mid }
+                }
+                lo
+            })
+            .collect();
+        ease(&mut cap);
+        cap
+    };
+    // The knees first, alone: where they would take a held hand out of reach, or bend a joint
+    // further past its range than compiled, the pelvis gives less. Then the trunk and arms over
+    // what the knees kept, by the same rules.
+    let mut sink = most(&|i, f| fine(&authored[i], &run[i], setup, i, (0.0, lowered(i) * f)));
+    gently(&mut sink);
+    let mut cap = most(&|i, f| fine(&authored[i], &run[i], setup, i, (share(i) * f, lowered(i) * sink[i])));
     // Over the whole clip: a joint that now jumps in one frame, or an elbow raised over a low
     // hand, where the compiled motion had none (or less), gives the simulation up around it.
     let ground = vec![true; frames.len()];
@@ -285,6 +327,18 @@ pub fn apply(frames: &mut [Solved], setup: &Setup) {
         all
     };
     let before = faults(&authored);
+    // A hand seen from the chest moves no further in one frame than the compiled clip's
+    // fastest: the trunk lagging under a hand that is held still can make it look to jump.
+    let steps = |f: &[Solved]| -> Vec<f32> {
+        let at = |x: &Solved, hand: Bone| {
+            let uc = Bone::UpperChest as usize;
+            x.rotation[uc].inverse() * (x.position[hand as usize] - x.position[uc])
+        };
+        (0..f.len())
+            .map(|i| if i == 0 { 0.0 } else { [Bone::LHand, Bone::RHand].map(|h| at(&f[i - 1], h).distance(at(&f[i], h))).into_iter().fold(0.0, f32::max) })
+            .collect()
+    };
+    let fastest = steps(&authored).into_iter().fold(0.0, f32::max);
     // Where the compiled motion itself jumps in a frame, that crossing is drawn: it is left as
     // it is, or the joints around it are judged as moving in ways they were not.
     let rot = || authored.iter().map(|x| &x.rotation[..crate::skeleton::BODY]);
@@ -294,25 +348,41 @@ pub fn apply(frames: &mut [Solved], setup: &Setup) {
         }
     }
     ease(&mut cap);
-    for _ in 0..8 {
+    for round in 0..10 {
         for (i, frame) in frames.iter_mut().enumerate() {
-            let w = share(i) * cap[i];
-            *frame = if w > 0.0 { compose(&authored[i], &run[i], setup, i, w) } else { authored[i].clone() };
+            let w = (share(i) * cap[i], lowered(i) * sink[i]);
+            *frame = if w.0 > 0.0 || w.1 > 0.0 { compose(&authored[i], &run[i], setup, i, w) } else { authored[i].clone() };
         }
         let worse: Vec<usize> = faults(frames)
             .into_iter()
             .filter(|v| before.iter().find(|u| u.joint == v.joint).is_none_or(|u| v.angle.abs() > u.angle.abs() + 0.1))
             .map(|v| v.frame)
+            .chain(steps(frames).into_iter().enumerate().filter(|&(_, d)| d > fastest + 0.002).map(|(i, _)| i))
             .collect();
         if worse.is_empty() {
             break;
         }
+        // The trunk and arms give way first; the knees only once that has not been enough.
         for f in worse {
-            for c in &mut cap[f.saturating_sub(2)..(f + 3).min(frames.len())] {
-                *c *= 0.5;
+            for i in f.saturating_sub(2)..(f + 3).min(frames.len()) {
+                cap[i] *= 0.5;
+                if round >= 4 {
+                    sink[i] *= 0.5;
+                }
             }
         }
         ease(&mut cap);
+        gently(&mut sink);
+    }
+}
+
+/// The pelvis's share changes by at most a tenth a frame: its weight shows when it jerks.
+fn gently(cap: &mut [f32]) {
+    for i in 1..cap.len() {
+        cap[i] = cap[i].min(cap[i - 1] + 0.1);
+    }
+    for i in (1..cap.len()).rev() {
+        cap[i - 1] = cap[i - 1].min(cap[i] + 0.1);
     }
 }
 
@@ -328,7 +398,7 @@ fn ease(cap: &mut [f32]) {
 
 /// Whether `w` of the simulation keeps the hands on the weapon within reach and asks no joint
 /// more than the compiled frame does.
-fn fine(authored: &Solved, run: &[Quat; JOINTS.len()], setup: &Setup, i: usize, w: f32) -> bool {
+fn fine(authored: &Solved, run: &Step, setup: &Setup, i: usize, w: (f32, f32)) -> bool {
     if !reaches(authored, run, setup, i, w) {
         return false;
     }
@@ -391,7 +461,7 @@ fn gains_of(j: &Joint, setup: &Setup, i: usize, x: f32) -> (f32, f32, f32) {
     (scale.max(0.01), scale.max(0.01), hold)
 }
 
-fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Run {
+fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<[Quat; JOINTS.len()]> {
     let skeleton = setup.skeleton;
     let n = frames.len();
     let fps = crate::compile::FPS as f32;
@@ -508,8 +578,8 @@ fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Run {
     let mut lag = [Vec3::ZERO; JOINTS.len()];
     let mut lag_speed = [Vec3::ZERO; JOINTS.len()];
     let mut felt = [Vec3::ZERO; JOINTS.len()];
-    let mut out: Run = Vec::with_capacity(n);
-    let record = |lag: &[Vec3; JOINTS.len()], i: usize, out: &mut Run| {
+    let mut out: Vec<[Quat; JOINTS.len()]> = Vec::with_capacity(n);
+    let record = |lag: &[Vec3; JOINTS.len()], i: usize, out: &mut Vec<[Quat; JOINTS.len()]>| {
         let mut row = [Quat::IDENTITY; JOINTS.len()];
         for (k, j) in JOINTS.iter().enumerate() {
             row[k] = (exp(lag[k]) * frames[i].rotation[j.bone]).normalize();
@@ -532,7 +602,7 @@ fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Run {
                 felt[k] += (wanted - felt[k]) * (smooth * h).min(1.0);
                 let (stiff, strong, hold) = gains_of(j, setup, i, x);
                 let blend = |a: f32, f: f32| if j.free == NONE { a } else { f + (a - f) * hold };
-                let hz = blend(j.hz, j.free[0]) * stiff.sqrt() * (1.0 + (PIN_STIFF - 1.0) * pin) * (1.0 - RELAX * loose * (1.0 - pin));
+                let hz = blend(j.hz, j.free[0]) * stiff.sqrt() * (1.0 + (PIN_STIFF - 1.0) * pin) * (1.0 - setup.gains.loosen.clamp(0.0, 0.9) * loose * (1.0 - pin));
                 let zeta = blend(j.zeta, j.free[1]);
                 let most = blend(j.torque, j.free[2]) * strong * (1.0 + 9.0 * pin);
                 let w = std::f32::consts::TAU * hz;
@@ -551,6 +621,127 @@ fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Run {
         record(&lag, i + 1, &mut out);
     }
     out
+}
+
+/// The pelvis on its knees: how far it sinks and tips each frame. Each blow pushes back on the
+/// body with the momentum of what lands it; the knees give under it and come back up, a lightly
+/// damped spring that the pins of the cancel, the last frame and the holds hold to nothing.
+fn settle(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<(f32, Vec3)> {
+    let n = frames.len();
+    let take = setup.gains.root.max(0.0);
+    let mut out = vec![(0.0, Vec3::ZERO); n];
+    if take <= 0.0 {
+        return out;
+    }
+    let fps = crate::compile::FPS as f32;
+    let h = 1.0 / (fps * SUBSTEPS as f32);
+    let body = setup.skeleton.volumes.map_or(55.0, |v| v.mass_kg);
+    let weapon = crate::physics::weapon_mass(setup.weapon);
+    let calm: Vec<(usize, bool)> = pins.iter().copied().filter(|&(_, hit)| !hit).collect();
+    // The velocity given to the pelvis at each hit: sinking, and tipping toward the blow.
+    let kicks: Vec<(usize, f32, Vec3)> = setup
+        .hits
+        .iter()
+        .filter(|&&(f, _)| f >= 1 && f < n)
+        .map(|&(f, strike)| {
+            let at = |s: &Solved| match strike {
+                Strike::Weapon if setup.weapon.kind != Kind::Empty => s.grip,
+                Strike::Weapon | Strike::RightHand => s.position[Bone::RHand as usize],
+                Strike::LeftHand => s.position[Bone::LHand as usize],
+                Strike::LeftFoot => s.position[Bone::LFoot as usize],
+                Strike::RightFoot => s.position[Bone::RFoot as usize],
+            };
+            // The blow at its fastest over the frames into it.
+            let v = (f.saturating_sub(4).max(1)..=f)
+                .map(|g| (at(&frames[g]) - at(&frames[g - 1])) * fps)
+                .fold(Vec3::ZERO, |a, b| if b.length() > a.length() { b } else { a });
+            // What lands the blow: an arm and what it holds, or a leg.
+            let mass = if strike.is_foot() { 0.16 * body } else { 0.05 * body + weapon };
+            let share = (mass / body) * take;
+            let level = Vec3::new(v.x, 0.0, v.z);
+            (f, ROOT_TAKE * share * v.length(), Vec3::Y.cross(level) * ROOT_TIP_RATE * share)
+        })
+        .collect();
+    let (mut d, mut dv, mut t, mut tv) = (0.0f32, 0.0f32, Vec3::ZERO, Vec3::ZERO);
+    for i in 0..n - 1 {
+        for &(f, sink, tip) in &kicks {
+            if f == i {
+                dv += sink;
+                tv += tip;
+            }
+        }
+        for sub in 0..SUBSTEPS {
+            let x = i as f32 + sub as f32 / SUBSTEPS as f32;
+            // A pin holds the pelvis to the compiled one and takes the bounce out of it.
+            let still = pinned(&calm, x);
+            let w = std::f32::consts::TAU * ROOT_HZ * (1.0 + (PIN_STIFF - 1.0) * still);
+            let zeta = ROOT_ZETA + (1.0 - ROOT_ZETA) * still;
+            let a = -w * w * d - 2.0 * zeta * w * dv;
+            dv += a * h;
+            d += dv * h;
+            let at = -w * w * t - 2.0 * zeta * w * tv;
+            tv += at * h;
+            t += tv * h;
+        }
+        // Softly within what the legs can give.
+        let most = if d >= 0.0 { ROOT_SINK } else { ROOT_RISE };
+        let tilt = angle(exp(t));
+        let tip = if tilt > 1e-6 { t * (ROOT_TIP * (tilt / ROOT_TIP).tanh() / tilt) } else { t };
+        out[i + 1] = (most * (d / most).tanh(), tip);
+    }
+    out
+}
+
+/// The frame with the pelvis sunk and tipped by `w` of the simulation: everything above it
+/// carried along, the legs solved again from the moved hips to the feet where they were.
+/// Returns the frame and the turn the upper body was carried by.
+fn rooted(authored: &Solved, run: &Step, skeleton: &Skeleton, w: f32) -> (Solved, Quat) {
+    let turn = exp(run.tilt * w);
+    let hips = Bone::Hips as usize;
+    let at = authored.position[hips];
+    let to = at - Vec3::Y * (run.drop * w);
+    if w <= 0.0 || (run.drop.abs() < 1e-6 && run.tilt.length() < 1e-6) {
+        return (authored.clone(), Quat::IDENTITY);
+    }
+    let mut out = authored.clone();
+    let legs = [Bone::LUpperLeg, Bone::LLowerLeg, Bone::LFoot, Bone::LToe, Bone::RUpperLeg, Bone::RLowerLeg, Bone::RFoot, Bone::RToe].map(|b| b as usize);
+    for b in 0..COUNT {
+        if legs.contains(&b) {
+            continue;
+        }
+        out.rotation[b] = (turn * authored.rotation[b]).normalize();
+        out.position[b] = to + turn * (authored.position[b] - at);
+    }
+    for [up, low, foot] in [[Bone::LUpperLeg, Bone::LLowerLeg, Bone::LFoot], [Bone::RUpperLeg, Bone::RLowerLeg, Bone::RFoot]].map(|l| l.map(|b| b as usize)) {
+        let hip = out.position[hips] + out.rotation[hips] * skeleton.offset(up);
+        let (base_hip, base_knee, base_ankle) = (authored.position[up], authored.position[low], authored.position[foot]);
+        let (a, b) = (skeleton.offset(low).length(), skeleton.offset(foot).length());
+        let to_ankle = base_ankle - hip;
+        let along = to_ankle.normalize_or(Vec3::NEG_Y);
+        let reach = to_ankle.length().clamp((a - b).abs() + 0.01, a + b - 0.001);
+        // The knee bends the way the compiled thigh's hinge faces (the leg's rest pole, -Z).
+        let hinge = authored.rotation[up] * Vec3::NEG_Z;
+        let bend = square(hinge, along).normalize_or(along.any_orthonormal_vector());
+        let cos = ((a * a + reach * reach - b * b) / (2.0 * a * reach)).clamp(-1.0, 1.0);
+        let sin = (1.0 - cos * cos).sqrt();
+        let knee = hip + along * (a * cos) + bend * (a * sin);
+        let ankle = hip + along * reach;
+        let base_along = (base_ankle - base_hip).normalize_or(along);
+        let pole_base = base_along.cross(square(hinge, base_along).normalize_or(base_along.any_orthonormal_vector()));
+        let pole_new = along.cross(bend);
+        out.rotation[up] = (carry(base_knee - base_hip, pole_base, knee - hip, pole_new, 1.0) * authored.rotation[up]).normalize();
+        out.rotation[low] = (carry(base_ankle - base_knee, pole_base, ankle - knee, pole_new, 1.0) * authored.rotation[low]).normalize();
+        out.position[up] = hip;
+        out.position[low] = knee;
+        out.position[foot] = ankle;
+    }
+    (out, turn)
+}
+
+/// Whether the legs still reach the feet from the moved hips.
+fn legs_reach(authored: &Solved, run: &Step, skeleton: &Skeleton, w: f32) -> bool {
+    let (moved, _) = rooted(authored, run, skeleton, w);
+    [Bone::LFoot, Bone::RFoot].into_iter().all(|f| moved.position[f as usize].distance(authored.position[f as usize]) < 1e-3)
 }
 
 fn bone_of(index: usize) -> Bone {
@@ -603,7 +794,7 @@ const PARENTS_SIM: [usize; 11] = [usize::MAX, 0, 1, 2, 3, usize::MAX, 5, 6, usiz
 
 /// Local turns of joints whose parent is not simulated, from the simulation: the spine against
 /// the compiled pelvis, an upper arm against its collarbone carried by the simulated chest.
-fn run_local(authored: &Solved, run: &[Quat; JOINTS.len()], k: usize) -> Quat {
+fn run_local(authored: &Solved, run: &Step, k: usize) -> Quat {
     let b = JOINTS[k].bone;
     let parent = PARENTS[b] as usize;
     let parent_world = if b == Bone::Spine as usize {
@@ -611,15 +802,20 @@ fn run_local(authored: &Solved, run: &[Quat; JOINTS.len()], k: usize) -> Quat {
     } else {
         // Collarbone carried by the simulated upper chest.
         let uc = Bone::UpperChest as usize;
-        run[2] * (authored.rotation[uc].inverse() * authored.rotation[parent])
+        run.q[2] * (authored.rotation[uc].inverse() * authored.rotation[parent])
     };
-    parent_world.inverse() * run[k]
+    parent_world.inverse() * run.q[k]
 }
 
 /// Whether, with `w` of the simulation, every hand held to the weapon is still within reach.
-fn reaches(authored: &Solved, run: &[Quat; JOINTS.len()], setup: &Setup, i: usize, w: f32) -> bool {
-    let rot = blend_all(authored, run, w);
-    let pos = positions(setup.skeleton, authored, &rot);
+fn reaches(authored: &Solved, run: &Step, setup: &Setup, i: usize, (w, wr): (f32, f32)) -> bool {
+    if !legs_reach(authored, run, setup.skeleton, wr) {
+        return false;
+    }
+    let (moved, turn) = rooted(authored, run, setup.skeleton, wr);
+    let carried = Step { q: run.q.map(|q| (turn * q).normalize()), ..*run };
+    let rot = blend_all(&moved, &carried, w);
+    let pos = positions(setup.skeleton, &moved, &rot);
     [(Bone::RUpperArm, Bone::RLowerArm, Bone::RHand, 1.0), (Bone::LUpperArm, Bone::LLowerArm, Bone::LHand, left_held(setup, i, i as f32))]
         .into_iter()
         .filter(|(_, _, _, hold)| *hold > 0.5)
@@ -632,8 +828,8 @@ fn reaches(authored: &Solved, run: &[Quat; JOINTS.len()], setup: &Setup, i: usiz
 
 /// The world rotations of the trunk, neck, head and arms with `w` of the simulation laid
 /// over the compiled frame, each joint kept softly within its stray.
-fn blend_all(authored: &Solved, run: &[Quat; JOINTS.len()], w: f32) -> [Quat; COUNT] {
-    let mut fixed = *run;
+fn blend_all(authored: &Solved, run: &Step, w: f32) -> [Quat; COUNT] {
+    let mut fixed = run.q;
     for (k, &p) in PARENTS_SIM.iter().enumerate() {
         if p == usize::MAX {
             // Re-express so that `blended` finds the right local turn: give it a world rotation
@@ -643,11 +839,11 @@ fn blend_all(authored: &Solved, run: &[Quat; JOINTS.len()], w: f32) -> [Quat; CO
             fixed[k] = authored.rotation[parent] * run_local(authored, run, k);
         }
     }
-    blended_with(authored, &fixed, w)
+    blended_with(authored, &fixed, &run.slack, w)
 }
 
 /// `blend_all` once each joint's simulated parent is known.
-fn blended_with(authored: &Solved, run: &[Quat; JOINTS.len()], w: f32) -> [Quat; COUNT] {
+fn blended_with(authored: &Solved, run: &[Quat; JOINTS.len()], slack: &[f32; JOINTS.len()], w: f32) -> [Quat; COUNT] {
     let mut rot = authored.rotation;
     for b in 1..=Bone::RHand as usize {
         let parent = PARENTS[b] as usize;
@@ -661,7 +857,7 @@ fn blended_with(authored: &Solved, run: &[Quat; JOINTS.len()], w: f32) -> [Quat;
                 let mixed = compiled.slerp(simulated, w);
                 let off = mixed * compiled.inverse();
                 let a = angle(off);
-                let most = JOINTS[k].stray.to_radians();
+                let most = (JOINTS[k].stray * slack[k]).to_radians();
                 if a > 1e-6 {
                     exp(rotvec(off) * (most * (a / most).tanh() / a)) * compiled
                 } else {
@@ -686,8 +882,12 @@ fn positions(skeleton: &Skeleton, authored: &Solved, rot: &[Quat; COUNT]) -> [Ve
 
 /// The frame with `w` of the simulation: trunk, neck and head from it, the arms solved again
 /// from where the trunk carried the shoulders to where the hands are held.
-fn compose(authored: &Solved, run: &[Quat; JOINTS.len()], setup: &Setup, i: usize, w: f32) -> Solved {
+fn compose(authored: &Solved, run: &Step, setup: &Setup, i: usize, (w, wr): (f32, f32)) -> Solved {
     let skeleton = setup.skeleton;
+    let held = authored;
+    let (moved, turn) = rooted(authored, run, skeleton, wr);
+    let carried = Step { q: run.q.map(|q| (turn * q).normalize()), ..*run };
+    let (authored, run) = (&moved, &carried);
     let sim = blend_all(authored, run, w);
     let pos = positions(skeleton, authored, &sim);
     let mut out = authored.clone();
@@ -714,7 +914,7 @@ fn compose(authored: &Solved, run: &[Quat; JOINTS.len()], setup: &Setup, i: usiz
         let (base_elbow, base_wrist) = (authored.position[low], authored.position[hand]);
         // Where the simulated arm puts the elbow and wrist, and where the wrist must be.
         let (elbow_sim, wrist_sim) = (pos[low], pos[hand]);
-        let wrist = wrist_sim.lerp(authored.position[hand], hold);
+        let wrist = wrist_sim.lerp(held.position[hand], hold);
         // A hand holding nothing hangs off its forearm as compiled: the wrist is too light for
         // the body's mass to say anything about it.
         let hand_seen = authored.rotation[low].inverse() * authored.rotation[hand];
@@ -751,7 +951,7 @@ fn compose(authored: &Solved, run: &[Quat; JOINTS.len()], setup: &Setup, i: usiz
         let lower = carry(base_wrist - base_elbow, pole_base, end - elbow, pole_new, strength) * base_low;
         // A free hand keeps the turn the simulation gave it on its forearm; a held one is where
         // it was compiled.
-        let hand_rot = (lower * hand_seen).slerp(authored.rotation[hand], hold).normalize();
+        let hand_rot = (lower * hand_seen).slerp(held.rotation[hand], hold).normalize();
         out.rotation[up] = upper.normalize();
         out.rotation[low] = lower.normalize();
         out.rotation[hand] = hand_rot;
@@ -759,11 +959,11 @@ fn compose(authored: &Solved, run: &[Quat; JOINTS.len()], setup: &Setup, i: usiz
         out.position[low] = elbow;
         out.position[hand] = end;
         // Fingers hang off the hand.
-        let turn = hand_rot * authored.rotation[hand].inverse();
+        let turn = hand_rot * held.rotation[hand].inverse();
         for f in crate::skeleton::BODY..COUNT {
             let parent_hand = if f < crate::skeleton::BODY + 15 { Bone::LHand } else { Bone::RHand } as usize;
             if parent_hand == hand {
-                out.rotation[f] = (turn * authored.rotation[f]).normalize();
+                out.rotation[f] = (turn * held.rotation[f]).normalize();
             }
         }
         for f in crate::skeleton::BODY..COUNT {
@@ -777,7 +977,7 @@ fn compose(authored: &Solved, run: &[Quat; JOINTS.len()], setup: &Setup, i: usiz
             let forearm = end - elbow;
             out.wrist_bend = forearm.angle_between(hand_rot * Vec3::X).to_degrees();
             if setup.weapon.kind != Kind::Empty {
-                let along = (authored.tip - authored.grip).normalize_or(Vec3::NEG_Z);
+                let along = (held.tip - held.grip).normalize_or(Vec3::NEG_Z);
                 out.grip_deg = forearm.angle_between(along).to_degrees();
             }
         }
@@ -842,5 +1042,24 @@ mod tests {
         let cancel = plain.cancel_frame().unwrap();
         assert!(plain.frames[cancel].rotation.iter().zip(&tracked.frames[cancel].rotation).all(|(a, b)| a.abs_diff_eq(*b, 1e-6) || a.abs_diff_eq(-*b, 1e-6)));
         assert!(moved > 2.0, "the trunk never moved off the compiled pose: {moved} degrees");
+    }
+
+    #[test]
+    fn the_knees_give_under_a_blow_and_the_feet_stay_planted() {
+        let (plain, tracked) = (compiled("back_kick", None), compiled("back_kick", Some(1.0)));
+        let hit = (plain.hits[0] * crate::compile::FPS as f32).round() as usize;
+        let hips = Bone::Hips as usize;
+        let mut sank = 0.0f32;
+        for (i, (a, b)) in plain.frames.iter().zip(&tracked.frames).enumerate() {
+            for foot in [Bone::LFoot, Bone::RFoot, Bone::LToe, Bone::RToe].map(|f| f as usize) {
+                assert!(a.position[foot].distance(b.position[foot]) < 1e-3, "frame {i}: a foot moved");
+            }
+            let down = a.position[hips].y - b.position[hips].y;
+            if i <= hit {
+                assert!(down.abs() < 1e-6, "frame {i}: the pelvis moved before the blow");
+            }
+            sank = sank.max(down);
+        }
+        assert!(sank > 0.03, "the knees did not give: {sank} m");
     }
 }

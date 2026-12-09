@@ -3,7 +3,7 @@
 //! Compiles one motion at each `[feel] track` value given and writes, for each, the game-camera
 //! picture of every frame (`<track>/NNNN.png`) and the angles that show lag and overshoot
 //! (`<track>.csv`: per frame, the chest's turn against the pelvis, the head's against the chest,
-//! and both elbows' bend, in degrees).
+//! both elbows' and knees' bend, in degrees, and the pelvis's height in metres).
 
 use glam::{Quat, Vec3};
 use std::path::Path;
@@ -21,7 +21,7 @@ fn main() -> Result<(), String> {
         let clip = tametsume::load(Path::new(motion), &skeleton, &[("track".into(), value)])?.clip;
         let dir = Path::new(out).join(track);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let mut csv = String::from("frame,t,chest_twist,chest_bend,head_turn,right_elbow,left_elbow,hit\n");
+        let mut csv = String::from("frame,t,chest_twist,chest_bend,head_turn,right_elbow,left_elbow,hips_y,right_knee,left_knee,hit\n");
         let hits: Vec<usize> = clip.hits.iter().map(|t| (t * 60.0).round() as usize).collect();
         for (i, f) in clip.frames.iter().enumerate() {
             render(&clip, i, GAME, 240, 240).save(&dir.join(format!("{i:04}.png")))?;
@@ -41,13 +41,16 @@ fn main() -> Result<(), String> {
                 (p[low as usize] - p[up as usize]).angle_between(p[hand as usize] - p[low as usize]).to_degrees()
             };
             csv += &format!(
-                "{i},{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{}\n",
+                "{i},{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.3},{:.3},{}\n",
                 i as f32 / 60.0,
                 twist(chest, Vec3::Y),
                 bend,
                 twist(head, Vec3::Y),
                 elbow(Bone::RUpperArm, Bone::RLowerArm, Bone::RHand),
                 elbow(Bone::LUpperArm, Bone::LLowerArm, Bone::LHand),
+                f.position[Bone::Hips as usize].y,
+                elbow(Bone::RUpperLeg, Bone::RLowerLeg, Bone::RFoot),
+                elbow(Bone::LUpperLeg, Bone::LLowerLeg, Bone::LFoot),
                 hits.contains(&i) as u8,
             );
         }

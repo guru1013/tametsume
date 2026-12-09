@@ -465,11 +465,18 @@ pub struct Track {
     pub arms: f32,
     /// An arm holding nothing.
     pub free: f32,
+    /// How much the springs loosen in the follow-through after a hit, 0..0.9 of their
+    /// frequency, so the weight carries through.
+    pub loosen: f32,
+    /// How much of each blow's push the knees take: the pelvis sinks and tips into the blow
+    /// after the hit and comes back up, the feet staying where they were. 0 keeps the pelvis
+    /// as compiled.
+    pub root: f32,
 }
 
 impl Default for Track {
     fn default() -> Self {
-        Self { trunk: 1.0, head: 1.0, arms: 1.0, free: 1.0 }
+        Self { trunk: 0.35, head: 1.0, arms: 1.0, free: 1.0, loosen: 0.6, root: 2.0 }
     }
 }
 

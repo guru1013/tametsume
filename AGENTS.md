@@ -178,8 +178,8 @@ the motion intends; the simulation takes away what the body cannot do.
 
 For a body that reads as having mass without giving up anime timing, add `[feel] track = 1`
 (docs/motion-file.md): the trunk, head and a free arm lag, overshoot and settle as jointed masses
-on springs, while the pelvis, feet, the hands on the weapon, every hit and every held pose stay
-exactly as compiled. Write the poses as before; compare the clip with `track = 0` at the same
+on springs, the knees give under each blow and come back up, while the feet, the hands on the
+weapon, every hit and every held pose stay exactly as compiled. Write the poses as before; compare the clip with `track = 0` at the same
 frames. If it reads floaty or mushy, lower it or stiffen a part in `[track]`.
 
 ## The face
