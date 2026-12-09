@@ -1086,6 +1086,65 @@ fn the_drawn_edge_of_a_curved_blade_is_its_convex_side() {
     assert!(tip.distance(rig.joints[body::R_HAND]) > 0.9);
 }
 
+#[test]
+fn a_character_never_carries_the_weapons_frame_arrows() {
+    // `show_frame` puts the point, edge and flat arrows into the weapon part's own model; the
+    // character built from it is drawn in the game, so they stay out of it.
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/weapon/long_katana.toml")).unwrap();
+    let shown = crate::make_part(&text.replacen("[weapon]", "[weapon]\nshow_frame = true", 1), "standard").unwrap();
+    assert!(shown.2.pieces.iter().any(|p| p.name.starts_with("frame_")), "the part's own model has them");
+    let count = |rig: &Rig| rig.surfaces.iter().filter(|s| s.name.starts_with("weapon_")).map(|s| s.positions.len()).sum::<usize>();
+    let plain = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
+    let with = build_rig_with(&spec("standard"), vec![shown], 0.012).unwrap();
+    assert_eq!(count(&with), count(&plain));
+    assert!(with.surfaces.iter().all(|s| !s.name.contains("frame_")));
+}
+
+#[test]
+fn a_piece_written_twice_beside_itself_is_found_and_repeats_are_not() {
+    // A ghost blade 4 cm off the real one. Fingers side by side, the two faces of a sheet and
+    // bands spaced along a scabbard are copies too, and are not reported.
+    let rig = build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap();
+    let mut loaded = through_file(&rig, "doubled");
+    assert!(!codes(&check::at_rest(&loaded)).contains(&"doubled_mesh"), "{:?}", errors(&check::at_rest(&loaded)));
+    let w = loaded.meshes.iter().position(|m| m.name.contains("_blade_blade")).unwrap();
+    let m = &mut loaded.meshes[w];
+    let n = m.positions.len() as u32;
+    let copy: Vec<Vec3> = m.positions.iter().map(|p| *p + vec3(0.0, 0.04, 0.0)).collect();
+    m.positions.extend(copy);
+    m.normals.extend(m.normals.clone());
+    m.uvs.extend(m.uvs.clone());
+    m.joints.extend(m.joints.clone());
+    m.weights.extend(m.weights.clone());
+    let more: Vec<u32> = m.indices.iter().map(|i| i + n).collect();
+    m.indices.extend(more);
+    let issues = check::at_rest(&loaded);
+    assert!(issues.iter().any(|i| i.code == "doubled_mesh" && i.message.contains("_blade_blade")), "{:?}", errors(&issues));
+}
+
+#[test]
+fn the_worn_scabbard_and_the_held_grip_stay_out_of_the_body_with_the_arms_down() {
+    // The scabbard was fitted to the mannequin with its hand hanging at the hip, which hid the
+    // hip: its mouth band sank 15 mm into this body. And with straight fingers round it, the
+    // grip in the hand was called a clash.
+    let rig = build_rig_with(&spec("standard"), vec![crate::make_part(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/weapon/katana.toml")).unwrap(), "standard").unwrap()], 0.012).unwrap();
+    let loaded = through_file(&rig, "arms_down");
+    let frames: Vec<Vec<(usize, Quat)>> = (0..30)
+        .map(|f| {
+            let k = (f as f32 / 29.0) * 72f32.to_radians();
+            let mut t = left_arm(Quat::from_rotation_z(k));
+            t.extend([body::R_UPPER_ARM, body::R_LOWER_ARM, body::R_HAND].map(|b| (b, Quat::from_rotation_z(-k))));
+            t.extend((0..15).map(|i| (body::finger(1, i / 3, i % 3), Quat::from_rotation_z(-k))));
+            t
+        })
+        .collect();
+    let refs: Vec<&[(usize, Quat)]> = frames.iter().map(|f| &f[..]).collect();
+    let clip = clip_of(&loaded, &refs);
+    let (issues, table) = check::clash(&loaded, &loaded.rest().unwrap(), &clip);
+    let weapon: Vec<_> = issues.iter().filter(|i| i.message.contains("`weapon_")).map(|i| &i.message).collect();
+    assert!(weapon.is_empty(), "{weapon:?} {table}");
+}
+
 // ---- The scabbard -----------------------------------------------------------------------------
 
 #[test]

@@ -61,7 +61,9 @@ Issues (error unless noted):
   collapse        a joint's skin shrinks toward its centre once posed (shoulders, elbows, hips, knees, neck);
                   or folds over itself across one edge at a shoulder or hip; or the arms drag the chest's skin
   crotch_contour  seen from the front, the gap between the thighs has a step or a kink, not one clean arch or V
-  part_clash      (warning for hair) a part's vertices are inside the posed body deeper than 10 mm
+  doubled_mesh    a piece is written twice, the copy wound the same way and overlapping it: a ghost beside it
+  part_clash      (warning for hair) a part's vertices are inside the posed body deeper than 10 mm; a held
+                  weapon's vertices within the closing hand are its grip, not a clash
   crotch_height   (warning) the crotch is outside 0.48 to 0.55 of the height; the preset's legs set it
   fk_mismatch     posing the file does not put the right wrist where the clip says
   edge_mount      the weapon's drawn edge (a curved blade's convex side) faces more than 10 degrees from
@@ -69,7 +71,8 @@ Issues (error unless noted):
   part            a part built with errors
 
 A weapon is mounted in the hand by the first clip's `grip`. A scabbard hangs from a bone of its
-own (`J_Sec_L_Scabbard`, a VRM spring bone kept off the legs by colliders); the sheets, the film
+own (`J_Sec_L_Scabbard`, a VRM spring bone kept off the legs by colliders), pushed out until it
+clears this body's hip; the sheets, the film
 and the checks swing it the way a game would. The report's `swinging` gives each clip's widest
 swing, its nearest pass to the legs and its lowest end; `weapon_edge` the drawn edge against
 the clip's and against the tip's travel at each hit.
@@ -610,12 +613,32 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
         }
         // A scabbard gets a bone of its own at its mouth, so it can swing from the belt or cords.
         let mut hung: Vec<usize> = Vec::new();
+        // Each worn unit's sideways push off the hip: the part was fitted to the mannequin, whose
+        // hanging hand hides the hip from it, so its bands and mouth can sink into this body.
+        let mut off_hip = [Vec3::ZERO; 2];
+        if kind == "weapon" {
+            let body = &rig.surfaces[0];
+            let grid = check::BodyGrid::new(&body.positions, &body.indices);
+            for (unit, end) in ["_worn", "_worn2"].into_iter().enumerate() {
+                let points: Vec<Vec3> = part.pieces.iter().filter(|p| p.name.ends_with(end)).flat_map(|p| to_t_pose(p, &wearer, &rig.joints).0).collect();
+                let Some(side) = points.first().map(|p| p.x.signum()) else { continue };
+                for _ in 0..40 {
+                    let deepest = points.iter().map(|&p| p + off_hip[unit]).filter(|&p| grid.inside(p)).map(|p| grid.depth(p)).fold(0.0f32, f32::max);
+                    if deepest == 0.0 {
+                        break;
+                    }
+                    off_hip[unit].x += side * (deepest + 0.004).min(0.02);
+                }
+            }
+        }
         if kind == "weapon" {
             let shift = rig.joints[body::HIPS] - wearer.joint("hips").unwrap_or(rig.joints[body::HIPS]);
             let point = |v: &Value| -> Option<Vec3> { Some(Vec3::new(v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32) + shift) };
             for s in part.meta["scabbards"].as_array().into_iter().flatten() {
                 let (Some(at), Some(end)) = (point(&s["mouth"]), point(&s["end"])) else { continue };
                 let unit = s["unit"].as_u64().unwrap_or(0);
+                let push = off_hip[(unit as usize).min(1)];
+                let (at, end) = (at + push, end + push);
                 let side = if at.x < 0.0 { "L" } else { "R" };
                 let name = format!("J_Sec_{side}_Scabbard{}", if unit == 0 { String::new() } else { (unit + 1).to_string() });
                 hung.push(rig.extra.len());
@@ -625,9 +648,13 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
                 rig.colliders = swing::leg_colliders(&rig.joints, &rig.surfaces[0]);
             }
         }
-        for piece in part.pieces.iter().filter(|p| !p.indices.is_empty()) {
+        // A weapon's frame arrows (`show_frame`) are for its own sheet and model, never a character's.
+        for piece in part.pieces.iter().filter(|p| !p.indices.is_empty() && !p.name.starts_with("frame_")) {
             let (mut positions, mut normals, mut skin) = to_t_pose(piece, &wearer, &rig.joints);
             let worn = if piece.name.ends_with("_worn") { Some(0) } else if piece.name.ends_with("_worn2") { Some(1) } else { None };
+            if let Some(u) = worn {
+                positions.iter_mut().for_each(|p| *p += off_hip[u]);
+            }
             if let Some(&extra) = worn.and_then(|u| hung.get(u)) {
                 skin.iter_mut().for_each(|w| *w = [((COUNT + extra) as u8, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
             }

@@ -256,6 +256,95 @@ pub fn loose_skin(l: &Loaded) -> Vec<Issue> {
     ))]
 }
 
+/// A piece written twice, the copy shifted by less than half its own size: a ghost of it shows
+/// beside it (a second blade a few centimetres off the real one), or the two flicker where they
+/// overlap. Repeats spaced further apart (bands, rivets, wraps) are a design, not a copy.
+pub fn doubled(l: &Loaded) -> Vec<Issue> {
+    // Each mesh's connected pieces: (mesh, vertices in order, triangles in the piece's own
+    // numbering, each turned to start at its least corner and the list sorted).
+    let mut pieces: Vec<(usize, Vec<usize>, Vec<[u32; 3]>)> = Vec::new();
+    for (mi, m) in l.meshes.iter().enumerate() {
+        let n = m.positions.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn root(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                p[i] = p[p[i]];
+                i = p[i];
+            }
+            i
+        }
+        for t in m.indices.chunks_exact(3) {
+            let a = root(&mut parent, t[0] as usize);
+            for &v in &t[1..] {
+                let b = root(&mut parent, v as usize);
+                parent[b] = a;
+            }
+        }
+        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+        for i in 0..n {
+            let r = root(&mut parent, i);
+            groups.entry(r).or_default().push(i);
+        }
+        let mut local = vec![0u32; n];
+        for verts in groups.values() {
+            for (k, &v) in verts.iter().enumerate() {
+                local[v] = k as u32;
+            }
+        }
+        let mut tris: std::collections::HashMap<usize, Vec<[u32; 3]>> = Default::default();
+        for t in m.indices.chunks_exact(3) {
+            let c = [local[t[0] as usize], local[t[1] as usize], local[t[2] as usize]];
+            let first = (0..3).min_by_key(|&k| c[k]).unwrap();
+            tris.entry(root(&mut parent, t[0] as usize)).or_default().push([c[first], c[(first + 1) % 3], c[(first + 2) % 3]]);
+        }
+        for (r, verts) in groups {
+            let mut t = tris.remove(&r).unwrap_or_default();
+            t.sort_unstable();
+            pieces.push((mi, verts, t));
+        }
+    }
+    let size = |mi: usize, v: &[usize]| {
+        let ps = &l.meshes[mi].positions;
+        let (lo, hi) = v.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), &i| (lo.min(ps[i]), hi.max(ps[i])));
+        (hi - lo).length()
+    };
+    let mut by_shape: std::collections::HashMap<(usize, usize), Vec<usize>> = Default::default();
+    for (k, (mi, v, t)) in pieces.iter().enumerate() {
+        if !t.is_empty() && v.len() >= 8 && size(*mi, v) >= 0.03 {
+            by_shape.entry((v.len(), t.len())).or_default().push(k);
+        }
+    }
+    let mut found: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for group in by_shape.values() {
+        for (x, &a) in group.iter().enumerate() {
+            for &b in &group[x + 1..] {
+                let ((ma, va, ta), (mb, vb, tb)) = (&pieces[a], &pieces[b]);
+                // Wound the same way: the inner face of a sheet with thickness is wound the other.
+                if ta != tb {
+                    continue;
+                }
+                let (pa, pb) = (&l.meshes[*ma].positions, &l.meshes[*mb].positions);
+                let shift = pb[vb[0]] - pa[va[0]];
+                if !va.iter().zip(vb).all(|(&i, &j)| (pb[j] - pa[i] - shift).length() < 0.001) {
+                    continue;
+                }
+                // The copy overlaps where the piece itself lies along the shift: fingers side by
+                // side, or the two faces of a thin sheet, do not.
+                let dir = shift.normalize_or_zero();
+                let (lo, hi) = va.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &i| (lo.min(pa[i].dot(dir)), hi.max(pa[i].dot(dir))));
+                let extent = size(*ma, va);
+                if shift.length() < 0.5 * extent && shift.length() < hi - lo && seen.insert((*ma, *mb)) {
+                    let names = if ma == mb { format!("`{}`", l.meshes[*ma].name) } else { format!("`{}` and `{}`", l.meshes[*ma].name, l.meshes[*mb].name) };
+                    found.push(format!("{names}: a {:.0} cm piece is there twice, {:.0} mm apart", extent * 100.0, shift.length() * 1000.0));
+                }
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().map(|f| error("doubled_mesh", format!("{f}; a copy of a piece shows as a ghost beside it or flickers through it. Write it once"))).collect()
+}
+
 /// Is `p` inside the closed mesh `tris`: an odd number of crossings of a ray going up.
 fn inside(p: Vec3, tris: &[[Vec3; 3]]) -> bool {
     let d = Vec3::new(0.0123, 1.0, 0.0071).normalize();
@@ -287,7 +376,7 @@ fn inside(p: Vec3, tris: &[[Vec3; 3]]) -> bool {
 
 /// The body's triangles hung on a grid over the ground plane, so a vertical ray meets only the
 /// few above or below it, and its vertices on a grid for the nearest.
-struct BodyGrid {
+pub(crate) struct BodyGrid {
     cell: f32,
     tris: Vec<[Vec3; 3]>,
     columns: std::collections::HashMap<(i32, i32), Vec<u32>>,
@@ -296,7 +385,7 @@ struct BodyGrid {
 }
 
 impl BodyGrid {
-    fn new(positions: &[Vec3], indices: &[u32]) -> BodyGrid {
+    pub(crate) fn new(positions: &[Vec3], indices: &[u32]) -> BodyGrid {
         let cell = 0.03;
         let tris: Vec<[Vec3; 3]> = indices.chunks(3).map(|t| [positions[t[0] as usize], positions[t[1] as usize], positions[t[2] as usize]]).collect();
         let at = |v: f32| (v / cell).floor() as i32;
@@ -317,7 +406,7 @@ impl BodyGrid {
         BodyGrid { cell, tris, columns, points: positions.to_vec(), nearby }
     }
 
-    fn inside(&self, p: Vec3) -> bool {
+    pub(crate) fn inside(&self, p: Vec3) -> bool {
         let key = ((p.x / self.cell).floor() as i32, (p.z / self.cell).floor() as i32);
         let Some(list) = self.columns.get(&key) else { return false };
         let tris: Vec<[Vec3; 3]> = list.iter().map(|&n| self.tris[n as usize]).collect();
@@ -325,7 +414,7 @@ impl BodyGrid {
     }
 
     /// Distance to the nearest body vertex: how deep a point inside is, to within a vertex spacing.
-    fn depth(&self, p: Vec3) -> f32 {
+    pub(crate) fn depth(&self, p: Vec3) -> f32 {
         let at = |v: f32| (v / self.cell).floor() as i32;
         let mut best = f32::MAX;
         for ring in 1..=4 {
@@ -365,9 +454,19 @@ pub fn clash(l: &Loaded, rest: &[Vec3; COUNT], clip: &Clip) -> (Vec<Issue>, Valu
         let grid = BodyGrid::new(&placed, &body.indices);
         let all = super::pose::posed_meshes(l, rest, &pose, &track, frame);
         let posed: Vec<&Vec<Vec3>> = l.meshes.iter().zip(&all).filter(|(m, _)| PART_KINDS.iter().any(|k| m.name.starts_with(k))).map(|(_, p)| &p.0).collect();
-        for (slot, at) in worst.iter_mut().zip(posed) {
+        // A held weapon lies in the closing hand: its grip inside the fingers is the grip, not a clash.
+        let hands = [(body::L_HAND, body::finger(0, 2, 2)), (body::R_HAND, body::finger(1, 2, 2))].map(|(a, b)| (pose.position[a], pose.position[b]));
+        let in_hand = |p: Vec3| hands.iter().any(|&(a, b)| {
+            let t = (p - a).dot(b - a) / (b - a).length_squared().max(1e-6);
+            p.distance(a + (b - a) * t.clamp(0.0, 1.0)) < 0.05
+        });
+        for ((slot, at), part) in worst.iter_mut().zip(posed).zip(&parts) {
+            let held = part.name.starts_with("weapon_") && part.swing.is_none() && !part.name.contains("_worn");
             let (mut count, mut deepest) = (0usize, 0.0f32);
             for &p in at {
+                if held && in_hand(p) {
+                    continue;
+                }
                 if grid.inside(p) {
                     let depth = grid.depth(p);
                     if depth > CLASH_DEPTH {
@@ -444,6 +543,7 @@ pub fn at_rest(l: &Loaded) -> Vec<Issue> {
     issues.extend(weights(l));
     issues.extend(cracks(l));
     issues.extend(loose_skin(l));
+    issues.extend(doubled(l));
     if issues.iter().all(|i| i.code != "missing_bone") {
         issues.extend(neck_gap(l, None, "at rest"));
     }

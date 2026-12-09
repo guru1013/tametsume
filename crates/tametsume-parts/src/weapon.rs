@@ -25,7 +25,7 @@ origin, the blade or barrel runs along -Z, the edge faces down) and described fo
     game_height = 150     # pixels the character is tall in the game, for `thin_part`
     two_handed = true     # a second hand on the grip at `gap`; not for daggers
     show_frame = false    # also put the point (red), edge (green) and flat (blue) arrows into the
-                          # model; the sheet always draws them
+                          # part's model (never a character's); the sheet always draws them
     [weapon.blade]        # length width thickness curve taper profile edges tip tip_length fuller
     [weapon.guard]        # style span thickness            (none disc square cross wing crescent)
     [weapon.grip]         # length radius wrap wraps gap lean  (wrap: bands diamonds none)
