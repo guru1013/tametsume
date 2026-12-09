@@ -310,6 +310,8 @@ pub fn root_ramp(at: f32) -> f32 {
 pub const NEIGHBOUR: f32 = 0.1;
 /// A tie lets the neighbours drift to this many times their rest distance, then pulls.
 pub const TIE_SLACK: f32 = 1.3;
+/// How many turns ties and contact take each step.
+const TIE_ROUNDS: usize = 3;
 /// The fastest a joint may move relative to the head, metres a second on the reference head.
 pub const SPEED_LIMIT: f32 = 3.5;
 
@@ -467,26 +469,30 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
                     now[k][i] = next;
                 }
             }
-            // Soft ties between neighbours: a lock may not drift off its neighbour. Contact is
-            // given the last word again afterwards, so a tie never drags hair into the body.
-            for link in &rig.links {
-                let (pa, pb) = (now[link.a][link.i], now[link.b][link.i]);
-                let d = pa.distance(pb);
-                let limit = link.rest.max(0.02 * rig.scale) * TIE_SLACK;
-                if d > limit {
-                    let pull = (pb - pa).normalize_or(Vec3::X) * ((d - limit) * 0.5);
-                    for (k, sign) in [(link.a, 1.0), (link.b, -1.0)] {
-                        let moved = now[k][link.i] + pull * sign;
-                        let root = now[k][link.i - 1];
-                        now[k][link.i] = contact(moved, root, link.i, rig.chains[k].hit, &capsules);
+            // Ties and contact take turns: contact over a body part can fan two tied locks
+            // apart, and the tie gets to pull them back while they stay out of it.
+            for _ in 0..TIE_ROUNDS {
+                // Soft ties between neighbours: a lock may not drift off its neighbour. Contact is
+                // given the last word again afterwards, so a tie never drags hair into the body.
+                for link in &rig.links {
+                    let (pa, pb) = (now[link.a][link.i], now[link.b][link.i]);
+                    let d = pa.distance(pb);
+                    let limit = link.rest.max(0.02 * rig.scale) * TIE_SLACK;
+                    if d > limit {
+                        let pull = (pb - pa).normalize_or(Vec3::X) * ((d - limit) * 0.5);
+                        for (k, sign) in [(link.a, 1.0), (link.b, -1.0)] {
+                            let moved = now[k][link.i] + pull * sign;
+                            let root = now[k][link.i - 1];
+                            now[k][link.i] = contact(moved, root, link.i, rig.chains[k].hit, &capsules);
+                        }
                     }
                 }
-            }
-            // Contact has the last word, root to tip: a tie that moved a joint may have swung the
-            // stretch below it into the body.
-            for (k, chain) in rig.chains.iter().enumerate() {
-                for i in 2..chain.joints.len() {
-                    now[k][i] = contact(now[k][i], now[k][i - 1], i, chain.hit, &capsules);
+                // Contact has the last word, root to tip: a tie that moved a joint may have swung the
+                // stretch below it into the body.
+                for (k, chain) in rig.chains.iter().enumerate() {
+                    for i in 2..chain.joints.len() {
+                        now[k][i] = contact(now[k][i], now[k][i - 1], i, chain.hit, &capsules);
+                    }
                 }
             }
             previous = h;
