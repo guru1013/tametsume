@@ -598,8 +598,9 @@ pub(crate) fn accents(clip: &Clip) -> Vec<serde_json::Value> {
                 // e^(-t/decay) * sin(2 pi hz t), from the hit; the first `stop` seconds play
                 // while the game holds the hit-stop.
                 "shake": { "direction": out(dir), "amplitude_m": r(0.02 * strength), "hz": 30.0, "decay_s": r(0.06 + 0.4 * stop) },
-                // A white flash or impact frame on the hit, for the frames of the hit-stop.
-                "flash": { "frame": i, "frames": ((stop * FPS as f32).round() as u32).max(2) },
+                // A white flash or impact frame on the hit: 2 frames for a light blow, 3 heavy, 4
+                // a finisher, a quarter of the hit-stop, so the rest of the stop shows the pose.
+                "flash": { "frame": i, "frames": ((stop * FPS as f32 / 4.0).round() as u32).clamp(2, 4) },
                 // Spring bones and cloth: hold them for the hit-stop, then give them this velocity
                 // (m/s), what the body's stop throws them with; `parts` gives it per thing that
                 // hangs (hair, cloth, scabbard), each with the speed of where it hangs from.
