@@ -368,8 +368,14 @@ fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
 }
 
 pub fn render(clip: &Clip, frame: usize, view: View, w: usize, h: usize) -> Image {
+    render_shaken(clip, frame, view, w, h, Vec3::ZERO)
+}
+
+/// `render` with the camera moved by `shake` (metres, world space), as a game shakes it.
+fn render_shaken(clip: &Clip, frame: usize, view: View, w: usize, h: usize, shake: Vec3) -> Image {
     let mut img = Image::new(w * 2, h * 2);
-    let camera = framing(clip, view, w * 2, h * 2);
+    let mut camera = framing(clip, view, w * 2, h * 2);
+    camera.look += shake;
     // Floor grid, 25 cm.
     for i in -6..=6 {
         let k = i as f32 * 0.25;
@@ -617,28 +623,63 @@ pub fn closeups(clip: &Clip, frames: &[usize], labels: &[String]) -> Image {
 
 /// One frame from the three-quarter and side views, side by side.
 pub fn moment(clip: &Clip, frame: usize) -> Image {
+    moment_played(clip, frame, Vec3::ZERO, 0.0)
+}
+
+/// `moment` as the game plays it: the game camera shaken by `shake` and washed white by `flash`
+/// (0 to 1).
+fn moment_played(clip: &Clip, frame: usize, shake: Vec3, flash: f32) -> Image {
     let (w, h) = (480, 600);
     let mut out = Image::new(w * 3, h);
     // Timing reads where the player sees it: the game camera first.
-    out.blit(&render(clip, frame, GAME, w, h), 0, 0);
+    let mut game = render_shaken(clip, frame, GAME, w, h, shake);
+    if flash > 0.0 {
+        for v in &mut game.rgb {
+            *v = (*v as f32 + (255.0 - *v as f32) * flash) as u8;
+        }
+    }
+    out.blit(&game, 0, 0);
     out.blit(&render(clip, frame, THREE_QUARTER, w, h), w, 0);
     out.blit(&render(clip, frame, SIDE, w, h), w * 2, 0);
     out
 }
 
-/// Game camera, three-quarter and side, one PNG per frame, for encoding to video.
+/// Game camera, three-quarter and side, one PNG per frame, for encoding to video. Played as the
+/// game plays it from clip.json: each hit frame held for its hit-stop, the game camera shaken
+/// and flashed by the clip's `accents` (hits and landings).
 pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let accents = crate::compile::accents(clip);
     let mut written = 0;
+    // When (in frames written) each accent's frame was first shown.
+    let mut began: Vec<Option<usize>> = vec![None; accents.len()];
     for i in 0..clip.shown().len() {
         // Hold the hit frame for its hit-stop.
         let stop: f32 = clip.hits.iter().zip(&clip.stops)
             .filter(|(t, _)| (**t * FPS as f32).round() as usize == i)
             .map(|(_, s)| *s)
             .sum();
-        let out = moment(clip, i);
+        for (a, b) in accents.iter().zip(&mut began) {
+            if a["frame"].as_u64() == Some(i as u64) {
+                *b = Some(written);
+            }
+        }
         for _ in 0..=(stop * FPS as f32).round() as usize {
-            out.save(&dir.join(format!("{written:04}.png")))?;
+            let (mut shake, mut flash) = (Vec3::ZERO, 0.0f32);
+            for (a, b) in accents.iter().zip(&began) {
+                let Some(b) = b else { continue };
+                let since = (written - b) as f32 / FPS as f32;
+                let s = &a["shake"];
+                let num = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0) as f32;
+                let d = Vec3::new(num(&s["direction"][0]), num(&s["direction"][1]), -num(&s["direction"][2]));
+                shake += d * num(&s["amplitude_m"]) * (-since / num(&s["decay_s"]).max(1e-3)).exp() * (std::f32::consts::TAU * num(&s["hz"]) * since).sin();
+                let frames = a["flash"]["frames"].as_u64().unwrap_or(0) as usize;
+                if written - b < frames {
+                    // Bright on the first frame of the flash, fading over the rest.
+                    flash = flash.max(0.55 * (1.0 - (written - b) as f32 / frames as f32));
+                }
+            }
+            moment_played(clip, i, shake, flash).save(&dir.join(format!("{written:04}.png")))?;
             written += 1;
         }
     }

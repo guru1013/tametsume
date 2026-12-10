@@ -2373,3 +2373,17 @@ fn a_free_left_wrist_bends_as_written_and_reads_back_the_same() {
         assert!(moved.distance(at) < 1e-3, "the wrist moved");
     }
 }
+
+#[test]
+fn a_landing_shakes_the_camera_down_without_a_flash() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/air/jump.toml");
+    let clip = load(&file, &Skeleton::default(), &[]).unwrap().clip;
+    let json = crate::compile::export(&clip, &Skeleton::default());
+    let landings: Vec<_> = json["accents"].as_array().unwrap().iter().filter(|a| a["kind"] == "landing").collect();
+    assert_eq!(landings.len(), 1);
+    let a = landings[0];
+    let f = a["frame"].as_u64().unwrap() as usize;
+    assert!(clip.frames[f - 1].air > 0.5 && clip.frames[f].air <= 0.5);
+    assert_eq!(a["shake"]["direction"][1], -1.0);
+    assert_eq!(a["flash"]["frames"], 0);
+}
