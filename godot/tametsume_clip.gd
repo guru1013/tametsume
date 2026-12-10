@@ -81,6 +81,9 @@ func apply(skel: Skeleton3D, time: float) -> void:
 		if lengths.has(bones[i]):
 			var stretch := lerpf(lengths[bones[i]][a], lengths[bones[i]][b], k)
 			skel.set_bone_pose_position(bone, skel.get_bone_rest(bone).origin * stretch)
+		elif i != 0:
+			# A clip played before may have left this bone drawn long.
+			skel.set_bone_pose_position(bone, skel.get_bone_rest(bone).origin)
 		if i == 0:
 			var offset := _vec(hips[a]).lerp(_vec(hips[b]), k) * skel.get_bone_global_rest(bone).origin.y
 			if turned: offset = Vector3(-offset.x, offset.y, -offset.z)
