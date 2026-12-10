@@ -2338,3 +2338,26 @@ fn the_vrma_plays_the_body_as_drawn_stretched_squashed_and_arced() {
     }
     assert!(differs > 0.01, "the file plays the solved body, not the drawn one");
 }
+
+#[test]
+fn a_free_left_wrist_bends_as_written_and_reads_back_the_same() {
+    let skeleton = Skeleton::default();
+    let wrist = |set: &str| {
+        let text = format!(
+            "name = \"t\"\n[poses.idle]\nhips = [0.0, -0.06, 0.0]\nright_hand = [0.3, 1.0, -0.2]\n\
+             left_hand = [-0.35, 1.1, -0.25]\nleft_elbow = [-0.8, -0.4, 0.2]\nblade = [0.2, 0.6, -0.8]\n{set}\n\
+             [[keys]]\nt = 0.0\npose = \"idle\"\n[[keys]]\nt = 0.3\npose = \"idle\"\n"
+        );
+        let spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+        let f = &crate::compile::compile(&spec, &skeleton, None).unwrap().frames[5];
+        let forearm = f.rotation[Bone::LLowerArm as usize] * glam::Vec3::NEG_X;
+        (crate::limits::wrist(forearm, f.rotation[Bone::LHand as usize], -1.0), f.position[Bone::LHand as usize])
+    };
+    let (plain, at) = wrist("");
+    assert!(plain[0].abs() < 1.0 && plain[1].abs() < 1.0, "{plain:?}");
+    for want in [[40.0, 0.0], [-50.0, 0.0], [0.0, 25.0], [30.0, -20.0]] {
+        let (got, moved) = wrist(&format!("left_wrist = [{}, {}]", want[0], want[1]));
+        assert!((got[0] - want[0]).abs() < 2.0 && (got[1] - want[1]).abs() < 2.0, "{want:?} read back {got:?}");
+        assert!(moved.distance(at) < 1e-3, "the wrist moved");
+    }
+}

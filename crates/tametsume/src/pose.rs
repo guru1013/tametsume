@@ -28,6 +28,8 @@ pub struct Pose {
     pub left_hand: Vec3,
     pub left_blade: Vec3,
     pub left_elbow: Vec3,
+    /// A free left hand's wrist, degrees [bend, sideways].
+    pub left_wrist: Vec2,
     /// 0..1, so grabbing and releasing the grip blends.
     pub two_handed: f32,
     /// 0 standing on the floor, 1 off it.
@@ -65,6 +67,7 @@ impl Default for Pose {
             blade: model([0.1, -0.5, 1.0]).normalize(),
             left_hand: model([-0.22, 0.80, 0.02]),
             left_elbow: model([-0.5, -0.2, -1.0]).normalize(),
+            left_wrist: Vec2::ZERO,
             left_blade: model([-0.1, -0.5, 1.0]).normalize(),
             two_handed: 0.0,
             air: 0.0,
@@ -100,6 +103,7 @@ fn apply(pose: &mut Pose, s: &PoseSpec, least_grip: f32) -> Result<(), String> {
     if let Some(v) = s.left_hand { pose.left_hand = model(v) }
     if let Some(v) = s.left_blade { pose.left_blade = direction(v) }
     if let Some(v) = s.left_elbow { pose.left_elbow = direction(v) }
+    if let Some(v) = s.left_wrist { pose.left_wrist = v.into() }
     if let Some(v) = s.two_handed { pose.two_handed = if v { 1.0 } else { 0.0 } }
     if let Some(v) = s.air { pose.air = if v { 1.0 } else { 0.0 } }
     if let Some(v) = s.left_foot { pose.feet[0] = model(v) }
