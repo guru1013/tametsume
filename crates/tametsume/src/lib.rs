@@ -40,7 +40,36 @@ pub struct Loaded {
 /// Read a motion file and everything its `after` chain needs.
 /// `set` overrides `[feel]` values in all of them, such as `("weight", 0.5)`.
 pub fn load(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Loaded, String> {
-    load_at(path, skeleton, set, 0, true)
+    let loaded = load_at(path, skeleton, set, 0, true)?;
+    let arc = loaded.table.get("feel").and_then(|f| f.get("arc")).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).unwrap_or(0.0) as f32;
+    if arc <= 0.0 {
+        return Ok(loaded);
+    }
+    // The spine's arc is drawn as far as the checks allow: where it brings a warning the motion
+    // without it does not have, it is tried at half, then a quarter, then left off.
+    let with = |a: f32| {
+        let mut more = set.to_vec();
+        more.push(("arc".into(), a));
+        load_at(path, skeleton, &more, 0, true)
+    };
+    let plain = with(0.0)?;
+    let base = serious(&plain);
+    if serious(&loaded).is_subset(&base) {
+        return Ok(loaded);
+    }
+    for a in [arc * 0.5, arc * 0.25] {
+        let tried = with(a)?;
+        if serious(&tried).is_subset(&base) {
+            return Ok(tried);
+        }
+    }
+    Ok(plain)
+}
+
+/// The codes a motion warns or fails with under its own profile.
+fn serious(l: &Loaded) -> std::collections::BTreeSet<&'static str> {
+    let report = check::check(&l.clip, l.previous.as_ref());
+    report.issues.iter().filter(|i| l.clip.profile.judges(i.code) && l.clip.profile.level(i.level, i.code) != "hint").map(|i| i.code).collect()
 }
 
 fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32, top: bool) -> Result<Loaded, String> {

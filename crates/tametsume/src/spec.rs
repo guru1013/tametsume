@@ -349,6 +349,10 @@ pub struct Feel {
     /// 0..0.3: each blow and landing draws the trunk shorter by up to this share, then lets it
     /// spring back past its length (anime squash). clip.json `lengths` and the .vrma carry it.
     pub squash: f32,
+    /// 0..1: the spine's bend (chest against hips, pitch and roll) is drawn this much further on
+    /// every key but the first and last, deepening the C of the gather and the reverse C of the
+    /// blow. The checks judge the result.
+    pub arc: f32,
 }
 
 impl Default for Feel {
@@ -372,6 +376,7 @@ impl Default for Feel {
             slack: 0.0,
             stretch: 0.0,
             squash: 0.0,
+            arc: 0.0,
         }
     }
 }
