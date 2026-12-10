@@ -249,6 +249,11 @@ impl Body {
             if cells.insert(c, ()).is_some() {
                 continue;
             }
+            // Skin under another piece of the body (the end of a cage's forearm inside its hand,
+            // which is open at the cuff): no one sees it, no cloth covers it.
+            if wearer.cage.is_some() && wearer.distance(p) < -0.0015 {
+                continue;
+            }
             samples.push(Sample { p, n, w, area: form.area(p) });
         }
         let face_arm = out.iter().map(|f| {

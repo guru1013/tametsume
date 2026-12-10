@@ -2465,6 +2465,8 @@ pub struct Skin {
     pub left_leg: Vec<Face>,
     /// The whole surface as drawn.
     pub drawn: Vec<Face>,
+    /// Both hands, pieces of their own over the ends of the forearms.
+    hands: MeshField,
     pub height: f32,
 }
 
@@ -2476,7 +2478,12 @@ impl Skin {
         let share = |t: &[u32; 3], first: usize| t.iter().map(|&v| w[v as usize][first] + w[v as usize][first + 1] + w[v as usize][first + 2]).sum::<f32>() / 3.0;
         let arm: Vec<[f32; 2]> = corners.iter().map(|t| [share(t, UPPER_ARM), share(t, UPPER_ARM + 6)]).collect();
         let bare_field = MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect());
-        let left_arm = MeshField::new(made.full.triangles().iter().zip(&arm).filter(|(_, a)| a[0] > 0.5).map(|(f, _)| f.0).collect());
+        // The left arm with its hand: a piece of its own set on the wrist, the first of the two.
+        let hand_faces = made.hand.triangles.len();
+        let left_hand = &made.drawn[corners.len()..corners.len() + hand_faces];
+        let left_arm = MeshField::new(
+            made.full.triangles().iter().zip(&arm).filter(|(_, a)| a[0] > 0.5).map(|(f, _)| f.0).chain(left_hand.iter().map(|f| f.0)).collect(),
+        );
         // The skin neither arm carries most of where it stands off the armless body: under the
         // arms and at the front and back of the shoulders.
         let middle = |t: &[Vec3; 3]| (t[0] + t[1] + t[2]) / 3.0;
@@ -2495,6 +2502,7 @@ impl Skin {
             shoulders,
             left_leg,
             drawn: made.drawn.clone(),
+            hands: MeshField::new(made.drawn[corners.len()..corners.len() + hand_faces * 2].iter().map(|f| f.0).collect()),
             height,
         }
     }
@@ -2513,6 +2521,11 @@ impl Skin {
     }
 
     /// Whether `p` is inside the body.
+    /// Inside a hand: the forearm's skin there is hidden by it.
+    pub fn in_hand(&self, p: Vec3) -> bool {
+        self.hands.inside(p)
+    }
+
     pub fn inside(&self, p: Vec3) -> bool {
         self.full.inside(p) || self.toes.inside(p)
     }
