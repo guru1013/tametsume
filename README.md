@@ -159,6 +159,9 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
   springs back past length; `[track] bounce` damps the body's springs less so it swings past
   each stop and back. Both are drawn over the checked body.
 - `[feel] arc` bends the spine's C and reverse C further, as far as the checks allow.
+- clip.json `accents` gives each hit a camera shake, an impact flash and the velocity hair and
+  cloth are thrown with after the hit-stop; `godot/tametsume_clip.gd` has `shake(time)` and
+  `flashing(frame)`.
 
 ### Warnings that fit the move
 
