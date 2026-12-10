@@ -27,6 +27,7 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 - `[feel]`: `weight`(0 애니메이션식, 1 관성), `punch`(과장), `drift`(정지 중 미세하게 더 들어감), `step_fps`(2·3코마).
 - `[feel] slack`: 동작 의도가 없는 구간(타격 사이, 넘겨주기 전)에는 팔에 힘이 빠지고 무기를 든 손이 처진다.
 - `[feel] stretch`: 빠르게 지나가는 프레임에서 팔(두 손 파지면 칼)을 길게 그린다. 검사는 늘이기 전 몸으로 하고, clip.json(`lengths`, `blade_lengths`)·.vrma·Godot 플레이어는 늘인 모양을 재생한다.
+- `[feel] squash`: 타격·착지 순간 몸통이 짧아지고 무릎이 더 굽었다가 튕겨 돌아온다. `[track] bounce`: 몸 스프링의 감쇠를 줄여 멈출 자리를 지나쳤다 돌아온다.
 - `[weapon]`: `sword`, `dual`, `hammer`, `staff`, `pistol`.
 - 칼은 타격 때 날이 앞서도록 손목을 돌린다. 어떤 손목으로도 안 되는 베기는 `flat_cut`으로 알려준다.
 - 손목과 팔뚝은 사람의 가동 범위를 넘지 않는다. 적은 `blade` 방향을 팔이 못 만들면 무기를 돌리고, 실제 방향을 보고서에 알려준다.

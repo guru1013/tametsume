@@ -155,6 +155,9 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
 - `[feel] stretch` draws a fast arm, or with both hands on the haft the blade, longer on the
   frames it crosses, as anime smears do. The checks judge the body unstretched; clip.json
   (`lengths`, `blade_lengths`), the .vrma and the Godot player carry the stretch.
+- `[feel] squash` draws the trunk shorter and the knees deeper on each blow and landing, then
+  springs back past length; `[track] bounce` damps the body's springs less so it swings past
+  each stop and back. Both are drawn over the checked body.
 
 ### Warnings that fit the move
 
