@@ -150,6 +150,11 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
   faces +Z.
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.
 - `spin` turns the whole character, feet and weapons included.
+- `[feel] slack` lets the arms go loose where the motion means nothing (between blows, before
+  the handover): a held weapon's hands sink and its point drops.
+- `[feel] stretch` draws a fast arm, or with both hands on the haft the blade, longer on the
+  frames it crosses, as anime smears do. The checks judge the body unstretched; clip.json
+  (`lengths`, `blade_lengths`), the .vrma and the Godot player carry the stretch.
 
 ### Warnings that fit the move
 
