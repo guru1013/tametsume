@@ -63,7 +63,7 @@ fn load_parsed(path: &Path, mut table: toml::Table, skeleton: &skeleton::Skeleto
     let fail = |e: String| format!("{}: {e}", path.display());
     for (name, value) in set {
         // `weapon.handle` and the like: the weapon the character really holds (`--weapon`).
-        let (section, name) = name.split_once('.').filter(|(s, _)| *s == "weapon").unwrap_or(("feel", name));
+        let (section, name) = name.split_once('.').filter(|(s, _)| matches!(*s, "weapon" | "track")).unwrap_or(("feel", name));
         let table = table.entry(section).or_insert(toml::Table::new().into());
         let table = table.as_table_mut().ok_or_else(|| fail(format!("`{section}` must be a table")))?;
         // `--set leads=0` turns a switch off.

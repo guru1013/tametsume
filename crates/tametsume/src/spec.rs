@@ -488,11 +488,15 @@ pub struct Track {
     /// after the hit and comes back up, the feet staying where they were. 0 keeps the pelvis
     /// as compiled. Unset, the kind's profile says (`track_root`).
     pub root: Option<f32>,
+    /// 0..1, anime overshoot: the springs are damped less (by up to 45%) and the head's lag is
+    /// drawn up to twice as far, so the body carries further past each stop and swings back
+    /// before it settles. Pinned frames (hits, holds, the cancel) stay exactly as compiled.
+    pub bounce: f32,
 }
 
 impl Default for Track {
     fn default() -> Self {
-        Self { trunk: 0.35, head: 1.0, arms: 1.0, free: 1.0, loosen: 0.6, root: None }
+        Self { trunk: 0.35, head: 1.0, arms: 1.0, free: 1.0, loosen: 0.6, root: None, bounce: 0.0 }
     }
 }
 

@@ -280,6 +280,8 @@ free = 1.0       # an arm holding nothing
 loosen = 0.6     # how far the springs loosen after a hit, 0 to 0.9
 root = 2.0       # how much of each blow's push the knees take; 0 keeps the pelvis as compiled
                  # (unset: the kind's `track_root`, 2, or 0 for launcher_rise and aerial)
+bounce = 0.0     # anime overshoot, 0 to 1: the springs are damped less (by up to 45%) and the
+                 # head's lag drawn up to twice as far, so the body swings past each stop and back
 ```
 
 The values shown are the defaults. On a sword cut the knees give 2 to 4 cm (the arms, held to

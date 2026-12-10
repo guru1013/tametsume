@@ -2225,3 +2225,16 @@ fn squash_draws_the_trunk_shorter_on_a_blow_and_springs_back() {
     let (x, y) = (len(&clip.drawn[hit]), len(&clip.frames[hit]));
     assert!((x.0 - y.0).abs() < 1e-3 && (x.1 - y.1).abs() < 1e-3, "{x:?} {y:?}");
 }
+
+#[test]
+fn bounce_swings_the_trunk_further_past_a_stop_but_keeps_the_hits() {
+    let calm = load(&path("slash_a"), &Skeleton::default(), &[("track".into(), 1.0)]).unwrap().clip;
+    let lively = load(&path("slash_a"), &Skeleton::default(), &[("track".into(), 1.0), ("track.bounce".into(), 1.0)]).unwrap().clip;
+    let chest = crate::skeleton::Bone::UpperChest as usize;
+    let most = calm.frames.iter().zip(&lively.frames).map(|(a, b)| a.rotation[chest].angle_between(b.rotation[chest]).to_degrees()).fold(0.0, f32::max);
+    assert!(most > 2.0, "bounce changed the chest by only {most:.1} degrees");
+    for &h in &lively.hits {
+        let f = (h * crate::compile::FPS as f32).round() as usize;
+        assert!(calm.frames[f].tip.distance(lively.frames[f].tip) < 0.01, "the blade moved at the hit");
+    }
+}

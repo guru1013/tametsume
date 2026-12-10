@@ -94,6 +94,9 @@ const fn joint(bone: Bone, group: Group, hz: f32, zeta: f32, torque: f32, free: 
 
 const NONE: [f32; 3] = [0.0; 3];
 
+/// How much of each spring's damping `[track] bounce` = 1 takes away.
+const BOUNCE_UNDAMP: f32 = 0.45;
+
 /// Parents before children.
 const JOINTS: [Joint; 11] = [
     joint(Bone::Spine, Group::Trunk, 8.0, 0.6, 600.0, NONE, 10.0, 0.10),
@@ -606,6 +609,7 @@ fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<[Qu
         })
         .collect();
 
+    let bounce = setup.gains.bounce.clamp(0.0, 1.0);
     let mut lag = [Vec3::ZERO; JOINTS.len()];
     let mut lag_speed = [Vec3::ZERO; JOINTS.len()];
     let mut felt = [Vec3::ZERO; JOINTS.len()];
@@ -613,7 +617,10 @@ fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<[Qu
     let record = |lag: &[Vec3; JOINTS.len()], i: usize, out: &mut Vec<[Quat; JOINTS.len()]>| {
         let mut row = [Quat::IDENTITY; JOINTS.len()];
         for (k, j) in JOINTS.iter().enumerate() {
-            row[k] = (exp(lag[k]) * frames[i].rotation[j.bone]).normalize();
+            // The head carries the drawn overshoot; the trunk, which the arms on the weapon hang
+            // from, only its undamped swing, or the wrists would have to bend past their range.
+            let drawn = if matches!(j.group, Group::Head) { 1.0 + bounce } else { 1.0 };
+            row[k] = (exp(lag[k] * drawn) * frames[i].rotation[j.bone]).normalize();
         }
         out.push(row);
     };
@@ -638,7 +645,7 @@ fn simulate(frames: &[Solved], setup: &Setup, pins: &[(usize, bool)]) -> Vec<[Qu
                 let stiff = stiff + (stiff.max(1.0) - stiff) * calm;
                 let blend = |a: f32, f: f32| if j.free == NONE { a } else { f + (a - f) * hold };
                 let hz = blend(j.hz, j.free[0]) * stiff.sqrt() * (1.0 + (PIN_STIFF - 1.0) * pin) * (1.0 - setup.gains.loosen.clamp(0.0, 0.9) * loose * (1.0 - pin));
-                let zeta = blend(j.zeta, j.free[1]).max(after_cancel);
+                let zeta = (blend(j.zeta, j.free[1]) * (1.0 - BOUNCE_UNDAMP * bounce)).max(after_cancel);
                 let most = blend(j.torque, j.free[2]) * strong * (1.0 + 9.0 * pin);
                 let w = std::f32::consts::TAU * hz;
                 let (from, from_speed) = match up[k] {
