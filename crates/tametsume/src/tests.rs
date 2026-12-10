@@ -2250,3 +2250,19 @@ fn arc_bends_the_spine_further_but_never_adds_a_warning() {
     let most = |c: &crate::compile::Clip| c.frames.iter().map(bend).fold(0.0, f32::max);
     assert!(most(&bent.clip) > most(&plain.clip) + 1.5, "{} -> {}", most(&plain.clip), most(&bent.clip));
 }
+
+#[test]
+fn a_blow_throws_the_ponytail() {
+    let clip = load(&path("slash_a"), &Skeleton::default(), &[]).unwrap().clip;
+    let calm = crate::compile::ponytail(&clip.frames);
+    let most = calm.iter().zip(&clip.tail).map(|(a, b)| a[a.len() - 1].distance(b[b.len() - 1])).fold(0.0, f32::max);
+    assert!(most > 0.03, "the tail's end moved only {:.1} cm", most * 100.0);
+    let json = crate::compile::export(&clip, &Skeleton::default());
+    let accents = json["accents"].as_array().unwrap();
+    assert_eq!(accents.len(), clip.hits.len());
+    for a in accents {
+        assert!(a["shake"]["amplitude_m"].as_f64().unwrap() > 0.0);
+        let v = a["secondary"]["velocity"].as_array().unwrap();
+        assert!(v.iter().map(|c| c.as_f64().unwrap().powi(2)).sum::<f64>().sqrt() > 0.5, "no throw");
+    }
+}

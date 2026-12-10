@@ -25,6 +25,8 @@ var hips: Array = []
 var lengths: Dictionary = {}
 ## Per-frame grip-to-tip length as a multiple of the weapon's (anime stretch); empty if never.
 var blade_lengths: Array = []
+## Per hit: camera shake, flash and the throw of hair and cloth (clip.json `accents`).
+var accents: Array = []
 var data: Dictionary
 
 
@@ -47,6 +49,7 @@ static func load_file(path: String) -> TametsumeClip:
 	clip.rotations = json["rotations"]
 	clip.hips = json["hips"]
 	clip.lengths = json.get("lengths", {})
+	clip.accents = json.get("accents", [])
 	var blade = json.get("blade_lengths")
 	clip.blade_lengths = blade if blade is Array else []
 	return clip
@@ -94,6 +97,27 @@ func blade_length(time: float) -> float:
 	var a := int(at)
 	var b := mini(a + 1, blade_lengths.size() - 1)
 	return lerpf(blade_lengths[a], blade_lengths[b], 0.0 if stepped else at - a)
+
+
+## The camera offset the clip's hits ask for at `time` (seconds of the clip, not counting the
+## game's hit-stop), in the character's space: add it to the camera, turned as the character is.
+func shake(time: float) -> Vector3:
+	var out := Vector3.ZERO
+	for a in accents:
+		var since: float = time - a["t"]
+		if since < 0.0: continue
+		var s: Dictionary = a["shake"]
+		var d: Array = s["direction"]
+		var size: float = s["amplitude_m"] * exp(-since / s["decay_s"]) * sin(TAU * s["hz"] * since)
+		out += Vector3(d[0], d[1], -d[2]) * size
+	return out
+
+## The hits whose flash covers `frame`, for an impact frame or a white flash.
+func flashing(frame: int) -> bool:
+	for a in accents:
+		var f: Dictionary = a["flash"]
+		if frame >= f["frame"] and frame < f["frame"] + f["frames"]: return true
+	return false
 
 ## VRoid's blend shapes behind the VRM preset names.
 const VROID := {
