@@ -2283,3 +2283,58 @@ fn the_drawn_arc_bends_the_spine_and_leaves_the_hands_and_weapon() {
     }
     assert!(bent > 3.0, "the drawn arc bent the chest only {bent:.1} degrees");
 }
+
+/// Where `bone` is at `frame` when a player poses the skeleton from the .vrma's nodes and
+/// channels: translation channels where the file has them, the node's rest offset otherwise.
+fn vrma_bone_at(bytes: &[u8], bone: usize, frame: usize) -> glam::Vec3 {
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + word(12)]).unwrap();
+    let bin = &bytes[28 + word(12)..];
+    let value = |node: usize, path: &str, width: usize| -> Option<Vec<f32>> {
+        let animation = &json["animations"][0];
+        let channel = animation["channels"].as_array().unwrap().iter().find(|c| c["target"]["node"] == node && c["target"]["path"] == path)?;
+        let sampler = &animation["samplers"][channel["sampler"].as_u64().unwrap() as usize];
+        let accessor = &json["accessors"][sampler["output"].as_u64().unwrap() as usize];
+        let view = &json["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
+        let at = view["byteOffset"].as_u64().unwrap() as usize + frame * width * 4;
+        Some((0..width).map(|k| f32::from_le_bytes(bin[at + k * 4..at + k * 4 + 4].try_into().unwrap())).collect())
+    };
+    let mut chain = vec![bone];
+    while crate::skeleton::PARENTS[*chain.last().unwrap()] >= 0 {
+        chain.push(crate::skeleton::PARENTS[*chain.last().unwrap()] as usize);
+    }
+    let (mut position, mut rotation) = (glam::Vec3::ZERO, glam::Quat::IDENTITY);
+    for &node in chain.iter().rev() {
+        let local = match value(node, "translation", 3) {
+            Some(v) => glam::Vec3::from_slice(&v),
+            None => {
+                let t = &json["nodes"][node]["translation"];
+                glam::Vec3::new(t[0].as_f64().unwrap() as f32, t[1].as_f64().unwrap() as f32, t[2].as_f64().unwrap() as f32)
+            }
+        };
+        position += rotation * local;
+        rotation *= glam::Quat::from_slice(&value(node, "rotation", 4).unwrap());
+    }
+    position
+}
+
+#[test]
+fn the_vrma_plays_the_body_as_drawn_stretched_squashed_and_arced() {
+    let skeleton = Skeleton::default();
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/attack/back_kick.toml");
+    let clip = crate::load(&file, &skeleton, &[]).unwrap().clip;
+    assert!(!clip.drawn.is_empty(), "the example draws nothing over the solved body");
+    let bytes = crate::vrma::export(&clip, &skeleton);
+    let mut differs = 0.0f32;
+    for frame in (0..clip.frames.len()).step_by(3) {
+        for bone in [Bone::Head, Bone::RHand, Bone::LHand, Bone::RLowerArm, Bone::LLowerLeg].map(|b| b as usize) {
+            let got = vrma_bone_at(&bytes, bone, frame);
+            let want = clip.shown()[frame].position[bone];
+            let want = glam::Vec3::new(-want.x, want.y, -want.z);
+            assert!(got.distance(want) < 2e-3, "frame {frame} bone {bone}: {got} not {want}");
+            let solved = clip.frames[frame].position[bone];
+            differs = differs.max(got.distance(glam::Vec3::new(-solved.x, solved.y, -solved.z)));
+        }
+    }
+    assert!(differs > 0.01, "the file plays the solved body, not the drawn one");
+}
