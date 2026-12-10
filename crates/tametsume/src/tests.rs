@@ -2242,7 +2242,7 @@ fn bounce_swings_the_trunk_further_past_a_stop_but_keeps_the_hits() {
 #[test]
 fn arc_bends_the_spine_further_but_never_adds_a_warning() {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/study/cut_side.toml");
-    let plain = load(&file, &Skeleton::default(), &[]).unwrap();
+    let plain = load(&file, &Skeleton::default(), &[("arc".into(), 0.0)]).unwrap();
     let bent = load(&file, &Skeleton::default(), &[("arc".into(), 1.0)]).unwrap();
     assert!(crate::serious(&bent).is_subset(&crate::serious(&plain)));
     use crate::skeleton::Bone::*;
