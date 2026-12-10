@@ -12,6 +12,9 @@ cancel = 0.66
 lean = 15
 
 [feel]
+stretch = 0.4   # a fast arm, or the blade in both hands, drawn longer
+squash = 0.15   # blows and landings compress the trunk and knees, then spring back
+arc = 1         # the spine's C and reverse C deeper, as far as the checks allow
 tsume = 1
 
 [poses.stance]

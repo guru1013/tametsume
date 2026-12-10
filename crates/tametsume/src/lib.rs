@@ -40,17 +40,21 @@ pub struct Loaded {
 /// Read a motion file and everything its `after` chain needs.
 /// `set` overrides `[feel]` values in all of them, such as `("weight", 0.5)`.
 pub fn load(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Loaded, String> {
-    let loaded = load_at(path, skeleton, set, 0, true)?;
+    arc_settled(load_at(path, skeleton, set, 0, true)?, set, |more| load_at(path, skeleton, more, 0, true))
+}
+
+/// The spine's arc is drawn as far as the checks allow: where it brings a warning the motion
+/// without it does not have, it is tried at half, then a quarter, then left off. `again` loads
+/// the motion once more with these overrides.
+fn arc_settled(loaded: Loaded, set: &[(String, f32)], again: impl Fn(&[(String, f32)]) -> Result<Loaded, String>) -> Result<Loaded, String> {
     let arc = loaded.table.get("feel").and_then(|f| f.get("arc")).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).unwrap_or(0.0) as f32;
     if arc <= 0.0 {
         return Ok(loaded);
     }
-    // The spine's arc is drawn as far as the checks allow: where it brings a warning the motion
-    // without it does not have, it is tried at half, then a quarter, then left off.
     let with = |a: f32| {
         let mut more = set.to_vec();
         more.push(("arc".into(), a));
-        load_at(path, skeleton, &more, 0, true)
+        again(&more)
     };
     let plain = with(0.0)?;
     let base = serious(&plain);
@@ -85,7 +89,8 @@ fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], de
 /// `load` of a motion already read, such as a changed copy: `path` places the files its
 /// `after` and `then` name.
 pub fn load_table(path: &Path, table: toml::Table, skeleton: &skeleton::Skeleton, set: &[(String, f32)]) -> Result<Loaded, String> {
-    load_parsed(path, table, skeleton, set, 0, true)
+    let first = load_parsed(path, table.clone(), skeleton, set, 0, true)?;
+    arc_settled(first, set, |more| load_parsed(path, table.clone(), skeleton, more, 0, true))
 }
 
 fn load_parsed(path: &Path, mut table: toml::Table, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32, top: bool) -> Result<Loaded, String> {

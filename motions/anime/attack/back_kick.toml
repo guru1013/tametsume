@@ -11,6 +11,9 @@ kind = "kick"
 kind = "empty"
 
 [feel]
+stretch = 0.4   # a fast arm, or the blade in both hands, drawn longer
+squash = 0.15   # blows and landings compress the trunk and knees, then spring back
+arc = 1         # the spine's C and reverse C deeper, as far as the checks allow
 tsume = 1
 # The default hip lead tips the pelvis up before the extended leg comes in, overextending the hip.
 hips_lead = 0

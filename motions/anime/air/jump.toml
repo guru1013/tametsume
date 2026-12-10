@@ -176,3 +176,6 @@ pose = "absorbed"
 t = 1.80
 pose = "stand"
 ease = "smooth"
+
+[feel]
+squash = 0.15   # the landing compresses the trunk and knees, then springs back
