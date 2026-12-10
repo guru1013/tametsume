@@ -210,7 +210,10 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         poses = poses[lead..lead + count].to_vec();
         keys.retain(|k| within(k.t));
     }
-    let tail = ponytail(&frames);
+    let tail = {
+        let strikes: Vec<crate::spec::Strike> = spec.keys.iter().filter(|k| k.hit).map(|k| k.strike).collect();
+        thrown_tail(&frames, &hit_frames, &strikes)
+    };
     let taken_over = previous.and_then(|p| Some(crate::face::at(&p.face, p.cancel_frame()?))).unwrap_or_default();
     let face = crate::face::track(&spec.face, start, frames.len(), taken_over, spec.looping)?;
     if let Some(c) = spec.cancel {
@@ -426,12 +429,30 @@ pub fn join(clips: &[Clip]) -> Clip {
     if out.drawn.iter().zip(&out.frames).all(|(a, b)| a.tip == b.tip && a.position == b.position) {
         out.drawn.clear();
     }
-    out.tail = ponytail(&out.frames);
+    let hit_frames: Vec<usize> = out.hits.iter().map(|t| (t * FPS as f32).round() as usize).collect();
+    out.tail = thrown_tail(&out.frames, &hit_frames, &out.strikes);
     out
 }
 
 /// A hanging chain driven by the head: shows drag and whip the way hair will behave.
 pub(crate) fn ponytail(frames: &[Solved]) -> Vec<[Vec3; TAIL]> {
+    ponytail_kicked(frames, &[])
+}
+
+/// The ponytail thrown by each blow at `hits` (frames), each landed by its `strikes`.
+pub(crate) fn thrown_tail(frames: &[Solved], hits: &[usize], strikes: &[crate::spec::Strike]) -> Vec<[Vec3; TAIL]> {
+    let kicks: Vec<(usize, Vec3)> = hits
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| **f < frames.len())
+        .map(|(j, &f)| (f, (blow(frames, f, strikes.get(j).copied().unwrap_or_default()) * SECONDARY_THROW).clamp_length_max(SECONDARY_MOST)))
+        .collect();
+    ponytail_kicked(frames, &kicks)
+}
+
+/// The ponytail, thrown by each blow: at each `(frame, velocity)` the hair is given that
+/// velocity, as the body stopping dead on a hit throws what hangs from it along the blow.
+pub(crate) fn ponytail_kicked(frames: &[Solved], kicks: &[(usize, Vec3)]) -> Vec<[Vec3; TAIL]> {
     const SEGMENT: f32 = 0.07;
     let root = |f: &Solved| {
         f.position[Bone::Head as usize]
@@ -448,6 +469,15 @@ pub(crate) fn ponytail(frames: &[Solved]) -> Vec<[Vec3; TAIL]> {
     for step in 0..(FPS as usize * 4 + frames.len() * 4) {
         let index = step.saturating_sub(FPS as usize * 4) / 4;
         let f = &frames[index];
+        if step >= FPS as usize * 4 && step % 4 == 0 {
+            for &(at, v) in kicks.iter().filter(|(at, _)| *at == index) {
+                let _ = at;
+                for i in 1..TAIL {
+                    // Further down the tail, further thrown.
+                    last[i] -= v * dt * (i as f32 / (TAIL - 1) as f32);
+                }
+            }
+        }
         let head = f.position[Bone::Head as usize]
             + f.rotation[Bone::Head as usize] * Vec3::new(0.0, 0.08, 0.0);
         for i in 1..TAIL {
@@ -469,6 +499,67 @@ pub(crate) fn ponytail(frames: &[Solved]) -> Vec<[Vec3; TAIL]> {
     }
     out.truncate(frames.len());
     out
+}
+
+/// What hangs from the body (hair, cloth, a scabbard) is thrown along the blow at this share of
+/// its speed when the body stops on a hit, at most `SECONDARY_MOST` m/s.
+const SECONDARY_THROW: f32 = 0.3;
+const SECONDARY_MOST: f32 = 4.0;
+
+/// The velocity of what lands the blow at frame `f`, the fastest over the frames into it.
+pub(crate) fn blow(frames: &[Solved], f: usize, strike: crate::spec::Strike) -> Vec3 {
+    use crate::spec::Strike;
+    if f == 0 || f >= frames.len() {
+        return Vec3::ZERO;
+    }
+    let at = |s: &Solved| match strike {
+        Strike::Weapon if s.kind != crate::spec::Kind::Empty => s.tip,
+        Strike::Weapon | Strike::RightHand => s.position[Bone::RHand as usize],
+        Strike::LeftHand => s.position[Bone::LHand as usize],
+        Strike::LeftFoot => s.position[Bone::LFoot as usize],
+        Strike::RightFoot => s.position[Bone::RFoot as usize],
+    };
+    (f.saturating_sub(4).max(1)..=f)
+        .map(|g| (at(&frames[g]) - at(&frames[g - 1])) * FPS as f32)
+        .fold(Vec3::ZERO, |a, b| if b.length() > a.length() { b } else { a })
+}
+
+/// Per hit, what the game layers on top of the body to sell it: a camera shake, a flash and the
+/// throw of what hangs from the body, timed to the hit and its hit-stop. Strength follows the
+/// hit-stop (0.2 s, a heavy blow, is 1; light 0.65; a finisher 1.35). Directions are
+/// `[right, up, forward]`, the blow's own; starting values for the game to scale.
+fn accents(clip: &Clip) -> Vec<serde_json::Value> {
+    let frames = &clip.frames;
+    let last = frames.len().saturating_sub(1);
+    let r = |c: f32| (c as f64 * 1000.0).round() / 1000.0;
+    let out = |v: Vec3| [r(v.x), r(v.y), r(-v.z)];
+    clip.hits
+        .iter()
+        .enumerate()
+        .map(|(j, &t)| {
+            let i = ((t * FPS as f32).round() as usize).min(last);
+            let stop = clip.stops.get(j).copied().filter(|s| *s > 0.0).unwrap_or(0.13);
+            let strength = (stop / 0.2).clamp(0.5, 1.6);
+            let v = blow(frames, i, clip.strike(j));
+            let dir = v.normalize_or(Vec3::NEG_Z);
+            let throw = (v * SECONDARY_THROW).clamp_length_max(SECONDARY_MOST);
+            serde_json::json!({
+                "t": t,
+                "frame": i,
+                "stop": stop,
+                "strength": r(strength),
+                // Shake the camera along the blow, decaying: offset(t) = direction * amplitude *
+                // e^(-t/decay) * sin(2 pi hz t), from the hit; the first `stop` seconds play
+                // while the game holds the hit-stop.
+                "shake": { "direction": out(dir), "amplitude_m": r(0.02 * strength), "hz": 30.0, "decay_s": r(0.06 + 0.4 * stop) },
+                // A white flash or impact frame on the hit, for the frames of the hit-stop.
+                "flash": { "frame": i, "frames": ((stop * FPS as f32).round() as u32).max(2) },
+                // Spring bones and cloth: hold them for the hit-stop, then give them this velocity
+                // (m/s), what the body's stop throws them with.
+                "secondary": { "hold_s": stop, "velocity": out(throw) },
+            })
+        })
+        .collect()
 }
 
 fn events(clip: &Clip) -> Vec<serde_json::Value> {
@@ -555,6 +646,8 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         // `[right, up, forward]` in metres of this body, so the game can launch or spawn from them.
         "events": events(clip),
         "smears": smears(clip),
+        // Per hit: camera shake, flash and the throw of hair and cloth, for the game to layer on.
+        "accents": accents(clip),
         "stepped": clip.stepped,
         "loop": clip.looping,
         // What the right hand holds, so a reader of the file can put it back: grip to tip and
