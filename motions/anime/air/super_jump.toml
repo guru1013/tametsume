@@ -250,3 +250,6 @@ set = { angry = 1.0 }
 [[face]]
 t = 3.0
 over = 0.3
+
+[feel]
+squash = 0.15   # the landing compresses the trunk and knees, then springs back

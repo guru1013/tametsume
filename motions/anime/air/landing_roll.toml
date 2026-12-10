@@ -177,3 +177,6 @@ pose = "ready"
 [[keys]]
 t = 1.35
 pose = "done"
+
+[feel]
+squash = 0.15   # the landing compresses the trunk and knees, then springs back
