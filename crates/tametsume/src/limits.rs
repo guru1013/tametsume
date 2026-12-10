@@ -143,6 +143,23 @@ macro_rules! side_names {
 const LEFT: [&str; 13] = side_names!("left");
 const RIGHT: [&str; 13] = side_names!("right");
 
+/// The joints of one frame outside their range (`ranges` replacing some, by bare name), each
+/// with how far past it, degrees.
+pub fn out_of_range(rotations: &[Quat], ranges: &std::collections::BTreeMap<String, [f32; 2]>) -> Vec<(&'static str, f32)> {
+    if rotations.len() < BODY {
+        return Vec::new();
+    }
+    read(rotations)
+        .into_iter()
+        .filter_map(|r| {
+            let bare = r.joint.trim_start_matches("left ").trim_start_matches("right ");
+            let [lo, hi] = ranges.get(bare).copied().unwrap_or(r.range);
+            let over = (lo - r.angle).max(r.angle - hi);
+            (over > 0.0).then_some((r.joint, over))
+        })
+        .collect()
+}
+
 /// Scan a clip's frames of bone rotations. Passing glances (under 3 frames) are ignored.
 /// Worst first.
 pub fn scan<'a>(frames: impl Iterator<Item = &'a [Quat]>) -> Vec<Violation> {

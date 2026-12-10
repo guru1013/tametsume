@@ -195,8 +195,23 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     }
     crate::anime::slack(&mut frames, &slack);
     let mut drawn = Vec::new();
-    if spec.feel.stretch > 0.0 || spec.feel.squash > 0.0 {
+    if spec.feel.stretch > 0.0 || spec.feel.squash > 0.0 || spec.feel.arc > 0.0 {
         drawn = frames.clone();
+        if spec.feel.arc > 0.0 {
+            // Drawn as far as no joint leaves its range, jumps or pops where the solved frames
+            // did not: the whole arc, half, a quarter, or none.
+            let cancel = spec.cancel.map(|c| (c * FPS as f32).round() as usize);
+            let base = drawn_faults(&drawn, &profile.joints);
+            for share in [1.0, 0.5, 0.25] {
+                let mut tried = drawn.clone();
+                crate::anime::drawn_arc(&mut tried, spec.feel.arc * share, cancel, &profile.joints);
+                let faults = drawn_faults(&tried, &profile.joints);
+                if faults.is_subset(&base) {
+                    drawn = tried;
+                    break;
+                }
+            }
+        }
         crate::anime::stretch(&mut drawn, spec.feel.stretch, &hit_frames);
         let stops: Vec<f32> = spec.keys.iter().filter(|k| k.hit).map(|k| k.stop).collect();
         let weighted: Vec<(usize, f32)> = hit_frames.iter().enumerate().map(|(j, &f)| (f, stops.get(j).copied().unwrap_or(0.13))).collect();
@@ -604,6 +619,15 @@ fn kind_name(kind: crate::spec::Kind) -> &'static str {
         Pistol => "pistol",
         Empty => "empty",
     }
+}
+
+/// The joints that leave their range, jump or pop somewhere in `frames`.
+fn drawn_faults(frames: &[Solved], ranges: &std::collections::BTreeMap<String, [f32; 2]>) -> std::collections::BTreeSet<String> {
+    let rotations = || frames.iter().map(|f| &f.rotation[..]);
+    let mut out: std::collections::BTreeSet<String> = crate::limits::scan_with(rotations(), ranges).into_iter().map(|v| v.joint).collect();
+    out.extend(crate::limits::snaps(rotations()).into_iter().map(|v| v.joint));
+    out.extend(crate::limits::pops(rotations()).into_iter().map(|v| v.joint));
+    out
 }
 
 /// Bones drawn longer or shorter than at rest in some frame (anime stretch, `[feel] stretch`):
