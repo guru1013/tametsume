@@ -25,6 +25,10 @@ pub struct Clip {
     pub skeleton: Skeleton,
     pub poses: Vec<Pose>,
     pub frames: Vec<Solved>,
+    /// The frames as drawn, when anime stretch (`[feel] stretch`) draws an arm or the blade
+    /// longer than it is; empty otherwise. Checks judge `frames`; pictures and the files the
+    /// game reads show these.
+    pub drawn: Vec<Solved>,
     pub hits: Vec<f32>,
     /// Times the hands let go of something thrown.
     pub releases: Vec<f32>,
@@ -62,6 +66,11 @@ pub struct Clip {
 pub const TAIL: usize = 7;
 
 impl Clip {
+    /// The frames as the game draws them: stretched where anime stretch is on.
+    pub fn shown(&self) -> &[Solved] {
+        if self.drawn.is_empty() { &self.frames } else { &self.drawn }
+    }
+
     /// What lands hit number `i`.
     pub fn strike(&self, i: usize) -> crate::spec::Strike {
         self.strikes.get(i).copied().unwrap_or_default()
@@ -91,6 +100,9 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         return Err("`reversed` is a grip on a blade or haft; a pistol or an empty hand has no end to reverse".to_string());
     }
 
+    if !(0.0..=0.6).contains(&spec.feel.stretch) {
+        return Err(format!("`stretch` = {} is outside 0..0.6", spec.feel.stretch));
+    }
     if !(0.0..=1.0).contains(&spec.feel.track) {
         return Err(format!("`track` = {} is outside 0..1", spec.feel.track));
     }
@@ -147,6 +159,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
             keys.iter().filter(|k| k.hit && k.t >= from).map(|k| ((k.t - from) * FPS as f32).round() as usize).collect();
         crate::physics::apply(&mut poses, &physics, skeleton.volumes.as_ref(), &spec.weapon, &struck, FPS)
     });
+    let slack = crate::anime::slack_share(&poses, &keys, from, spec.feel.slack, spec.cancel);
     crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
     // A combo's arms carry on from the frame it cancelled out of.
     let arms = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].arms));
@@ -173,8 +186,17 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         };
         crate::track::apply(&mut frames, &setup);
     }
+    crate::anime::slack(&mut frames, &slack);
+    let mut drawn = Vec::new();
+    if spec.feel.stretch > 0.0 {
+        drawn = frames.clone();
+        crate::anime::stretch(&mut drawn, spec.feel.stretch, &hit_frames);
+    }
     if cycle.is_some() {
         frames = frames.drain(lead..lead + count).collect();
+        if !drawn.is_empty() {
+            drawn = drawn.drain(lead..lead + count).collect();
+        }
         poses = poses[lead..lead + count].to_vec();
         keys.retain(|k| within(k.t));
     }
@@ -198,6 +220,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         poses,
         tail,
         frames,
+        drawn,
         hits,
         releases: spec
             .keys
@@ -348,6 +371,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         skeleton: clips.first().map_or_else(Skeleton::default, |c| c.skeleton.clone()),
         poses: Vec::new(),
         frames: Vec::new(),
+        drawn: Vec::new(),
         hits: Vec::new(),
         releases: Vec::new(),
         looping: false,
@@ -387,6 +411,10 @@ pub fn join(clips: &[Clip]) -> Clip {
         out.key_poses.extend(named.map(|(_, pose)| pose.clone()));
         out.poses.extend_from_slice(&clip.poses[..cut]);
         out.frames.extend_from_slice(&clip.frames[..cut]);
+        out.drawn.extend_from_slice(&clip.shown()[..cut]);
+    }
+    if out.drawn.iter().zip(&out.frames).all(|(a, b)| a.tip == b.tip && a.position == b.position) {
+        out.drawn.clear();
     }
     out.tail = ponytail(&out.frames);
     out
@@ -477,6 +505,28 @@ fn kind_name(kind: crate::spec::Kind) -> &'static str {
     }
 }
 
+/// Bones drawn longer or shorter than at rest in some frame (anime stretch, `[feel] stretch`):
+/// each with its length per frame as a multiple of its rest length.
+pub fn lengths(clip: &Clip, skeleton: &Skeleton) -> Vec<(usize, Vec<f32>)> {
+    let mut out = Vec::new();
+    for b in [Bone::LLowerArm, Bone::LHand, Bone::RLowerArm, Bone::RHand].map(|b| b as usize) {
+        let parent = crate::skeleton::PARENTS[b] as usize;
+        let rest = skeleton.offset(b).length().max(1e-6);
+        let per: Vec<f32> = clip.shown().iter().map(|f| f.position[b].distance(f.position[parent]) / rest).collect();
+        if per.iter().any(|k| (k - 1.0).abs() > 0.003) {
+            out.push((b, per));
+        }
+    }
+    out
+}
+
+/// Grip to tip per frame as a multiple of the weapon's length, or null when never stretched.
+fn blade_lengths(clip: &Clip) -> serde_json::Value {
+    let length = clip.frames.first().map_or(1.0, |f| f.tip.distance(f.grip)).max(1e-6);
+    let per: Vec<f64> = clip.shown().iter().map(|f| ((f.tip.distance(f.grip) / length) as f64 * 1e5).round() / 1e5).collect();
+    if per.iter().any(|k| (k - 1.0).abs() > 0.003) { serde_json::json!(per) } else { serde_json::Value::Null }
+}
+
 /// The file the game imports: every bone's rotation away from the T-pose, per frame.
 pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
     let hips = Bone::Hips as usize;
@@ -511,6 +561,12 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         "checks": clip.checks,
         "profile": clip.profile,
         "bones": NAMES,
+        // The blade drawn longer than it is (anime stretch with both hands on it): per frame,
+        // grip to tip as a multiple of the weapon's length. Absent when never stretched.
+        "blade_lengths": blade_lengths(clip),
+        // Bones drawn longer than at rest (anime stretch): per frame, the bone's length as a
+        // multiple of its rest length. A player scales the bone's rest offset from its parent.
+        "lengths": lengths(clip, skeleton).into_iter().map(|(b, per)| (NAMES[b].to_string(), serde_json::json!(per.iter().map(|v| round(*v)).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>(),
         // Weights per frame of each expression the motion uses.
         "face": clip.face.iter().map(|(name, w)| (name.clone(), serde_json::json!(w.iter().map(|v| round(*v)).collect::<Vec<_>>())))
             .collect::<serde_json::Map<_, _>>(),

@@ -240,7 +240,7 @@ fn framing(clip: &Clip, view: View, w: usize, h: usize) -> Camera {
     let mut camera = Camera::new(view, w, h, Vec3::new(0.0, 1.05, -0.15));
     let size = Vec2::new(w as f32, h as f32);
     let (mut low, mut high) = (Vec2::MAX, Vec2::MIN);
-    for f in &clip.frames {
+    for f in clip.shown() {
         let ends = [f.tip, f.pommel].into_iter().chain(f.off.into_iter().flatten());
         for p in f.position.iter().copied().chain(ends) {
             let at = camera.project(p).0;
@@ -292,7 +292,7 @@ fn hand_shape(out: &mut Vec<Prim>, f: &Solved, side: usize, wrist: Vec3, color: 
 
 fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
     use Bone::*;
-    let f = &clip.frames[frame];
+    let f = &clip.shown()[frame];
     let p = |b: Bone| f.position[b as usize];
     let head = p(Head) + f.rotation[Head as usize] * Vec3::new(0.0, 0.08, 0.0);
     let face = f.rotation[Head as usize] * Vec3::new(0.0, 0.0, -1.0);
@@ -355,7 +355,7 @@ fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
     // Blade trail over the last few frames.
     let reach = if matches!(f.kind, Kind::Pistol | Kind::Empty) { 0 } else { 6.min(frame) };
     for k in 0..reach {
-        let (a, b) = (&clip.frames[frame - k], &clip.frames[frame - k - 1]);
+        let (a, b) = (&clip.shown()[frame - k], &clip.shown()[frame - k - 1]);
         if a.tip.distance(b.tip) < 0.03 {
             continue;
         }
@@ -382,7 +382,7 @@ pub fn render(clip: &Clip, frame: usize, view: View, w: usize, h: usize) -> Imag
         }
     }
     paint(&mut img, &camera, primitives(clip, frame));
-    orientation(&mut img, &camera, &clip.frames[frame]);
+    orientation(&mut img, &camera, &clip.shown()[frame]);
     img
 }
 
@@ -391,7 +391,7 @@ pub fn render(clip: &Clip, frame: usize, view: View, w: usize, h: usize) -> Imag
 /// and the weapon's handle with the start of the blade whenever it is within reach of that
 /// hand. A second hand meant to hold the haft and off it by more than 3 cm says so in red.
 fn hand_closeup(clip: &Clip, frame: usize, side: usize, w: usize, h: usize) -> Image {
-    let f = &clip.frames[frame];
+    let f = &clip.shown()[frame];
     let hand = [Bone::LHand, Bone::RHand][side] as usize;
     let wrist = f.position[hand];
     let mut img = Image::new(w * 2, h * 2);
@@ -425,7 +425,7 @@ fn hand_closeup(clip: &Clip, frame: usize, side: usize, w: usize, h: usize) -> I
 /// from the side that keeps the hands apart, so the spacing of the hands on it reads. Captioned with
 /// the distance between the wrists along the handle, and `OFF` if the left hand has left it.
 fn grip_closeup(clip: &Clip, frame: usize, w: usize, h: usize) -> Image {
-    let f = &clip.frames[frame];
+    let f = &clip.shown()[frame];
     let (left, right) = (f.position[Bone::LHand as usize], f.position[Bone::RHand as usize]);
     let axis = (f.tip - f.grip).normalize_or(Vec3::Y);
     let guard = f.grip + axis * 0.05;
@@ -545,7 +545,7 @@ pub fn sheet(clip: &Clip) -> Image {
     times.sort_by(f32::total_cmp);
     // Densely keyed loops would make a sheet nobody can read: show moments across it instead.
     if times.len() > 24 {
-        let end = (clip.frames.len() - 1) as f32 / FPS as f32;
+        let end = (clip.shown().len() - 1) as f32 / FPS as f32;
         times = (0..16).map(|i| end * i as f32 / 15.0).chain(clip.hits.iter().copied()).collect();
         times.sort_by(f32::total_cmp);
     }
@@ -554,7 +554,7 @@ pub fn sheet(clip: &Clip) -> Image {
     let (close_w, close_h) = (w / 2, 160);
     let mut out = Image::new(w * times.len(), h * (views.len() + 1) + close_h);
     for (col, &t) in times.iter().enumerate() {
-        let frame = ((t * FPS as f32).round() as usize).min(clip.frames.len() - 1);
+        let frame = ((t * FPS as f32).round() as usize).min(clip.shown().len() - 1);
         for (row, &view) in views.iter().enumerate() {
             out.blit(&render(clip, frame, view, w, h), col * w, row * h);
         }
@@ -563,7 +563,7 @@ pub fn sheet(clip: &Clip) -> Image {
         for side in 0..2 {
             let x = col * w + side * close_w;
             // Holding with both hands, the left cell frames both on the handle instead.
-            let both = side == 0 && !matches!(clip.frames[frame].kind, Kind::Empty)
+            let both = side == 0 && !matches!(clip.shown()[frame].kind, Kind::Empty)
                 && clip.poses.get(frame).is_some_and(|p| p.two_handed > 0.5);
             let cell = if both { grip_closeup(clip, frame, close_w, close_h) } else { hand_closeup(clip, frame, side, close_w, close_h) };
             out.blit(&cell, x, h * (views.len() + 1));
@@ -582,7 +582,7 @@ pub fn sheet(clip: &Clip) -> Image {
 /// `span` metres tall.
 pub fn grip_view(clip: &Clip, frame: usize, view: View, span: f32, w: usize, h: usize) -> Image {
     let mut img = Image::new(w * 2, h * 2);
-    let f = &clip.frames[frame];
+    let f = &clip.shown()[frame];
     let mut camera = Camera::new(view, w * 2, h * 2, f.position[Bone::RHand as usize]);
     camera.scale = (h * 2) as f32 / span;
     paint(&mut img, &camera, primitives(clip, frame));
@@ -595,7 +595,7 @@ pub fn closeups(clip: &Clip, frames: &[usize], labels: &[String]) -> Image {
     let (w, h) = (230, 300);
     let mut out = Image::new(w * frames.len(), h * 3);
     for (col, &frame) in frames.iter().enumerate() {
-        let frame = frame.min(clip.frames.len() - 1);
+        let frame = frame.min(clip.shown().len() - 1);
         out.blit(&render(clip, frame, GAME, w, h), col * w, 0);
         out.blit(&grip_view(clip, frame, View { yaw: 0.0, pitch: 10.0 }, 1.0, w, h), col * w, h);
         out.blit(&grip_view(clip, frame, View { yaw: 90.0, pitch: 10.0 }, 1.0, w, h), col * w, h * 2);
@@ -630,7 +630,7 @@ pub fn moment(clip: &Clip, frame: usize) -> Image {
 pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut written = 0;
-    for i in 0..clip.frames.len() {
+    for i in 0..clip.shown().len() {
         // Hold the hit frame for its hit-stop.
         let stop: f32 = clip.hits.iter().zip(&clip.stops)
             .filter(|(t, _)| (**t * FPS as f32).round() as usize == i)
@@ -677,12 +677,12 @@ pub fn edge_closeups(clip: &Clip, frames: &[usize], labels: &[String]) -> Image 
     const EDGE: [u8; 3] = [255, 210, 60];
     const TRAVEL: [u8; 3] = [80, 220, 255];
     for (col, &frame) in frames.iter().enumerate() {
-        let frame = frame.min(clip.frames.len() - 1);
-        let f = &clip.frames[frame];
+        let frame = frame.min(clip.shown().len() - 1);
+        let f = &clip.shown()[frame];
         let blade = (f.tip - f.grip).normalize_or_zero();
         let travel = if frame > 0 {
             let hips = |g: &Solved| g.position[Bone::Hips as usize] * Vec3::new(1.0, 0.0, 1.0);
-            (f.tip - hips(f)) - (clip.frames[frame - 1].tip - hips(&clip.frames[frame - 1]))
+            (f.tip - hips(f)) - (clip.shown()[frame - 1].tip - hips(&clip.shown()[frame - 1]))
         } else {
             Vec3::ZERO
         };

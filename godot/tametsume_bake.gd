@@ -25,11 +25,24 @@ static func bake(skel: Skeleton3D, clip: Clip, skeleton_path := "Skeleton3D") ->
 	var hips := bones[0]
 	var position := anim.add_track(Animation.TYPE_POSITION_3D)
 	anim.track_set_path(position, NodePath("%s:%s" % [skeleton_path, skel.get_bone_name(hips)]))
+	# Bones drawn longer than at rest (anime stretch): a position track each. Not scaled by
+	# motion_scale, as the bone's own rest offset is already in this skeleton's size.
+	var stretched: Array[int] = []
+	var stretch_tracks: Array[int] = []
+	for name: String in clip.lengths:
+		var bone := Clip.find_bone(skel, name)
+		if bone < 0: continue
+		var track := anim.add_track(Animation.TYPE_POSITION_3D)
+		anim.track_set_path(track, NodePath("%s:%s" % [skeleton_path, skel.get_bone_name(bone)]))
+		stretched.append(bone)
+		stretch_tracks.append(track)
 	for i in clip.rotations.size():
 		var time: float = i / clip.fps
 		clip.apply(skel, time)
 		for k in bones.size():
 			anim.rotation_track_insert_key(tracks[k], time, skel.get_bone_pose_rotation(bones[k]))
+		for k in stretched.size():
+			anim.position_track_insert_key(stretch_tracks[k], time, skel.get_bone_pose_position(stretched[k]) / skel.motion_scale)
 		# The player multiplies position tracks by motion_scale, which a retargeted
 		# skeleton sets to its hips height.
 		anim.position_track_insert_key(position, time, skel.get_bone_pose_position(hips) / skel.motion_scale)

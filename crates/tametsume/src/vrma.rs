@@ -79,6 +79,12 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> Vec<u8> {
     let values: Vec<f32> = clip.frames.iter().flat_map(|f| turn(f.position[hips]).to_array()).collect();
     let output = push(&mut bin, &mut views, &mut accessors, "VEC3", frames, &values);
     channel(output, hips, "translation");
+    // Bones drawn longer than at rest: their offset from the parent, scaled.
+    for (b, per) in crate::compile::lengths(clip, skeleton) {
+        let values: Vec<f32> = per.iter().flat_map(|k| turn(skeleton.offset(b) * *k).to_array()).collect();
+        let output = push(&mut bin, &mut views, &mut accessors, "VEC3", frames, &values);
+        channel(output, b, "translation");
+    }
 
     let (mut presets, mut custom) = (Map::new(), Map::new());
     let mut roots = vec![hips];
