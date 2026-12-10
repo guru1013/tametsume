@@ -2266,3 +2266,20 @@ fn a_blow_throws_the_ponytail() {
         assert!(v.iter().map(|c| c.as_f64().unwrap().powi(2)).sum::<f64>().sqrt() > 0.5, "no throw");
     }
 }
+
+#[test]
+fn the_drawn_arc_bends_the_spine_and_leaves_the_hands_and_weapon() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/attack/back_kick.toml");
+    let clip = load(&file, &Skeleton::default(), &[("stretch".into(), 0.0), ("squash".into(), 0.0)]).unwrap().clip;
+    assert!(!clip.drawn.is_empty());
+    use crate::skeleton::Bone::*;
+    let mut bent = 0.0f32;
+    for (a, b) in clip.frames.iter().zip(&clip.drawn) {
+        for hand in [LHand, RHand].map(|h| h as usize) {
+            assert!(a.position[hand].distance(b.position[hand]) < 1e-5 && a.rotation[hand].angle_between(b.rotation[hand]) < 2e-3, "{} {}", a.position[hand].distance(b.position[hand]), a.rotation[hand].angle_between(b.rotation[hand]));
+        }
+        assert!(a.tip.distance(b.tip) < 1e-5);
+        bent = bent.max(a.rotation[UpperChest as usize].angle_between(b.rotation[UpperChest as usize]).to_degrees());
+    }
+    assert!(bent > 3.0, "the drawn arc bent the chest only {bent:.1} degrees");
+}

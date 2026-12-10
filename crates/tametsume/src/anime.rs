@@ -363,3 +363,147 @@ pub fn squash_events(frames: &[crate::solve::Solved], hits: &[(usize, f32)]) -> 
     }
     out
 }
+
+/// How far the drawn arc bends the spine past what was solved, as a share of its own bend per
+/// unit of `[feel] arc`, and the most it adds, degrees.
+const DRAWN_ARC: f32 = 0.5;
+const DRAWN_ARC_MOST: f32 = 15.0;
+/// Frames over which the drawn arc fades in from the first frame and out to the last and the
+/// cancel, so a combo's seams meet.
+const DRAWN_ARC_FADE: f32 = 6.0;
+
+/// The spine's arc, drawn (`[feel] arc`): each frame the bend of the upper chest against the
+/// hips (its swing, not its twist about the spine) is carried further, a third at each spine
+/// joint; then both arms are solved again from where the shoulders went so the hands, the weapon
+/// and the fingers stay exactly where they were. Each frame takes as much as keeps its joints in
+/// their range (`ranges` as the profile gives them) and its arms in reach, and the amounts are
+/// smoothed over time so the arc never jumps.
+pub fn drawn_arc(frames: &mut [crate::solve::Solved], k: f32, cancel: Option<usize>, ranges: &std::collections::BTreeMap<String, [f32; 2]>) {
+    if k <= 0.0 || frames.len() < 3 {
+        return;
+    }
+    let n = frames.len();
+    let worse = |a: &crate::solve::Solved, b: &crate::solve::Solved| {
+        let before = crate::limits::out_of_range(&a.rotation, ranges);
+        crate::limits::out_of_range(&b.rotation, ranges).into_iter().any(|(j, over)| {
+            let was = before.iter().find(|(k, _)| *k == j).map_or(0.0, |(_, o)| *o);
+            over > was + 1.0
+        })
+    };
+    // How much each frame can take.
+    let mut extra: Vec<f32> = (0..n)
+        .map(|i| {
+            let mut fade = (i as f32 / DRAWN_ARC_FADE).min((n - 1 - i) as f32 / DRAWN_ARC_FADE).min(1.0);
+            if let Some(c) = cancel {
+                fade = fade.min((i as f32 - c as f32).abs() / DRAWN_ARC_FADE);
+            }
+            let mut e = arc_wanted(&frames[i]) * DRAWN_ARC * k * fade;
+            e = e.clamp(-DRAWN_ARC_MOST.to_radians(), DRAWN_ARC_MOST.to_radians());
+            for _ in 0..4 {
+                match arc_frame(&frames[i], e) {
+                    Some(f) if !worse(&frames[i], &f) => return e,
+                    _ => e *= 0.5,
+                }
+            }
+            0.0
+        })
+        .collect();
+    // No frame takes more than its neighbours allow, then the steps are evened out.
+    for _ in 0..2 {
+        let low: Vec<f32> = (0..n).map(|i| (i.saturating_sub(2)..(i + 3).min(n)).map(|j| extra[j]).fold(extra[i], |a, b| if b.abs() < a.abs() { b } else { a })).collect();
+        extra = (0..n).map(|i| (i.saturating_sub(2)..(i + 3).min(n)).map(|j| low[j]).sum::<f32>() / ((i + 3).min(n) - i.saturating_sub(2)) as f32).collect();
+    }
+    for i in 0..n {
+        if let Some(f) = arc_frame(&frames[i], extra[i]) {
+            frames[i] = f;
+        }
+    }
+}
+
+/// The signed angle, radians, of the upper chest's bend against the hips, about its own axis:
+/// the swing, not the twist about the spine.
+fn arc_wanted(f: &crate::solve::Solved) -> f32 {
+    arc_swing(f).1
+}
+
+fn arc_swing(f: &crate::solve::Solved) -> (glam::Vec3, f32) {
+    use crate::skeleton::Bone;
+    use glam::{Quat, Vec3};
+    let hips = f.rotation[Bone::Hips as usize];
+    let chest = f.rotation[Bone::UpperChest as usize];
+    let rel = (chest * hips.inverse()).normalize();
+    let axis = (hips * Vec3::Y).normalize();
+    let along = axis * Vec3::new(rel.x, rel.y, rel.z).dot(axis);
+    let twist = Quat::from_xyzw(along.x, along.y, along.z, rel.w).normalize();
+    let swing = (rel * twist.inverse()).normalize();
+    let (swing_axis, angle) = swing.to_axis_angle();
+    let angle = if angle > std::f32::consts::PI { angle - std::f32::consts::TAU } else { angle };
+    (swing_axis, angle)
+}
+
+/// `f` with the spine bent `extra` radians further along its own swing and both arms solved
+/// again to hands where they were; None where an arm cannot reach.
+fn arc_frame(original: &crate::solve::Solved, extra: f32) -> Option<crate::solve::Solved> {
+    use crate::skeleton::{Bone, COUNT, PARENTS};
+    use glam::{Quat, Vec3};
+    if extra.abs() < 1e-4 {
+        return Some(original.clone());
+    }
+    let under = |b: usize, root: usize| {
+        let mut x = b as i32;
+        while x >= 0 {
+            if x as usize == root {
+                return true;
+            }
+            x = PARENTS[x as usize];
+        }
+        false
+    };
+    let (swing_axis, _) = arc_swing(original);
+    let mut f = original.clone();
+    let each = Quat::from_axis_angle(swing_axis, extra / 3.0);
+    for joint in [Bone::Spine, Bone::Chest, Bone::UpperChest].map(|b| b as usize) {
+        let pivot = f.position[joint];
+        for b in 0..COUNT {
+            if under(b, joint) {
+                if b != joint {
+                    f.position[b] = pivot + each * (f.position[b] - pivot);
+                }
+                f.rotation[b] = (each * f.rotation[b]).normalize();
+            }
+        }
+    }
+    for [up, low, hand] in [[Bone::LUpperArm, Bone::LLowerArm, Bone::LHand], [Bone::RUpperArm, Bone::RLowerArm, Bone::RHand]].map(|a| a.map(|b| b as usize)) {
+        let (s, w) = (f.position[up], original.position[hand]);
+        let a = original.position[low].distance(original.position[up]);
+        let b = original.position[hand].distance(original.position[low]);
+        let line = w - s;
+        let c = line.length();
+        if c >= a + b - 1e-3 || c < (a - b).abs() + 1e-3 {
+            return None;
+        }
+        let u = line / c;
+        let x = (a * a + c * c - b * b) / (2.0 * c);
+        let h = (a * a - x * x).max(0.0).sqrt();
+        // The elbow bends the way it bent: from where the old elbow stood off the new line.
+        let side = original.position[low] - s;
+        let pole = (side - u * side.dot(u)).try_normalize().unwrap_or(Vec3::NEG_Y);
+        let elbow = s + u * x + pole * h;
+        let turn_up = Quat::from_rotation_arc((f.position[low] - s).normalize(), (elbow - s).normalize());
+        let turn_low = Quat::from_rotation_arc((f.position[hand] - f.position[low]).normalize(), (w - elbow).normalize());
+        f.rotation[up] = (turn_up * f.rotation[up]).normalize();
+        f.rotation[low] = (turn_low * f.rotation[low]).normalize();
+        f.position[low] = elbow;
+        // The hand and all it holds are back where they were.
+        for b in 0..COUNT {
+            if under(b, hand) {
+                f.position[b] = original.position[b];
+                f.rotation[b] = original.rotation[b];
+            }
+        }
+    }
+    f.grip = original.grip;
+    f.tip = original.tip;
+    f.pommel = original.pommel;
+    Some(f)
+}
