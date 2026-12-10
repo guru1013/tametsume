@@ -147,6 +147,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
             keys.iter().filter(|k| k.hit && k.t >= from).map(|k| ((k.t - from) * FPS as f32).round() as usize).collect();
         crate::physics::apply(&mut poses, &physics, skeleton.volumes.as_ref(), &spec.weapon, &struck, FPS)
     });
+    crate::anime::slack(&mut poses, &keys, from, spec.feel.slack);
     crate::anime::step(&mut poses, &keys, spec.feel.step_fps);
     // A combo's arms carry on from the frame it cancelled out of.
     let arms = previous.and_then(|p| Some(p.frames[p.cancel_frame()?].arms));
