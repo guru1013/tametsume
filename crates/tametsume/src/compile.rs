@@ -196,26 +196,22 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     crate::anime::slack(&mut frames, &slack);
     let mut drawn = Vec::new();
     if spec.feel.stretch > 0.0 || spec.feel.squash > 0.0 || spec.feel.arc > 0.0 {
-        drawn = frames.clone();
-        if spec.feel.arc > 0.0 {
-            // Drawn as far as no joint leaves its range, jumps or pops where the solved frames
-            // did not: the whole arc, half, a quarter, or none.
-            let cancel = spec.cancel.map(|c| (c * FPS as f32).round() as usize);
-            let base = drawn_faults(&drawn, &profile.joints);
-            for share in [1.0, 0.5, 0.25] {
-                let mut tried = drawn.clone();
-                crate::anime::drawn_arc(&mut tried, spec.feel.arc * share, cancel, &profile.joints);
-                let faults = drawn_faults(&tried, &profile.joints);
-                if faults.is_subset(&base) {
-                    drawn = tried;
-                    break;
-                }
-            }
-        }
-        crate::anime::stretch(&mut drawn, spec.feel.stretch, &hit_frames);
+        // Drawn as far as no joint leaves its range, jumps, pops or lifts its elbow where the
+        // solved frames did not: the arc is halved, quartered and dropped first, then the squash.
+        let cancel = spec.cancel.map(|c| (c * FPS as f32).round() as usize);
         let stops: Vec<f32> = spec.keys.iter().filter(|k| k.hit).map(|k| k.stop).collect();
         let weighted: Vec<(usize, f32)> = hit_frames.iter().enumerate().map(|(j, &f)| (f, stops.get(j).copied().unwrap_or(0.13))).collect();
-        crate::anime::squash(&mut drawn, spec.feel.squash, &crate::anime::squash_events(&frames, &weighted));
+        let events = crate::anime::squash_events(&frames, &weighted);
+        let draw = |arc: f32, squash: f32| {
+            let mut d = frames.clone();
+            crate::anime::drawn_arc(&mut d, spec.feel.arc * arc, cancel, &profile.joints);
+            crate::anime::stretch(&mut d, spec.feel.stretch, &hit_frames);
+            crate::anime::squash(&mut d, spec.feel.squash * squash, &events);
+            d
+        };
+        let base = drawn_faults(&frames, &profile.joints);
+        let tries = [(1.0, 1.0), (0.5, 1.0), (0.25, 1.0), (0.0, 1.0), (0.0, 0.5), (0.0, 0.0)];
+        drawn = tries.iter().map(|&(a, q)| draw(a, q)).find(|d| drawn_faults(d, &profile.joints).is_subset(&base)).unwrap_or_else(|| draw(0.0, 0.0));
     }
     if cycle.is_some() {
         frames = frames.drain(lead..lead + count).collect();
@@ -622,9 +618,13 @@ fn kind_name(kind: crate::spec::Kind) -> &'static str {
 }
 
 /// The joints that leave their range, jump or pop somewhere in `frames`.
-fn drawn_faults(frames: &[Solved], ranges: &std::collections::BTreeMap<String, [f32; 2]>) -> std::collections::BTreeSet<String> {
+pub(crate) fn drawn_faults(frames: &[Solved], ranges: &std::collections::BTreeMap<String, [f32; 2]>) -> std::collections::BTreeSet<String> {
     let rotations = || frames.iter().map(|f| &f.rotation[..]);
     let mut out: std::collections::BTreeSet<String> = crate::limits::scan_with(rotations(), ranges).into_iter().map(|v| v.joint).collect();
+    // What a reader of clip.json judges by, without the kind's ranges.
+    out.extend(crate::limits::scan(rotations()).into_iter().map(|v| v.joint));
+    let ground: Vec<bool> = frames.iter().map(|f| f.air < 0.5).collect();
+    out.extend(crate::limits::wings(rotations(), &ground).into_iter().map(|v| v.joint));
     out.extend(crate::limits::snaps(rotations()).into_iter().map(|v| v.joint));
     out.extend(crate::limits::pops(rotations()).into_iter().map(|v| v.joint));
     out

@@ -71,9 +71,18 @@ fn arc_settled(loaded: Loaded, set: &[(String, f32)], again: impl Fn(&[(String, 
 }
 
 /// The codes a motion warns or fails with under its own profile.
-fn serious(l: &Loaded) -> std::collections::BTreeSet<&'static str> {
-    let report = check::check(&l.clip, l.previous.as_ref());
-    report.issues.iter().filter(|i| l.clip.profile.judges(i.code) && l.clip.profile.level(i.level, i.code) != "hint").map(|i| i.code).collect()
+fn serious(l: &Loaded) -> std::collections::BTreeSet<String> {
+    let mut report = check::check(&l.clip, l.previous.as_ref());
+    // The seam into the motion that follows counts too.
+    report.issues.extend(l.next.as_ref().and_then(|n| check::handover(&l.clip, n)));
+    // A joint that jumps or pops is a flaw the arc must not add, even where fast anime spacing
+    // makes it only a hint.
+    let jumps = ["limb_pop", "limb_snap", "hand_jump", "joint_limit"];
+    let mut out: std::collections::BTreeSet<String> = report.issues.iter().filter(|i| jumps.contains(&i.code) || l.clip.profile.judges(i.code) && l.clip.profile.level(i.level, i.code) != "hint").map(|i| format!("{} {}", i.code, l.clip.profile.level(i.level, i.code))).collect();
+    // And what a reader of the finished clip.json finds: joints out of range, jumping or
+    // popping in the body as drawn.
+    out.extend(compile::drawn_faults(l.clip.shown(), &l.clip.profile.joints).into_iter().map(|j| format!("drawn {j}")));
+    out
 }
 
 fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32, top: bool) -> Result<Loaded, String> {
