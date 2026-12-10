@@ -340,6 +340,9 @@ pub struct Feel {
     /// trunk, head, elbows and a free arm. The pelvis, the feet, the hands on the weapon and every
     /// hit stay exactly as compiled. 0 is off. Stiffness per part: `[track]`.
     pub track: f32,
+    /// 0..1: where nothing is meant (the guard before and after, an idle) the body lets go,
+    /// the hands sinking under the weapon and its point dropping. 0 is off.
+    pub slack: f32,
 }
 
 impl Default for Feel {
@@ -360,6 +363,7 @@ impl Default for Feel {
             tsume: 0.0,
             leads: true,
             track: 0.0,
+            slack: 0.0,
         }
     }
 }

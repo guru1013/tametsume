@@ -69,3 +69,99 @@ pub fn step(poses: &mut [Pose], keys: &[Key], rate: f32) {
         }
     }
 }
+
+/// How far the arms turn down (degrees) at the shoulders when the body is fully slack.
+const SLACK_DEG: f32 = 8.0;
+/// Within this distance (m) of the pose the motion returns to, the hand counts as at rest.
+const SLACK_NEAR: f32 = 0.1;
+const SLACK_FAR: f32 = 0.35;
+/// Seconds before a hit where the body is never slack.
+const SLACK_HIT: f32 = 0.1;
+/// Seconds after a hit before the body may start to let go: the follow-through still carries.
+const SLACK_AFTER: f32 = 0.2;
+/// Seconds to let go fully, or to gather again.
+const SLACK_RAMP: f32 = 0.2;
+
+/// How slack each frame is, 0..`amount`: where nothing is meant (the guard the motion starts or
+/// ends in, an idle). It follows how close the weapon hand is to the motion's last pose, so a
+/// clip that ends where the next begins sags the same at the seam, and is never slack near a hit.
+pub fn slack_share(poses: &[Pose], keys: &[Key], from: f32, amount: f32, cancel: Option<f32>) -> Vec<f32> {
+    if amount <= 0.0 || poses.is_empty() {
+        return vec![0.0; poses.len()];
+    }
+    let rest = poses[poses.len() - 1].right_hand;
+    let hits: Vec<f32> = keys.iter().filter(|k| k.hit).map(|k| k.t).collect();
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let mut share: Vec<f32> = poses
+        .iter()
+        .enumerate()
+        .map(|(i, pose)| {
+            let t = from + i as f32 / FPS as f32;
+            let near = 1.0 - smooth(SLACK_NEAR, SLACK_FAR, pose.right_hand.distance(rest));
+            let away = hits.iter().map(|&h| if t < h { smooth(SLACK_HIT, SLACK_HIT * 2.0, h - t) } else { smooth(SLACK_AFTER, SLACK_AFTER * 1.5, t - h) }).fold(1.0, f32::min);
+            // A combo's next move starts from the cancel frame as it is: the body lets go only
+            // once the cancel has passed.
+            let first = keys.first().map_or(from, |k| k.t);
+            let cut = match cancel {
+                Some(c) if hits.first().is_some_and(|&h| t > h) => smooth(first + c, first + c + 0.1, t),
+                _ => 1.0,
+            };
+            amount * near * away * cut
+        })
+        .collect();
+    let step = 1.0 / (SLACK_RAMP * FPS as f32);
+    for i in 1..share.len() {
+        share[i] = share[i].min(share[i - 1] + step);
+    }
+    for i in (0..share.len().saturating_sub(1)).rev() {
+        share[i] = share[i].min(share[i + 1] + step);
+    }
+    share
+}
+
+/// Lets the arms go where `share` says: both turn down at the shoulders about the line between
+/// them, as one, so a two-handed grip and the weapon in it move together and nothing is solved
+/// again. The weapon's weight takes the hands and its point down.
+pub fn slack(frames: &mut [crate::solve::Solved], share: &[f32]) {
+    use crate::skeleton::{BODY, Bone, COUNT};
+    for (f, &s) in frames.iter_mut().zip(share) {
+        if s <= 1e-4 {
+            continue;
+        }
+        let (l, r) = (f.position[Bone::LUpperArm as usize], f.position[Bone::RUpperArm as usize]);
+        let axis = (r - l).normalize_or(glam::Vec3::X);
+        // The way down: the turn about the shoulder line that lowers the weapon hand.
+        let q = glam::Quat::from_axis_angle(axis, (SLACK_DEG * s).to_radians());
+        let hand = f.position[Bone::RHand as usize] - r;
+        let q = if (q * hand).y > hand.y { q.inverse() } else { q };
+        let about = |p: glam::Vec3, c: glam::Vec3| c + q * (p - c);
+        for (bones, centre) in [([Bone::LUpperArm, Bone::LLowerArm, Bone::LHand], l), ([Bone::RUpperArm, Bone::RLowerArm, Bone::RHand], r)] {
+            for b in bones {
+                let b = b as usize;
+                f.rotation[b] = (q * f.rotation[b]).normalize();
+                f.position[b] = about(f.position[b], centre);
+            }
+            let left = centre == l;
+            for b in BODY..COUNT {
+                if (b < BODY + 15) == left {
+                    f.rotation[b] = (q * f.rotation[b]).normalize();
+                    f.position[b] = about(f.position[b], centre);
+                }
+            }
+        }
+        f.grip = about(f.grip, r);
+        f.tip = about(f.tip, r);
+        f.pommel = about(f.pommel, r);
+        f.blade_used = q * f.blade_used;
+        f.edge = q * f.edge;
+        if let Some(off) = f.off.as_mut() {
+            *off = off.map(|p| about(p, l));
+        }
+        if let Some(free) = f.free_hand.as_mut() {
+            *free = free.map(|p| about(p, l));
+        }
+    }
+}
