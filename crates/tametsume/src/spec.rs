@@ -346,6 +346,9 @@ pub struct Feel {
     /// 0..0.6: a hand crossing fast draws its arm longer, by up to this share at 12 m/s
     /// (anime stretch). clip.json `lengths` and the .vrma carry it. 0 is off.
     pub stretch: f32,
+    /// 0..0.3: each blow and landing draws the trunk shorter by up to this share, then lets it
+    /// spring back past its length (anime squash). clip.json `lengths` and the .vrma carry it.
+    pub squash: f32,
 }
 
 impl Default for Feel {
@@ -368,6 +371,7 @@ impl Default for Feel {
             track: 0.0,
             slack: 0.0,
             stretch: 0.0,
+            squash: 0.0,
         }
     }
 }
@@ -484,11 +488,15 @@ pub struct Track {
     /// after the hit and comes back up, the feet staying where they were. 0 keeps the pelvis
     /// as compiled. Unset, the kind's profile says (`track_root`).
     pub root: Option<f32>,
+    /// 0..1, anime overshoot: the springs are damped less (by up to 45%) and the head's lag is
+    /// drawn up to twice as far, so the body carries further past each stop and swings back
+    /// before it settles. Pinned frames (hits, holds, the cancel) stay exactly as compiled.
+    pub bounce: f32,
 }
 
 impl Default for Track {
     fn default() -> Self {
-        Self { trunk: 0.35, head: 1.0, arms: 1.0, free: 1.0, loosen: 0.6, root: None }
+        Self { trunk: 0.35, head: 1.0, arms: 1.0, free: 1.0, loosen: 0.6, root: None, bounce: 0.0 }
     }
 }
 

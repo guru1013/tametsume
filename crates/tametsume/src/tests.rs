@@ -2203,3 +2203,38 @@ fn stretch_draws_a_fast_limb_longer_but_is_judged_unstretched() {
     }
     assert!(crate::compile::export(&plain.clip, &Skeleton::default())["blade_lengths"].is_null());
 }
+
+#[test]
+fn squash_draws_the_trunk_shorter_on_a_blow_and_springs_back() {
+    let plain = load(&path("slash_a"), &Skeleton::default(), &[]).unwrap().clip;
+    let clip = load(&path("slash_a"), &Skeleton::default(), &[("squash".into(), 0.2)]).unwrap().clip;
+    assert!(plain.frames.iter().zip(&clip.frames).all(|(a, b)| a.position == b.position), "the checks must see the body as solved");
+    let json = crate::compile::export(&clip, &Skeleton::default());
+    let spine: Vec<f64> = json["lengths"]["J_Bip_C_Spine"].as_array().expect("no spine lengths").iter().filter_map(|v| v.as_f64()).collect();
+    let hit = (clip.hits[0] * crate::compile::FPS as f32).round() as usize;
+    assert!(spine[hit] < 0.92, "spine {:.2} at the hit", spine[hit]);
+    assert!(spine[hit..].iter().any(|&k| k > 1.005), "no rebound after the hit");
+    // The feet stay where they were.
+    for foot in [crate::skeleton::Bone::LFoot, crate::skeleton::Bone::RFoot].map(|b| b as usize) {
+        assert!(clip.drawn[hit].position[foot].distance(clip.frames[hit].position[foot]) < 1e-4);
+    }
+    // The knee kept the leg's lengths.
+    use crate::skeleton::Bone::*;
+    let (h, k, a) = (RUpperLeg as usize, RLowerLeg as usize, RFoot as usize);
+    let len = |f: &crate::solve::Solved| (f.position[k].distance(f.position[h]), f.position[a].distance(f.position[k]));
+    let (x, y) = (len(&clip.drawn[hit]), len(&clip.frames[hit]));
+    assert!((x.0 - y.0).abs() < 1e-3 && (x.1 - y.1).abs() < 1e-3, "{x:?} {y:?}");
+}
+
+#[test]
+fn bounce_swings_the_trunk_further_past_a_stop_but_keeps_the_hits() {
+    let calm = load(&path("slash_a"), &Skeleton::default(), &[("track".into(), 1.0)]).unwrap().clip;
+    let lively = load(&path("slash_a"), &Skeleton::default(), &[("track".into(), 1.0), ("track.bounce".into(), 1.0)]).unwrap().clip;
+    let chest = crate::skeleton::Bone::UpperChest as usize;
+    let most = calm.frames.iter().zip(&lively.frames).map(|(a, b)| a.rotation[chest].angle_between(b.rotation[chest]).to_degrees()).fold(0.0, f32::max);
+    assert!(most > 2.0, "bounce changed the chest by only {most:.1} degrees");
+    for &h in &lively.hits {
+        let f = (h * crate::compile::FPS as f32).round() as usize;
+        assert!(calm.frames[f].tip.distance(lively.frames[f].tip) < 0.01, "the blade moved at the hit");
+    }
+}
