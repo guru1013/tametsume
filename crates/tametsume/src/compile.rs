@@ -595,8 +595,9 @@ pub(crate) fn accents(clip: &Clip) -> Vec<serde_json::Value> {
                 "stop": stop,
                 "strength": r(strength),
                 // Shake the camera along the blow, decaying: offset(t) = direction * amplitude *
-                // e^(-t/decay) * sin(2 pi hz t), from the hit; the first `stop` seconds play
-                // while the game holds the hit-stop.
+                // e^(-t/decay) * cos(2 pi hz t), from the hit, so it kicks hardest on the hit; at
+                // 60 fps a 30 Hz shake swings side to side each frame (a sine would sit on its
+                // zeros). The first `stop` seconds play while the game holds the hit-stop.
                 "shake": { "direction": out(dir), "amplitude_m": r(0.02 * strength), "hz": 30.0, "decay_s": r(0.06 + 0.4 * stop) },
                 // A white flash or impact frame on the hit: 2 frames for a light blow, 3 heavy, 4
                 // a finisher, a quarter of the hit-stop, so the rest of the stop shows the pose.

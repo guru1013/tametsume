@@ -102,37 +102,58 @@ func blade_length(time: float) -> float:
 	return lerpf(blade_lengths[a], blade_lengths[b], 0.0 if stepped else at - a)
 
 
-## The camera offset the clip's hits ask for at `time` (seconds of the clip, not counting the
-## game's hit-stop), in the character's space: add it to the camera, turned as the character is.
-func shake(time: float) -> Vector3:
+## The accents below take `played`: seconds since the clip started as the game plays it, each
+## hit-stop included. Pose the body at `clip_time(played)`: it holds on each hit for its stop.
+
+## The clip's own time at `played`, held on each hit for its hit-stop (`accents[i].stop`).
+func clip_time(played: float) -> float:
+	var held := 0.0
+	for a in accents:
+		var at: float = a["t"] + held
+		if played < at: break
+		if played < at + a["stop"]: return a["t"]
+		held += a["stop"]
+	return played - held
+
+## When each accent begins in played time: its clip time plus the hit-stops before it.
+func _began(a: Dictionary) -> float:
+	var held := 0.0
+	for b in accents:
+		if b["t"] >= a["t"]: break
+		held += b["stop"]
+	return a["t"] + held
+
+## The camera offset the hits and landings ask for at `played`, in the character's space: add it
+## to the camera, turned as the character is. It starts on the hit and shakes through the stop.
+func shake(played: float) -> Vector3:
 	var out := Vector3.ZERO
 	for a in accents:
-		var since: float = time - a["t"]
+		var since: float = played - _began(a)
 		if since < 0.0: continue
 		var s: Dictionary = a["shake"]
 		var d: Array = s["direction"]
-		var size: float = s["amplitude_m"] * exp(-since / s["decay_s"]) * sin(TAU * s["hz"] * since)
+		var size: float = s["amplitude_m"] * exp(-since / s["decay_s"]) * cos(TAU * s["hz"] * since)
 		out += Vector3(d[0], d[1], -d[2]) * size
 	return out
 
-## True while a hit's hit-stop holds what hangs from the body (`secondary.hold_s` from the hit):
-## freeze the spring bones and cloth then, as the body is frozen.
-func secondary_held(time: float) -> bool:
+## True while a hit-stop holds what hangs from the body (`secondary.hold_s`): freeze the spring
+## bones and cloth then, as the body is frozen.
+func secondary_held(played: float) -> bool:
 	for a in accents:
-		var since: float = time - a["t"]
+		var since: float = played - _began(a)
 		if since >= 0.0 and since < a["secondary"]["hold_s"]: return true
 	return false
 
-## The push on what hangs from the body at `time`, by part ("hair", "cloth", "scabbard"): each
+## The push on what hangs from the body at `played`, by part ("hair", "cloth", "scabbard"): each
 ## hit's thrown velocity (m/s, character space) from the end of its hit-stop, fading over
 ## `fade` seconds. Add it to a spring bone simulator's external force, or to cloth's wind: it
 ## gives back the speed they would have kept had they not been frozen with the body, and the
 ## throw of the body stopping dead.
-func secondary_push(time: float, fade: float = 0.1) -> Dictionary:
+func secondary_push(played: float, fade: float = 0.1) -> Dictionary:
 	var out := {}
 	for a in accents:
 		var s: Dictionary = a["secondary"]
-		var since: float = time - a["t"] - s["hold_s"]
+		var since: float = played - _began(a) - s["hold_s"]
 		if since < 0.0: continue
 		var parts: Dictionary = s.get("parts", {"hair": s["velocity"], "cloth": s["velocity"], "scabbard": s["velocity"]})
 		for part in parts:
@@ -140,12 +161,16 @@ func secondary_push(time: float, fade: float = 0.1) -> Dictionary:
 			out[part] = out.get(part, Vector3.ZERO) + Vector3(v[0], v[1], -v[2]) * exp(-since / fade)
 	return out
 
-## The hits whose flash covers `frame`, for an impact frame or a white flash.
-func flashing(frame: int) -> bool:
+## How bright an impact flash is at `played`, 0 to 1: full on the hit's first frame, fading over
+## its `flash.frames`.
+func flash(played: float) -> float:
+	var out := 0.0
 	for a in accents:
-		var f: Dictionary = a["flash"]
-		if frame >= f["frame"] and frame < f["frame"] + f["frames"]: return true
-	return false
+		var frames: float = a["flash"]["frames"]
+		var since: float = (played - _began(a)) * 60.0
+		if frames > 0.0 and since >= 0.0 and since < frames:
+			out = maxf(out, 1.0 - since / frames)
+	return out
 
 ## VRoid's blend shapes behind the VRM preset names.
 const VROID := {

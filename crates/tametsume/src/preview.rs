@@ -672,7 +672,7 @@ pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
                 let s = &a["shake"];
                 let num = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0) as f32;
                 let d = Vec3::new(num(&s["direction"][0]), num(&s["direction"][1]), -num(&s["direction"][2]));
-                shake += d * num(&s["amplitude_m"]) * (-since / num(&s["decay_s"]).max(1e-3)).exp() * (std::f32::consts::TAU * num(&s["hz"]) * since).sin();
+                shake += d * num(&s["amplitude_m"]) * (-since / num(&s["decay_s"]).max(1e-3)).exp() * (std::f32::consts::TAU * num(&s["hz"]) * since).cos();
                 let frames = a["flash"]["frames"].as_u64().unwrap_or(0) as usize;
                 if written - b < frames {
                     // Bright on the first frame of the flash, fading over the rest.
