@@ -1042,6 +1042,17 @@ mod tests {
         crate::load(&motion(name), &Skeleton::default(), &set).unwrap().clip
     }
 
+    /// The motion with every `track` setting taken out of its file.
+    fn untracked(name: &str) -> crate::compile::Clip {
+        let path = motion(name);
+        let mut table: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+        table.remove("track");
+        if let Some(feel) = table.get_mut("feel").and_then(|f| f.as_table_mut()) {
+            feel.remove("track");
+        }
+        crate::load_table(&path, table, &Skeleton::default(), &[]).unwrap().clip
+    }
+
     fn exported(clip: &crate::compile::Clip) -> String {
         crate::compile::export(clip, &Skeleton::default()).to_string()
     }
@@ -1049,7 +1060,7 @@ mod tests {
     #[test]
     fn track_zero_is_the_motion_as_it_was() {
         for name in ["combo_1", "idle"] {
-            assert_eq!(exported(&compiled(name, None)), exported(&compiled(name, Some(0.0))), "{name}");
+            assert_eq!(exported(&untracked(name)), exported(&compiled(name, Some(0.0))), "{name}");
         }
     }
 
@@ -1061,7 +1072,7 @@ mod tests {
 
     #[test]
     fn hits_hands_on_the_weapon_and_the_blade_stay_as_compiled() {
-        let (plain, tracked) = (compiled("combo_1", None), compiled("combo_1", Some(1.0)));
+        let (plain, tracked) = (compiled("combo_1", Some(0.0)), compiled("combo_1", Some(1.0)));
         let mut moved = 0.0f32;
         for (i, (a, b)) in plain.frames.iter().zip(&tracked.frames).enumerate() {
             let hand = Bone::RHand as usize;
@@ -1088,7 +1099,7 @@ mod tests {
 
     #[test]
     fn the_knees_give_under_a_blow_and_the_feet_stay_planted() {
-        let (plain, tracked) = (compiled("back_kick", None), compiled("back_kick", Some(1.0)));
+        let (plain, tracked) = (compiled("back_kick", Some(0.0)), compiled("back_kick", Some(1.0)));
         let hit = (plain.hits[0] * crate::compile::FPS as f32).round() as usize;
         let hips = Bone::Hips as usize;
         let mut sank = 0.0f32;
@@ -1107,12 +1118,12 @@ mod tests {
 
     #[test]
     fn a_rising_cut_keeps_its_pelvis_and_the_way_back_swings_little() {
-        let (plain, tracked) = (compiled("launcher", None), compiled("launcher", Some(1.0)));
+        let (plain, tracked) = (compiled("launcher", Some(0.0)), compiled("launcher", Some(1.0)));
         let hips = Bone::Hips as usize;
         for (i, (a, b)) in plain.frames.iter().zip(&tracked.frames).enumerate() {
             assert!(a.position[hips].distance(b.position[hips]) < 1e-6, "frame {i}: the launcher's pelvis moved");
         }
-        let (plain, tracked) = (compiled("combo_1", None), compiled("combo_1", Some(1.0)));
+        let (plain, tracked) = (compiled("combo_1", Some(0.0)), compiled("combo_1", Some(1.0)));
         let cancel = plain.cancel_frame().unwrap();
         let chest = Bone::UpperChest as usize;
         for i in cancel..plain.frames.len() {
