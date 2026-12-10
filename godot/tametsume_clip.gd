@@ -21,6 +21,10 @@ var bones: Array = []
 var face: Dictionary = {}
 var rotations: Array = []
 var hips: Array = []
+## Bone name -> per-frame length as a multiple of rest (anime stretch); usually empty.
+var lengths: Dictionary = {}
+## Per-frame grip-to-tip length as a multiple of the weapon's (anime stretch); empty if never.
+var blade_lengths: Array = []
 var data: Dictionary
 
 
@@ -42,6 +46,9 @@ static func load_file(path: String) -> TametsumeClip:
 	clip.face = json.get("face", {})
 	clip.rotations = json["rotations"]
 	clip.hips = json["hips"]
+	clip.lengths = json.get("lengths", {})
+	var blade = json.get("blade_lengths")
+	clip.blade_lengths = blade if blade is Array else []
 	return clip
 
 
@@ -68,12 +75,25 @@ func apply(skel: Skeleton3D, time: float) -> void:
 		var above := skel.get_bone_global_pose(parent).basis.get_rotation_quaternion() if parent >= 0 else Quaternion.IDENTITY
 		var rest := skel.get_bone_global_rest(bone).basis.get_rotation_quaternion()
 		skel.set_bone_pose_rotation(bone, above.inverse() * (delta * rest))
+		if lengths.has(bones[i]):
+			var stretch := lerpf(lengths[bones[i]][a], lengths[bones[i]][b], k)
+			skel.set_bone_pose_position(bone, skel.get_bone_rest(bone).origin * stretch)
 		if i == 0:
 			var offset := _vec(hips[a]).lerp(_vec(hips[b]), k) * skel.get_bone_global_rest(bone).origin.y
 			if turned: offset = Vector3(-offset.x, offset.y, -offset.z)
 			var frame := skel.get_bone_global_pose(parent) if parent >= 0 else Transform3D.IDENTITY
 			skel.set_bone_pose_position(bone, frame.affine_inverse() * (skel.get_bone_global_rest(bone).origin + offset))
 
+
+
+## How much longer than it is to draw the blade at `time`: scale the weapon mesh along its
+## grip-to-tip axis by this, from the grip. 1 when the clip never stretches it.
+func blade_length(time: float) -> float:
+	if blade_lengths.is_empty(): return 1.0
+	var at := clampf(time * fps, 0.0, blade_lengths.size() - 1.0)
+	var a := int(at)
+	var b := mini(a + 1, blade_lengths.size() - 1)
+	return lerpf(blade_lengths[a], blade_lengths[b], 0.0 if stepped else at - a)
 
 ## VRoid's blend shapes behind the VRM preset names.
 const VROID := {

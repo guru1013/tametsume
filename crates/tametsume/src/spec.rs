@@ -343,6 +343,9 @@ pub struct Feel {
     /// 0..1: where nothing is meant (the guard before and after, an idle) the body lets go,
     /// the hands sinking under the weapon and its point dropping. 0 is off.
     pub slack: f32,
+    /// 0..0.6: a hand crossing fast draws its arm longer, by up to this share at 12 m/s
+    /// (anime stretch). clip.json `lengths` and the .vrma carry it. 0 is off.
+    pub stretch: f32,
 }
 
 impl Default for Feel {
@@ -364,6 +367,7 @@ impl Default for Feel {
             leads: true,
             track: 0.0,
             slack: 0.0,
+            stretch: 0.0,
         }
     }
 }

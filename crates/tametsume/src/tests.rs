@@ -2186,3 +2186,20 @@ hit = true
     assert_eq!(real.2, 1.0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stretch_draws_a_fast_limb_longer_but_is_judged_unstretched() {
+    let plain = load(&path("slash_a"), &Skeleton::default(), &[]).unwrap();
+    let long = load(&path("slash_a"), &Skeleton::default(), &[("stretch".into(), 0.4)]).unwrap();
+    // What the checks read is the unstretched body.
+    assert!(plain.clip.frames.iter().zip(&long.clip.frames).all(|(a, b)| a.tip == b.tip && a.position == b.position));
+    let json = crate::compile::export(&long.clip, &Skeleton::default());
+    let blade = json["blade_lengths"].as_array().expect("no blade_lengths");
+    let most = blade.iter().filter_map(|v| v.as_f64()).fold(0.0, f64::max);
+    assert!(most > 1.1 && most <= 1.4001, "blade drawn {most:.2} long");
+    for &h in &long.clip.hits {
+        let f = (h * crate::compile::FPS as f32).round() as usize;
+        assert!((blade[f].as_f64().unwrap() - 1.0).abs() < 1e-3, "hit frame stretched");
+    }
+    assert!(crate::compile::export(&plain.clip, &Skeleton::default())["blade_lengths"].is_null());
+}

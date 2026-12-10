@@ -197,6 +197,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         ankle: skeleton.rest[Bone::LFoot as usize].y,
         skeleton: skeleton.clone(),
         tail: crate::compile::ponytail(&frames),
+        drawn: Vec::new(),
         poses,
         frames,
         hits: ext.hits,

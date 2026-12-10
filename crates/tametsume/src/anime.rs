@@ -166,11 +166,11 @@ pub fn slack(frames: &mut [crate::solve::Solved], share: &[f32]) {
     }
 }
 
-/// Stretch (prototype, `TAMETSUME_STRETCH`): on frames where a hand crosses faster than reads as
+/// Stretch (`[feel] stretch`): on frames where a hand crosses faster than reads as
 /// motion, the arm grows along itself, as anime draws a fast limb longer. The upper arm and
 /// forearm both lengthen by up to `most`; the hand, its fingers and what it holds move out with
-/// it. A second hand on the weapon moves the same way, its forearm drawn long to reach.
-pub fn stretch(frames: &mut [crate::solve::Solved], most: f32) {
+/// it. With both hands on one haft the arms stay and the blade is drawn longer instead.
+pub fn stretch(frames: &mut [crate::solve::Solved], most: f32, hits: &[usize]) {
     use crate::skeleton::{BODY, Bone, COUNT};
     if frames.len() < 3 || most <= 0.0 {
         return;
@@ -186,12 +186,26 @@ pub fn stretch(frames: &mut [crate::solve::Solved], most: f32) {
         t * t * (3.0 - 2.0 * t)
     };
     for i in 0..frames.len() {
+        // Two hands on one haft: stretching one arm would pull the other hand off it, or draw
+        // its forearm half again as long. Only an arm that holds alone is stretched.
+        // The frame a blow lands on, and the next, show the weapon as it is: the game freezes there.
+        if hits.iter().any(|&h| i == h || i == h + 1) {
+            continue;
+        }
         let held = frames[i].kind != crate::spec::Kind::Empty && frames[i].haft_gap < 0.05;
-        for side in [1usize, 0] {
-            // A second hand on the haft follows the weapon hand.
-            if side == 0 && held {
-                continue;
+        if held {
+            // The blade is drawn longer instead, out from the grip.
+            let f = &mut frames[i];
+            let mut s = most * smooth(5.0, 12.0, speed(i, 1));
+            // No longer than keeps the point 3 cm off the floor.
+            let drop = f.grip.y - f.tip.y;
+            if drop > 1e-4 {
+                s = s.min(((f.grip.y - 0.03) / drop - 1.0).max(0.0));
             }
+            f.tip = f.grip + (f.tip - f.grip) * (1.0 + s);
+            continue;
+        }
+        for side in [1usize, 0] {
             let s = most * smooth(5.0, 12.0, speed(i, side));
             if s <= 1e-3 {
                 continue;
@@ -214,10 +228,6 @@ pub fn stretch(frames: &mut [crate::solve::Solved], most: f32) {
                 f.grip += wrist_d;
                 f.tip += wrist_d;
                 f.pommel += wrist_d;
-                if held {
-                    f.position[Bone::LHand as usize] += wrist_d;
-                    moved(true, f, wrist_d);
-                }
             }
         }
     }
