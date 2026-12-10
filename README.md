@@ -236,8 +236,18 @@ var anim := TametsumeBake.bake($Model/Skeleton3D, clip)       # or bake a Godot 
 ```
 
 The weapon is attached by your game; secondary motion such as hair and cloth is best left to
-`SpringBoneSimulator3D`, timed to the hits: freeze it while `clip.secondary_held(played)` and add
-`clip.secondary_push(played)["hair"]` (or `"cloth"`, `"scabbard"`) to its external force after.
+`SpringBoneSimulator3D`, timed to the hits by `godot/tametsume_springs.gd`: it holds the spring
+bones where each hit-stop caught them and throws them on after it with
+`clip.secondary_push(played)`. (Switching a simulator off for the stop is not enough: its bones
+drop back to their unsimulated pose.)
+
+```gdscript
+var springs := TametsumeSprings.new($Model/Skeleton3D, {"hair": $HairSprings, "cloth": $SkirtSprings})
+func _process(delta):
+    played += delta
+    clip.apply($Model/Skeleton3D, clip.clip_time(played))     # held on each hit for its stop
+    springs.update(clip, played)
+```
 
 ## Status
 
