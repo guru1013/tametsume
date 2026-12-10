@@ -100,6 +100,9 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         return Err("`reversed` is a grip on a blade or haft; a pistol or an empty hand has no end to reverse".to_string());
     }
 
+    if !(0.0..=0.3).contains(&spec.feel.squash) {
+        return Err(format!("`squash` = {} is outside 0..0.3", spec.feel.squash));
+    }
     if !(0.0..=0.6).contains(&spec.feel.stretch) {
         return Err(format!("`stretch` = {} is outside 0..0.6", spec.feel.stretch));
     }
@@ -188,9 +191,12 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     }
     crate::anime::slack(&mut frames, &slack);
     let mut drawn = Vec::new();
-    if spec.feel.stretch > 0.0 {
+    if spec.feel.stretch > 0.0 || spec.feel.squash > 0.0 {
         drawn = frames.clone();
         crate::anime::stretch(&mut drawn, spec.feel.stretch, &hit_frames);
+        let stops: Vec<f32> = spec.keys.iter().filter(|k| k.hit).map(|k| k.stop).collect();
+        let weighted: Vec<(usize, f32)> = hit_frames.iter().enumerate().map(|(j, &f)| (f, stops.get(j).copied().unwrap_or(0.13))).collect();
+        crate::anime::squash(&mut drawn, spec.feel.squash, &crate::anime::squash_events(&frames, &weighted));
     }
     if cycle.is_some() {
         frames = frames.drain(lead..lead + count).collect();
@@ -509,7 +515,8 @@ fn kind_name(kind: crate::spec::Kind) -> &'static str {
 /// each with its length per frame as a multiple of its rest length.
 pub fn lengths(clip: &Clip, skeleton: &Skeleton) -> Vec<(usize, Vec<f32>)> {
     let mut out = Vec::new();
-    for b in [Bone::LLowerArm, Bone::LHand, Bone::RLowerArm, Bone::RHand].map(|b| b as usize) {
+    use Bone::*;
+    for b in [Spine, Chest, UpperChest, Neck, Head, LLowerArm, LHand, RLowerArm, RHand].map(|b| b as usize) {
         let parent = crate::skeleton::PARENTS[b] as usize;
         let rest = skeleton.offset(b).length().max(1e-6);
         let per: Vec<f32> = clip.shown().iter().map(|f| f.position[b].distance(f.position[parent]) / rest).collect();
@@ -586,11 +593,11 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         }),
         // The way the edge faces in each frame, in the space of `check`.
         "edge": clip.frames.iter().map(|f| [round(f.edge.x), round(f.edge.y), round(f.edge.z)]).collect::<Vec<_>>(),
-        "rotations": clip.frames.iter().map(|f| f.rotation.iter()
+        "rotations": clip.shown().iter().map(|f| f.rotation.iter()
             .map(|q| [round(q.x), round(q.y), round(q.z), round(q.w)])
             .collect::<Vec<_>>()).collect::<Vec<_>>(),
         // In units of the rest hips height, so it fits characters of other sizes.
-        "hips": clip.frames.iter().map(|f| {
+        "hips": clip.shown().iter().map(|f| {
             let d = (f.position[hips] - skeleton.rest[hips]) / height;
             [round(d.x), round(d.y), round(d.z)]
         }).collect::<Vec<_>>(),

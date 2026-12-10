@@ -186,12 +186,12 @@ pub fn stretch(frames: &mut [crate::solve::Solved], most: f32, hits: &[usize]) {
         t * t * (3.0 - 2.0 * t)
     };
     for i in 0..frames.len() {
-        // Two hands on one haft: stretching one arm would pull the other hand off it, or draw
-        // its forearm half again as long. Only an arm that holds alone is stretched.
         // The frame a blow lands on, and the next, show the weapon as it is: the game freezes there.
         if hits.iter().any(|&h| i == h || i == h + 1) {
             continue;
         }
+        // Two hands on one haft: stretching one arm would pull the other hand off it, or draw
+        // its forearm half again as long. Only an arm that holds alone is stretched.
         let held = frames[i].kind != crate::spec::Kind::Empty && frames[i].haft_gap < 0.05;
         if held {
             // The blade is drawn longer instead, out from the grip.
@@ -231,4 +231,114 @@ pub fn stretch(frames: &mut [crate::solve::Solved], most: f32, hits: &[usize]) {
             }
         }
     }
+}
+
+/// How the trunk's squash runs from a blow or a landing, `d` frames after it: it gives on the
+/// frame before, is deepest on the contact and the two after (the frames a game freezes on), then
+/// springs back past its length, the rebound, and settles. 1 is the full squash, below 0 a stretch.
+fn squash_curve(d: i32) -> f32 {
+    match d {
+        ..=-2 => 0.0,
+        -1 => 0.45,
+        0..=2 => 1.0,
+        _ => {
+            let t = (d - 2) as f32;
+            if t > 12.0 { 0.0 } else { (-t / 4.0).exp() * (t * std::f32::consts::PI / 7.0).cos() }
+        }
+    }
+}
+
+/// Squash (`[feel] squash`): on each blow and each landing the trunk is drawn shorter, by up to
+/// `most` of its length (head and shoulders come down with it, the hips and legs stay), then
+/// springs back a little past its length before it settles. `events` is each frame with its
+/// weight (1 a heavy blow, about 0.2 s of hit-stop). Draws only: the checks see the frames before.
+pub fn squash(frames: &mut [crate::solve::Solved], most: f32, events: &[(usize, f32)]) {
+    use crate::skeleton::{Bone, COUNT, PARENTS};
+    if most <= 0.0 || events.is_empty() {
+        return;
+    }
+    let spine = [Bone::Spine, Bone::Chest, Bone::UpperChest, Bone::Neck, Bone::Head].map(|b| b as usize);
+    for (i, f) in frames.iter_mut().enumerate() {
+        let mut k = 0.0f32;
+        for &(e, w) in events {
+            let v = squash_curve(i as i32 - e as i32) * w;
+            if v.abs() > k.abs() {
+                k = v;
+            }
+        }
+        let k = (most * k).clamp(-most * 0.5, most);
+        if k.abs() < 1e-4 {
+            continue;
+        }
+        // The hips sink as the knees give (squash only, not the rebound), feet where they are.
+        let hips = Bone::Hips as usize;
+        let mut drop = glam::Vec3::NEG_Y * k.max(0.0) * SQUASH_DROP * f.position[hips].y.max(0.0);
+        if f.air > 0.5 {
+            drop = glam::Vec3::ZERO;
+        }
+        let mut delta = [glam::Vec3::ZERO; COUNT];
+        delta[hips] = drop;
+        let legs = [Bone::LUpperLeg, Bone::LLowerLeg, Bone::LFoot, Bone::LToe, Bone::RUpperLeg, Bone::RLowerLeg, Bone::RFoot, Bone::RToe].map(|b| b as usize);
+        for b in 1..COUNT {
+            let p = PARENTS[b] as usize;
+            delta[b] = delta[p];
+            if spine.contains(&b) {
+                delta[b] -= (f.position[b] - f.position[p]) * k;
+            }
+        }
+        for b in 0..COUNT {
+            if !legs.contains(&b) || b == Bone::LUpperLeg as usize || b == Bone::RUpperLeg as usize {
+                f.position[b] += delta[b];
+            }
+        }
+        if drop != glam::Vec3::ZERO {
+            for [up, low, foot] in [[Bone::LUpperLeg, Bone::LLowerLeg, Bone::LFoot], [Bone::RUpperLeg, Bone::RLowerLeg, Bone::RFoot]].map(|l| l.map(|b| b as usize)) {
+                bend_knee(f, up, low, foot, drop);
+            }
+        }
+        let hand = delta[Bone::RHand as usize];
+        f.grip += hand;
+        f.tip += hand;
+        f.pommel += hand;
+    }
+}
+
+/// The share of the hips' height they sink by at full squash, per unit of `squash`.
+const SQUASH_DROP: f32 = 0.5;
+
+/// Puts the knee back where the thigh and shin keep their lengths after the hip joint moved,
+/// bending the way it bent, the ankle where it was; turns the two bones to match.
+fn bend_knee(f: &mut crate::solve::Solved, up: usize, low: usize, foot: usize, moved: glam::Vec3) {
+    let (hip, knee, ankle) = (f.position[up], f.position[low], f.position[foot]);
+    let old_hip = hip - moved;
+    let a = (knee - old_hip).length();
+    let b = (ankle - knee).length();
+    let line = ankle - hip;
+    let c = line.length();
+    if c < 1e-4 || c >= a + b - 1e-4 {
+        return;
+    }
+    let u = line / c;
+    let x = (a * a + c * c - b * b) / (2.0 * c);
+    let h = (a * a - x * x).max(0.0).sqrt();
+    let side = knee - hip;
+    let pole = (side - u * side.dot(u)).try_normalize().unwrap_or(glam::Vec3::Z);
+    let new_knee = hip + u * x + pole * h;
+    let turn_up = glam::Quat::from_rotation_arc((knee - old_hip).normalize(), (new_knee - hip).normalize());
+    let turn_low = glam::Quat::from_rotation_arc((ankle - knee).normalize(), (ankle - new_knee).normalize());
+    f.rotation[up] = (turn_up * f.rotation[up]).normalize();
+    f.rotation[low] = (turn_low * f.rotation[low]).normalize();
+    f.position[low] = new_knee;
+}
+
+/// The frames squash starts from: each blow (weighted by its hit-stop, 0.2 s = 1) and each
+/// landing (a frame on the ground after one in the air, 1).
+pub fn squash_events(frames: &[crate::solve::Solved], hits: &[(usize, f32)]) -> Vec<(usize, f32)> {
+    let mut out: Vec<(usize, f32)> = hits.iter().map(|&(f, stop)| (f, (if stop > 0.0 { stop } else { 0.13 } / 0.2).clamp(0.5, 1.4))).collect();
+    for i in 1..frames.len() {
+        if frames[i - 1].air > 0.5 && frames[i].air <= 0.5 {
+            out.push((i, 1.0));
+        }
+    }
+    out
 }

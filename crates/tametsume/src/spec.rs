@@ -346,6 +346,9 @@ pub struct Feel {
     /// 0..0.6: a hand crossing fast draws its arm longer, by up to this share at 12 m/s
     /// (anime stretch). clip.json `lengths` and the .vrma carry it. 0 is off.
     pub stretch: f32,
+    /// 0..0.3: each blow and landing draws the trunk shorter by up to this share, then lets it
+    /// spring back past its length (anime squash). clip.json `lengths` and the .vrma carry it.
+    pub squash: f32,
 }
 
 impl Default for Feel {
@@ -368,6 +371,7 @@ impl Default for Feel {
             track: 0.0,
             slack: 0.0,
             stretch: 0.0,
+            squash: 0.0,
         }
     }
 }

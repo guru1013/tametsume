@@ -62,7 +62,7 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> Vec<u8> {
     for i in 0..COUNT {
         let mut values = Vec::with_capacity(frames * 4);
         let mut last = Quat::IDENTITY;
-        for f in &clip.frames {
+        for f in clip.shown() {
             let above = if PARENTS[i] < 0 { Quat::IDENTITY } else { f.rotation[PARENTS[i] as usize] };
             let mut q = turn_rotation((above.inverse() * f.rotation[i]).normalize());
             // Keep to one side of the double cover, for players that interpolate component-wise.
@@ -76,7 +76,7 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> Vec<u8> {
         channel(output, i, "rotation");
     }
     let hips = Bone::Hips as usize;
-    let values: Vec<f32> = clip.frames.iter().flat_map(|f| turn(f.position[hips]).to_array()).collect();
+    let values: Vec<f32> = clip.shown().iter().flat_map(|f| turn(f.position[hips]).to_array()).collect();
     let output = push(&mut bin, &mut views, &mut accessors, "VEC3", frames, &values);
     channel(output, hips, "translation");
     // Bones drawn longer than at rest: their offset from the parent, scaled.
