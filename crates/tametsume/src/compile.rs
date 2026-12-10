@@ -566,12 +566,12 @@ pub(crate) fn blow(frames: &[Solved], f: usize, strike: crate::spec::Strike) -> 
 /// throw of what hangs from the body, timed to the hit and its hit-stop. Strength follows the
 /// hit-stop (0.2 s, a heavy blow, is 1; light 0.65; a finisher 1.35). Directions are
 /// `[right, up, forward]`, the blow's own; starting values for the game to scale.
-fn accents(clip: &Clip) -> Vec<serde_json::Value> {
+pub(crate) fn accents(clip: &Clip) -> Vec<serde_json::Value> {
     let frames = &clip.frames;
     let last = frames.len().saturating_sub(1);
     let r = |c: f32| (c as f64 * 1000.0).round() / 1000.0;
     let out = |v: Vec3| [r(v.x), r(v.y), r(-v.z)];
-    clip.hits
+    let mut list: Vec<serde_json::Value> = clip.hits
         .iter()
         .enumerate()
         .map(|(j, &t)| {
@@ -589,6 +589,7 @@ fn accents(clip: &Clip) -> Vec<serde_json::Value> {
                 })
                 .collect();
             serde_json::json!({
+                "kind": "hit",
                 "t": t,
                 "frame": i,
                 "stop": stop,
@@ -605,8 +606,33 @@ fn accents(clip: &Clip) -> Vec<serde_json::Value> {
                 "secondary": { "hold_s": stop, "velocity": out(throw), "parts": parts },
             })
         })
-        .collect()
+        .collect();
+    // Each landing (a frame on the ground after one in the air), as light as a light blow: the
+    // camera drops and settles, no flash and no hold. Nothing freezes, so spring bones keep the
+    // speed they fall with by themselves and are given none.
+    let strength = LANDING_STRENGTH;
+    for i in 1..frames.len() {
+        if !(frames[i - 1].air > 0.5 && frames[i].air <= 0.5) {
+            continue;
+        }
+        let parts: serde_json::Map<String, serde_json::Value> = SECONDARY_PARTS.iter().map(|&(name, ..)| (name.to_string(), serde_json::json!([0.0, 0.0, 0.0]))).collect();
+        list.push(serde_json::json!({
+            "kind": "landing",
+            "t": r(i as f32 / FPS as f32),
+            "frame": i,
+            "stop": 0.0,
+            "strength": r(strength),
+            "shake": { "direction": [0.0, -1.0, 0.0], "amplitude_m": r(0.02 * strength), "hz": 30.0, "decay_s": r(0.06 + 0.4 * 0.13) },
+            "flash": { "frame": i, "frames": 0 },
+            "secondary": { "hold_s": 0.0, "velocity": [0.0, 0.0, 0.0], "parts": parts },
+        }));
+    }
+    list.sort_by(|a, b| a["t"].as_f64().unwrap_or(0.0).total_cmp(&b["t"].as_f64().unwrap_or(0.0)));
+    list
 }
+
+/// A landing's accents are those of a light blow (0.13 s of hit-stop, strength 0.65).
+const LANDING_STRENGTH: f32 = 0.65;
 
 fn events(clip: &Clip) -> Vec<serde_json::Value> {
     let frames = &clip.frames;
