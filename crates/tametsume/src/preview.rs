@@ -676,7 +676,7 @@ pub fn frames(clip: &Clip, dir: &Path) -> Result<(), String> {
                 let frames = a["flash"]["frames"].as_u64().unwrap_or(0) as usize;
                 if written - b < frames {
                     // Bright on the first frame of the flash, fading over the rest.
-                    flash = flash.max(0.55 * (1.0 - (written - b) as f32 / frames as f32));
+                    flash = flash.max(0.7 * (1.0 - (written - b) as f32 / frames as f32));
                 }
             }
             moment_played(clip, i, shake, flash).save(&dir.join(format!("{written:04}.png")))?;
