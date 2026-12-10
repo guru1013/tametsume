@@ -53,7 +53,7 @@ fn arc_settled(loaded: Loaded, set: &[(String, f32)], again: impl Fn(&[(String, 
     }
     let with = |a: f32| {
         let mut more = set.to_vec();
-        more.push(("arc".into(), a));
+        more.push(("arc_keys".into(), a));
         again(&more)
     };
     let plain = with(0.0)?;
@@ -61,7 +61,7 @@ fn arc_settled(loaded: Loaded, set: &[(String, f32)], again: impl Fn(&[(String, 
     if serious(&loaded).is_subset(&base) {
         return Ok(loaded);
     }
-    for a in [arc * 0.5, arc * 0.25] {
+    for a in [0.5, 0.25] {
         let tried = with(a)?;
         if serious(&tried).is_subset(&base) {
             return Ok(tried);
@@ -81,7 +81,7 @@ fn serious(l: &Loaded) -> std::collections::BTreeSet<String> {
     let mut out: std::collections::BTreeSet<String> = report.issues.iter().filter(|i| jumps.contains(&i.code) || l.clip.profile.judges(i.code) && l.clip.profile.level(i.level, i.code) != "hint").map(|i| format!("{} {}", i.code, l.clip.profile.level(i.level, i.code))).collect();
     // And what a reader of the finished clip.json finds: joints out of range, jumping or
     // popping in the body as drawn.
-    out.extend(compile::drawn_faults(l.clip.shown(), &l.clip.profile.joints).into_iter().map(|j| format!("drawn {j}")));
+    out.extend(compile::drawn_faults(l.clip.shown(), &l.clip.profile.joints, &l.clip.skeleton).into_iter().map(|j| format!("drawn {j}")));
     out
 }
 

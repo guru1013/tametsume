@@ -618,7 +618,11 @@ fn left_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &We
                 let fingers = holder.fingers(blade, forearm, blade.any_orthonormal_vector());
                 aim(Vec3::NEG_X, holder.out_of_fist(), fingers, blade)
             } else {
-                lower
+                // Turned the shortest way so that the forearm, seen from the hand, comes in
+                // where limits::wrist reads these angles back.
+                let [bend, sideways] = pose.left_wrist.to_array().map(f32::to_radians);
+                let from = Vec3::new(-sideways.cos() * bend.cos(), sideways.cos() * bend.sin(), -sideways.sin());
+                lower * Quat::from_rotation_arc(from, Vec3::NEG_X)
             };
             free.slerp(aim(Vec3::NEG_X, holder.out_of_fist(), around(forearm), blade), pose.two_handed)
         });

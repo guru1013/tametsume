@@ -122,7 +122,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     }
     crate::anime::drift(&mut keys, &spec.keys, spec.feel.drift);
     crate::anime::punch(&mut keys, &spec.keys, spec.feel.punch);
-    crate::anime::arc(&mut keys, spec.feel.arc);
+    crate::anime::arc(&mut keys, spec.feel.arc * spec.feel.arc_keys.clamp(0.0, 1.0));
     let start = keys[0].t;
     let mut end = keys[keys.len() - 1].t;
     let steps = ((end - start) * FPS as f32).round() as usize;
@@ -204,14 +204,16 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         let events = crate::anime::squash_events(&frames, &weighted);
         let draw = |arc: f32, squash: f32| {
             let mut d = frames.clone();
-            crate::anime::drawn_arc(&mut d, spec.feel.arc * arc, cancel, &profile.joints);
+            crate::anime::drawn_arc(&mut d, spec.feel.arc * arc, cancel, &profile.joints, skeleton);
             crate::anime::stretch(&mut d, spec.feel.stretch, &hit_frames);
-            crate::anime::squash(&mut d, spec.feel.squash * squash, &events);
+            crate::anime::squash(&mut d, spec.feel.squash * squash, &events, &profile.joints);
             d
         };
-        let base = drawn_faults(&frames, &profile.joints);
-        let tries = [(1.0, 1.0), (0.5, 1.0), (0.25, 1.0), (0.0, 1.0), (0.0, 0.5), (0.0, 0.0)];
-        drawn = tries.iter().map(|&(a, q)| draw(a, q)).find(|d| drawn_faults(d, &profile.joints).is_subset(&base)).unwrap_or_else(|| draw(0.0, 0.0));
+        let base = drawn_faults(&frames, &profile.joints, skeleton);
+        // The most of the two together first, the arc before the squash on a tie.
+        let mut tries: Vec<(f32, f32)> = [1.0, 0.5, 0.25, 0.0].into_iter().flat_map(|a| [1.0, 0.5, 0.0].map(|q| (a, q))).collect();
+        tries.sort_by(|x, y| (y.0 + y.1).total_cmp(&(x.0 + x.1)).then(y.0.total_cmp(&x.0)));
+        drawn = tries.iter().map(|&(a, q)| draw(a, q)).find(|d| drawn_faults(d, &profile.joints, skeleton).is_subset(&base)).unwrap_or_else(|| draw(0.0, 0.0));
     }
     if cycle.is_some() {
         frames = frames.drain(lead..lead + count).collect();
@@ -618,7 +620,7 @@ fn kind_name(kind: crate::spec::Kind) -> &'static str {
 }
 
 /// The joints that leave their range, jump or pop somewhere in `frames`.
-pub(crate) fn drawn_faults(frames: &[Solved], ranges: &std::collections::BTreeMap<String, [f32; 2]>) -> std::collections::BTreeSet<String> {
+pub(crate) fn drawn_faults(frames: &[Solved], ranges: &std::collections::BTreeMap<String, [f32; 2]>, skeleton: &Skeleton) -> std::collections::BTreeSet<String> {
     let rotations = || frames.iter().map(|f| &f.rotation[..]);
     let mut out: std::collections::BTreeSet<String> = crate::limits::scan_with(rotations(), ranges).into_iter().map(|v| v.joint).collect();
     // What a reader of clip.json judges by, without the kind's ranges.
@@ -627,6 +629,9 @@ pub(crate) fn drawn_faults(frames: &[Solved], ranges: &std::collections::BTreeMa
     out.extend(crate::limits::wings(rotations(), &ground).into_iter().map(|v| v.joint));
     out.extend(crate::limits::snaps(rotations()).into_iter().map(|v| v.joint));
     out.extend(crate::limits::pops(rotations()).into_iter().map(|v| v.joint));
+    // A limb through the trunk, as the clip.json reader poses the body from the rotations.
+    let places: Vec<_> = frames.iter().map(|f| crate::limits::pose(skeleton, &f.rotation)).collect();
+    out.extend(crate::limits::buried(skeleton, places.iter().map(Vec::as_slice).zip(frames.iter().map(|f| &f.rotation[..]))).into_iter().map(|v| v.joint));
     out
 }
 

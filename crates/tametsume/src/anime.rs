@@ -273,23 +273,63 @@ fn squash_curve(d: i32) -> f32 {
 /// `most` of its length (head and shoulders come down with it, the hips and legs stay), then
 /// springs back a little past its length before it settles. `events` is each frame with its
 /// weight (1 a heavy blow, about 0.2 s of hit-stop). Draws only: the checks see the frames before.
-pub fn squash(frames: &mut [crate::solve::Solved], most: f32, events: &[(usize, f32)]) {
-    use crate::skeleton::{Bone, COUNT, PARENTS};
+pub fn squash(frames: &mut [crate::solve::Solved], most: f32, events: &[(usize, f32)], ranges: &std::collections::BTreeMap<String, [f32; 2]>) {
     if most <= 0.0 || events.is_empty() {
         return;
     }
-    let spine = [Bone::Spine, Bone::Chest, Bone::UpperChest, Bone::Neck, Bone::Head].map(|b| b as usize);
-    for (i, f) in frames.iter_mut().enumerate() {
-        let mut k = 0.0f32;
-        for &(e, w) in events {
-            let v = squash_curve(i as i32 - e as i32) * w;
-            if v.abs() > k.abs() {
-                k = v;
+    let defaults = std::collections::BTreeMap::new();
+    let ks: Vec<f32> = (0..frames.len())
+        .map(|i| {
+            let mut k = 0.0f32;
+            for &(e, w) in events {
+                let v = squash_curve(i as i32 - e as i32) * w;
+                if v.abs() > k.abs() {
+                    k = v;
+                }
             }
-        }
-        let k = (most * k).clamp(-most * 0.5, most);
+            (most * k).clamp(-most * 0.5, most)
+        })
+        .collect();
+    // Each frame as far as keeps its joints in range (an ankle the sinking hips bend too far
+    // takes less), then the amounts are smoothed so the give never jumps.
+    let took: Vec<f32> = ks
+        .iter()
+        .zip(frames.iter())
+        .map(|(&k, f)| {
+            let mut k = k;
+            for _ in 0..4 {
+                let mut g = f.clone();
+                squash_frame(&mut g, k);
+                let fine = [ranges, &defaults].into_iter().all(|r| {
+                    let before = crate::limits::out_of_range(&f.rotation, r);
+                    crate::limits::out_of_range(&g.rotation, r).into_iter().all(|(j, over)| before.iter().any(|(b, was)| *b == j && over <= was + 1.0))
+                });
+                if fine {
+                    return k;
+                }
+                k *= 0.5;
+            }
+            0.0
+        })
+        .collect();
+    // Where a frame took less than the curve asked, its neighbours give up as large a share,
+    // so the give eases off instead of dipping for one frame; elsewhere the curve is untouched.
+    let n = took.len();
+    let share: Vec<f32> = (0..n).map(|i| if ks[i].abs() > 1e-6 { took[i] / ks[i] } else { 1.0 }).collect();
+    let took: Vec<f32> = (0..n)
+        .map(|i| ks[i] * (i.saturating_sub(1)..(i + 2).min(n)).map(|j| share[j]).fold(1.0f32, f32::min))
+        .collect();
+    for (f, k) in frames.iter_mut().zip(took) {
+        squash_frame(f, k);
+    }
+}
+
+fn squash_frame(f: &mut crate::solve::Solved, k: f32) {
+    use crate::skeleton::{Bone, COUNT, PARENTS};
+    let spine = [Bone::Spine, Bone::Chest, Bone::UpperChest, Bone::Neck, Bone::Head].map(|b| b as usize);
+    {
         if k.abs() < 1e-4 {
-            continue;
+            return;
         }
         // The hips sink as the knees give (squash only, not the rebound), feet where they are.
         let hips = Bone::Hips as usize;
@@ -329,7 +369,8 @@ const SQUASH_DROP: f32 = 0.5;
 
 /// Puts the knee back where the thigh and shin keep their lengths after the hip joint moved,
 /// bending the way it bent, the ankle where it was; turns the two bones to match.
-fn bend_knee(f: &mut crate::solve::Solved, up: usize, low: usize, foot: usize, moved: glam::Vec3) {
+/// False, changing nothing, where the leg cannot reach.
+fn bend_knee(f: &mut crate::solve::Solved, up: usize, low: usize, foot: usize, moved: glam::Vec3) -> bool {
     let (hip, knee, ankle) = (f.position[up], f.position[low], f.position[foot]);
     let old_hip = hip - moved;
     let a = (knee - old_hip).length();
@@ -337,7 +378,7 @@ fn bend_knee(f: &mut crate::solve::Solved, up: usize, low: usize, foot: usize, m
     let line = ankle - hip;
     let c = line.length();
     if c < 1e-4 || c >= a + b - 1e-4 {
-        return;
+        return false;
     }
     let u = line / c;
     let x = (a * a + c * c - b * b) / (2.0 * c);
@@ -350,6 +391,7 @@ fn bend_knee(f: &mut crate::solve::Solved, up: usize, low: usize, foot: usize, m
     f.rotation[up] = (turn_up * f.rotation[up]).normalize();
     f.rotation[low] = (turn_low * f.rotation[low]).normalize();
     f.position[low] = new_knee;
+    true
 }
 
 /// The frames squash starts from: each blow (weighted by its hit-stop, 0.2 s = 1) and each
@@ -371,23 +413,44 @@ const DRAWN_ARC_MOST: f32 = 15.0;
 /// Frames over which the drawn arc fades in from the first frame and out to the last and the
 /// cancel, so a combo's seams meet.
 const DRAWN_ARC_FADE: f32 = 6.0;
+/// The most the drawn arc changes in one frame, degrees.
+const DRAWN_ARC_STEP: f32 = 1.5;
+/// How much longer than solved the drawn arc may draw a straight arm, as a share of its length.
+const DRAWN_ARC_REACH: f32 = 0.04;
 
 /// The spine's arc, drawn (`[feel] arc`): each frame the bend of the upper chest against the
 /// hips (its swing, not its twist about the spine) is carried further, a third at each spine
-/// joint; then both arms are solved again from where the shoulders went so the hands, the weapon
-/// and the fingers stay exactly where they were. Each frame takes as much as keeps its joints in
-/// their range (`ranges` as the profile gives them) and its arms in reach, and the amounts are
-/// smoothed over time so the arc never jumps.
-pub fn drawn_arc(frames: &mut [crate::solve::Solved], k: f32, cancel: Option<usize>, ranges: &std::collections::BTreeMap<String, [f32; 2]>) {
+/// joint; the shoulders are put back where they stood and the pelvis moves the other way, the
+/// knees giving; then both arms are solved again so the hands, the weapon and the fingers stay
+/// exactly where they were. Each frame takes as much as keeps its joints in their range (`ranges`
+/// as the profile gives them, and the defaults a clip.json reader judges by), its elbows down,
+/// its arms out of the trunk and in reach; the amounts change at most DRAWN_ARC_STEP a frame and
+/// are lowered where a joint would turn faster or pop than it did solved.
+pub fn drawn_arc(frames: &mut [crate::solve::Solved], k: f32, cancel: Option<usize>, ranges: &std::collections::BTreeMap<String, [f32; 2]>, skeleton: &crate::skeleton::Skeleton) {
     if k <= 0.0 || frames.len() < 3 {
         return;
     }
     let n = frames.len();
+    // A joint the frame had in range stays in range, by the kind's ranges and by those a
+    // reader of clip.json judges with; one already out may go a degree further.
+    let defaults = std::collections::BTreeMap::new();
+    // An elbow lifted over its shoulder, as the whole-clip check reads it.
+    let wings = |f: &crate::solve::Solved| -> std::collections::BTreeSet<String> {
+        let g = [f.air < 0.5; 3];
+        crate::limits::wings(std::iter::repeat(&f.rotation[..]).take(3), &g).into_iter().map(|v| v.joint).collect()
+    };
+    // An arm through the trunk, as the clip.json reader poses the body.
+    let buried = |f: &crate::solve::Solved| -> std::collections::BTreeSet<String> {
+        let at = crate::limits::pose(skeleton, &f.rotation);
+        crate::limits::buried(skeleton, std::iter::repeat((&at[..], &f.rotation[..])).take(3)).into_iter().map(|v| v.joint).collect()
+    };
     let worse = |a: &crate::solve::Solved, b: &crate::solve::Solved| {
-        let before = crate::limits::out_of_range(&a.rotation, ranges);
-        crate::limits::out_of_range(&b.rotation, ranges).into_iter().any(|(j, over)| {
-            let was = before.iter().find(|(k, _)| *k == j).map_or(0.0, |(_, o)| *o);
-            over > was + 1.0
+        !wings(b).is_subset(&wings(a)) || !buried(b).is_subset(&buried(a)) || [ranges, &defaults].into_iter().any(|ranges| {
+            let before = crate::limits::out_of_range(&a.rotation, ranges);
+            crate::limits::out_of_range(&b.rotation, ranges).into_iter().any(|(j, over)| match before.iter().find(|(k, _)| *k == j) {
+                Some((_, was)) => over > was + 1.0,
+                None => true,
+            })
         })
     };
     // How much each frame can take.
@@ -400,7 +463,7 @@ pub fn drawn_arc(frames: &mut [crate::solve::Solved], k: f32, cancel: Option<usi
             let mut e = arc_wanted(&frames[i]) * DRAWN_ARC * k * fade;
             e = e.clamp(-DRAWN_ARC_MOST.to_radians(), DRAWN_ARC_MOST.to_radians());
             for _ in 0..4 {
-                match arc_frame(&frames[i], e) {
+                match arc_frame(&frames[i], e, ranges) {
                     Some(f) if !worse(&frames[i], &f) => return e,
                     _ => e *= 0.5,
                 }
@@ -408,16 +471,66 @@ pub fn drawn_arc(frames: &mut [crate::solve::Solved], k: f32, cancel: Option<usi
             0.0
         })
         .collect();
-    // No frame takes more than its neighbours allow, then the steps are evened out.
+    // Each frame keeps at most what it can take, and the arc changes by no more than
+    // DRAWN_ARC_STEP degrees a frame, so it eases into and out of the frames that take little.
+    let step = DRAWN_ARC_STEP.to_radians();
     for _ in 0..2 {
-        let low: Vec<f32> = (0..n).map(|i| (i.saturating_sub(2)..(i + 3).min(n)).map(|j| extra[j]).fold(extra[i], |a, b| if b.abs() < a.abs() { b } else { a })).collect();
-        extra = (0..n).map(|i| (i.saturating_sub(2)..(i + 3).min(n)).map(|j| low[j]).sum::<f32>() / ((i + 3).min(n) - i.saturating_sub(2)) as f32).collect();
+        for i in 1..n {
+            extra[i] = slope(extra[i], extra[i - 1], step);
+        }
+        for i in (0..n - 1).rev() {
+            extra[i] = slope(extra[i], extra[i + 1], step);
+        }
+    }
+    // A joint that would turn faster from one frame to the next than the solved one did
+    // (an elbow already near its speed in a fast swing) takes the arc down there.
+    let speeding = |pair: &[crate::solve::Solved]| -> std::collections::BTreeSet<String> {
+        crate::limits::snaps(pair.iter().map(|f| &f.rotation[..])).into_iter().map(|v| v.joint).collect()
+    };
+    let solved_speeds: Vec<_> = (1..n).map(|i| speeding(&frames[i - 1..=i])).collect();
+    let popping = |run: &[crate::solve::Solved]| -> std::collections::BTreeSet<String> {
+        crate::limits::pops(run.iter().map(|f| &f.rotation[..])).into_iter().map(|v| v.joint).collect()
+    };
+    let solved_pops: Vec<_> = (3..n).map(|i| popping(&frames[i - 3..=i])).collect();
+    for _ in 0..6 {
+        let drawn: Vec<_> = (0..n).map(|i| arc_frame(&frames[i], extra[i], ranges).unwrap_or_else(|| frames[i].clone())).collect();
+        let mut calm = true;
+        for i in 1..n {
+            if !speeding(&drawn[i - 1..=i]).is_subset(&solved_speeds[i - 1]) {
+                extra[i] *= 0.5;
+                extra[i - 1] *= 0.5;
+                calm = false;
+            }
+        }
+        for i in 3..n {
+            if !popping(&drawn[i - 3..=i]).is_subset(&solved_pops[i - 3]) {
+                for e in &mut extra[i - 3..=i] {
+                    *e *= 0.5;
+                }
+                calm = false;
+            }
+        }
+        if calm {
+            break;
+        }
+        for i in 1..n {
+            extra[i] = slope(extra[i], extra[i - 1], step);
+        }
+        for i in (0..n - 1).rev() {
+            extra[i] = slope(extra[i], extra[i + 1], step);
+        }
     }
     for i in 0..n {
-        if let Some(f) = arc_frame(&frames[i], extra[i]) {
+        if let Some(f) = arc_frame(&frames[i], extra[i], ranges) {
             frames[i] = f;
         }
     }
+}
+
+/// `v` lowered toward zero until it is within `step` of its neighbour `by`, never past zero.
+fn slope(v: f32, by: f32, step: f32) -> f32 {
+    let most = if v * by >= 0.0 { by.abs() + step } else { (step - by.abs()).max(0.0) };
+    v.signum() * v.abs().min(most)
 }
 
 /// The signed angle, radians, of the upper chest's bend against the hips, about its own axis:
@@ -443,7 +556,7 @@ fn arc_swing(f: &crate::solve::Solved) -> (glam::Vec3, f32) {
 
 /// `f` with the spine bent `extra` radians further along its own swing and both arms solved
 /// again to hands where they were; None where an arm cannot reach.
-fn arc_frame(original: &crate::solve::Solved, extra: f32) -> Option<crate::solve::Solved> {
+fn arc_frame(original: &crate::solve::Solved, extra: f32, ranges: &std::collections::BTreeMap<String, [f32; 2]>) -> Option<crate::solve::Solved> {
     use crate::skeleton::{Bone, COUNT, PARENTS};
     use glam::{Quat, Vec3};
     if extra.abs() < 1e-4 {
@@ -473,34 +586,83 @@ fn arc_frame(original: &crate::solve::Solved, extra: f32) -> Option<crate::solve
             }
         }
     }
+    // The shoulders go back where they stood and the pelvis moves the other way, the knees
+    // giving to keep the feet: a bend the arms on a haft have no length to follow is drawn
+    // in the hips instead.
+    let shoulders = |g: &crate::solve::Solved| (g.position[Bone::LUpperArm as usize] + g.position[Bone::RUpperArm as usize]) * 0.5;
+    let shift = shoulders(original) - shoulders(&f);
+    let planted = original.air < 0.5;
+    let legs = [Bone::LLowerLeg, Bone::LFoot, Bone::LToe, Bone::RLowerLeg, Bone::RFoot, Bone::RToe].map(|b| b as usize);
+    for b in 0..COUNT {
+        if !(planted && legs.contains(&b)) {
+            f.position[b] += shift;
+        }
+    }
+    if planted {
+        for [up, low, foot] in [[Bone::LUpperLeg, Bone::LLowerLeg, Bone::LFoot], [Bone::RUpperLeg, Bone::RLowerLeg, Bone::RFoot]].map(|l| l.map(|b| b as usize)) {
+            if !bend_knee(&mut f, up, low, foot, shift) {
+                return None;
+            }
+        }
+    }
     for [up, low, hand] in [[Bone::LUpperArm, Bone::LLowerArm, Bone::LHand], [Bone::RUpperArm, Bone::RLowerArm, Bone::RHand]].map(|a| a.map(|b| b as usize)) {
         let (s, w) = (f.position[up], original.position[hand]);
         let a = original.position[low].distance(original.position[up]);
-        let b = original.position[hand].distance(original.position[low]);
+        let mut b = original.position[hand].distance(original.position[low]);
         let line = w - s;
         let c = line.length();
-        if c >= a + b - 1e-3 || c < (a - b).abs() + 1e-3 {
+        // An arm already long is drawn a little longer (the forearm, as `stretch` draws it)
+        // rather than leave the hand.
+        if c >= a + b - 1e-3 && c <= (a + b) * (1.0 + DRAWN_ARC_REACH) {
+            b = c - a + 1e-3;
+        }
+        if c >= a + b - 1e-4 || c < (a - b).abs() + 1e-3 {
             return None;
         }
         let u = line / c;
         let x = (a * a + c * c - b * b) / (2.0 * c);
         let h = (a * a - x * x).max(0.0).sqrt();
-        // The elbow bends the way it bent: from where the old elbow stood off the new line.
+        // The elbow bends the way it bent: from where the old elbow stood off the new line,
+        // swivelled about that line only as far as keeps this arm's joints in range.
         let side = original.position[low] - s;
         let pole = (side - u * side.dot(u)).try_normalize().unwrap_or(Vec3::NEG_Y);
-        let elbow = s + u * x + pole * h;
-        let turn_up = Quat::from_rotation_arc((f.position[low] - s).normalize(), (elbow - s).normalize());
-        let turn_low = Quat::from_rotation_arc((f.position[hand] - f.position[low]).normalize(), (w - elbow).normalize());
-        f.rotation[up] = (turn_up * f.rotation[up]).normalize();
-        f.rotation[low] = (turn_low * f.rotation[low]).normalize();
-        f.position[low] = elbow;
-        // The hand and all it holds are back where they were.
-        for b in 0..COUNT {
-            if under(b, hand) {
-                f.position[b] = original.position[b];
-                f.rotation[b] = original.rotation[b];
+        let arm_name = if hand == Bone::LHand as usize { "left " } else { "right " };
+        let over = |g: &crate::solve::Solved| -> f32 {
+            [ranges, &std::collections::BTreeMap::new()]
+                .into_iter()
+                .flat_map(|r| crate::limits::out_of_range(&g.rotation, r))
+                .filter(|(j, _)| j.starts_with(arm_name))
+                .map(|(_, o)| o)
+                .sum()
+        };
+        let allowed = over(original) + 0.01;
+        let mut best: Option<(f32, crate::solve::Solved)> = None;
+        for swivel in [0.0f32, 4.0, -4.0, 8.0, -8.0, 14.0, -14.0, 20.0, -20.0] {
+            let pole = Quat::from_axis_angle(u, swivel.to_radians()) * pole;
+            let elbow = s + u * x + pole * h;
+            let mut g = f.clone();
+            let turn_up = Quat::from_rotation_arc((g.position[low] - s).normalize(), (elbow - s).normalize());
+            let turn_low = Quat::from_rotation_arc((g.position[hand] - g.position[low]).normalize(), (w - elbow).normalize());
+            g.rotation[up] = (turn_up * g.rotation[up]).normalize();
+            g.rotation[low] = (turn_low * g.rotation[low]).normalize();
+            g.position[low] = elbow;
+            // The hand and all it holds are back where they were.
+            for b in 0..COUNT {
+                if under(b, hand) {
+                    g.position[b] = original.position[b];
+                    g.rotation[b] = original.rotation[b];
+                }
+            }
+            let o = over(&g);
+            if o <= allowed {
+                best = Some((o, g));
+                break;
+            }
+            if best.as_ref().map_or(true, |(b, _)| o < *b) {
+                best = Some((o, g));
             }
         }
+        f = best.unwrap().1;
     }
     f.grip = original.grip;
     f.tip = original.tip;
