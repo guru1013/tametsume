@@ -115,6 +115,31 @@ func shake(time: float) -> Vector3:
 		out += Vector3(d[0], d[1], -d[2]) * size
 	return out
 
+## True while a hit's hit-stop holds what hangs from the body (`secondary.hold_s` from the hit):
+## freeze the spring bones and cloth then, as the body is frozen.
+func secondary_held(time: float) -> bool:
+	for a in accents:
+		var since: float = time - a["t"]
+		if since >= 0.0 and since < a["secondary"]["hold_s"]: return true
+	return false
+
+## The push on what hangs from the body at `time`, by part ("hair", "cloth", "scabbard"): each
+## hit's thrown velocity (m/s, character space) from the end of its hit-stop, fading over
+## `fade` seconds. Add it to a spring bone simulator's external force, or to cloth's wind: it
+## gives back the speed they would have kept had they not been frozen with the body, and the
+## throw of the body stopping dead.
+func secondary_push(time: float, fade: float = 0.1) -> Dictionary:
+	var out := {}
+	for a in accents:
+		var s: Dictionary = a["secondary"]
+		var since: float = time - a["t"] - s["hold_s"]
+		if since < 0.0: continue
+		var parts: Dictionary = s.get("parts", {"hair": s["velocity"], "cloth": s["velocity"], "scabbard": s["velocity"]})
+		for part in parts:
+			var v: Array = parts[part]
+			out[part] = out.get(part, Vector3.ZERO) + Vector3(v[0], v[1], -v[2]) * exp(-since / fade)
+	return out
+
 ## The hits whose flash covers `frame`, for an impact frame or a white flash.
 func flashing(frame: int) -> bool:
 	for a in accents:

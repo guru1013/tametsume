@@ -235,7 +235,8 @@ var anim := TametsumeBake.bake($Model/Skeleton3D, clip)       # or bake a Godot 
 ```
 
 The weapon is attached by your game; secondary motion such as hair and cloth is best left to
-`SpringBoneSimulator3D`.
+`SpringBoneSimulator3D`, timed to the hits: freeze it while `clip.secondary_held(time)` and add
+`clip.secondary_push(time)["hair"]` (or `"cloth"`, `"scabbard"`) to its external force after.
 
 ## Status
 
