@@ -51,6 +51,27 @@ pub fn punch(keys: &mut [Key], spec: &[KeySpec], k: f32) {
     }
 }
 
+/// Spine arc (`[feel] arc`): the bend of the spine, the chest's pitch and roll against the
+/// hips', is drawn `k` times further on every key but the first and the last (combo seams), so
+/// the C of a gathered pose and the reverse C of the blow are deeper. The twist (yaw) is left as
+/// written. 0 is off.
+pub fn arc(keys: &mut [Key], k: f32) {
+    if k <= 0.0 || keys.len() < 3 {
+        return;
+    }
+    let n = keys.len();
+    for key in &mut keys[1..n - 1] {
+        let p = &mut key.pose;
+        let bend = p.chest_turn - p.hips_turn;
+        // Bent about the middle of the spine: the pelvis tips back by half of it, the chest on
+        // by half, so the shoulders stay about where the hands were written from.
+        let more = glam::Vec3::new(0.0, bend.y, bend.z) * k * 0.5;
+        p.chest_turn += more;
+        p.waist_turn += more;
+        p.hips_turn -= more;
+    }
+}
+
 /// Redraw only `rate` times a second ("on twos" at 12), counting from each key so key poses
 /// stay exact. Segments that strike (`in`, `snap`) keep every frame.
 pub fn step(poses: &mut [Pose], keys: &[Key], rate: f32) {

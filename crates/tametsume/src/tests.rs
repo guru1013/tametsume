@@ -2238,3 +2238,15 @@ fn bounce_swings_the_trunk_further_past_a_stop_but_keeps_the_hits() {
         assert!(calm.frames[f].tip.distance(lively.frames[f].tip) < 0.01, "the blade moved at the hit");
     }
 }
+
+#[test]
+fn arc_bends_the_spine_further_but_never_adds_a_warning() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/study/cut_side.toml");
+    let plain = load(&file, &Skeleton::default(), &[]).unwrap();
+    let bent = load(&file, &Skeleton::default(), &[("arc".into(), 1.0)]).unwrap();
+    assert!(crate::serious(&bent).is_subset(&crate::serious(&plain)));
+    use crate::skeleton::Bone::*;
+    let bend = |f: &crate::solve::Solved| f.rotation[Hips as usize].angle_between(f.rotation[UpperChest as usize]).to_degrees();
+    let most = |c: &crate::compile::Clip| c.frames.iter().map(bend).fold(0.0, f32::max);
+    assert!(most(&bent.clip) > most(&plain.clip) + 1.5, "{} -> {}", most(&plain.clip), most(&bent.clip));
+}

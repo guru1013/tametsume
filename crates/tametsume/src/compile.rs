@@ -100,6 +100,9 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         return Err("`reversed` is a grip on a blade or haft; a pistol or an empty hand has no end to reverse".to_string());
     }
 
+    if !(0.0..=1.0).contains(&spec.feel.arc) {
+        return Err(format!("`arc` = {} is outside 0..1", spec.feel.arc));
+    }
     if !(0.0..=0.3).contains(&spec.feel.squash) {
         return Err(format!("`squash` = {} is outside 0..0.3", spec.feel.squash));
     }
@@ -119,6 +122,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     }
     crate::anime::drift(&mut keys, &spec.keys, spec.feel.drift);
     crate::anime::punch(&mut keys, &spec.keys, spec.feel.punch);
+    crate::anime::arc(&mut keys, spec.feel.arc);
     let start = keys[0].t;
     let mut end = keys[keys.len() - 1].t;
     let steps = ((end - start) * FPS as f32).round() as usize;
