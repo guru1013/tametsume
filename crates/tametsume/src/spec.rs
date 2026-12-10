@@ -357,6 +357,10 @@ pub struct Feel {
     /// every key but the first and last, deepening the C of the gather and the reverse C of the
     /// blow. The checks judge the result.
     pub arc: f32,
+    /// The share of `arc` the key poses take, 0..1 (default all of it); the rest of the bend
+    /// is still drawn over the solved body. The tool lowers it where the posed arc brings a
+    /// warning the motion without it does not have.
+    pub arc_keys: f32,
 }
 
 impl Default for Feel {
@@ -381,6 +385,7 @@ impl Default for Feel {
             stretch: 0.0,
             squash: 0.0,
             arc: 0.0,
+            arc_keys: 1.0,
         }
     }
 }

@@ -2269,7 +2269,14 @@ fn a_blow_throws_the_ponytail() {
 
 #[test]
 fn the_drawn_arc_bends_the_spine_and_leaves_the_hands_and_weapon() {
-    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/attack/back_kick.toml");
+    // A kick with the arms free, and a two-handed draw whose arms have no length to spare.
+    for name in ["back_kick", "iai"] {
+        drawn_arc_case(name);
+    }
+}
+
+fn drawn_arc_case(name: &str) {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../motions/anime/attack/{name}.toml"));
     let clip = load(&file, &Skeleton::default(), &[("stretch".into(), 0.0), ("squash".into(), 0.0)]).unwrap().clip;
     assert!(!clip.drawn.is_empty());
     use crate::skeleton::Bone::*;
@@ -2279,9 +2286,10 @@ fn the_drawn_arc_bends_the_spine_and_leaves_the_hands_and_weapon() {
             assert!(a.position[hand].distance(b.position[hand]) < 1e-5 && a.rotation[hand].angle_between(b.rotation[hand]) < 2e-3, "{} {}", a.position[hand].distance(b.position[hand]), a.rotation[hand].angle_between(b.rotation[hand]));
         }
         assert!(a.tip.distance(b.tip) < 1e-5);
-        bent = bent.max(a.rotation[UpperChest as usize].angle_between(b.rotation[UpperChest as usize]).to_degrees());
+        let spine = |f: &crate::solve::Solved| f.rotation[Hips as usize].inverse() * f.rotation[UpperChest as usize];
+        bent = bent.max(spine(a).angle_between(spine(b)).to_degrees());
     }
-    assert!(bent > 3.0, "the drawn arc bent the chest only {bent:.1} degrees");
+    assert!(bent > 8.0, "{name}: the drawn arc bent the spine only {bent:.1} degrees");
 }
 
 /// Where `bone` is at `frame` when a player poses the skeleton from the .vrma's nodes and
