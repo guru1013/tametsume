@@ -158,6 +158,7 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
 - `[feel] squash` draws the trunk shorter and the knees deeper on each blow and landing, then
   springs back past length; `[track] bounce` damps the body's springs less so it swings past
   each stop and back. Both are drawn over the checked body.
+- `[feel] arc` bends the spine's C and reverse C further, as far as the checks allow.
 
 ### Warnings that fit the move
 
