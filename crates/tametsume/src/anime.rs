@@ -165,3 +165,60 @@ pub fn slack(frames: &mut [crate::solve::Solved], share: &[f32]) {
         }
     }
 }
+
+/// Stretch (prototype, `TAMETSUME_STRETCH`): on frames where a hand crosses faster than reads as
+/// motion, the arm grows along itself, as anime draws a fast limb longer. The upper arm and
+/// forearm both lengthen by up to `most`; the hand, its fingers and what it holds move out with
+/// it. A second hand on the weapon moves the same way, its forearm drawn long to reach.
+pub fn stretch(frames: &mut [crate::solve::Solved], most: f32) {
+    use crate::skeleton::{BODY, Bone, COUNT};
+    if frames.len() < 3 || most <= 0.0 {
+        return;
+    }
+    let before: Vec<[glam::Vec3; 2]> = frames.iter().map(|f| [f.position[Bone::LHand as usize], f.position[Bone::RHand as usize]]).collect();
+    let n = frames.len();
+    let speed = |i: usize, side: usize| {
+        let (a, b) = (i.saturating_sub(1), (i + 1).min(n - 1));
+        before[a][side].distance(before[b][side]) * FPS as f32 / (b - a) as f32
+    };
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    for i in 0..frames.len() {
+        let held = frames[i].kind != crate::spec::Kind::Empty && frames[i].haft_gap < 0.05;
+        for side in [1usize, 0] {
+            // A second hand on the haft follows the weapon hand.
+            if side == 0 && held {
+                continue;
+            }
+            let s = most * smooth(5.0, 12.0, speed(i, side));
+            if s <= 1e-3 {
+                continue;
+            }
+            let [up, low, hand] = if side == 0 { [Bone::LUpperArm, Bone::LLowerArm, Bone::LHand] } else { [Bone::RUpperArm, Bone::RLowerArm, Bone::RHand] }.map(|b| b as usize);
+            let f = &mut frames[i];
+            let elbow_d = (f.position[low] - f.position[up]) * s;
+            let wrist_d = elbow_d + (f.position[hand] - f.position[low]) * s;
+            f.position[low] += elbow_d;
+            f.position[hand] += wrist_d;
+            let moved = |left: bool, f: &mut crate::solve::Solved, d: glam::Vec3| {
+                for b in BODY..COUNT {
+                    if (b < BODY + 15) == left {
+                        f.position[b] += d;
+                    }
+                }
+            };
+            moved(side == 0, f, wrist_d);
+            if side == 1 && f.kind != crate::spec::Kind::Empty {
+                f.grip += wrist_d;
+                f.tip += wrist_d;
+                f.pommel += wrist_d;
+                if held {
+                    f.position[Bone::LHand as usize] += wrist_d;
+                    moved(true, f, wrist_d);
+                }
+            }
+        }
+    }
+}

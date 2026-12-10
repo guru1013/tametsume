@@ -175,6 +175,9 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         crate::track::apply(&mut frames, &setup);
     }
     crate::anime::slack(&mut frames, &slack);
+    if let Some(most) = std::env::var("TAMETSUME_STRETCH").ok().and_then(|v| v.parse().ok()) {
+        crate::anime::stretch(&mut frames, most);
+    }
     if cycle.is_some() {
         frames = frames.drain(lead..lead + count).collect();
         poses = poses[lead..lead + count].to_vec();
