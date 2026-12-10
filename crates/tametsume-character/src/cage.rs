@@ -2482,7 +2482,8 @@ impl Skin {
         let middle = |t: &[Vec3; 3]| (t[0] + t[1] + t[2]) / 3.0;
         let shoulders = MeshField::new(made.full.triangles().iter().zip(&arm).filter(|(f, a)| a[0] < 0.5 && a[1] < 0.5 && bare_field.distance(middle(&f.0)) > 3e-4).map(|(f, _)| f.0).collect());
         let height = made.body.spec.height;
-        let toes = &made.drawn[corners.len()..];
+        // After the cage come both hands, then the toes.
+        let toes = &made.drawn[corners.len() + made.hand.triangles.len() * 2..];
         let mut left_leg: Vec<Face> = corners.iter().zip(made.full.triangles()).filter(|(t, _)| share(t, UPPER_LEG) > 0.5).map(|(_, f)| f).collect();
         left_leg.extend(toes.iter().filter(|f| f.0[0].x < 0.0 && f.0[0].y < 0.3 * height).cloned());
         Skin {

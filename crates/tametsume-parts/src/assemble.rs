@@ -427,8 +427,28 @@ fn cage_faces(made: &tametsume_character::cage::Made, wearer: &crate::Wearer, jo
         bone: 0,
         shade: None,
     };
+    // The hands, pieces of their own set on the wrists (`cage::hand_of`): the forearm's share to
+    // the forearm, the rest to the hand, as the cage's own model weighs them.
+    let hand_count = made.hand.triangles.len() * 2;
+    let hands = &made.drawn[mesh.faces.len() * 2..mesh.faces.len() * 2 + hand_count];
+    let per_hand = made.hand.faces().len();
+    for (n, (corners, normals)) in hands.iter().enumerate() {
+        let side = if n < per_hand { "left" } else { "right" };
+        let bone = |name: &str| BONES.iter().position(|b| b.0 == format!("{side}{name}")).unwrap() as u8;
+        let (fore, hand) = (bone("LowerArm"), bone("Hand"));
+        for k in 0..3 {
+            let p = corners[k];
+            let q = if n < per_hand { p } else { Vec3::new(-p.x, p.y, p.z) };
+            let i = made.hand.positions.iter().enumerate().min_by(|a, b| a.1.distance_squared(q).total_cmp(&b.1.distance_squared(q))).map_or(0, |(i, _)| i);
+            let share = made.hand.weights[i][tametsume_character::hand::FOREARM];
+            piece.indices.push(piece.positions.len() as u32);
+            piece.positions.push(p);
+            piece.normals.push(normals[k]);
+            piece.weights.push([(fore, share), (hand, 1.0 - share), (0, 0.0), (0, 0.0)]);
+        }
+    }
     // The toes, closed pieces of their own on the ball of each foot.
-    let toes = &made.drawn[mesh.faces.len() * 2..];
+    let toes = &made.drawn[mesh.faces.len() * 2 + hand_count..];
     let toe_bone = |x: f32| BONES.iter().position(|b| b.0 == if x < 0.0 { "leftToes" } else { "rightToes" }).unwrap() as u8;
     for (corners, normals) in toes {
         for k in 0..3 {
