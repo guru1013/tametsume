@@ -2264,6 +2264,10 @@ fn a_blow_throws_the_ponytail() {
         assert!(a["shake"]["amplitude_m"].as_f64().unwrap() > 0.0);
         let v = a["secondary"]["velocity"].as_array().unwrap();
         assert!(v.iter().map(|c| c.as_f64().unwrap().powi(2)).sum::<f64>().sqrt() > 0.5, "no throw");
+        // Each thing that hangs is thrown, the light hair harder than the heavy scabbard.
+        let speed = |part: &str| a["secondary"]["parts"][part].as_array().unwrap().iter().map(|c| c.as_f64().unwrap().powi(2)).sum::<f64>().sqrt();
+        assert!(speed("hair") > speed("scabbard") && speed("scabbard") > 0.1, "hair {} scabbard {}", speed("hair"), speed("scabbard"));
+        assert!(speed("cloth") > 0.1);
     }
 }
 

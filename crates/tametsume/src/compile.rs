@@ -519,6 +519,31 @@ pub(crate) fn ponytail_kicked(frames: &[Solved], kicks: &[(usize, Vec3)]) -> Vec
 const SECONDARY_THROW: f32 = 0.3;
 const SECONDARY_MOST: f32 = 4.0;
 
+/// What hangs from the body and where: the hair from the head, cloth (a skirt, a coat's tails)
+/// from the pelvis, a scabbard from the left hip. When the body stops on a hit each carries on
+/// with the speed its hanging point had coming into it and the blow's throw, by its share: the
+/// hair, light and free at the end, all of it; cloth most; a scabbard, heavy and tied to the
+/// belt at two points, least. The most each is thrown with goes by the same share.
+const SECONDARY_PARTS: [(&str, Bone, f32); 3] = [("hair", Bone::Head, 1.0), ("cloth", Bone::Hips, 0.7), ("scabbard", Bone::LUpperLeg, 0.35)];
+
+/// The most a part is thrown with, m/s.
+const SECONDARY_PART_MOST: f32 = 8.0;
+
+/// The velocity `bone` comes into the hit at `f` with, over the last `SECONDARY_SPAN` frames:
+/// what hangs from it carries that when the hit-stop freezes the body. Anime spacing crosses
+/// into a blow in one or two frames (a head can jump 40 cm in one); hair that hangs from it
+/// follows the move, not the jump.
+fn hanging_speed(frames: &[Solved], f: usize, bone: Bone) -> Vec3 {
+    if f == 0 || f >= frames.len() {
+        return Vec3::ZERO;
+    }
+    let from = f.saturating_sub(SECONDARY_SPAN);
+    (frames[f].position[bone as usize] - frames[from].position[bone as usize]) * FPS as f32 / (f - from) as f32
+}
+
+/// Frames over which what hangs takes up the body's speed into a hit (4 frames, 0.067 s).
+const SECONDARY_SPAN: usize = 4;
+
 /// The velocity of what lands the blow at frame `f`, the fastest over the frames into it.
 pub(crate) fn blow(frames: &[Solved], f: usize, strike: crate::spec::Strike) -> Vec3 {
     use crate::spec::Strike;
@@ -556,6 +581,13 @@ fn accents(clip: &Clip) -> Vec<serde_json::Value> {
             let v = blow(frames, i, clip.strike(j));
             let dir = v.normalize_or(Vec3::NEG_Z);
             let throw = (v * SECONDARY_THROW).clamp_length_max(SECONDARY_MOST);
+            let parts: serde_json::Map<String, serde_json::Value> = SECONDARY_PARTS
+                .iter()
+                .map(|&(name, bone, share)| {
+                    let carried = (hanging_speed(&clip.frames, i, bone) + throw) * share;
+                    (name.to_string(), out(carried.clamp_length_max(SECONDARY_PART_MOST * share)).into())
+                })
+                .collect();
             serde_json::json!({
                 "t": t,
                 "frame": i,
@@ -568,8 +600,9 @@ fn accents(clip: &Clip) -> Vec<serde_json::Value> {
                 // A white flash or impact frame on the hit, for the frames of the hit-stop.
                 "flash": { "frame": i, "frames": ((stop * FPS as f32).round() as u32).max(2) },
                 // Spring bones and cloth: hold them for the hit-stop, then give them this velocity
-                // (m/s), what the body's stop throws them with.
-                "secondary": { "hold_s": stop, "velocity": out(throw) },
+                // (m/s), what the body's stop throws them with; `parts` gives it per thing that
+                // hangs (hair, cloth, scabbard), each with the speed of where it hangs from.
+                "secondary": { "hold_s": stop, "velocity": out(throw), "parts": parts },
             })
         })
         .collect()
