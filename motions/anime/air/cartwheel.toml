@@ -197,4 +197,8 @@ t = 1.45
 pose = "done"
 
 [feel]
+track = 1       # the trunk, head and a free arm lag, overshoot and settle
 squash = 0.15   # the landing compresses the trunk and knees, then springs back
+
+[track]
+bounce = 1      # anime overshoot: swing past each stop and back

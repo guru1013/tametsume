@@ -10,6 +10,7 @@ kind = "sheathe"
 lean = 15
 
 [feel]
+track = 1       # the trunk, head and a free arm lag, overshoot and settle
 stretch = 0.4   # a fast arm, or the blade in both hands, drawn longer
 squash = 0.15   # blows and landings compress the trunk and knees, then spring back
 arc = 1         # the spine's C and reverse C deeper, as far as the checks allow
@@ -107,3 +108,6 @@ ease = "out"
 t = 1.30
 pose = "end"
 hold = 0.2
+
+[track]
+bounce = 1      # anime overshoot: swing past each stop and back
