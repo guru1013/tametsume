@@ -276,7 +276,7 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
 
     // The arm ends before the wrist: the hand and the wrist's skin are the hand's own (`hand`).
     let (shoulder, elbow) = (j[L_UPPER_ARM].x.abs(), j[L_LOWER_ARM].x.abs());
-    let upper = smooth(shoulder + 0.0, shoulder + 0.15, ax);
+    let upper = smooth(shoulder - 0.01, shoulder + UPPER_RAMP, ax);
     let lower = smooth(elbow - 0.04, elbow + 0.04, ax);
     let arm_bone = L_SHOULDER + side * 4;
     w[arm_bone + 1] = arm_share * upper * (1.0 - lower);
@@ -305,7 +305,12 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
     let trunk_w = trunk_weights(p.y, j);
     // The collarbone carries the shoulder's top and the arm's root.
     let top = j[L_SHOULDER].y;
-    let clavicle = 0.6 * smooth(0.04, shoulder, ax) * smooth(top - 0.09, top - 0.02, p.y);
+    let cap = 0.6 * smooth(0.04, shoulder, ax) * smooth(top - 0.09, top - 0.02, p.y);
+    // The shoulder blade behind and the chest's edge in front ride on the collarbone too, down
+    // to the armpit: when the arm rises they rise with it, so the skin between the trunk and the
+    // arm turns over two joints instead of stretching over one, and the armpit stays a hollow.
+    let girdle = CLAVICLE_SHARE * smooth(shoulder - 0.11, shoulder - 0.02, ax) * smooth(top - 0.20, top - 0.09, p.y);
+    let clavicle = cap.max(girdle);
     for (k, t) in trunk_w.into_iter().enumerate() {
         w[k] += left_over * t * (1.0 - clavicle);
     }
@@ -314,6 +319,13 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
 }
 
 const EXTRA: usize = 40;
+/// How much of the shoulder blade and the chest's edge the collarbone carries.
+const CLAVICLE_SHARE: f32 = 0.5;
+/// Where the arms' weights are handed back to the trunk, metres inside and outside the shoulder joint.
+const KEEP_IN: f32 = 0.05;
+const KEEP_OUT: f32 = 0.015;
+/// How far past the shoulder joint the upper arm takes all of its skin, metres.
+const UPPER_RAMP: f32 = 0.07;
 /// Rounds more at the hips alone.
 const HIP_EXTRA: usize = 60;
 /// The power the hips' share of the thighs is bent by: 1 - (1 - share)^HIP_BEND.
@@ -383,7 +395,9 @@ pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, 
     // what they hold inside the shoulder line goes back to the trunk.
     for (row, p) in w.iter_mut().zip(&soup.p) {
         let shoulder = j[L_UPPER_ARM].x.abs();
-        let keep = smooth(shoulder - 0.04, shoulder + 0.08, p.x.abs());
+        // Only inside the joint: past it the skin is the arm's, or the arm's root lags behind
+        // the trunk when it rises and the armpit stretches into a web.
+        let keep = smooth(shoulder - KEEP_IN, shoulder + KEEP_OUT, p.x.abs());
         let trunk = trunk_weights(p.y, j);
         for side in 0..2 {
             for arm in 1..4 {
