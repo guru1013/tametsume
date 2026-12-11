@@ -30,6 +30,7 @@ pub struct Pose {
     pub left_elbow: Vec3,
     /// A free left hand's wrist, degrees [bend, sideways].
     pub left_wrist: Vec2,
+    pub right_wrist: Vec2,
     /// 0..1, so grabbing and releasing the grip blends.
     pub two_handed: f32,
     /// 0 standing on the floor, 1 off it.
@@ -68,6 +69,7 @@ impl Default for Pose {
             left_hand: model([-0.22, 0.80, 0.02]),
             left_elbow: model([-0.5, -0.2, -1.0]).normalize(),
             left_wrist: Vec2::ZERO,
+            right_wrist: Vec2::ZERO,
             left_blade: model([-0.1, -0.5, 1.0]).normalize(),
             two_handed: 0.0,
             air: 0.0,
@@ -114,6 +116,7 @@ fn apply(pose: &mut Pose, s: &PoseSpec, least_grip: f32) -> Result<(), String> {
     pose.left_blade = named(&s.left_blade, Left, pose.left_blade)?;
     pose.left_elbow = named(&s.left_elbow, Left, pose.left_elbow)?;
     if let Some(v) = s.left_wrist { pose.left_wrist = v.into() }
+    if let Some(v) = s.right_wrist { pose.right_wrist = v.into() }
     if let Some(v) = s.two_handed { pose.two_handed = if v { 1.0 } else { 0.0 } }
     if let Some(v) = s.air { pose.air = if v { 1.0 } else { 0.0 } }
     if let Some(v) = s.left_foot { pose.feet[0] = model(v) }
@@ -282,6 +285,9 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
     }
     for p in chain.iter().rev() {
         apply(&mut pose, p, least_grip(spec))?;
+    }
+    if spec.weapon.floats.is_some() && spec.weapon.kind != Kind::Empty {
+        return Err("`[weapon] floats`: a floating weapon leaves the hand free; write `kind = \"empty\"` with it".into());
     }
     if spec.weapon.kind == Kind::Empty && pose.two_handed > 0.0 {
         return Err(format!("pose `{name}`: `two_handed` needs a weapon, and `kind` is \"empty\""));

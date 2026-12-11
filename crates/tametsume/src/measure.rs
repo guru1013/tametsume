@@ -209,6 +209,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         face: Vec::new(),
         load: None,
         fires: None,
+        floats: None,
         weapon_mass: crate::physics::weapon_mass(&weapon),
         tsume: 0.0,
         floating: false,

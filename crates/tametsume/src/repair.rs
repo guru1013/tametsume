@@ -114,6 +114,11 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
         if out.len() >= limit {
             break;
         }
+        if let Some(hint) = slant(table, &spec, issue, &now, &judge, deadline) {
+            done.push(issue.code);
+            out.push(hint);
+            continue;
+        }
         let stepping = issue.code == "missed_target";
         let Some((elbow, blade, hand)) = remedies(issue.code) else { continue };
         if done.contains(&issue.code) {
@@ -230,6 +235,53 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
         }
     }
     out
+}
+
+/// A hafted weapon (a hammer, a staff) held square across the fist cannot follow the body's
+/// middle in both hands: the wrists run out, and the solver tips the haft aside. A real haft
+/// lies diagonally across the palm, so `[weapon] lean` is tried on a copy first.
+fn slant(
+    table: &toml::Table,
+    spec: &MotionSpec,
+    issue: &Issue,
+    now: &Judged,
+    judge: &impl Fn(toml::Table, bool) -> Option<Judged>,
+    deadline: std::time::Instant,
+) -> Option<Issue> {
+    use crate::spec::Kind;
+    if !["blade_adjusted", "left_hand_adjusted", "hand_off_haft"].contains(&issue.code)
+        || !matches!(spec.weapon.kind, Kind::Hammer | Kind::Staff)
+        || spec.weapon.lean >= 20.0
+    {
+        return None;
+    }
+    let total = |m: &Judged| m.values().sum::<usize>();
+    for lean in [30i64, 40] {
+        if std::time::Instant::now() > deadline {
+            return None;
+        }
+        let mut copy = table.clone();
+        let weapon = copy.entry("weapon").or_insert_with(|| toml::Value::Table(toml::Table::new())).as_table_mut()?;
+        weapon.insert("lean".into(), lean.into());
+        let then = judge(copy, true)?;
+        let cleared = then.get(issue.code).copied().unwrap_or(0) < now.get(issue.code).copied().unwrap_or(0);
+        let new = then.iter().any(|(code, n)| *n > now.get(code).copied().unwrap_or(0));
+        if cleared && !new {
+            return Some(Issue {
+                level: "hint",
+                code: "try",
+                t: issue.t,
+                message: format!(
+                    "clears `{}` (tried on a copy: {} warnings left of {}, nothing new): write `lean = {lean}` in `[weapon]` (now {}). A haft held in both hands lies diagonally across the palm; mount the weapon in the game with the same lean",
+                    issue.code,
+                    total(&then),
+                    total(now),
+                    spec.weapon.lean,
+                ),
+            });
+        }
+    }
+    None
 }
 
 /// The way still to go across the floor, `[right, forward]`, read from a `missed_target` message.

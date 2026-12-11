@@ -51,6 +51,7 @@ right_elbow = [0.6, -0.6, 0.3]
 left_hand = [-0.46, 1.14, -0.12]
 left_elbow = [-0.6, -0.5, -0.4]
 right_fingers = "spread"
+right_wrist = [-60, 0]
 left_fingers = "spread"
 left_foot = [-0.10, 0.38, -0.37]
 right_foot = [0.10, 0.40, -0.22]

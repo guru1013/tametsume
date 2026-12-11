@@ -131,6 +131,27 @@ func smears_at(time: float, skel: Skeleton3D, linger: float = 2.0) -> Array:
 	return out
 
 
+## Where a weapon that floats by the right hand (`[weapon] floats`) is at clip time `time`,
+## in the character's space as `apply` poses it: its origin and its turn, the weapon's front
+## along the basis' -Z and its top along +Y. Identity when the clip has no floating weapon.
+func floating_at(time: float, skel: Skeleton3D) -> Transform3D:
+	var fl = data.get("floats")
+	if not fl is Dictionary: return Transform3D.IDENTITY
+	var count: int = fl["at"].size()
+	var t := clampf(time * fps, 0.0, count - 1.0)
+	var a := int(t)
+	var b := mini(a + 1, count - 1)
+	var x := 0.0 if stepped else t - a
+	var turned := faces_back(skel)
+	var pick := func(key: String) -> Vector3:
+		var v := _vec(fl[key][a]).lerp(_vec(fl[key][b]), x)
+		return Vector3(-v.x, v.y, -v.z) if turned else v
+	var at: Vector3 = pick.call("at")
+	var front: Vector3 = pick.call("facing").normalized()
+	var up: Vector3 = pick.call("up").normalized()
+	return Transform3D(Basis.looking_at(front, up), at)
+
+
 func clip_time(played: float) -> float:
 	var held := 0.0
 	for a in accents:

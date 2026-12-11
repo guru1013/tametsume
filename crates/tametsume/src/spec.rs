@@ -1,7 +1,7 @@
 //! The motion file. All positions and directions are `[right, up, forward]` from the
 //! character's point of view, in metres.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub type V3 = [f32; 3];
@@ -55,6 +55,9 @@ pub struct PoseSpec {
     /// `left wrist bend` and `left wrist sideways` read them (bend -80 to 85, sideways -45 to
     /// 50). Unwritten, the hand hangs straight off the forearm. Ignored on a weapon.
     pub left_wrist: Option<[f32; 2]>,
+    /// The same for an empty right hand (`[weapon] kind = "empty"`), read as `right wrist bend`
+    /// and `right wrist sideways`. Ignored while the hand holds a weapon.
+    pub right_wrist: Option<[f32; 2]>,
     /// The left hand holds the grip below the right hand.
     pub two_handed: Option<bool>,
     /// Off the ground (a jump, a dive): the floor is not there for the feet or the weapon.
@@ -430,13 +433,45 @@ pub struct Weapon {
     /// fist on the little-finger side and the handle's butt on the thumb side. `length` and
     /// `handle` keep their meaning, grip to tip and grip to butt.
     pub reversed: bool,
+    /// A weapon that floats by the right hand instead of being held (a spellbook, an orb):
+    /// `{ at = [0.12, 0.08, 0.2], facing = [0, 0, 1], up = [0, 1, 0], lag = 0.1 }`. With
+    /// `kind = "empty"`: the hand is free (`right_fingers`, `right_wrist`, a palm that strikes)
+    /// and the weapon hangs `at` metres `[right, up, forward]` from the right wrist in the
+    /// chest's frame, its front toward `facing` and its top toward `up` (also in the chest's
+    /// frame), trailing the hand by `lag` seconds. clip.json `floats` gives it per frame for
+    /// the game to place the weapon.
+    pub floats: Option<Floats>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Floats {
+    pub at: [f32; 3],
+    #[serde(default = "ahead")]
+    pub facing: [f32; 3],
+    #[serde(default = "upward")]
+    pub up: [f32; 3],
+    #[serde(default = "trail")]
+    pub lag: f32,
+}
+
+fn ahead() -> [f32; 3] {
+    [0.0, 0.0, 1.0]
+}
+
+fn upward() -> [f32; 3] {
+    [0.0, 1.0, 0.0]
+}
+
+fn trail() -> f32 {
+    0.1
 }
 
 impl Default for Weapon {
     fn default() -> Self {
         Self {
             kind: Kind::Sword, length: 0.82, handle: 0.16, tilt: 0.0, lean: 0.0, gap: 0.10, head: 0.06, mass: 0.0,
-            edge: [0.0, -1.0, 0.0], fires: None, reversed: false,
+            edge: [0.0, -1.0, 0.0], fires: None, reversed: false, floats: None,
         }
     }
 }

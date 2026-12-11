@@ -332,6 +332,7 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     out.right_elbow = dir(a.right_elbow, b.right_elbow, x);
     out.left_elbow = dir(a.left_elbow, b.left_elbow, x);
     out.left_wrist = a.left_wrist.lerp(b.left_wrist, x);
+    out.right_wrist = a.right_wrist.lerp(b.right_wrist, x);
     out.two_handed = a.two_handed + (b.two_handed - a.two_handed) * x;
     out.grip = a.grip + (b.grip - a.grip) * x;
     out.grip_firm = a.grip_firm + (b.grip_firm - a.grip_firm) * x;

@@ -148,6 +148,9 @@ the blade and moves the hand or foot so the tip, fist or foot arrives there. Whe
 A warning that one key pose can cure comes with a `try` hint: the line to write (an elbow hint
 or `blade` turned, a hand moved) that the tool already tried on a copy, which cleared it and
 brought nothing new.
+A weapon that floats by the hand (a spellbook, an orb) is `[weapon] floats`: the hand stays free
+and clip.json gives the weapon's place per frame. Both empty hands take the same fields, a wrist
+bend included (`left_wrist`, `right_wrist`), and the sheet marks each palm.
 A hand or foot that holds a spot of the world while the body wheels over it is a `[[contacts]]`
 entry (`part`, `at`, `from`, `to`): the tool keeps it there through any `spin`, `flip` or
 `tumble`, so the keys only shape the body. The cartwheel is 13 keys and 6 contacts.

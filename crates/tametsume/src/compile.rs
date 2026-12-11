@@ -47,6 +47,8 @@ pub struct Clip {
     pub load: Option<crate::physics::Load>,
     /// Where a pistol's shot goes, `[right, up, forward]`.
     pub fires: Option<glam::Vec3>,
+    /// A weapon that floats by the right hand (`[weapon] floats`).
+    pub floats: Option<crate::spec::Floats>,
     /// What the weapon weighs, kg (the fist and forearm for a bare hand).
     pub weapon_mass: f32,
     /// Anime spacing (`[feel] tsume`): fast crossings are smears to draw, not snaps.
@@ -486,6 +488,7 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
         face,
         load,
         fires: spec.weapon.fires.map(|f| glam::Vec3::from(f).normalize()),
+        floats: spec.weapon.floats,
         weapon_mass: match spec.weapon.kind {
             crate::spec::Kind::Empty => 1.5,
             _ => crate::physics::weapon_mass(&spec.weapon),
@@ -517,6 +520,57 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
 /// and `base_to`, the other end of what sweeps (the hand for the weapon's tip, the elbow for a
 /// hand, the knee for a foot), so a sheet can be drawn between them. `blow` marks the part that
 /// lands a hit (`strike`), over the 0.3 s into it: drawn alone, it is the blow that reads.
+/// Where a weapon that floats by the right hand is on each frame, and which way it faces:
+/// `{ at, facing, up }` per frame, in the space of `smears`. It follows the drawn hand and
+/// chest, trailing the hand by `lag` seconds as a thing pulled along does; a loop starts from
+/// where its end leaves it.
+pub fn floating(clip: &Clip) -> serde_json::Value {
+    let frames = floated(clip);
+    if frames.is_empty() {
+        return serde_json::Value::Null;
+    }
+    let round = |v: f32| (v as f64 * 100_000.0).round() / 100_000.0;
+    let out = |v: glam::Vec3| [round(v.x), round(v.y), round(-v.z)];
+    serde_json::json!({
+        "at": frames.iter().map(|f| out(f.0)).collect::<Vec<_>>(),
+        "facing": frames.iter().map(|f| out(f.1)).collect::<Vec<_>>(),
+        "up": frames.iter().map(|f| out(f.2)).collect::<Vec<_>>(),
+    })
+}
+
+/// The floating weapon per drawn frame, in model space: where it is, its front, its top.
+pub(crate) fn floated(clip: &Clip) -> Vec<(glam::Vec3, glam::Vec3, glam::Vec3)> {
+    use crate::skeleton::Bone;
+    let Some(fl) = clip.floats else { return Vec::new() };
+    let shown = clip.shown();
+    if shown.is_empty() {
+        return Vec::new();
+    }
+    let model = |v: [f32; 3]| glam::Vec3::new(v[0], v[1], -v[2]);
+    let want: Vec<(glam::Vec3, glam::Quat)> = shown
+        .iter()
+        .map(|f| {
+            let chest = f.rotation[Bone::UpperChest as usize];
+            (f.position[Bone::RHand as usize] + chest * model(fl.at), chest)
+        })
+        .collect();
+    let follow = if fl.lag > 0.0 { 1.0 - (-1.0 / (FPS as f32 * fl.lag)).exp() } else { 1.0 };
+    let (mut at, mut turn) = want[0];
+    if clip.looping {
+        for w in &want {
+            at = at.lerp(w.0, follow);
+            turn = turn.slerp(w.1, follow);
+        }
+    }
+    want.iter()
+        .map(|w| {
+            at = at.lerp(w.0, follow);
+            turn = turn.slerp(w.1, follow).normalize();
+            (at, turn * model(fl.facing).normalize_or(glam::Vec3::NEG_Z), turn * model(fl.up).normalize_or(glam::Vec3::Y))
+        })
+        .collect()
+}
+
 pub fn smears(clip: &Clip) -> serde_json::Value {
     use crate::skeleton::Bone;
     use crate::spec::Strike;
@@ -660,6 +714,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         face: Vec::new(),
         load: None,
         fires: None,
+        floats: None,
         weapon_mass: clips.first().map_or(1.1, |c| c.weapon_mass),
         tsume: clips.iter().map(|c| c.tsume).fold(0.0, f32::max),
         floating: clips.iter().all(|c| c.floating),
@@ -992,6 +1047,7 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         // `[right, up, forward]` in metres of this body, so the game can launch or spawn from them.
         "events": events(clip),
         "smears": smears(clip),
+        "floats": floating(clip),
         // Per hit: camera shake, flash and the throw of hair and cloth, for the game to layer on.
         "accents": accents(clip),
         "stepped": clip.stepped,
