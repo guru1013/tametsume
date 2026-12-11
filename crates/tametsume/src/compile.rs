@@ -99,12 +99,24 @@ impl Clip {
     }
 }
 
+thread_local! {
+    /// The nudges that last landed a motion's aimed blows, by its name: a build compiles the
+    /// same motion again and again with small changes (the arc settling, the repair tries), and
+    /// starting from where the last one landed takes a round or two instead of ten.
+    static LANDED: std::cell::RefCell<Option<(String, Vec<Nudge>)>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn forget_landed() {
+    LANDED.with(|l| *l.borrow_mut() = None);
+}
+
 pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) -> Result<Clip, String> {
-    let mut nudge = vec![Nudge::default(); spec.keys.len()];
-    let written = compile_nudged(spec, skeleton, previous, &nudge)?;
     if !spec.keys.iter().any(|k| k.at.is_some()) {
-        return Ok(written);
+        return compile_nudged(spec, skeleton, previous, &vec![Nudge::default(); spec.keys.len()]);
     }
+    let warm = LANDED.with(|l| l.borrow().as_ref().filter(|(name, n)| *name == spec.name && n.len() == spec.keys.len()).map(|(_, n)| n.clone()));
+    let mut nudge = warm.unwrap_or_else(|| vec![Nudge::default(); spec.keys.len()]);
+    let written = compile_nudged(spec, skeleton, previous, &nudge)?;
     if spec.keys.iter().any(|k| k.at.is_some() && !k.hit) {
         return Err("`at` says where a blow lands: write it on a `hit` key".into());
     }
@@ -118,14 +130,18 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     // the key's own spin, flip and tumble, since the pose is written before them.
     use crate::spec::Strike;
     let plain = keys(spec)?;
-    let mut latest: Option<Clip> = None;
-    let mut worst = f32::MAX;
+    let mut latest: Option<Clip> = Some(written);
+    // The closest the rounds came: the aim can swing back and forth where an elbow finds
+    // another solution, so the best clip measured is kept, with the nudges that made it.
+    let mut best: Option<(f32, Clip, Vec<Nudge>)> = None;
+    let mut since_best = 0;
     for round in 0..10 {
         // Smaller steps each round: where the arm answers more than it is asked (a wrist that
         // turns the blade as the hand comes in), full steps swing back and forth past the spot.
         let step = 1.0 / (1.0 + 0.5 * round as f32);
-        let clip = latest.as_ref().unwrap_or(&written);
-        worst = 0.0;
+        let Some(clip) = latest.take() else { break };
+        let mut worst: f32 = 0.0;
+        let before = nudge.clone();
         for (n, &i) in aimed_keys.iter().enumerate() {
             let (Some(target), Some(&t)) = (clip.targets.get(n).copied().flatten(), clip.hits.get(n)) else { continue };
             let f = ((t * FPS as f32).round() as usize).min(clip.frames.len() - 1);
@@ -153,7 +169,11 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
                 // the point the rest of the way.
                 let along = want.normalize_or_zero();
                 let across = miss - along * miss.dot(along);
-                (along * (want.length() - now.length()) + across * 0.5, turn)
+                // Where the wrist will not turn the blade any further, those two settle short
+                // of the spot: the hand drawn back along the line as it rises. Round by round
+                // the hand takes more of the plain miss, as a hand does that carries the point.
+                let carry = (round as f32 / 4.0).min(1.0) * 0.6;
+                ((along * (want.length() - now.length()) + across * 0.5).lerp(miss, carry), turn)
             } else {
                 (miss, glam::Quat::IDENTITY)
             };
@@ -176,15 +196,29 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
                 nudge[j] = nudge[i];
             }
         }
-        if worst < 0.01 {
+        let done = worst < 0.01;
+        if best.as_ref().is_none_or(|b| worst < b.0 - 0.002) {
+            best = Some((worst, clip, before));
+            since_best = 0;
+        } else {
+            since_best += 1;
+        }
+        // Landed, or three rounds without coming closer: the arm is swinging between solutions.
+        if done || since_best >= 3 {
             break;
         }
-        latest = Some(compile_nudged(spec, skeleton, previous, &nudge)?);
+        if round < 9 {
+            latest = Some(compile_nudged(spec, skeleton, previous, &nudge)?);
+        }
     }
     // A spot the body cannot reach from this pose is not chased: the limb would only be
     // dragged out of shape. The pose stays as written and `missed_target` says how far short.
-    Ok(match latest {
-        Some(mut clip) if worst < 0.03 => {
+    // Only a landing is remembered: a copy that misses leaves the last good start in place.
+    if let Some(b) = best.as_ref().filter(|b| b.0 < 0.03) {
+        LANDED.with(|l| *l.borrow_mut() = Some((spec.name.clone(), b.2.clone())));
+    }
+    Ok(match best {
+        Some((worst, mut clip, nudge)) if worst < 0.03 => {
             clip.aims = aimed_keys
                 .iter()
                 .map(|&i| {
@@ -202,7 +236,9 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
                 .collect();
             clip
         }
-        _ => written,
+        // Not reached: the motion as written (the first round's clip, or built again).
+        Some((_, clip, nudge)) if nudge.iter().all(|n| n.by == Vec3::ZERO && n.turn == glam::Quat::IDENTITY) => clip,
+        _ => compile_nudged(spec, skeleton, previous, &vec![Nudge::default(); spec.keys.len()])?,
     })
 }
 

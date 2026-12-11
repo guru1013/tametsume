@@ -250,6 +250,8 @@ pub fn build_with(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &
 
 /// `build_as`, writing the sheet and VRMA only when `media` is true.
 pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], harness: &Harness, media: bool) -> Result<Built, String> {
+    // Each build starts its aim afresh, so a file builds the same however often it is built.
+    compile::forget_landed();
     let start = std::time::Instant::now();
     let Loaded { mut clip, previous, next, table } = load(path, skeleton, set)?;
     harness.apply(&mut clip)?;

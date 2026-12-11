@@ -16,6 +16,7 @@ fn remedies(code: &str) -> Option<(bool, bool, bool)> {
         "wrist_bent" | "grip_off" | "flat_cut" | "joint_limit" => (true, true, false),
         "blade_tucked" | "blade_close" | "blade_hits_body" | "handle_in_body" => (false, true, true),
         "weapon_in_floor" | "blade_hidden" | "blade_off" | "blade_adjusted" | "edge_trails" => (false, true, false),
+        "missed_target" => (false, false, false),
         _ => return None,
     })
 }
@@ -62,6 +63,9 @@ fn written(table: &toml::Table, spec: &MotionSpec, pose: &str, field: &str) -> O
         "blade" => p.blade,
         "right_hand" => p.right_hand,
         "left_hand" => p.left_hand,
+        "hips" => p.hips,
+        "left_foot" => p.feet[0],
+        "right_foot" => p.feet[1],
         _ => return None,
     };
     Some(Vec3::new(v.x, v.y, -v.z))
@@ -81,6 +85,9 @@ struct Change {
     field: &'static str,
     from: Vec3,
     to: Vec3,
+    /// A second field changed with it (a step in moves the hips and the front foot), written
+    /// as the file writes it: its name, what it is now and what to write.
+    also: Option<(String, toml::Value, toml::Value)>,
     /// How big the change is: degrees, or centimetres.
     size: f32,
 }
@@ -107,6 +114,7 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
         if out.len() >= limit {
             break;
         }
+        let stepping = issue.code == "missed_target";
         let Some((elbow, blade, hand)) = remedies(issue.code) else { continue };
         if done.contains(&issue.code) {
             continue;
@@ -137,7 +145,7 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
                         for &(yaw, pitch) in steps {
                             let q = Quat::from_rotation_y(yaw.to_radians()) * Quat::from_rotation_x(pitch.to_radians());
                             let to = (q * v.normalize_or_zero()) * v.length();
-                            tries.push(Change { pose: pose.clone(), field, from: v, to, size: yaw.abs() + pitch.abs() });
+                            tries.push(Change { pose: pose.clone(), field, from: v, to, also: None, size: yaw.abs() + pitch.abs() });
                         }
                     }
                 };
@@ -153,11 +161,17 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
                     if let Some(v) = written(table, &spec, pose, f) {
                         let out_side = if *side == "left" { -1.0 } else { 1.0 };
                         for d in [Vec3::X * out_side * 0.06, Vec3::Z * 0.06, Vec3::X * out_side * 0.12, Vec3::Z * 0.12, Vec3::new(out_side * 0.1, 0.0, 0.1)] {
-                            tries.push(Change { pose: pose.clone(), field: f, from: v, to: v + d, size: d.length() * 100.0 });
+                            tries.push(Change { pose: pose.clone(), field: f, from: v, to: v + d, also: None, size: d.length() * 100.0 });
                         }
                     }
                 }
             }
+        }
+        if stepping
+            && let Some((_, pose)) = near.first()
+            && let Some(way) = to_go(&issue.message)
+        {
+            tries.extend(step_in(table, &spec, pose, way));
         }
         tries.sort_by(|a, b| a.size.total_cmp(&b.size));
         // The first change that clears the warning and brings nothing new, and a few beyond it
@@ -177,6 +191,9 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
                 continue;
             };
             entry.insert(c.field.to_string(), value(c.to));
+            if let Some((field, _, to)) = &c.also {
+                entry.insert(field.clone(), to.clone());
+            }
             let works = |then: &Judged| {
                 let cleared = then.get(issue.code).copied().unwrap_or(0) < now.get(issue.code).copied().unwrap_or(0);
                 let new = then.iter().any(|(code, n)| *n > now.get(code).copied().unwrap_or(0));
@@ -198,17 +215,76 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
                 code: "try",
                 t: issue.t,
                 message: format!(
-                    "clears `{}` (tried on a copy: {} warnings left of {}, nothing new): write `{} = {}` in `[poses.{}]` (now {})",
+                    "clears `{}` (tried on a copy: {} warnings left of {}, nothing new): write `{} = {}`{} in `[poses.{}]` (now {}{})",
                     issue.code,
                     left,
                     total(&now),
                     c.field,
                     show(&value(c.to)),
+                    c.also.as_ref().map(|(f, _, to)| format!(" and `{f} = {}`", show(to))).unwrap_or_default(),
                     c.pose,
                     show(&value(c.from)),
+                    c.also.as_ref().map(|(_, from, _)| format!(", {}", show(from))).unwrap_or_default(),
                 ),
             });
         }
+    }
+    out
+}
+
+/// The way still to go across the floor, `[right, forward]`, read from a `missed_target` message.
+fn to_go(message: &str) -> Option<glam::Vec2> {
+    let rest = &message[message.find("still [")? + 7..];
+    let n: Vec<f32> = rest[..rest.find(']')?].split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let v = glam::Vec2::new(*n.first()?, *n.get(2)?);
+    (v.length() > 0.01).then(|| v.normalize())
+}
+
+/// Stepping in toward a spot the blow fell short of: the hips carried `way` across the floor,
+/// and the front foot with them, as far as 0.5 m.
+fn step_in(table: &toml::Table, spec: &MotionSpec, pose: &str, way: glam::Vec2) -> Vec<Change> {
+    let Some(hips) = written(table, spec, pose, "hips") else { return Vec::new() };
+    let own = table.get("poses").and_then(|p| p.get(pose)).and_then(|p| p.as_table());
+    // The front foot: the one further forward. Written by `step` in this pose, that step goes
+    // further; written by `stance` here, a foot written beside it would be overridden, so the
+    // hips go alone.
+    let feet = [written(table, spec, pose, "left_foot"), written(table, spec, pose, "right_foot")];
+    // A kick steps in on the standing foot; any other blow on the front foot.
+    use crate::spec::Strike;
+    let strike = spec.keys.iter().find(|k| k.hit && k.pose == pose).map(|k| k.strike);
+    let front = match (feet, strike) {
+        ([Some(l), _], Some(Strike::RightFoot)) => Some(("left_foot", l)),
+        ([_, Some(r)], Some(Strike::LeftFoot)) => Some(("right_foot", r)),
+        ([Some(l), Some(r)], _) => Some(if l.z >= r.z { ("left_foot", l) } else { ("right_foot", r) }),
+        _ => None,
+    };
+    let step = own.and_then(|p| p.get("step")).and_then(|s| s.as_table());
+    let stance = own.is_some_and(|p| p.contains_key("stance"));
+    let mut out = Vec::new();
+    for s in [0.1, 0.2, 0.3, 0.4, 0.5] {
+        let d = Vec3::new(way.x * s, 0.0, way.y * s);
+        let also = if let Some(st) = step {
+            let num = |k: &str| st.get(k).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|n| n as f64))).unwrap_or(0.0);
+            let foot = st.get("foot").and_then(|f| f.as_str()).unwrap_or("left");
+            let out_side = if foot == "left" { -1.0 } else { 1.0 };
+            let mut to = st.clone();
+            let r = |x: f64| (x * 100.0).round() / 100.0;
+            to.insert("forward".into(), r(num("forward") + d.z as f64).into());
+            let side = r(num("side") + (d.x * out_side) as f64);
+            if side.abs() > 0.005 || st.contains_key("side") {
+                to.insert("side".into(), side.into());
+            }
+            Some(("step".to_string(), toml::Value::Table(st.clone()), toml::Value::Table(to)))
+        } else if stance {
+            None
+        } else {
+            front.map(|(f, v)| (f.to_string(), value(v), value(v + d)))
+        };
+        let size = s * 100.0;
+        if also.is_some() {
+            out.push(Change { pose: pose.to_string(), field: "hips", from: hips, to: hips + d, also, size });
+        }
+        out.push(Change { pose: pose.to_string(), field: "hips", from: hips, to: hips + d, also: None, size: size + 1.0 });
     }
     out
 }
