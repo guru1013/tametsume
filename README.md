@@ -160,8 +160,9 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
   each stop and back. Both are drawn over the checked body.
 - `[feel] arc` bends the spine's C and reverse C further, as far as the checks allow.
 - clip.json `accents` gives each hit, and each landing, a camera shake, an impact flash and the velocity hair and
-  cloth are thrown with after the hit-stop; `godot/tametsume_clip.gd` has `shake(time)` and
-  `flashing(frame)`.
+  cloth are thrown with after the hit-stop; `godot/tametsume_clip.gd` plays them from the time
+  the game has played, hit-stops included: `clip_time(played)` for the pose, `shake(played)`,
+  `flash(played)`.
 
 ### Warnings that fit the move
 
@@ -235,8 +236,18 @@ var anim := TametsumeBake.bake($Model/Skeleton3D, clip)       # or bake a Godot 
 ```
 
 The weapon is attached by your game; secondary motion such as hair and cloth is best left to
-`SpringBoneSimulator3D`, timed to the hits: freeze it while `clip.secondary_held(time)` and add
-`clip.secondary_push(time)["hair"]` (or `"cloth"`, `"scabbard"`) to its external force after.
+`SpringBoneSimulator3D`, timed to the hits by `godot/tametsume_springs.gd`: it holds the spring
+bones where each hit-stop caught them and throws them on after it with
+`clip.secondary_push(played)`. (Switching a simulator off for the stop is not enough: its bones
+drop back to their unsimulated pose.)
+
+```gdscript
+var springs := TametsumeSprings.new($Model/Skeleton3D, {"hair": $HairSprings, "cloth": $SkirtSprings})
+func _process(delta):
+    played += delta
+    clip.apply($Model/Skeleton3D, clip.clip_time(played))     # held on each hit for its stop
+    springs.update(clip, played)
+```
 
 ## Status
 
