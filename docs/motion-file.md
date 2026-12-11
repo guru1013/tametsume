@@ -259,6 +259,15 @@ swap them to fake a reversed hold, since the report then takes the handle for th
 the end that leaves the thumb side, so a reversed fist is judged by the same ranges as an
 ordinary one. clip.json's `weapon` says `reversed`.
 
+A weapon that floats by the hand instead of being held (a spellbook, an orb) is `kind = "empty"`
+with `floats = { at = [0.16, 0.06, 0.12], facing = [0, 0, 1], up = [0, 1, 0], lag = 0.1 }`: the
+right hand is free, so `right_fingers`, `right_wrist` and a palm strike work as on the left, and
+the weapon hangs `at` metres `[right, up, forward]` from the right wrist in the chest's frame,
+its front toward `facing` and its top toward `up`, trailing the hand by `lag` seconds. The sheet
+draws it as a green slab. clip.json `floats` gives `at`, `facing` and `up` per frame in the space
+of `smears`; in Godot, `floating_at(time, skeleton)` returns its transform. Giving a floating
+weapon a `kind` that is held is an error: a held weapon curls the hand round it.
+
 `kind`, at the top under `name`: what the motion is meant to be (`katana_cut`, `finisher`,
 `iai_draw`, `sheathe`, `parry`, `launcher_rise`, `thrust`, `spin`, `aerial`, `acrobatics`, `kick`,
 `punch`, `guard`, `hit_react`, `dash`, `carry`, `idle`, `dance`, `hammer_smash`; left out,

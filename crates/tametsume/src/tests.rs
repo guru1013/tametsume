@@ -2642,3 +2642,44 @@ fn an_empty_right_wrist_bends_as_written_and_reads_back_the_same() {
         assert!(moved.distance(at) < 1e-3, "the wrist moved");
     }
 }
+
+#[test]
+fn a_weapon_that_floats_by_the_hand_follows_it_and_leaves_the_hand_free() {
+    let text = r#"
+name = "book"
+[weapon]
+kind = "empty"
+floats = { at = [0.15, 0.1, 0.2], lag = 0.1 }
+[poses.a]
+right_hand = [0.3, 1.0, 0.2]
+right_fingers = "open"
+right_wrist = [-50, 0]
+[poses.b]
+from = "a"
+right_hand = [0.35, 1.3, 0.45]
+[[keys]]
+t = 0.0
+pose = "a"
+[[keys]]
+t = 0.3
+pose = "b"
+[[keys]]
+t = 0.9
+pose = "b"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(text).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    let json = crate::compile::export(&clip, &Skeleton::default());
+    let at = json["floats"]["at"].as_array().unwrap();
+    assert_eq!(at.len(), clip.shown().len());
+    let v = |i: usize| glam::Vec3::new(at[i][0].as_f64().unwrap() as f32, at[i][1].as_f64().unwrap() as f32, -at[i][2].as_f64().unwrap() as f32);
+    let hand = |i: usize| clip.shown()[i].position[Bone::RHand as usize];
+    // Settled, it hangs its offset from the wrist; while the hand rises it trails behind.
+    let last = at.len() - 1;
+    assert!((v(last).distance(hand(last)) - glam::Vec3::new(0.15, 0.1, 0.2).length()).abs() < 0.02, "{}", v(last).distance(hand(last)));
+    assert!(v(10).y < hand(10).y + 0.1 - 0.01, "the book does not trail the rising hand");
+    // A held weapon cannot float.
+    let held = text.replace("kind = \"empty\"\n", "");
+    let spec: crate::spec::MotionSpec = toml::from_str(&held).unwrap();
+    assert!(crate::compile::compile(&spec, &Skeleton::default(), None).is_err());
+}

@@ -125,6 +125,10 @@ it keeps creeping (`drift`).
 - A blade carried trailing along the forearm (sakate) is `[weapon] reversed = true`, not `length`
   and `handle` swapped: swapped, the report takes the handle for the blade and `grip_inverted`
   fires. An ordinary fist sends the blade out by the thumb and the butt under the little finger.
+- A weapon that floats by the hand (a spellbook, an orb) is not held: `[weapon] kind = "empty"`
+  with `floats = { at = [...] }`, so the right hand stays free to open and turn its palm out
+  (`right_fingers`, `right_wrist`). A held kind curls the fingers round a handle that is not
+  there. The sheet's close-up draws a dark mark on each palm: check which way it faces.
 - A walk, run or dash holding a sword is `kind = "carry"`. Arm and sword in one straight line
   cannot be held: carried, the arm hangs about 20 degrees off the body and the sword about 40.
   Below 15 degrees between forearm and blade `grip_off` fires. A carry may write `grip = 20`;

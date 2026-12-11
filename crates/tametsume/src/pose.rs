@@ -268,6 +268,9 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
     for p in chain.iter().rev() {
         apply(&mut pose, p, least_grip(spec))?;
     }
+    if spec.weapon.floats.is_some() && spec.weapon.kind != Kind::Empty {
+        return Err("`[weapon] floats`: a floating weapon leaves the hand free; write `kind = \"empty\"` with it".into());
+    }
     if spec.weapon.kind == Kind::Empty && pose.two_handed > 0.0 {
         return Err(format!("pose `{name}`: `two_handed` needs a weapon, and `kind` is \"empty\""));
     }

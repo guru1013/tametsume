@@ -273,9 +273,20 @@ enum Prim {
     Ribbon([Vec3; 3], [u8; 3], f32),
 }
 
-/// Palm and fifteen finger segments. The thumb is drawn lighter so its side reads.
+/// Palm and fifteen finger segments. The thumb is drawn lighter so its side reads, and the
+/// palm carries a dark mark on its inner face, so the palm and the back of the hand tell apart.
 fn hand_shape(out: &mut Vec<Prim>, f: &Solved, side: usize, wrist: Vec3, color: [u8; 3]) {
     let light = color.map(|c| c / 2 + 125);
+    // The palm: a plate from the wrist to the knuckles of the four fingers. At rest (the
+    // T-pose) the palms face down, so the hand bone's -Y is the way the palm faces.
+    let hand = f.rotation[[Bone::LHand, Bone::RHand][side] as usize];
+    let base = |digit: usize| f.position[finger(side, digit, 0)];
+    let knuckles = (base(1) + base(2) + base(3) + base(4)) / 4.0;
+    let middle = wrist.lerp(knuckles, 0.55);
+    out.push(Prim::Capsule(base(1).lerp(wrist, 0.3), base(4).lerp(wrist, 0.3), 0.017, color));
+    out.push(Prim::Capsule(middle, middle, 0.02, color));
+    let inner = hand * Vec3::NEG_Y;
+    out.push(Prim::Capsule(middle + inner * 0.016, middle + inner * 0.016, 0.012, [40, 40, 55]));
     for digit in 0..5 {
         let [a, b, c] = [0, 1, 2].map(|j| finger(side, digit, j));
         let color = if digit == 0 { light } else { color };
@@ -292,6 +303,8 @@ fn hand_shape(out: &mut Vec<Prim>, f: &Solved, side: usize, wrist: Vec3, color: 
 
 fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
     use Bone::*;
+    // A weapon that floats by the hand: a flat slab, its front marked.
+    let float = crate::compile::floated(clip).get(frame).copied();
     let f = &clip.shown()[frame];
     let p = |b: Bone| f.position[b as usize];
     let head = p(Head) + f.rotation[Head as usize] * Vec3::new(0.0, 0.08, 0.0);
@@ -301,7 +314,19 @@ fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
     const LEFT: [u8; 3] = [80, 150, 240];
     const RIGHT: [u8; 3] = [245, 140, 70];
     const HAIR: [u8; 3] = [150, 110, 200];
-    let mut out = vec![
+    let mut out = Vec::new();
+    if let Some((at, front, up)) = float {
+        let side = up.cross(front).normalize_or_zero();
+        let up = up.normalize_or_zero();
+        let corner = |a: f32, b: f32| at + side * a * 0.08 + up * b * 0.11;
+        const BOOK: [u8; 3] = [120, 200, 170];
+        for (a, b) in [((-1.0, -1.0), (1.0, -1.0)), ((1.0, -1.0), (1.0, 1.0)), ((1.0, 1.0), (-1.0, 1.0)), ((-1.0, 1.0), (-1.0, -1.0))] {
+            out.push(Prim::Capsule(corner(a.0, a.1), corner(b.0, b.1), 0.012, BOOK));
+        }
+        out.push(Prim::Capsule(corner(0.0, -0.8), corner(0.0, 0.8), 0.02, BOOK));
+        out.push(Prim::Capsule(at + front * 0.02, at + front * 0.02, 0.015, [40, 40, 55]));
+    }
+    out.extend([
         // A slim waist under a wide ribcage, with a mark down the breastbone: two round blobs
         // hid how far the spine curved and which way the chest faced.
         Prim::Capsule(p(Hips), p(Chest), 0.078, BODY),
@@ -314,7 +339,7 @@ fn primitives(clip: &Clip, frame: usize) -> Vec<Prim> {
         Prim::Capsule(head, head, 0.095, BODY),
         Prim::Capsule(head + face * 0.085, head + face * 0.115, 0.025, [40, 40, 55]),
         Prim::Capsule(p(LUpperLeg), p(RUpperLeg), 0.07, BODY),
-    ];
+    ]);
     for (side, color) in [
         ([LUpperArm, LLowerArm, LHand, LUpperLeg, LLowerLeg, LFoot, LToe], LEFT),
         ([RUpperArm, RLowerArm, RHand, RUpperLeg, RLowerLeg, RFoot, RToe], RIGHT),
