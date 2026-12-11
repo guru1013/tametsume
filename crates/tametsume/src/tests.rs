@@ -2491,3 +2491,50 @@ fn a_blow_aimed_with_at_lands_there_and_one_out_of_reach_is_left_as_written() {
     assert!(toe.distance(written) < 1e-4);
     assert!(codes.contains(&"missed_target"), "{codes:?}");
 }
+
+#[test]
+fn a_described_pose_turns_into_the_numbers_it_describes() {
+    let text = r#"
+name = "described"
+[poses.base]
+crouch = 0.3
+face = 40
+lean = [20, -6]
+twist = -15
+stance = { width = 0.4, depth = 0.6, front = "left" }
+[poses.drive]
+from = "base"
+step = { foot = "left", forward = 0.3, side = 0.05 }
+reach = [{ hand = "right", toward = "forward", extend = 1.0 }, { hand = "left", toward = "out_down", extend = 0.5 }]
+[poses.written]
+from = "drive"
+right_hand = [0.2, 1.0, 0.3]
+[[keys]]
+t = 0.0
+pose = "base"
+[[keys]]
+t = 0.5
+pose = "drive"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(text).unwrap();
+    let base = crate::pose::resolve(&spec, "base").unwrap();
+    assert!((base.hips.y + 0.3 * 0.77).abs() < 1e-4);
+    assert_eq!((base.hips_turn.x, base.hips_turn.y, base.hips_turn.z), (40.0, 10.0, -3.0));
+    assert_eq!((base.chest_turn.x, base.chest_turn.y, base.chest_turn.z), (-15.0, 10.0, -3.0));
+    // Left foot in front: forward is -Z in model space.
+    assert!((base.feet[0] - glam::Vec3::new(-0.2, 0.101, -0.3)).length() < 1e-4);
+    assert!((base.feet[1] - glam::Vec3::new(0.2, 0.101, 0.3)).length() < 1e-4);
+    let drive = crate::pose::resolve(&spec, "drive").unwrap();
+    // The step goes on from where `base` had the foot, `side` away from the middle.
+    assert!((drive.feet[0] - glam::Vec3::new(-0.25, 0.101, -0.6)).length() < 1e-4);
+    // A full reach puts the wrist an arm's length (a hair short) from the shoulder, ahead of it.
+    let (chest, at) = crate::pose::chest_of(&drive);
+    let shoulder = at + chest * glam::Vec3::new(0.11, 0.05, 0.03);
+    assert!((drive.right_hand.distance(shoulder) - 0.43 * 0.98).abs() < 1e-3);
+    assert!((drive.right_hand - shoulder).normalize().dot(glam::Vec3::NEG_Z) > 0.999);
+    assert!(drive.left_hand.y < drive.right_hand.y && drive.left_hand.x < -0.2);
+    // A hand written in a later pose wins over a reach it inherits.
+    let written = crate::pose::resolve(&spec, "written").unwrap();
+    assert_eq!(written.right_hand, crate::pose::model([0.2, 1.0, 0.3]));
+    assert_eq!(written.left_hand, drive.left_hand);
+}

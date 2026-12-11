@@ -18,12 +18,13 @@ arc = 1         # the spine's C and reverse C deeper, as far as the checks allow
 tsume = 1
 
 [poses.stance]
-hips = [0.0, -0.09, 0.0]
-hips_turn = [22, 4, 0]
-chest_turn = [-6, 4, 0]
+# Half side-on, a little low, left foot in front, the blade held up at the target in both hands.
+crouch = 0.12
+face = 22
+lean = 8
+twist = -6
 head_turn = [0, 3, 0]
-left_foot = [-0.16, 0.101, 0.24]
-right_foot = [0.18, 0.101, -0.20]
+stance = { width = 0.34, depth = 0.44, front = "left" }
 left_foot_turn = [-8, 0]
 right_foot_turn = [35, 0]
 right_hand = [0.08, 0.98, 0.29]
@@ -56,16 +57,19 @@ hips = [0.09, -0.30, -0.20]
 chest_turn = [11, -16, 20]
 
 [poses.impact]
+# The drive: low on the back leg with the front foot stepped far in, the trunk leaning into the
+# line, the sword arm long at the target, the free fist pulled back to the hip.
 from = "stance"
-hips = [-0.02, -0.32, 0.46]
-hips_turn = [16, 24, 0]
+hips = [-0.02, 0.0, 0.46]
+crouch = 0.42
+face = 16
+lean = [50, -8]
+twist = -10
 waist_turn = [0, 10, 0]
-chest_turn = [-10, 26, -8]
 head_turn = [-4, 14, 0]
-left_foot = [-0.18, 0.101, 0.84]
-left_foot_turn = [-8, 0]
+step = { foot = "left", forward = 0.62 }
 right_foot_turn = [30, 40]
-right_hand = [0.23, 1.01, 0.58]
+reach = { hand = "right", toward = [0, 0.35, 1], extend = 1.0 }
 right_elbow = [0.8, -0.5, 0.2]
 blade = [-0.08, -0.31, 0.95]
 two_handed = false
@@ -75,8 +79,7 @@ left_fingers = "fist"
 
 [poses.follow]
 from = "impact"
-hips = [-0.02, -0.32, 0.46]
-right_hand = [0.23, 1.01, 0.56]
+reach = { hand = "right", toward = [0, 0.35, 1], extend = 0.96 }
 
 # Step back into the guard the attack started from.
 

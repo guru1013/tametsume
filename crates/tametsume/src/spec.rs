@@ -83,6 +83,112 @@ pub struct PoseSpec {
     /// arms along instead of leaving the hands where they were over the floor. `"floor"`, the
     /// default, measures hands from the floor under the pelvis.
     pub arms: Option<Arms>,
+
+    // ---- The pose described: what the body does, in words and numbers. Each is turned into
+    // the fields above, so a pose may mix them; a field written as a number in the same pose
+    // is overridden by its description.
+    /// How low the body sinks, as a share of the leg: 0 standing, 0.15 a fencing lunge, 0.3 a
+    /// deep fighting stance, 0.5 a squat. Sets `hips`' height.
+    pub crouch: Option<f32>,
+    /// How far the trunk leans, degrees: forward (negative back), or `[forward, right]` to tilt
+    /// it sideways too. Split evenly between the pelvis and the chest above it, as a spine
+    /// bends. Sets the pitch (and the roll) of `hips_turn` and `chest_turn`.
+    pub lean: Option<Lean>,
+    /// Which way the hips face, degrees right of forward: 0 square on, 45 half side-on, 90
+    /// side-on as in a thrust or a fencing guard. Sets the yaw of `hips_turn`.
+    pub face: Option<f32>,
+    /// How far the chest turns against the hips, degrees, positive to the right: the coil of
+    /// a wind-up, the uncoil through a blow. Sets the yaw of `chest_turn`.
+    pub twist: Option<f32>,
+    /// Where the feet stand around the pelvis: `{ width = 0.5, depth = 0.6, front = "left" }`,
+    /// metres between the ankles across and front to back, and which foot is in front. Sets
+    /// both feet flat on the floor.
+    pub stance: Option<Stance>,
+    /// One foot moved from where the pose it comes from has it: `{ foot = "right", forward =
+    /// 0.4, side = 0.1, up = 0 }`, metres. A step in, a step back (negative), a knee lifted.
+    pub step: Option<Step>,
+    /// A hand sent out from its shoulder: `{ hand = "right", toward = "forward", extend = 0.9 }`.
+    /// `toward` is a direction of the body, `[right, up, forward]` or named (`forward`, `back`,
+    /// `up`, `down`, `out` away from the body's middle, `across` past it, joined with `_`:
+    /// `forward_up`); `extend` is the share of the arm's length, 1 straight. The shoulder is
+    /// where the crouch, lean and twist of this pose put it. Several hands: a list.
+    pub reach: Option<OneOrMany<Reach>>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(untagged)]
+pub enum Lean {
+    Forward(f32),
+    Both([f32; 2]),
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum OneOrMany<T> {
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T> OneOrMany<T> {
+    pub fn all(&self) -> &[T] {
+        match self {
+            OneOrMany::One(t) => std::slice::from_ref(t),
+            OneOrMany::Many(v) => v,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Stance {
+    pub width: f32,
+    #[serde(default)]
+    pub depth: f32,
+    #[serde(default = "left")]
+    pub front: Side,
+}
+
+fn left() -> Side {
+    Side::Left
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub foot: Side,
+    #[serde(default)]
+    pub forward: f32,
+    #[serde(default)]
+    pub side: f32,
+    #[serde(default)]
+    pub up: f32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum Toward {
+    Named(String),
+    Vector(V3),
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Reach {
+    pub hand: Side,
+    pub toward: Toward,
+    #[serde(default = "full")]
+    pub extend: f32,
+}
+
+fn full() -> f32 {
+    0.9
 }
 
 #[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
