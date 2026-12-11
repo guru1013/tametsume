@@ -94,11 +94,20 @@ pub fn skin_vertex(rest: &[Vec3; COUNT], pose: &Pose, joints: [usize; 4], weight
     let (mut at, mut direction) = (Vec3::ZERO, Vec3::ZERO);
     for k in 0..4 {
         let (b, w) = (joints[k], weights[k]);
-        if w <= 0.0 || b >= COUNT {
+        if w <= 0.0 {
             continue;
         }
-        at += (pose.position[b] + pose.rotation[b] * (p - rest[b])) * w;
-        direction += pose.rotation[b] * n * w;
+        // A helper bone of the native file (`body::HELPERS`), turned as the file's animation turns it.
+        let (from, at_joint, turn) = match b {
+            b if b < COUNT => (rest[b], pose.position[b], pose.rotation[b]),
+            b if b < COUNT + body::HELPERS.len() => {
+                let h = &body::HELPERS[b - COUNT];
+                (rest[h.child], pose.position[h.child], body::helper_turn(h, &pose.rotation))
+            }
+            _ => continue,
+        };
+        at += (at_joint + turn * (p - from)) * w;
+        direction += turn * n * w;
     }
     (at, direction.normalize_or(Vec3::Y))
 }

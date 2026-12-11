@@ -72,6 +72,14 @@ impl Binary {
         self.accessors.len() - 1
     }
 
+    /// An accessor that is not vertex data (animation keys): its view has no target.
+    fn data(&mut self, data: &[u8], shape: &str, count: usize, range: Option<(Vec<f32>, Vec<f32>)>) -> usize {
+        let a = self.accessor(data, ARRAY_BUFFER, FLOAT, shape, count, range);
+        let view = self.accessors[a]["bufferView"].as_u64().unwrap() as usize;
+        self.views[view].as_object_mut().unwrap().remove("target");
+        a
+    }
+
     fn vec3(&mut self, data: &[Vec3]) -> usize {
         let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_array()).flat_map(|f| f.to_le_bytes()).collect();
         let (low, high) = data.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
@@ -149,6 +157,18 @@ fn preset_of(name: &str) -> &'static str {
 }
 
 pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
+    encode(rig, None)
+}
+
+/// The native file: the same model with the helper bones (`body::HELPERS`) and their share of
+/// the skin, and each clip baked as a glTF animation of every bone, helpers included, so a game
+/// plays it back with no solving of its own. A VRM `.vrma` can carry only the humanoid bones.
+pub fn write_native(rig: &Rig, clips: &[super::pose::Clip]) -> Result<Vec<u8>, String> {
+    encode(rig, Some(clips))
+}
+
+fn encode(rig: &Rig, native: Option<&[super::pose::Clip]>) -> Result<Vec<u8>, String> {
+    use super::body::{HELPERS, helper_turn, helper_weights};
     let mut bin = Binary::default();
     // Nodes: the root, the 52 bones, then one node per mesh.
     let mut nodes: Vec<Value> = vec![json!({ "name": rig.name, "children": [] })];
@@ -171,10 +191,21 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
         children[1 + e.parent].push(node);
         skin_joints.push(node);
     }
+    // The native file's helper bones, after the model's own.
+    let first_helper = skin_joints.len();
+    let helpers: &[super::body::Helper] = if native.is_some() { &HELPERS } else { &[] };
+    for h in helpers {
+        let node = nodes.len();
+        nodes.push(json!({ "name": h.name, "translation": (rig.joints[h.child] - rig.joints[h.parent]).to_array() }));
+        children.push(Vec::new());
+        children[1 + h.parent].push(node);
+        skin_joints.push(node);
+    }
     let inverse: Vec<u8> = rig
         .joints
         .iter()
         .chain(rig.extra.iter().map(|e| &e.at))
+        .chain(helpers.iter().map(|h| &rig.joints[h.child]))
         .flat_map(|p| [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -p.x, -p.y, -p.z, 1.0f32])
         .flat_map(|f| f.to_le_bytes())
         .collect();
@@ -188,13 +219,15 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
     for surface in rig.surfaces.iter().filter(|s| !s.indices.is_empty()) {
         let n = surface.positions.len();
         let uv: Vec<u8> = surface.uvs.iter().flat_map(|v: &Vec2| v.to_array()).flat_map(|f| f.to_le_bytes()).collect();
-        let joints: Vec<u8> = surface
+        let skin: Vec<([u8; 4], [f32; 4])> = surface
             .joints
             .iter()
             .zip(&surface.weights)
-            .flat_map(|(j, w)| (0..4).map(|k| if w[k] > 0.0 { j[k] } else { 0 }))
+            .zip(&surface.positions)
+            .map(|((&j, &w), &p)| if helpers.is_empty() { (j, w) } else { helper_weights(&rig.joints, p, j, w, first_helper) })
             .collect();
-        let weights: Vec<u8> = surface.weights.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
+        let joints: Vec<u8> = skin.iter().flat_map(|(j, w)| (0..4).map(|k| if w[k] > 0.0 { j[k] } else { 0 })).collect();
+        let weights: Vec<u8> = skin.iter().flat_map(|(_, w)| *w).flat_map(|f| f.to_le_bytes()).collect();
         let indices: Vec<u8> = surface.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
         let attributes = json!({
             "POSITION": bin.vec3(&surface.positions),
@@ -224,6 +257,30 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
         children.push(Vec::new());
         children[0].push(node);
         meshes.push(mesh);
+    }
+    // Each clip as an animation: every humanoid bone's turn (glTF keeps it relative to the parent;
+    // the clip has it in the world), the hips' place, and the helpers' turns baked frame by frame.
+    let mut animations = Vec::new();
+    for clip in native.unwrap_or(&[]) {
+        let n = clip.rotations.len();
+        let times: Vec<f32> = (0..n).map(|f| f as f32 / clip.fps).collect();
+        let input = bin.data(&times.iter().flat_map(|t| t.to_le_bytes()).collect::<Vec<u8>>(), "SCALAR", n, Some((vec![0.0], vec![times[n - 1]])));
+        let (mut samplers, mut channels) = (Vec::new(), Vec::new());
+        let mut track = |bin: &mut Binary, node: usize, path: &str, values: Vec<f32>, shape: &str| {
+            let output = bin.data(&values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), shape, n, None);
+            channels.push(json!({ "sampler": samplers.len(), "target": { "node": node, "path": path } }));
+            samplers.push(json!({ "input": input, "output": output, "interpolation": "LINEAR" }));
+        };
+        for i in 0..COUNT {
+            let local = |r: &[glam::Quat; COUNT]| if PARENTS[i] < 0 { r[i] } else { (r[PARENTS[i] as usize].inverse() * r[i]).normalize() };
+            track(&mut bin, 1 + i, "rotation", clip.rotations.iter().flat_map(|r| local(r).to_array()).collect(), "VEC4");
+        }
+        track(&mut bin, 1, "translation", clip.hips.iter().flat_map(|h| (rig.joints[0] + *h * rig.joints[0].y).to_array()).collect(), "VEC3");
+        for (k, h) in helpers.iter().enumerate() {
+            let values = clip.rotations.iter().flat_map(|r| (r[h.parent].inverse() * helper_turn(h, r)).normalize().to_array()).collect();
+            track(&mut bin, skin_joints[first_helper + k], "rotation", values, "VEC4");
+        }
+        animations.push(json!({ "name": clip.name, "samplers": samplers, "channels": channels }));
     }
     for (node, below) in nodes.iter_mut().zip(children) {
         if !below.is_empty() {
@@ -379,6 +436,10 @@ pub fn write(rig: &Rig) -> Result<Vec<u8>, String> {
         "bufferViews": bin.views,
         "buffers": [{ "byteLength": bin.bytes.len().next_multiple_of(4) }],
     });
+    let mut document = document;
+    if !animations.is_empty() {
+        document["animations"] = json!(animations);
+    }
     while !bin.bytes.len().is_multiple_of(4) {
         bin.bytes.push(0);
     }
@@ -498,7 +559,11 @@ pub fn read(path: &Path) -> Result<Loaded, String> {
 
     // The skin's joints, in the order vertices index them.
     let skin_joints: Vec<usize> = glb.json["skins"][0]["joints"].as_array().into_iter().flatten().filter_map(|j| j.as_u64().map(|j| j as usize)).collect();
-    let bone_of = |n: usize| nodes.get(n).and_then(|node| NAMES.iter().position(|name| *name == node.name));
+    // Bones as `NAMES` indices, and the native file's helper bones after them.
+    let bone_of = |n: usize| {
+        let name = &nodes.get(n)?.name;
+        NAMES.iter().position(|b| b == name).or_else(|| super::body::HELPERS.iter().position(|h| h.name == name).map(|k| COUNT + k))
+    };
     // Spring bones on a motion bone: where they hang, how they spring and what they meet.
     let number = |v: &Value| v.as_f64().unwrap_or(0.0) as f32;
     let colliders: Vec<Vec<super::swing::Collider>> = vrm["secondaryAnimation"]["colliderGroups"]

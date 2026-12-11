@@ -3,7 +3,7 @@
 //! cut at the neck and weighted to the bones with smooth falloffs. The arms end just before
 //! the wrists; the hands are made apart, much finer (`hand`).
 
-use glam::{Vec3, vec3};
+use glam::{Quat, Vec3, vec3};
 use std::collections::HashMap;
 use tametsume_character::curve::smooth;
 use tametsume_character::figure::{Loft, Mannequin, Point, Preset};
@@ -461,4 +461,71 @@ mod tests {
             assert!((from_tool - Vec3::from_array(*offset)).length() < 0.004, "finger joint {i}: {from_tool} against {offset:?}");
         }
     }
+}
+
+// ---- Helper bones of the native file -----------------------------------------------------------
+
+/// A bone beyond the humanoid skeleton that the native `.glb` carries and its animations drive.
+/// It sits at `child`'s joint and turns `share` of the way from `parent`'s turn to `child`'s,
+/// baked into every frame when the file is written: the game only plays it back.
+pub struct Helper {
+    pub name: &'static str,
+    pub parent: usize,
+    pub child: usize,
+    pub share: f32,
+    /// How far from the joint, metres, the skin is handed to it.
+    pub reach: f32,
+}
+
+/// The deltoids: the skin over the shoulder's cap turns half as far as the upper arm, so a raised
+/// arm keeps the cap's volume instead of folding to a thin neck between the collarbone and the arm,
+/// as linear blend skinning does with no bone between them.
+pub const HELPERS: [Helper; 2] = [
+    Helper { name: "J_Adj_L_Deltoid", parent: L_SHOULDER, child: L_UPPER_ARM, share: 0.5, reach: 0.13 },
+    Helper { name: "J_Adj_R_Deltoid", parent: R_SHOULDER, child: R_UPPER_ARM, share: 0.5, reach: 0.13 },
+];
+
+/// A helper's turn in a frame, from the world turns of the humanoid bones.
+pub fn helper_turn(h: &Helper, rotation: &[Quat; COUNT]) -> Quat {
+    rotation[h.parent].slerp(rotation[h.child], h.share)
+}
+
+/// Weights for the native file: where a vertex near a helper's joint is shared between the side
+/// before the joint (the helper's parent and the trunk) and the bone after it, the shared part
+/// goes to the helper. `first_helper` is the helper's first index among the skin's joints; the
+/// result keeps the four largest, summing to one.
+pub fn helper_weights(rest: &[Vec3; COUNT], p: Vec3, joints: [u8; 4], weights: [f32; 4], first_helper: usize) -> ([u8; 4], [f32; 4]) {
+    let mut row: Vec<(usize, f32)> = joints.iter().zip(weights).filter(|e| e.1 > 0.0).map(|(&j, w)| (j as usize, w)).collect();
+    for (k, h) in HELPERS.iter().enumerate() {
+        let d = p.distance(rest[h.child]);
+        if d >= h.reach {
+            continue;
+        }
+        let near = smooth(h.reach, h.reach * 0.5, d);
+        let before = |b: usize| b == h.parent || b == UPPER_CHEST || b == CHEST;
+        let a: f32 = row.iter().filter(|e| before(e.0)).map(|e| e.1).sum();
+        let b: f32 = row.iter().filter(|e| e.0 == h.child).map(|e| e.1).sum();
+        let shared = 2.0 * a.min(b) * near;
+        if shared <= 1e-4 {
+            continue;
+        }
+        for e in &mut row {
+            if before(e.0) {
+                e.1 *= 1.0 - shared * 0.5 / a;
+            } else if e.0 == h.child {
+                e.1 *= 1.0 - shared * 0.5 / b;
+            }
+        }
+        row.push((first_helper + k, shared));
+    }
+    row.sort_by(|x, y| y.1.total_cmp(&x.1));
+    row.truncate(4);
+    let total: f32 = row.iter().map(|e| e.1).sum::<f32>().max(1e-6);
+    let mut j = [0u8; 4];
+    let mut w = [0.0f32; 4];
+    for (i, (b, v)) in row.iter().enumerate() {
+        j[i] = *b as u8;
+        w[i] = v / total;
+    }
+    (j, w)
 }
