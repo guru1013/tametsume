@@ -1618,7 +1618,13 @@ fn anime_spacing_lingers_on_the_poses_and_hands_the_crossing_to_the_game() {
     // Same keys, same hit.
     assert!(hand(&drawn, 0.4).distance(hand(&even, 0.4)) < 0.01);
     let json = crate::compile::export(&drawn, &Skeleton::default());
-    assert!(!json["smears"].as_array().unwrap().is_empty());
+    let smears = json["smears"].as_array().unwrap();
+    assert!(!smears.is_empty());
+    // The tip sweeps from the grip; the blade lands the hit, so its crossing into it is the blow.
+    let tip: Vec<_> = smears.iter().filter(|s| s["part"] == "weapon_tip").collect();
+    assert!(tip.iter().all(|s| s["base_from"].is_array() && s["base_to"].is_array()));
+    assert!(tip.iter().any(|s| s["blow"] == true));
+    assert!(smears.iter().filter(|s| s["blow"] == true).all(|s| s["part"] == "weapon_tip"));
     let report = crate::check::check(&drawn, None);
     assert!(report.issues.iter().all(|i| !matches!(i.code.as_ref(), "blink_swing" | "hand_jump") || i.level == "hint"));
 }

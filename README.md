@@ -251,7 +251,7 @@ func _process(delta):
 
 The smears clip.json lists are drawn by `godot/tametsume_smear.gd`: the blade's sweep as a
 sheet from part way up the blade to the tip, fading over two frames and held through a
-hit-stop, and for an unarmed blow a streak along the frames a fist or foot crossed.
+hit-stop, and for an unarmed blow the shin or forearm that lands it, swept from the knee or elbow.
 
 ```gdscript
 var smear := TametsumeSmear.new($Model/Skeleton3D)

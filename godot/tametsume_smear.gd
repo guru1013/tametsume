@@ -2,7 +2,7 @@ class_name TametsumeSmear
 extends MeshInstance3D
 ## Draws a clip's smears (clip.json `smears`) as anime does on the frames a blow crosses: the
 ## blade's sweep as a sheet from part way up the blade to its tip, where it was to where it is,
-## and a fist or foot as a streak tapering back along the frames it crossed. Add it under the node the
+## and a fist or foot that lands a blow as the sheet its forearm or shin sweeps. Add it under the node the
 ## character's skeleton is posed in, and each frame call `update(clip, clip.clip_time(played))`.
 
 ## Colour of the smear; its alpha is the strength on the frame it is made. It is added to
@@ -10,14 +10,16 @@ extends MeshInstance3D
 var color := Color(0.55, 0.85, 1.0, 0.9)
 ## Where along the blade the sheet starts, from the hand (0) to the tip (1).
 var inner := 0.35
+## The same for a fist or foot, from the elbow or knee (0) to it (1).
+var limb_inner := 0.1
 ## Width of a fist's or foot's streak at its head, in metres.
 var width := 0.16
 ## Frames a smear stays, fading, after the one it was made on.
 var linger := 2.0
 ## Steps each frame's sheet is bent through, following the tip's arc about the hand.
 var bend := 4
-## Draw hands and feet too. By default only when the clip never smears a weapon: beside a
-## blade's sheet, streaks off the fists and feet read as debris.
+## Draw the fist or foot that lands a blow (`blow`), swept from its elbow or knee. By default
+## only when the clip never smears a weapon: beside a blade's sheet they read as debris.
 var limbs := -1
 var _skel: Skeleton3D
 
@@ -47,42 +49,27 @@ func update(clip: TametsumeClip, time: float) -> void:
 			if s["part"] == "weapon_tip":
 				limbs = 0
 				break
-	# The blade's sheet needs the hand at the same frame as the tip.
+	# Older clips give no base: the blade's sheet takes the hand's smear of the same frame.
 	var hands := {}
 	for s: Dictionary in found:
 		if s["part"] == "right_hand": hands[s["frame"]] = s
 	var tris := []
 	var paths := {}
 	for s: Dictionary in found:
-		var c := Color(color.r, color.g, color.b, color.a * s["alpha"])
-		var clear := Color(c.r, c.g, c.b, 0.0)
-		var from: Vector3 = s["from"]
-		var to: Vector3 = s["to"]
-		if s["part"] == "weapon_tip" and hands.has(s["frame"]):
-			var h: Dictionary = hands[s["frame"]]
-			var h0: Vector3 = h["from"]
-			var h1: Vector3 = h["to"]
-			# The blade swings about the hand: its tip goes round an arc, not along the chord,
-			# so the sheet is bent through `bend` steps. Clear at the inner edge and where it
-			# was, full at the tip where it is.
-			var d0 := from - h0
-			var d1 := to - h1
-			var steps := bend
-			for k in steps:
-				var u0 := float(k) / steps
-				var u1 := float(k + 1) / steps
-				var t0 := _swing(h0, h1, d0, d1, u0)
-				var t1 := _swing(h0, h1, d0, d1, u1)
-				var i0 := h0.lerp(h1, u0).lerp(t0, inner)
-				var i1 := h0.lerp(h1, u1).lerp(t1, inner)
-				var ca := Color(c.r, c.g, c.b, c.a * lerpf(0.4, 1.0, u0))
-				var cb := Color(c.r, c.g, c.b, c.a * lerpf(0.4, 1.0, u1))
-				_quad(tris, [i0, t0, t1, i1], [clear, ca, cb, clear])
-		elif limbs == 1 or s["part"] == "weapon_tip":
-			var part: String = s["part"]
-			if not paths.has(part): paths[part] = []
-			paths[part].append(s)
-	# A fist, foot or a tip without its hand: one streak along the frames it crossed, oldest
+		var tip: bool = s["part"] == "weapon_tip"
+		# A fist or foot only as it lands its blow: the rest of the body's speed is noise.
+		if not tip and (limbs == 0 or not s["blow"]): continue
+		var base_from = s.get("base_from")
+		var base_to = s.get("base_to")
+		if base_from == null and tip and hands.has(s["frame"]):
+			base_from = hands[s["frame"]]["from"]
+			base_to = hands[s["frame"]]["to"]
+		if base_from == null:
+			if not paths.has(s["part"]): paths[s["part"]] = []
+			paths[s["part"]].append(s)
+			continue
+		_sheet(tris, base_from, base_to, s["from"], s["to"], inner if tip else limb_inner, s["alpha"])
+	# A part with no base (an older clip): one streak along the frames it crossed, oldest
 	# first, narrowing and fading back to where it started.
 	for part: String in paths:
 		var run: Array = paths[part]
@@ -110,6 +97,26 @@ func update(clip: TametsumeClip, time: float) -> void:
 		im.surface_set_color(v[1])
 		im.surface_add_vertex(v[0])
 	im.surface_end()
+
+
+## The sheet swept between a base (hand, elbow, knee) and an end (tip, fist, foot) from one
+## frame to the next: the end goes round an arc about the base, bent through `bend` steps.
+## Clear at the inner edge and where it was, full at the end where it is.
+func _sheet(tris: Array, h0: Vector3, h1: Vector3, from: Vector3, to: Vector3, from_base: float, alpha: float) -> void:
+	var c := Color(color.r, color.g, color.b, color.a * alpha)
+	var clear := Color(c.r, c.g, c.b, 0.0)
+	var d0 := from - h0
+	var d1 := to - h1
+	for k in bend:
+		var u0 := float(k) / bend
+		var u1 := float(k + 1) / bend
+		var t0 := _swing(h0, h1, d0, d1, u0)
+		var t1 := _swing(h0, h1, d0, d1, u1)
+		var i0 := h0.lerp(h1, u0).lerp(t0, from_base)
+		var i1 := h0.lerp(h1, u1).lerp(t1, from_base)
+		var ca := Color(c.r, c.g, c.b, c.a * lerpf(0.4, 1.0, u0))
+		var cb := Color(c.r, c.g, c.b, c.a * lerpf(0.4, 1.0, u1))
+		_quad(tris, [i0, t0, t1, i1], [clear, ca, cb, clear])
 
 
 func _swing(h0: Vector3, h1: Vector3, d0: Vector3, d1: Vector3, u: float) -> Vector3:
