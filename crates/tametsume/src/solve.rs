@@ -465,12 +465,12 @@ fn shrug(skeleton: &Skeleton, frame: &mut Frame, side: usize, target: Vec3, free
     // overhead come up beside the ears. A hand on a weapon keeps the shrug its cuts were judged with.
     // From a hand a third of the arm over the shoulder: a guard at the chest keeps its shoulder.
     let above = if free { ((to.y - 0.3) / 0.7).clamp(0.0, 1.0).asin().to_degrees() } else { 0.0 };
-    let raise = (to.y * 28.0).clamp(-5.0, 24.0) + above * 0.14;
+    let raise = (to.y * 28.0).clamp(-5.0, 24.0) + above * 0.07;
     // Reaching forward, or across the body, rounds the shoulder forward.
     // Raised, an empty arm travels in the shoulder blade's plane, which lies about 30 degrees
     // ahead of the side: the blade slides round the ribs as it turns up, and the shoulder comes
     // forward.
-    let forward = ((-to.z).max(0.0) * 12.0 + (-to.x * outward).max(0.0) * 14.0 - to.z.max(0.0) * 10.0 + above.max(0.0) * 0.12)
+    let forward = ((-to.z).max(0.0) * 12.0 + (-to.x * outward).max(0.0) * 14.0 - to.z.max(0.0) * 10.0 + above.max(0.0) * 0.06)
         .clamp(-10.0, 18.0 + above * 0.03);
     frame.rotation[shoulder] = chest
         * Quat::from_rotation_z((outward * raise).to_radians())

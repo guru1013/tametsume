@@ -320,7 +320,7 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
     // The shoulder blade behind and the chest's edge in front ride on the collarbone too, down
     // to the armpit: when the arm rises they rise with it, so the skin between the trunk and the
     // arm turns over two joints instead of stretching over one, and the armpit stays a hollow.
-    let girdle = CLAVICLE_SHARE * smooth(shoulder - 0.11, shoulder - 0.02, ax) * smooth(top - 0.20, top - 0.09, p.y);
+    let girdle = CLAVICLE_SHARE * smooth(shoulder - 0.075, shoulder - 0.01, ax) * smooth(top - 0.20, top - 0.09, p.y);
     let clavicle = cap.max(girdle);
     for (k, t) in trunk_w.into_iter().enumerate() {
         w[k] += left_over * t * (1.0 - clavicle);
