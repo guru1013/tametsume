@@ -501,7 +501,9 @@ pub fn helper_weights(rest: &[Vec3; COUNT], p: Vec3, joints: [u8; 4], weights: [
         if d >= h.reach {
             continue;
         }
-        let near = smooth(h.reach, h.reach * 0.5, d);
+        // Over the cap and the arm's root only: inward of the joint the chest is the trunk's.
+        let outward = smooth(rest[h.child].x.abs() - 0.06, rest[h.child].x.abs() - 0.02, p.x.abs());
+        let near = smooth(h.reach, h.reach * 0.5, d) * outward;
         let before = |b: usize| b == h.parent || b == UPPER_CHEST || b == CHEST;
         let a: f32 = row.iter().filter(|e| before(e.0)).map(|e| e.1).sum();
         let b: f32 = row.iter().filter(|e| e.0 == h.child).map(|e| e.1).sum();

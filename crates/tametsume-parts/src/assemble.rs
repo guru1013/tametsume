@@ -47,7 +47,11 @@ parts = [\"scarf.toml\"]    # optional part files; each is built on this body
 
 `assemble --check model.vrm [--clip a.clip.json]...` judges a file already written.
 
-Writes <name>.vrm (VRM 0.x, the motion tool's 52 bones, T-pose, smooth weights), <name>.report.json
+Writes <name>.glb, the native file: the model with helper bones beyond the humanoid ones (the
+deltoids, which turn half as far as the upper arm and keep a raised shoulder full) and every
+--clip baked as a glTF animation of every bone, helpers included, for a game to play back as it
+is. <name>.vrm is the same model for VRM tools, without the helpers (a .vrma can move only
+humanoid bones). Also <name>.report.json
 and <name>.sheet.png, and with a weapon <name>.weapon.toml.
 `tametsume <motion.toml> --skeleton <name>.vrm --weapon <name>.weapon.toml` then compiles motion for
 her and the weapon she really holds;
@@ -797,6 +801,10 @@ pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], v
         issues.extend(found.issues);
         all_clips.push(clip);
     }
+    // The native file: the model with its helper bones and every clip baked as an animation. The
+    // pictures and the film are drawn from it; the checks judge the VRM, which a game may load too.
+    write(&file(".glb"), &vrm::write_native(&rig, &all_clips)?)?;
+    let native = vrm::read(&file(".glb"))?;
     // Every frame of every clip as pictures into that folder; with TAMETSUME_FILM_MARKS also
     // arrows for the way the blade's edge faces and the way it travels.
     if let Ok(dir) = std::env::var("TAMETSUME_FILM") {
@@ -804,7 +812,7 @@ pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], v
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut n = 0;
         for clip in &all_clips {
-            n += pose::film(&rig, &loaded, clip, &dir, n)?;
+            n += pose::film(&rig, &native, clip, &dir, n)?;
         }
     }
     let mut videos = Vec::new();
@@ -814,7 +822,7 @@ pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], v
             let frames = file(&format!(".{}-frames", clip.name));
             let _ = std::fs::remove_dir_all(&frames);
             std::fs::create_dir_all(&frames).map_err(|e| format!("{}: {e}", frames.display()))?;
-            pose::film(&rig, &loaded, clip, &frames, 0)?;
+            pose::film(&rig, &native, clip, &frames, 0)?;
             let made = std::process::Command::new("ffmpeg")
                 .args(["-loglevel", "error", "-y", "-framerate", &format!("{}", clip.fps), "-i"])
                 .arg(frames.join("%05d.png"))
@@ -829,7 +837,7 @@ pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], v
             videos.push(path.display().to_string());
         }
     }
-    let sheet = pose::sheet(&rig, &loaded, &all_clips)?;
+    let sheet = pose::sheet(&rig, &native, &all_clips)?;
     write(&file(".sheet.png"), &sheet.png()?)?;
     let ok = issues.iter().all(|i| i.level != "error");
     let report = json!({
@@ -840,6 +848,7 @@ pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], v
         "rest": check::rest_measures(&loaded),
         "posed": posed,
         "model": file(".vrm").display().to_string(),
+        "native": file(".glb").display().to_string(),
         "sheet": file(".sheet.png").display().to_string(),
         "videos": videos,
         "weapon": weapon_toml.is_some().then(|| file(".weapon.toml").display().to_string()),
