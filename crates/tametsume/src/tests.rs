@@ -2425,3 +2425,39 @@ fn a_contact_holds_its_spot_of_the_world_while_the_body_wheels_over_it() {
         }
     }
 }
+
+#[test]
+fn a_warning_one_pose_change_cures_comes_with_that_change_tried_and_working() {
+    // A thrust whose impact elbow is aimed out and up: the blade cannot be held as written.
+    let text = include_str!("../../../motions/anime/study/thrust.toml");
+    let mut table: toml::Table = text.parse().unwrap();
+    table.remove("then");
+    let poses = table["poses"].as_table_mut().unwrap();
+    poses["impact"].as_table_mut().unwrap().insert("right_elbow".into(), toml::Value::try_from([1.0, 0.3, 0.0]).unwrap());
+    let dir = std::env::temp_dir().join(format!("tametsume-repair-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("thrust.toml");
+    let build = |table: &toml::Table| {
+        std::fs::write(&file, toml::to_string(table).unwrap()).unwrap();
+        crate::build_with(&file, &dir, &Skeleton::default(), &[], true).unwrap().report
+    };
+    let warned = |report: &serde_json::Value, code: &str| {
+        report["issues"].as_array().unwrap().iter().filter(|i| i["code"] == code && i["level"] != "hint").count()
+    };
+    let report = build(&table);
+    let tried = report["issues"].as_array().unwrap().iter().find(|i| i["code"] == "try").expect("a change to try").clone();
+    let message = tried["message"].as_str().unwrap();
+    // "clears `code` (...): write `field = [..]` in `[poses.name]` (now [..])"
+    let code = message.split('`').nth(1).unwrap();
+    let write = message.split("write `").nth(1).unwrap().split('`').next().unwrap();
+    let pose = message.split("[poses.").nth(1).unwrap().split(']').next().unwrap();
+    let (field, value) = write.split_once(" = ").unwrap();
+    let value: toml::Value = toml::from_str::<toml::Table>(&format!("v = {value}")).unwrap()["v"].clone();
+    assert!(warned(&report, code) > 0);
+    table["poses"].as_table_mut().unwrap()[pose].as_table_mut().unwrap().insert(field.into(), value);
+    let fixed = build(&table);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(warned(&fixed, code) < warned(&report, code), "{message}");
+    let count = |r: &serde_json::Value| r["issues"].as_array().unwrap().iter().filter(|i| i["level"] != "hint").count();
+    assert!(count(&fixed) < count(&report), "{message}");
+}
