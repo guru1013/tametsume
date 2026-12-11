@@ -87,7 +87,10 @@ it keeps creeping (`drift`).
   way is enough. A standing idle shifts its weight, it does not step: keep the feet where they
   are and write `weight_on = { foot = "right", share = 0.68 }` on one key and the other foot on
   the next, so the pelvis rocks over each foot and tilts (`motions/anime/attack/idle.toml`).
-  A foot lifted and set down again reads as fidgeting.
+  A foot lifted and set down again reads as fidgeting. A relaxed idle sinks most of the weight
+  on one leg (`share` 0.85 to 0.95), lets the free arm hang (`hang = "left"`) and tips the head;
+  a body evenly on both feet with its arms held reads as a mannequin waiting
+  (`motions/anime/study/loose_idle.toml`).
 - A guard reaches its pose in about 0.08 s and then barely moves. If the hands start far from it
   and `hand_jump` fires, ease with `out` or take a few frames more rather than `snap`.
 - A parry is a short strike that knocks the blow aside, not a held guard: set `windup = false`, put the
