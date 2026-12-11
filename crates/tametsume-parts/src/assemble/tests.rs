@@ -1002,8 +1002,15 @@ fn details() {
     std::fs::create_dir_all(&out).unwrap();
     let body = std::env::var("ASSEMBLE_BODY").unwrap_or("standard".into());
     let rig = build_rig(&spec(&body)).unwrap();
-    let loaded = through_file(&rig, &format!("details_{body}"));
     let clip = Clip::parse(&std::fs::read_to_string(std::env::var("ASSEMBLE_CLIP").unwrap()).unwrap()).unwrap();
+    // ASSEMBLE_NATIVE=1 draws the native file, with its helper bones.
+    let loaded = if std::env::var("ASSEMBLE_NATIVE").is_ok() {
+        let path = out.join(format!("details_{body}.glb"));
+        std::fs::write(&path, crate::assemble::vrm::write_native(&rig, std::slice::from_ref(&clip)).unwrap()).unwrap();
+        crate::assemble::vrm::read(&path).unwrap()
+    } else {
+        through_file(&rig, &format!("details_{body}"))
+    };
     let rest = loaded.rest().unwrap();
     let frames: Vec<usize> = std::env::var("ASSEMBLE_FRAMES").unwrap().split(',').map(|f| f.parse().unwrap()).collect();
     for f in frames {
@@ -1415,3 +1422,49 @@ fn the_scabbard_swings_from_the_hip_and_out_of_the_way_of_a_back_kick() {
     assert!(found.measures["swinging"][0]["swing_max_deg"]["degrees"].as_f64().unwrap() > 5.0, "{}", found.measures["swinging"]);
 }
 
+
+// ---- The native file ----------------------------------------------------------------------------
+
+#[test]
+fn the_native_file_keeps_the_shoulder_full_where_the_vrm_folds_it() {
+    let rig = build_rig(&spec("standard")).unwrap();
+    let vrm_loaded = through_file(&rig, "native_vrm");
+    // The left arm raised well over the head.
+    let up = Quat::from_rotation_z(-1.4);
+    let mut turns = left_arm(up);
+    turns.push((body::L_SHOULDER, Quat::from_rotation_z(-0.5)));
+    let clip = clip_of(&vrm_loaded, &[&[], &turns[..]]);
+    let path = scratch("native").join("model.glb");
+    std::fs::write(&path, vrm::write_native(&rig, std::slice::from_ref(&clip)).unwrap()).unwrap();
+    let native = vrm::read(&path).unwrap();
+    // The file: helper bones and an animation of every bone; the VRM has neither.
+    let glb = tametsume_character::glb::Glb::read(&path).unwrap();
+    let names: Vec<&str> = glb.list("nodes").iter().filter_map(|n| n["name"].as_str()).collect();
+    assert!(body::HELPERS.iter().all(|h| names.contains(&h.name)));
+    assert!(glb.list("animations")[0]["channels"].as_array().unwrap().len() > COUNT);
+    assert!(vrm_loaded.nodes.iter().all(|n| !n.name.starts_with("J_Adj")));
+    // The skin round the arm's root, posed: how thick it stays across the arm.
+    let rest = vrm_loaded.rest().unwrap();
+    let pose = forward(&rest, &clip, 1);
+    let thickness = |l: &vrm::Loaded| {
+        let body = l.mesh("body").unwrap();
+        let (joint, elbow) = (pose.position[body::L_UPPER_ARM], pose.position[body::L_LOWER_ARM]);
+        let axis = (elbow - joint).normalize();
+        let mut spread = (f32::MAX, f32::MIN);
+        for i in 0..body.positions.len() {
+            let along = (body.positions[i] - rest[body::L_UPPER_ARM]).dot(Vec3::X * rest[body::L_UPPER_ARM].x.signum());
+            let r = body.positions[i] - rest[body::L_UPPER_ARM];
+            if !(0.03..0.07).contains(&along) || r.y.abs() > 0.06 || r.z.abs() > 0.06 {
+                continue;
+            }
+            let p = super::pose::skin_vertex(&rest, &pose, body.joints[i], body.weights[i], body.positions[i], body.normals[i]).0;
+            let off = p - joint;
+            let across = (off - axis * off.dot(axis)).dot(Vec3::X * rest[body::L_UPPER_ARM].x.signum());
+            spread = (spread.0.min(across), spread.1.max(across));
+        }
+        spread.1 - spread.0
+    };
+    let (folded, full) = (thickness(&vrm_loaded), thickness(&native));
+    eprintln!("arm root across: native {full:.3} m, vrm {folded:.3} m");
+    assert!(full > folded * 1.05, "native {full:.3} m, vrm {folded:.3} m");
+}

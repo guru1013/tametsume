@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       tametsume-parts assemble <character.toml>... [--out dir] [--clip file.clip.json]... [--video]\n       tametsume-parts mcp | guide";
+const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       tametsume-parts assemble <character.toml>... [--out dir] [--clip file.clip.json]... [--video]\n       tametsume-parts assemble --check model.vrm [--clip file.clip.json]...\n       tametsume-parts mcp | guide";
 
 /// Head, body and parts into one VRM, and posed by any clips given.
 fn assemble(args: &[String]) -> Result<bool, String> {

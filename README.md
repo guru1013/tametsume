@@ -213,7 +213,9 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
 - Hands never leave a human range. If no arm can hold the `blade` you wrote, the weapon is
   turned as far as it must be and the report says so, with the direction it used.
 - One file fits characters of any size: positions are scaled to the target skeleton.
-  `--skeleton model.vrm` reads a VRM 0.x or 1.0 file (or a VRoid `.glb`) directly.
+  `--skeleton model.vrm` reads a VRM 0.x or 1.0 file (or a VRoid `.glb`) directly, and
+  `--weapon her.weapon.toml` (written by `assemble`) takes the length and handle of the weapon
+  she really holds. `--check` writes only the report and the clip, for searching over variants.
   Clips are written facing -Z, as VRM 0.x does; the Godot scripts turn them for a model that
   faces +Z.
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.
@@ -278,7 +280,10 @@ report of what is wrong, and an MCP server (`mcp`) for agents.
 - **`tametsume-parts`** makes hair, clothing, shoes, accessories and weapons from named,
   ranged values, fitted to the body that wears them, and `assemble` dresses a character with
   them, checks the dressed character as a whole, and writes one VRM. [CONTRACT.md](crates/tametsume-parts/CONTRACT.md) says what
-  every part harness must have. `assemble ... --clip move.clip.json --video` also plays the
+  every part harness must have. Its native output is a `.glb` with helper bones beyond the
+  humanoid ones (the deltoids keep a raised shoulder full) and each `--clip` baked into it as a
+  glTF animation of every bone; the `.vrm` beside it is the same model for VRM tools, without
+  the helpers. `assemble ... --clip move.clip.json --video` also plays the
   clip on the dressed character as an mp4 (compile the clip with `--skeleton` set to the
   character's VRM first).
 

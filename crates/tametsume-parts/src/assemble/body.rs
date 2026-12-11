@@ -3,7 +3,7 @@
 //! cut at the neck and weighted to the bones with smooth falloffs. The arms end just before
 //! the wrists; the hands are made apart, much finer (`hand`).
 
-use glam::{Vec3, vec3};
+use glam::{Quat, Vec3, vec3};
 use std::collections::HashMap;
 use tametsume_character::curve::smooth;
 use tametsume_character::figure::{Loft, Mannequin, Point, Preset};
@@ -190,6 +190,17 @@ pub fn cut_above(s: &Soup, y: f32) -> (Soup, Vec<u32>) {
 }
 
 /// The longest closed chain of edges that belong to one triangle only.
+/// How many edges of the welded soup have a triangle on one side only.
+pub fn soup_open_edges(s: &Soup) -> usize {
+    let mut directed: std::collections::HashSet<(u32, u32)> = Default::default();
+    for t in &s.t {
+        for k in 0..3 {
+            directed.insert((t[k], t[(k + 1) % 3]));
+        }
+    }
+    directed.iter().filter(|&&(a, b)| !directed.contains(&(b, a))).count()
+}
+
 pub fn open_loop(s: &Soup) -> Vec<u32> {
     let mut directed: HashMap<(u32, u32), u32> = HashMap::new();
     for t in &s.t {
@@ -276,7 +287,7 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
 
     // The arm ends before the wrist: the hand and the wrist's skin are the hand's own (`hand`).
     let (shoulder, elbow) = (j[L_UPPER_ARM].x.abs(), j[L_LOWER_ARM].x.abs());
-    let upper = smooth(shoulder + 0.0, shoulder + 0.15, ax);
+    let upper = smooth(shoulder - 0.01, shoulder + UPPER_RAMP, ax);
     let lower = smooth(elbow - 0.04, elbow + 0.04, ax);
     let arm_bone = L_SHOULDER + side * 4;
     w[arm_bone + 1] = arm_share * upper * (1.0 - lower);
@@ -305,7 +316,12 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
     let trunk_w = trunk_weights(p.y, j);
     // The collarbone carries the shoulder's top and the arm's root.
     let top = j[L_SHOULDER].y;
-    let clavicle = 0.6 * smooth(0.04, shoulder, ax) * smooth(top - 0.09, top - 0.02, p.y);
+    let cap = 0.6 * smooth(0.04, shoulder, ax) * smooth(top - 0.09, top - 0.02, p.y);
+    // The shoulder blade behind and the chest's edge in front ride on the collarbone too, down
+    // to the armpit: when the arm rises they rise with it, so the skin between the trunk and the
+    // arm turns over two joints instead of stretching over one, and the armpit stays a hollow.
+    let girdle = CLAVICLE_SHARE * smooth(shoulder - 0.075, shoulder - 0.01, ax) * smooth(top - 0.20, top - 0.09, p.y);
+    let clavicle = cap.max(girdle);
     for (k, t) in trunk_w.into_iter().enumerate() {
         w[k] += left_over * t * (1.0 - clavicle);
     }
@@ -314,6 +330,13 @@ fn raw_weights(m: &Mannequin, j: &[Vec3; COUNT], p: Vec3) -> [f32; BODY] {
 }
 
 const EXTRA: usize = 40;
+/// How much of the shoulder blade and the chest's edge the collarbone carries.
+const CLAVICLE_SHARE: f32 = 0.5;
+/// Where the arms' weights are handed back to the trunk, metres inside and outside the shoulder joint.
+const KEEP_IN: f32 = 0.05;
+const KEEP_OUT: f32 = 0.015;
+/// How far past the shoulder joint the upper arm takes all of its skin, metres.
+const UPPER_RAMP: f32 = 0.07;
 /// Rounds more at the hips alone.
 const HIP_EXTRA: usize = 60;
 /// The power the hips' share of the thighs is bent by: 1 - (1 - share)^HIP_BEND.
@@ -383,7 +406,9 @@ pub fn body_weights(m: &Mannequin, j: &[Vec3; COUNT], soup: &Soup) -> Vec<[(u8, 
     // what they hold inside the shoulder line goes back to the trunk.
     for (row, p) in w.iter_mut().zip(&soup.p) {
         let shoulder = j[L_UPPER_ARM].x.abs();
-        let keep = smooth(shoulder - 0.04, shoulder + 0.08, p.x.abs());
+        // Only inside the joint: past it the skin is the arm's, or the arm's root lags behind
+        // the trunk when it rises and the armpit stretches into a web.
+        let keep = smooth(shoulder - KEEP_IN, shoulder + KEEP_OUT, p.x.abs());
         let trunk = trunk_weights(p.y, j);
         for side in 0..2 {
             for arm in 1..4 {
@@ -447,4 +472,73 @@ mod tests {
             assert!((from_tool - Vec3::from_array(*offset)).length() < 0.004, "finger joint {i}: {from_tool} against {offset:?}");
         }
     }
+}
+
+// ---- Helper bones of the native file -----------------------------------------------------------
+
+/// A bone beyond the humanoid skeleton that the native `.glb` carries and its animations drive.
+/// It sits at `child`'s joint and turns `share` of the way from `parent`'s turn to `child`'s,
+/// baked into every frame when the file is written: the game only plays it back.
+pub struct Helper {
+    pub name: &'static str,
+    pub parent: usize,
+    pub child: usize,
+    pub share: f32,
+    /// How far from the joint, metres, the skin is handed to it.
+    pub reach: f32,
+}
+
+/// The deltoids: the skin over the shoulder's cap turns half as far as the upper arm, so a raised
+/// arm keeps the cap's volume instead of folding to a thin neck between the collarbone and the arm,
+/// as linear blend skinning does with no bone between them.
+pub const HELPERS: [Helper; 2] = [
+    Helper { name: "J_Adj_L_Deltoid", parent: L_SHOULDER, child: L_UPPER_ARM, share: 0.5, reach: 0.13 },
+    Helper { name: "J_Adj_R_Deltoid", parent: R_SHOULDER, child: R_UPPER_ARM, share: 0.5, reach: 0.13 },
+];
+
+/// A helper's turn in a frame, from the world turns of the humanoid bones.
+pub fn helper_turn(h: &Helper, rotation: &[Quat; COUNT]) -> Quat {
+    rotation[h.parent].slerp(rotation[h.child], h.share)
+}
+
+/// Weights for the native file: where a vertex near a helper's joint is shared between the side
+/// before the joint (the helper's parent and the trunk) and the bone after it, the shared part
+/// goes to the helper. `first_helper` is the helper's first index among the skin's joints; the
+/// result keeps the four largest, summing to one.
+pub fn helper_weights(rest: &[Vec3; COUNT], p: Vec3, joints: [u8; 4], weights: [f32; 4], first_helper: usize) -> ([u8; 4], [f32; 4]) {
+    let mut row: Vec<(usize, f32)> = joints.iter().zip(weights).filter(|e| e.1 > 0.0).map(|(&j, w)| (j as usize, w)).collect();
+    for (k, h) in HELPERS.iter().enumerate() {
+        let d = p.distance(rest[h.child]);
+        if d >= h.reach {
+            continue;
+        }
+        // Over the cap and the arm's root only: inward of the joint the chest is the trunk's.
+        let outward = smooth(rest[h.child].x.abs() - 0.06, rest[h.child].x.abs() - 0.02, p.x.abs());
+        let near = smooth(h.reach, h.reach * 0.5, d) * outward;
+        let before = |b: usize| b == h.parent || b == UPPER_CHEST || b == CHEST;
+        let a: f32 = row.iter().filter(|e| before(e.0)).map(|e| e.1).sum();
+        let b: f32 = row.iter().filter(|e| e.0 == h.child).map(|e| e.1).sum();
+        let shared = 2.0 * a.min(b) * near;
+        if shared <= 1e-4 {
+            continue;
+        }
+        for e in &mut row {
+            if before(e.0) {
+                e.1 *= 1.0 - shared * 0.5 / a;
+            } else if e.0 == h.child {
+                e.1 *= 1.0 - shared * 0.5 / b;
+            }
+        }
+        row.push((first_helper + k, shared));
+    }
+    row.sort_by(|x, y| y.1.total_cmp(&x.1));
+    row.truncate(4);
+    let total: f32 = row.iter().map(|e| e.1).sum::<f32>().max(1e-6);
+    let mut j = [0u8; 4];
+    let mut w = [0.0f32; 4];
+    for (i, (b, v)) in row.iter().enumerate() {
+        j[i] = *b as u8;
+        w[i] = v / total;
+    }
+    (j, w)
 }
