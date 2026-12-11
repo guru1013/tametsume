@@ -121,7 +121,100 @@ fn apply(pose: &mut Pose, s: &PoseSpec, least_grip: f32) -> Result<(), String> {
     if let Some(v) = s.right_knee { pose.knees[1] = direction(v) }
     if let Some(v) = &s.left_fingers { pose.fingers[0] = Hand::parse(v)? }
     if let Some(v) = &s.right_fingers { pose.fingers[1] = Hand::parse(v)? }
+    described(pose, s)
+}
+
+/// Lengths of the body positions are written for: hip joint to ankle, shoulder to wrist.
+const LEG: f32 = 0.77;
+const ARM: f32 = 0.43;
+/// The right shoulder joint from the middle of the upper chest, model space.
+const SHOULDER: Vec3 = Vec3::new(0.11, 0.05, 0.03);
+/// Ankle height of a foot flat on the floor.
+const ANKLE: f32 = 0.101;
+
+/// The described fields of a pose, turned into its numbers. `reach` waits for the whole pose
+/// (`reached`), since the shoulder is wherever the rest of it puts the trunk.
+fn described(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
+    use crate::spec::{Lean, Side};
+    if let Some(c) = s.crouch {
+        if !(0.0..=0.8).contains(&c) {
+            return Err(format!("`crouch` = {c} is a share of the leg, 0 to 0.8"));
+        }
+        pose.hips.y = -c * LEG;
+    }
+    if let Some(l) = s.lean {
+        // The pelvis tips about half a lean, the spine above it the rest. A lean written as
+        // one number is forward only and leaves the sideways tilt as it was.
+        let (forward, right) = match l {
+            Lean::Forward(f) => (f, None),
+            Lean::Both([f, r]) => (f, Some(r)),
+        };
+        pose.hips_turn.y = forward * 0.5;
+        pose.chest_turn.y = forward * 0.5;
+        if let Some(r) = right {
+            pose.hips_turn.z = r * 0.5;
+            pose.chest_turn.z = r * 0.5;
+        }
+    }
+    if let Some(f) = s.face {
+        pose.hips_turn.x = f;
+    }
+    if let Some(t) = s.twist {
+        pose.chest_turn.x = t;
+    }
+    if let Some(st) = s.stance {
+        let (x, z) = (pose.hips.x, pose.hips.z);
+        let ahead = |side: Side| if side == st.front { st.depth / 2.0 } else { -st.depth / 2.0 };
+        pose.feet[0] = Vec3::new(x - st.width / 2.0, ANKLE, z - ahead(Side::Left));
+        pose.feet[1] = Vec3::new(x + st.width / 2.0, ANKLE, z - ahead(Side::Right));
+    }
+    if let Some(st) = s.step {
+        let i = if st.foot == Side::Left { 0 } else { 1 };
+        let out = if st.foot == Side::Left { -1.0 } else { 1.0 };
+        pose.feet[i] += Vec3::new(st.side * out, st.up, -st.forward);
+    }
     Ok(())
+}
+
+/// A named direction of the body, or a written one, for a hand on `side`, in model space.
+fn toward(t: &crate::spec::Toward, side: crate::spec::Side) -> Result<Vec3, String> {
+    use crate::spec::{Side, Toward};
+    let out = if side == Side::Left { -1.0 } else { 1.0 };
+    let v = match t {
+        Toward::Vector(v) => model(*v),
+        Toward::Named(name) => {
+            let mut v = Vec3::ZERO;
+            for word in name.split(['_', '+', ' ']).filter(|w| !w.is_empty()) {
+                v += match word {
+                    "forward" => Vec3::NEG_Z,
+                    "back" => Vec3::Z,
+                    "up" => Vec3::Y,
+                    "down" => Vec3::NEG_Y,
+                    "out" => Vec3::X * out,
+                    "across" => Vec3::X * -out,
+                    w => return Err(format!("`toward` = \"{name}\": `{w}` is not a direction (forward, back, up, down, out, across)")),
+                };
+            }
+            v
+        }
+    };
+    if v.length() < 1e-3 {
+        return Err("`toward` must point somewhere".into());
+    }
+    Ok(v.normalize())
+}
+
+/// A hand `reach` sends out from its shoulder, where the pose's trunk has the shoulder.
+fn reached(pose: &Pose, r: &crate::spec::Reach) -> Result<Vec3, String> {
+    if !(0.2..=1.0).contains(&r.extend) {
+        return Err(format!("`extend` = {} is a share of the arm, 0.2 to 1", r.extend));
+    }
+    let (chest, at) = chest_of(pose);
+    let side = if r.hand == crate::spec::Side::Left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
+    let shoulder = at + chest * (SHOULDER * side);
+    // A wrist a hair short of the arm's full length: a locked-straight elbow reads as stiff
+    // and leaves the solver nothing to bend.
+    Ok(shoulder + toward(&r.toward, r.hand)? * ARM * r.extend.min(0.98))
 }
 
 pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
@@ -158,6 +251,16 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
     pose.waist_turn = chain.iter().find_map(|p| p.waist_turn).map_or(pose.chest_turn, Into::into);
     if chain.iter().find_map(|p| p.arms) == Some(Arms::Chest) {
         from_chest(&mut pose);
+    }
+    // Each hand goes where the nearest pose that places it says: a written hand, or a reach.
+    for side in [crate::spec::Side::Right, crate::spec::Side::Left] {
+        let written = |p: &PoseSpec| if side == crate::spec::Side::Right { p.right_hand.is_some() } else { p.left_hand.is_some() };
+        let reach = |p: &PoseSpec| p.reach.as_ref().and_then(|r| r.all().iter().find(|r| r.hand == side).cloned());
+        let nearest = chain.iter().find(|p| written(p) || reach(p).is_some());
+        if let Some(r) = nearest.and_then(|p| if written(p) { None } else { reach(p) }) {
+            let hand = reached(&pose, &r)?;
+            if side == crate::spec::Side::Right { pose.right_hand = hand } else { pose.left_hand = hand }
+        }
     }
     Ok(pose)
 }

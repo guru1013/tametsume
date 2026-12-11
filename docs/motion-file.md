@@ -138,6 +138,37 @@ the default: standing straight, arms down, sword in the right hand.
 | `left_fingers`, `right_fingers` | `relax`, `grip`, `trigger`, `open`, `spread`, `blade`, `fist`, `claw`, `point`, `seal`, `victory`, `gun`, `thumbs_up`, or five curls 0..1, thumb first |
 | `air` | `true` while off the ground: no floor for the feet or the weapon, no foot planting. The hips stay at standing height; the game moves the body |
 
+### Describing a pose
+
+A pose can say what the body does instead of where each part goes. Each description is turned
+into the fields above, measured on the body the file is written for (leg 0.77 m from hip joint
+to ankle, arm 0.43 m from shoulder to wrist) and fitted to the character like the rest. A pose
+may mix them with numbers; within one pose the description wins over the field it sets, and
+`from` carries both on.
+
+| field | says | sets |
+|---|---|---|
+| `crouch` | how low the body sinks, as a share of the leg: 0.12 a guard, 0.15 a fencing lunge, 0.3 a deep stance, 0.5 a squat | the height of `hips` |
+| `face` | which way the hips face, degrees right of forward: 0 square on, 90 side-on | the yaw of `hips_turn` |
+| `lean` | how far the trunk leans, degrees forward (negative back), or `[forward, right]` to tilt it sideways too; half in the pelvis, half in the spine above it | the pitch (and roll) of `hips_turn` and `chest_turn` |
+| `twist` | how far the chest turns against the hips, degrees right: the coil of a wind-up | the yaw of `chest_turn` |
+| `stance` | `{ width = 0.34, depth = 0.44, front = "left" }`: metres between the ankles across and front to back, and which foot leads, around the pelvis | both feet, flat on the floor |
+| `step` | `{ foot = "left", forward = 0.62, side = 0, up = 0 }`: one foot moved from where the pose it comes from has it, metres (`side` is away from the body's middle) | that foot |
+| `reach` | `{ hand = "right", toward = "forward", extend = 1.0 }`: a hand sent from its shoulder along a direction of the body, `[right, up, forward]` or named (`forward`, `back`, `up`, `down`, `out`, `across`, joined with `_`: `forward_up`), `extend` the share of the arm (0.2 to 1). The shoulder is where this pose's crouch, lean and twist put it. A list for both hands | that hand |
+
+`motions/anime/study/thrust.toml` writes its guard and its drive this way:
+
+```toml
+[poses.impact]
+from = "stance"
+crouch = 0.42
+face = 16
+lean = [50, -8]
+twist = -10
+step = { foot = "left", forward = 0.62 }
+reach = { hand = "right", toward = [0, 0.35, 1], extend = 1.0 }
+```
+
 ## Keys
 
 At least two `[[keys]]`, in time order.

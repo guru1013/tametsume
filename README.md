@@ -90,6 +90,10 @@ pose = "stance"
 
 Keys: `ease` (`smooth`, `out`, `in`, `snap`, `linear`), `follow` (overshoot after arriving).
 A strike is usually wind-up `out` → hold → impact `in` → follow-through `snap` → zanshin → recover.
+A pose may describe what the body does instead of numbering every part: `crouch = 0.42` (a
+share of the leg), `face = 16`, `lean = 50`, `twist = -10`, `stance = { width, depth, front }`,
+`step = { foot = "left", forward = 0.62 }`, `reach = { hand = "right", toward = "forward",
+extend = 1.0 }`. The tool works out the hips, turns, feet and hands on the body it fits to.
 A hit key may say where the blow lands, `at = [right, up, forward]` in the world: the tool turns
 the blade and moves the hand or foot so the tip, fist or foot arrives there.
 A warning that one key pose can cure comes with a `try` hint: the line to write (an elbow hint
