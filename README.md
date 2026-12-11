@@ -1,18 +1,61 @@
 # Tametsume
 
-**A harness for making motion and character assets with AI agents.** An agent writes key poses
-as text, the harness compiles them into game-ready clips with anime action timing, says what is
-wrong in numbers it can act on, and draws a contact sheet it can look at — in about a second,
-with no editor, engine or GPU. Two sibling tools do the same for characters (a body, a face, a
-recoloured VRoid model) and for the parts they wear and hold (hair, clothing, shoes,
-accessories, weapons).
+**Describe a move in words and numbers; get a game-ready anime action clip.** An AI agent
+writes what the body does — how low it sinks, how far it leans and twists, which foot steps how
+far, where the blow lands — and Tametsume works out every joint on the character it is fitted
+to, gives it anime timing, checks it against measured human and professional motion, and says
+what to change in a line the agent can write back. One round takes about a second, with no
+editor, engine or GPU. Two sibling tools do the same for characters and for the parts they wear
+and hold.
 
 Point your agent at [AGENTS.md](AGENTS.md) and ask for the move you want.
 
 *Tame* (溜め) and *tsume* (詰め) are the animator's words for holding the anticipation and
 snapping through the spacing. [한국어 설명](README.ko.md)
 
-![three-hit katana combo](docs/combo.gif)
+![six motions written as text: a thrust, a launcher, a cartwheel, a back kick, a spin cut, a palm blast](docs/gallery.gif)
+
+### A pose is a description
+
+The drive of the thrust above, from `motions/anime/study/thrust.toml` (a few lines left out):
+
+```toml
+[poses.impact]
+from = "stance"
+crouch = 0.42                                # sink 42% of the leg
+face = 16                                    # hips 16 degrees off square
+lean = [50, -8]                              # trunk 50 forward, 8 to the left
+twist = -10                                  # chest against the hips
+step = { foot = "left", forward = 0.62 }     # the front foot drives 0.62 m in
+reach = { hand = "right", toward = [0, 0.35, 1], extend = 1.0 }   # the sword arm goes long
+left_fingers = "fist"
+```
+
+Aim a blow at someone with `target = [right, up, forward]` once and `at = "target"` on the hit;
+the tool turns the blade and moves the hand or foot until it lands there. Where a number is
+the clearer way to say it, write the number: `hips`, `chest_turn`, `right_hand` and the rest
+still work, in the same pose.
+
+### What comes back
+
+Every build prints one JSON line of measurements and problems, and a contact sheet to look at.
+A problem that one pose change can cure comes with that change already tried on a copy:
+
+```
+missed_target | the blow lands 42 cm short of `at` (still [0.10, -0.33, 0.23] to go) ...
+try           | clears `missed_target` (tried on a copy: 0 warnings left of 1, nothing new):
+                write `hips = [0.06, -0.1, 0.36]` and `left_foot = [-0.04, 0.1, 0.52]` in `[poses.impact]`
+```
+
+- **Anime timing.** Holds on the key poses and a burst across, limbs and blade drawn longer in
+  the fast frames, squash at the hit, a body on springs that overshoots and settles, the spine's
+  C and reverse C, smears, camera shake, flash and hit-stop data for the game.
+- **Checks that fit the move.** A thrust, a parry and a cartwheel are judged by different
+  limits, each with the measurement it rests on (kendo film, golf and baseball studies, CC0
+  mocap). A dry run seeds known faults into good motions to prove the checks catch them.
+- **For the game.** `clip.json` with hit times, cancels, stops and events; `.vrma` for VRM 1.0
+  players; Godot 4 scripts that play, bake, shake and smear; an MCP server for agents without
+  a shell.
 
 ## Try it
 
@@ -30,6 +73,8 @@ for VRM 1.0 players; body only, hit times and weapon stay in the clip) and `<nam
 ```
 
 Exit code 0: fine. 1: the weapon passes through the body. 2: bad input. `--video` needs ffmpeg.
+
+![three-hit katana combo, from the second command](docs/combo.gif)
 
 ![contact sheet](docs/sheet.png)
 
@@ -98,7 +143,8 @@ and a motion aimed at someone writes `target = [right, up, forward]` once, then 
 and lands its hit `at = "target"`. The tool works out the hips, turns, feet and hands on the
 body it fits to.
 A hit key may say where the blow lands, `at = [right, up, forward]` in the world: the tool turns
-the blade and moves the hand or foot so the tip, fist or foot arrives there.
+the blade and moves the hand or foot so the tip, fist or foot arrives there. When it cannot,
+`missed_target` comes with a `try` that steps the hips and front foot in far enough.
 A warning that one key pose can cure comes with a `try` hint: the line to write (an elbow hint
 or `blade` turned, a hand moved) that the tool already tried on a copy, which cleared it and
 brought nothing new.
