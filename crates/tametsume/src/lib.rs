@@ -16,6 +16,7 @@ pub mod physics;
 pub mod profile;
 pub mod volumes;
 pub mod pose;
+pub mod repair;
 pub mod preview;
 pub mod skeleton;
 pub mod solve;
@@ -73,9 +74,14 @@ fn arc_settled(loaded: Loaded, set: &[(String, f32)], again: impl Fn(&[(String, 
 
 /// The codes a motion warns or fails with under its own profile.
 fn serious(l: &Loaded) -> std::collections::BTreeSet<String> {
-    let mut report = check::check(&l.clip, l.previous.as_ref());
+    serious_of(&l.clip, l.previous.as_ref(), l.next.as_ref())
+}
+
+fn serious_of(clip: &Clip, previous: Option<&Clip>, next: Option<&Clip>) -> std::collections::BTreeSet<String> {
+    let l = Seen { clip, previous, next };
+    let mut report = check::check(l.clip, l.previous);
     // The seam into the motion that follows counts too.
-    report.issues.extend(l.next.as_ref().and_then(|n| check::handover(&l.clip, n)));
+    report.issues.extend(l.next.and_then(|n| check::handover(l.clip, n)));
     // A joint that jumps or pops is a flaw the arc must not add, even where fast anime spacing
     // makes it only a hint.
     let jumps = ["limb_pop", "limb_snap", "hand_jump", "joint_limit"];
@@ -84,6 +90,58 @@ fn serious(l: &Loaded) -> std::collections::BTreeSet<String> {
     // popping in the body as drawn.
     out.extend(compile::drawn_faults(l.clip.shown(), &l.clip.profile.joints, &l.clip.skeleton).into_iter().map(|j| format!("drawn {j}")));
     out
+}
+
+struct Seen<'a> {
+    clip: &'a Clip,
+    previous: Option<&'a Clip>,
+    next: Option<&'a Clip>,
+}
+
+/// A changed copy of a motion compiled as `load` would, its arc settled the same way, against
+/// the motions before and after it as already loaded: for trying many changes quickly.
+fn settle_copy(copy: &toml::Table, set: &[(String, f32)], skeleton: &skeleton::Skeleton, previous: Option<&Clip>, next: Option<&Clip>) -> Option<Clip> {
+    let build = |more: &[(String, f32)]| -> Option<Clip> {
+        let mut t = copy.clone();
+        apply_set(&mut t, more).ok()?;
+        let spec: spec::MotionSpec = t.try_into().ok()?;
+        compile::compile(&spec, skeleton, previous).ok()
+    };
+    let first = build(set)?;
+    let arc = copy.get("feel").and_then(|f| f.get("arc")).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).unwrap_or(0.0);
+    if arc <= 0.0 {
+        return Some(first);
+    }
+    let with = |a: f32| {
+        let mut more = set.to_vec();
+        more.push(("arc_keys".into(), a));
+        build(&more)
+    };
+    let plain = with(0.0)?;
+    let base = serious_of(&plain, previous, next);
+    if serious_of(&first, previous, next).is_subset(&base) {
+        return Some(first);
+    }
+    for a in [0.5, 0.25] {
+        let tried = with(a)?;
+        if serious_of(&tried, previous, next).is_subset(&base) {
+            return Some(tried);
+        }
+    }
+    Some(plain)
+}
+
+fn apply_set(table: &mut toml::Table, set: &[(String, f32)]) -> Result<(), String> {
+    for (name, value) in set {
+        // `weapon.handle` and the like: the weapon the character really holds (`--weapon`).
+        let (section, name) = name.split_once('.').filter(|(s, _)| matches!(*s, "weapon" | "track")).unwrap_or(("feel", name));
+        let table = table.entry(section).or_insert(toml::Table::new().into());
+        let table = table.as_table_mut().ok_or_else(|| format!("`{section}` must be a table"))?;
+        // `--set leads=0` turns a switch off.
+        let value: toml::Value = if name == "leads" { (*value != 0.0).into() } else { (*value as f64).into() };
+        table.insert(name.to_string(), value);
+    }
+    Ok(())
 }
 
 fn load_at(path: &Path, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32, top: bool) -> Result<Loaded, String> {
@@ -105,15 +163,7 @@ pub fn load_table(path: &Path, table: toml::Table, skeleton: &skeleton::Skeleton
 
 fn load_parsed(path: &Path, mut table: toml::Table, skeleton: &skeleton::Skeleton, set: &[(String, f32)], depth: u32, top: bool) -> Result<Loaded, String> {
     let fail = |e: String| format!("{}: {e}", path.display());
-    for (name, value) in set {
-        // `weapon.handle` and the like: the weapon the character really holds (`--weapon`).
-        let (section, name) = name.split_once('.').filter(|(s, _)| matches!(*s, "weapon" | "track")).unwrap_or(("feel", name));
-        let table = table.entry(section).or_insert(toml::Table::new().into());
-        let table = table.as_table_mut().ok_or_else(|| fail(format!("`{section}` must be a table")))?;
-        // `--set leads=0` turns a switch off.
-        let value: toml::Value = if name == "leads" { (*value != 0.0).into() } else { (*value as f64).into() };
-        table.insert(name.to_string(), value);
-    }
+    apply_set(&mut table, set).map_err(fail)?;
     let spec: spec::MotionSpec = table.clone().try_into().map_err(|e: toml::de::Error| fail(e.to_string()))?;
     let previous = match &spec.after {
         Some(file) => Some(load_at(&path.with_file_name(file), skeleton, set, depth + 1, false)?.clip),
@@ -210,10 +260,40 @@ pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: 
     if !clip.floating && media {
         report.issues.extend(advise::advise(&table, skeleton, previous.as_ref(), &clip));
     }
-    report.issues.extend(next.and_then(|n| check::handover(&clip, &n)));
+    report.issues.extend(next.as_ref().and_then(|n| check::handover(&clip, n)));
     report.issues.retain(|i| clip.profile.judges(i.code));
     for i in &mut report.issues {
         i.level = clip.profile.level(i.level, i.code);
+    }
+    // A fix that works for the warnings one pose change can cure, tried on copies.
+    if media {
+        // The arc the motion as written settled on, for the quick builds.
+        let settled: Vec<(String, f32)> = {
+            let arc = table.get("feel").and_then(|f| f.get("arc_keys")).and_then(|v| v.as_float()).map(|a| a as f32);
+            set.iter().cloned().chain(arc.map(|a| ("arc_keys".to_string(), a))).collect()
+        };
+        let judge = |copy: toml::Table, exact: bool| -> Option<repair::Judged> {
+            let mut c = if exact {
+                settle_copy(&copy, set, skeleton, previous.as_ref(), next.as_ref())?
+            } else {
+                let mut t = copy;
+                apply_set(&mut t, &settled).ok()?;
+                compile::compile(&t.try_into().ok()?, skeleton, previous.as_ref()).ok()?
+            };
+            harness.apply(&mut c).ok()?;
+            let mut r = check::check(&c, previous.as_ref());
+            r.issues.extend(next.as_ref().and_then(|n| check::handover(&c, n)));
+            let mut found = repair::Judged::new();
+            for i in r.issues {
+                if c.profile.judges(i.code) && c.profile.level(i.level, i.code) != "hint" {
+                    *found.entry(i.code).or_insert(0) += 1;
+                }
+            }
+            Some(found)
+        };
+        let written = std::fs::read_to_string(path).ok().and_then(|t| t.parse::<toml::Table>().ok());
+        let tried = written.map_or(Vec::new(), |w| repair::repair(&w, &report.issues, 4, judge));
+        report.issues.extend(tried);
     }
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));

@@ -90,6 +90,9 @@ pose = "stance"
 
 Keys: `ease` (`smooth`, `out`, `in`, `snap`, `linear`), `follow` (overshoot after arriving).
 A strike is usually wind-up `out` → hold → impact `in` → follow-through `snap` → zanshin → recover.
+A warning that one key pose can cure comes with a `try` hint: the line to write (an elbow hint
+or `blade` turned, a hand moved) that the tool already tried on a copy, which cleared it and
+brought nothing new.
 A hand or foot that holds a spot of the world while the body wheels over it is a `[[contacts]]`
 entry (`part`, `at`, `from`, `to`): the tool keeps it there through any `spin`, `flip` or
 `tumble`, so the keys only shape the body. The cartwheel is 13 keys and 6 contacts.

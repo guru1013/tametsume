@@ -350,6 +350,17 @@ prints the values of one that lands in 0.25 to 0.45 with the hips leading and no
 It never changes the hit pose and never offers less trunk turn unless the trunk turns the wrong
 way. This takes about a second per hit.
 
+For a warning that one key pose can cure (a popping or snapping limb, a raised elbow, a bent or
+off-grip wrist, a blade held other than written, a blade or handle in the body, an edge that
+trails, a joint past its limit) the report adds a `try` hint beside it: the change it tried on a
+copy that cleared the warning and brought no new one, as a line to write (``write `right_elbow = [0.71, 0, -0.68]` in `[poses.handstand]` ``), and how
+many warnings that leaves.
+It turns the elbow hint or `blade` by 15 to 60 degrees or moves the hand 6 to 12 cm out or
+forward, in the two key poses nearest the warning (never the first or last), smallest first,
+and builds each copy as a build would, with its `after`, `then` and arc. Up to four warnings are
+tried, for 3 s in all; on seeded faults in the shipped motions it found a change for three in
+four, and every change it offered worked when written.
+
 ### The rest of the report
 
 - `kind` and `profile` (in clip.json): the kind judged by and the resolved harness, every value
