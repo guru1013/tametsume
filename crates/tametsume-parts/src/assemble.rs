@@ -38,7 +38,7 @@ const STEP: f32 = 0.008;
 const EDGE: f32 = 0.012;
 
 pub const GUIDE: &str = "\
-`assemble`: `tametsume-parts assemble <character.toml>... [--out dir] [--clip a.clip.json]...`
+`assemble`: `tametsume-parts assemble <character.toml>... [--out dir] [--clip a.clip.json]... [--video]`
 
 name  = \"kaede_standard\"
 head  = \"kaede.toml\"      # a generated head (not a [base] avatar); relative to this file
@@ -51,7 +51,10 @@ Writes <name>.vrm (VRM 0.x, the motion tool's 52 bones, T-pose, smooth weights),
 and <name>.sheet.png, and with a weapon <name>.weapon.toml.
 `tametsume <motion.toml> --skeleton <name>.vrm --weapon <name>.weapon.toml` then compiles motion for
 her and the weapon she really holds;
-give the resulting clip with --clip to pose the model by it, check it and draw it.
+give the resulting clip with --clip to pose the model by it, check it and draw it. A clip compiled
+for another skeleton is off by centimetres (`fk_mismatch`): compile it with --skeleton first.
+`--video` also plays each clip on the character, <name>.<clip>.mp4 (needs ffmpeg): three quarters
+in front beside the game camera, every frame.
 
 Issues (error unless noted):
   missing_bone    a bone of the motion tool's skeleton is absent or has the wrong parent
@@ -759,6 +762,13 @@ pub struct Built {
 /// Writes `<name>.vrm`, `<name>.report.json` and `<name>.sheet.png` into `out`. `clips` are
 /// `*.clip.json` files made by the motion tool on the written model.
 pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> Result<Built, String> {
+    assemble_filmed(text, base, out, clips, false)
+}
+
+/// As `assemble_text`, and with `video` each clip played on the character as `<name>.<clip>.mp4`
+/// beside the sheet (60 fps by the clip's own rate; needs `ffmpeg` on the path): the figure from
+/// three quarters in front, followed at the hips, beside the game's high camera.
+pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], video: bool) -> Result<Built, String> {
     let start = std::time::Instant::now();
     let spec = parse_spec(text, base)?;
     let mut mount = None;
@@ -797,6 +807,28 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
             n += pose::film(&rig, &loaded, clip, &dir, n)?;
         }
     }
+    let mut videos = Vec::new();
+    if video {
+        for clip in &all_clips {
+            let path = file(&format!(".{}.mp4", clip.name));
+            let frames = file(&format!(".{}-frames", clip.name));
+            let _ = std::fs::remove_dir_all(&frames);
+            std::fs::create_dir_all(&frames).map_err(|e| format!("{}: {e}", frames.display()))?;
+            pose::film(&rig, &loaded, clip, &frames, 0)?;
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-loglevel", "error", "-y", "-framerate", &format!("{}", clip.fps), "-i"])
+                .arg(frames.join("%05d.png"))
+                .args(["-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p"])
+                .arg(&path)
+                .status()
+                .map_err(|e| format!("--video needs ffmpeg on the path: {e}"))?;
+            let _ = std::fs::remove_dir_all(&frames);
+            if !made.success() {
+                return Err(format!("ffmpeg could not write {}", path.display()));
+            }
+            videos.push(path.display().to_string());
+        }
+    }
     let sheet = pose::sheet(&rig, &loaded, &all_clips)?;
     write(&file(".sheet.png"), &sheet.png()?)?;
     let ok = issues.iter().all(|i| i.level != "error");
@@ -809,6 +841,7 @@ pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> 
         "posed": posed,
         "model": file(".vrm").display().to_string(),
         "sheet": file(".sheet.png").display().to_string(),
+        "videos": videos,
         "weapon": weapon_toml.is_some().then(|| file(".weapon.toml").display().to_string()),
         "ms": start.elapsed().as_millis() as u64,
     });

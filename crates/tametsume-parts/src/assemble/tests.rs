@@ -569,6 +569,13 @@ fn assemble_writes_the_model_a_report_and_a_sheet_and_mcp_does_the_same() {
         assert!(dir.join(format!("whole{suffix}")).metadata().unwrap().len() > 1000, "{suffix}");
     }
     assert_eq!(built.report["posed"][0]["clip"], "swing");
+    // `--video`: the clip played on the character, where ffmpeg is installed.
+    if std::process::Command::new("ffmpeg").arg("-version").output().is_ok() {
+        let filmed = assemble_filmed(&text, Path::new("."), &dir, std::slice::from_ref(&clip_file), true).unwrap();
+        let video = filmed.report["videos"][0].as_str().unwrap().to_string();
+        assert!(video.ends_with("whole.swing.mp4") && Path::new(&video).metadata().unwrap().len() > 1000, "{video}");
+        assert!(!dir.join("whole.swing-frames").exists());
+    }
     // MCP.
     let request = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "assemble", "arguments": { "toml": text, "out": dir.join("mcp").display().to_string() } } });
     let reply = crate::mcp::handle(&request.to_string()).unwrap();

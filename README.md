@@ -276,7 +276,9 @@ report of what is wrong, and an MCP server (`mcp`) for agents.
 - **`tametsume-parts`** makes hair, clothing, shoes, accessories and weapons from named,
   ranged values, fitted to the body that wears them, and `assemble` dresses a character with
   them, checks the dressed character as a whole, and writes one VRM. [CONTRACT.md](crates/tametsume-parts/CONTRACT.md) says what
-  every part harness must have.
+  every part harness must have. `assemble ... --clip move.clip.json --video` also plays the
+  clip on the dressed character as an mp4 (compile the clip with `--skeleton` set to the
+  character's VRM first).
 
 ```
 cargo run --release -p tametsume-character -- crates/tametsume-character/characters/aoi.toml
