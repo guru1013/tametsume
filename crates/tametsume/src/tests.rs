@@ -2745,3 +2745,15 @@ pose = "b"
     assert!(sat.hips.z > 0.05, "{}", sat.hips);
     assert_eq!(crate::pose::resolve(&spec, "b").unwrap().hips.z, 0.0);
 }
+
+#[test]
+fn legs_thrown_out_in_front_in_the_air_keep_their_knees_up() {
+    // Written without knee hints: legs kicked out ahead in the air used to roll the thigh past
+    // its range.
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/hammer/jump_smash.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("_knee = "));
+    let spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    assert!(!codes(&clip).contains(&"joint_limit"), "{:?}", codes(&clip));
+}

@@ -763,6 +763,15 @@ fn finish(
         let yaw = pose.foot_turn[s].x;
         let facing = turn(Vec3::new(yaw, 0.0, 0.0));
         let pole = (facing * Vec3::NEG_Z + hips * Vec3::NEG_Z * 0.4).normalize();
+        // A leg off the floor swung out along that forward (a kick, legs thrown out in the air)
+        // leaves the knee no side to bend to, and it rolls aside or flips over. There the knee
+        // faces the way the leg is swinging from: up on a leg out in front, down on one behind.
+        let along = (pose.feet[s] - position[up as usize]).normalize_or(Vec3::NEG_Y);
+        let swung = (facing * Vec3::X).cross(along).normalize_or(pole);
+        // Only off the floor: a planted foot keeps its knee over the toes, however far forward.
+        let lifted = ((pose.feet[s].y - skeleton.rest[foot as usize].y - 0.04) / 0.1).clamp(0.0, 1.0).max(pose.air);
+        let lined = ((along.dot(pole).abs() - 0.5) / 0.4).clamp(0.0, 1.0) * lifted;
+        let pole = pole.lerp(swung, lined * lined * (3.0 - 2.0 * lined)).normalize_or(pole);
         // An aimed knee, faded in by the length of the aim so a key without one blends in.
         let aimed = pose.knees[s];
         let pole = (pole * (1.0 - aimed.length().min(1.0)) + aimed).normalize_or(pole);
