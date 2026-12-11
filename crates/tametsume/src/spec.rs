@@ -55,6 +55,9 @@ pub struct PoseSpec {
     /// `left wrist bend` and `left wrist sideways` read them (bend -80 to 85, sideways -45 to
     /// 50). Unwritten, the hand hangs straight off the forearm. Ignored on a weapon.
     pub left_wrist: Option<[f32; 2]>,
+    /// The same for an empty right hand (`[weapon] kind = "empty"`), read as `right wrist bend`
+    /// and `right wrist sideways`. Ignored while the hand holds a weapon.
+    pub right_wrist: Option<[f32; 2]>,
     /// The left hand holds the grip below the right hand.
     pub two_handed: Option<bool>,
     /// Off the ground (a jump, a dive): the floor is not there for the feet or the weapon.

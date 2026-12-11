@@ -2619,3 +2619,26 @@ fn a_blow_that_falls_short_of_its_target_comes_with_a_step_in_that_lands_it() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!warned(&fixed), "{message}");
 }
+
+#[test]
+fn an_empty_right_wrist_bends_as_written_and_reads_back_the_same() {
+    let skeleton = Skeleton::default();
+    let wrist = |set: &str| {
+        let text = format!(
+            "name = \"t\"\n[weapon]\nkind = \"empty\"\n[poses.idle]\nhips = [0.0, -0.06, 0.0]\nright_hand = [0.35, 1.1, 0.25]\n\
+             right_elbow = [0.8, -0.4, -0.2]\nleft_hand = [-0.3, 0.9, 0.1]\n{set}\n\
+             [[keys]]\nt = 0.0\npose = \"idle\"\n[[keys]]\nt = 0.3\npose = \"idle\"\n"
+        );
+        let spec: crate::spec::MotionSpec = toml::from_str(&text).unwrap();
+        let f = &crate::compile::compile(&spec, &skeleton, None).unwrap().frames[5];
+        let forearm = f.rotation[Bone::RLowerArm as usize] * glam::Vec3::X;
+        (crate::limits::wrist(forearm, f.rotation[Bone::RHand as usize], 1.0), f.position[Bone::RHand as usize])
+    };
+    let (plain, at) = wrist("");
+    assert!(plain[0].abs() < 1.0 && plain[1].abs() < 1.0, "{plain:?}");
+    for want in [[40.0, 0.0], [-55.0, 0.0], [0.0, 25.0], [30.0, -20.0]] {
+        let (got, moved) = wrist(&format!("right_wrist = [{}, {}]", want[0], want[1]));
+        assert!((got[0] - want[0]).abs() < 2.0 && (got[1] - want[1]).abs() < 2.0, "{want:?} read back {got:?}");
+        assert!(moved.distance(at) < 1e-3, "the wrist moved");
+    }
+}

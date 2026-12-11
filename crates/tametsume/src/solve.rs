@@ -576,7 +576,10 @@ fn right_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &W
         .then(|| Grasp { along: grip.thumb_end().normalize(), angle: pose.grip, firm: pose.grip_firm });
     reaches(arm, target, pose.right_elbow, chest, 1.0, cut, grasp, |_| target, |forearm, lower| {
         if weapon.kind == Kind::Empty {
-            lower
+            // As the left hand's `left_wrist`, mirrored: the forearm runs along +X here.
+            let [bend, sideways] = pose.right_wrist.to_array().map(f32::to_radians);
+            let from = Vec3::new(sideways.cos() * bend.cos(), sideways.cos() * bend.sin(), -sideways.sin());
+            lower * Quat::from_rotation_arc(from, Vec3::X)
         } else if weapon.kind == Kind::Pistol {
             aim(Vec3::X, Vec3::NEG_Z, blade, Vec3::Y)
         } else {
