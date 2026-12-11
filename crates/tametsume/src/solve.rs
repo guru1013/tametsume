@@ -969,7 +969,7 @@ fn flat_on_floor(rotation: &mut [Quat; COUNT], position: &mut [Vec3; COUNT], sid
     let sign = if side == 0 { -1.0 } else { 1.0 };
     let fits = |k: f32| {
         let [bend, sideways] = crate::limits::wrist(forearm, Quat::IDENTITY.slerp(full, k) * rotation[hand], sign);
-        (-78.0..=83.0).contains(&bend) && (-43.0..=48.0).contains(&sideways)
+        (-78.0..=78.0).contains(&bend) && (-43.0..=48.0).contains(&sideways)
     };
     // The most of it the wrist takes, found finely so that it does not step between frames.
     let k = if fits(on) {

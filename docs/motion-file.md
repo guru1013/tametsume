@@ -165,6 +165,30 @@ clip.json's `grip` says how the weapon sits in the right hand, in that hand's ow
 A strike is usually wind-up `out` → the same pose held → impact `in` → follow-through `snap` →
 zanshin → recover.
 
+## Contacts
+
+A hand or foot that holds one spot of the world while the body moves over it is a
+`[[contacts]]` entry rather than something the keys have to keep in place: a cartwheel's hands,
+a vault over a rail, a foot pivoted on through a spin.
+
+```toml
+[[contacts]]
+part = "right_hand"     # left_hand, right_hand, left_foot, right_foot
+at = [0.95, 0.07, 0.0]  # [right, up, forward] in the world the character starts in
+from = 0.60
+to = 0.76
+ease = 0.06             # seconds either side to come down onto the spot and lift off it
+```
+
+`at` is where the wrist or the ankle is: a foot flat on the floor at 0.101 up, a palm flat at
+0.07. On every frame from `from` to `to` the tool turns the spot back by that frame's `spin`,
+`flip` and `tumble` and the hips' travel, so that, turned again with the body, the part lands on
+it; the keys only shape the body. Within `ease` either side the part comes down from above and
+lifts straight off, rather than sliding along the floor. A free hand that bears on the floor
+with open fingers lies flat on it, and `[feel] track` holds it on its spot. A cartwheel written
+this way (`motions/anime/air/cartwheel.toml`) needs a key every 0.08 s or so for the body, not
+one every two frames for the contacts.
+
 ## The rest
 
 At the top: `name`; `cancel`, the time from which the next combo attack may take over (after the

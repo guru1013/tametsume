@@ -161,6 +161,13 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         FPS,
         spec.feel.weight,
     );
+    {
+        let reference = Skeleton::default();
+        let (hips, ankle) = (Bone::Hips as usize, Bone::LFoot as usize);
+        let scale = skeleton.rest[hips].y / spec.authored_hips.unwrap_or(reference.rest[hips].y);
+        let ankles = (reference.rest[ankle].y, skeleton.rest[ankle].y);
+        crate::contact::pin(&mut poses, &spec.contacts, from, FPS as f32, scale, ankles, skeleton.rest[hips].y);
+    }
     let load = spec.physics.map(|physics| {
         let struck: Vec<usize> =
             keys.iter().filter(|k| k.hit && k.t >= from).map(|k| ((k.t - from) * FPS as f32).round() as usize).collect();

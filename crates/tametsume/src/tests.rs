@@ -2393,3 +2393,35 @@ fn a_landing_shakes_the_camera_down_without_a_flash() {
     assert_eq!(a["shake"]["direction"][1], -1.0);
     assert_eq!(a["flash"]["frames"], 0);
 }
+
+#[test]
+fn a_contact_holds_its_spot_of_the_world_while_the_body_wheels_over_it() {
+    let spec: crate::spec::MotionSpec = toml::from_str(include_str!("../../../motions/anime/air/cartwheel.toml")).unwrap();
+    assert!(spec.contacts.len() >= 4, "the cartwheel is written with contacts");
+    let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+    for c in &spec.contacts {
+        let bone = match c.part {
+            crate::spec::Limb::LeftHand => Bone::LHand,
+            crate::spec::Limb::RightHand => Bone::RHand,
+            crate::spec::Limb::LeftFoot => Bone::LFoot,
+            crate::spec::Limb::RightFoot => Bone::RFoot,
+        };
+        let at = crate::pose::model(c.at);
+        let (a, b) = ((c.from * 60.0).round() as usize, ((c.to * 60.0).round() as usize).min(clip.frames.len() - 1));
+        // A foot may roll onto its ball as the heel lifts and turn on it: then the ball holds
+        // the spot, give or take the turn.
+        let ball = match bone {
+            Bone::LFoot => Some(Bone::LToe),
+            Bone::RFoot => Some(Bone::RToe),
+            _ => None,
+        };
+        let held = |i: usize| clip.frames[i].position[ball.unwrap_or(bone) as usize];
+        for i in a..=b {
+            let p = clip.frames[i].position[bone as usize];
+            let flat = glam::Vec2::new(p.x - at.x, p.z - at.z).length();
+            let rolled = held(i).distance(held(a));
+            assert!(flat < 0.03 && (p.y - at.y).abs() < 0.03 || ball.is_some() && rolled < 0.05,
+                "{:?} at frame {i} is {flat:.3} m off its spot, height {:.3}; its ball moved {rolled:.3}", c.part, p.y);
+        }
+    }
+}

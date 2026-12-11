@@ -2,12 +2,13 @@
 # straddle handstand, left foot, right foot. The body really travels about 1.9 m to the right
 # here (the hips' `right` goes from 0 to 1.9), because it stays on the ground.
 #
-# `tumble` turns everything about the pelvis, but hands and feet are written before that turn.
-# The contacts were placed in the world first: the right hand plants at 0.95, the left at
-# 1.42, the left foot lands at 1.80 and the right at 2.02. Keys every two frames hold each on
-# its spot while it carries the body (written turned back by the tumble angle); in the air the
-# legs open in a straight straddle about the pelvis. Hands are written relative to the hips'
-# `right`, feet absolute. Generated: the design is in the comment of each `c` pose.
+# The hands and feet that carry the body are `[[contacts]]`: each says which part holds which
+# spot of the floor, in the world, from when to when. The tool turns the spot back by the
+# `tumble` on every frame, so the keys only shape the body: the pelvis, the trunk's turn and
+# where the free limbs go about it. The right hand plants at 0.95, the left at 1.42, the left
+# foot lands at 1.80 and the right at 2.02. Each key's comment gives where its pelvis, feet and
+# hands are in the world. In the air the legs open in a straight straddle about the pelvis.
+
 name = "cartwheel"
 kind = "acrobatics"
 
@@ -49,72 +50,7 @@ left_foot = [0.084, 0.029, 0.0]
 right_foot_turn = [20, 0]
 left_foot_turn = [-6, 30]
 
-[poses.c00]  # t 0.253: tumble 1, pelvis (0.06, 0.86); feet R (0.17, 0.16) L (-0.11, 0.10), hands R (0.37, 1.61) L (-0.23, 1.62) in the world
-from = "lunge"
-tumble = 1.1
-hips = [0.056, -0.045, 0.0]
-right_foot = [0.186, 0.163, 0.0]
-left_foot = [-0.095, 0.097, 0.0]
-right_hand = [0.298, 1.611, 0.0]
-left_hand = [-0.298, 1.611, 0.0]
-right_foot_turn = [7, 0]
-left_foot_turn = [-6, 2]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c01]  # t 0.287: tumble 4, pelvis (0.10, 0.85); feet R (0.31, 0.24) L (-0.11, 0.10), hands R (0.44, 1.57) L (-0.14, 1.61) in the world
-from = "lunge"
-tumble = 3.9
-hips = [0.097, -0.058, 0.0]
-right_foot = [0.350, 0.256, 0.0]
-left_foot = [-0.058, 0.088, 0.0]
-right_hand = [0.292, 1.589, 0.0]
-left_hand = [-0.292, 1.589, 0.0]
-right_foot_turn = [10, 0]
-left_foot_turn = [-6, 8]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c02]  # t 0.320: tumble 8, pelvis (0.15, 0.83); feet R (0.44, 0.26) L (-0.11, 0.10), hands R (0.53, 1.52) L (-0.04, 1.59) in the world
-from = "lunge"
-tumble = 7.5
-hips = [0.150, -0.075, 0.0]
-right_foot = [0.513, 0.298, 0.0]
-left_foot = [-0.012, 0.072, 0.0]
-right_hand = [0.285, 1.560, 0.0]
-left_hand = [-0.285, 1.560, 0.0]
-right_foot_turn = [13, 0]
-left_foot_turn = [-6, 15]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c03]  # t 0.353: tumble 11, pelvis (0.20, 0.82); feet R (0.52, 0.20) L (-0.11, 0.10), hands R (0.61, 1.46) L (0.07, 1.57) in the world
-from = "lunge"
-tumble = 11.1
-hips = [0.203, -0.092, 0.0]
-right_foot = [0.634, 0.272, 0.0]
-left_foot = [0.034, 0.053, 0.0]
-right_hand = [0.278, 1.531, 0.0]
-left_hand = [-0.278, 1.531, 0.0]
-right_foot_turn = [16, 0]
-left_foot_turn = [-6, 22]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c04]  # t 0.387: tumble 14, pelvis (0.24, 0.81); feet R (0.55, 0.13) L (-0.11, 0.10), hands R (0.68, 1.42) L (0.15, 1.55) in the world
-from = "lunge"
-tumble = 13.9
-hips = [0.244, -0.105, 0.0]
-right_foot = [0.701, 0.222, 0.0]
-left_foot = [0.070, 0.036, 0.0]
-right_hand = [0.272, 1.509, 0.0]
-left_hand = [-0.272, 1.509, 0.0]
-right_foot_turn = [19, 0]
-left_foot_turn = [-6, 28]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c05]  # t 0.420: tumble 15, pelvis (0.26, 0.80); feet R (0.55, 0.10) L (-0.11, 0.10), hands R (0.70, 1.41) L (0.18, 1.55) in the world
+[poses.drive]  # t 0.420: tumble 15, pelvis (0.26, 0.80); feet R (0.55, 0.10) L (-0.11, 0.10), hands R (0.70, 1.41) L (0.18, 1.55) in the world
 from = "lunge"
 tumble = 15.0
 hips = [0.260, -0.110, 0.0]
@@ -124,36 +60,12 @@ right_hand = [0.270, 1.500, 0.0]
 left_hand = [-0.270, 1.500, 0.0]
 right_foot_turn = [20, 0]
 left_foot_turn = [-6, 30]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "open"
 left_fingers = "open"
 
-[poses.c06]  # t 0.453: tumble 33, pelvis (0.33, 0.77); feet R (0.55, 0.10) L (-0.14, 0.28), hands R (0.93, 1.07) L (0.49, 1.50) in the world
-from = "lunge"
-tumble = 33.3
-hips = [0.330, -0.143, 0.0]
-right_foot = [0.880, 0.330, 0.0]
-left_foot = [0.209, 0.104, 0.0]
-right_hand = [0.337, 1.353, 0.0]
-left_hand = [-0.270, 1.467, 0.0]
-right_foot_turn = [20, 12]
-left_foot_turn = [-4, 20]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c07]  # t 0.487: tumble 52, pelvis (0.40, 0.73); feet R (0.55, 0.10) L (-0.21, 0.56), hands R (1.02, 0.71) L (0.78, 1.38) in the world
-from = "lunge"
-tumble = 51.7
-hips = [0.400, -0.177, 0.0]
-right_foot = [0.990, 0.458, 0.0]
-left_foot = [0.155, 0.144, 0.0]
-right_hand = [0.403, 1.207, 0.0]
-left_hand = [-0.270, 1.433, 0.0]
-right_foot_turn = [20, 23]
-left_foot_turn = [-2, 10]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c08]  # t 0.520: tumble 70, pelvis (0.47, 0.70); feet R (0.55, 0.10) L (-0.27, 0.82), hands R (0.97, 0.38) L (1.04, 1.19) in the world
+[poses.push]  # t 0.520: tumble 70, pelvis (0.47, 0.70); feet R (0.55, 0.10) L (-0.27, 0.82), hands R (0.97, 0.38) L (1.04, 1.19) in the world
 from = "lunge"
 tumble = 70.0
 hips = [0.470, -0.210, 0.0]
@@ -163,153 +75,72 @@ right_hand = [0.470, 1.060, 0.0]
 left_hand = [-0.270, 1.400, 0.0]
 right_foot_turn = [20, 35]
 left_foot_turn = [0, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "open"
 left_fingers = "open"
 
-[poses.c09]  # t 0.553: tumble 87, pelvis (0.54, 0.66); feet R (0.52, 0.15) L (-0.12, 1.02), hands R (0.95, 0.12) L (1.21, 0.97) in the world
+[poses.reach]  # t 0.600: tumble 110, pelvis (0.64, 0.59); feet R (0.27, 0.23) L (0.21, 1.22), hands R (0.95, 0.07) L (1.36, 0.63) in the world
 from = "lunge"
-tumble = 86.7
-hips = [0.541, -0.254, 0.0]
-right_foot = [1.046, 0.600, 0.0]
-left_foot = [0.140, 0.016, 0.0]
-right_hand = [0.561, 1.028, 0.0]
-left_hand = [-0.274, 1.339, 0.0]
-right_foot_turn = [20, 20]
+tumble = 110.0
+hips = [0.642, -0.317, 0.0]
+right_foot = [1.112, 0.373, 0.0]
+left_foot = [0.196, -0.024, 0.0]
+right_hand = [0.386, 1.062, 0.0]
+left_hand = [-0.280, 1.253, 0.0]
+right_foot_turn = [20, 0]
 left_foot_turn = [0, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "spread"
 left_fingers = "open"
 
-[poses.c10]  # t 0.587: tumble 103, pelvis (0.61, 0.61); feet R (0.37, 0.20) L (0.11, 1.18), hands R (0.95, 0.07) L (1.33, 0.73) in the world
+[poses.plant]  # t 0.680: tumble 140, pelvis (0.97, 0.74); feet R (0.22, 0.96) L (0.97, 1.42), hands R (0.95, 0.07) L (1.42, 0.07) in the world
 from = "lunge"
-tumble = 103.4
-hips = [0.613, -0.299, 0.0]
-right_foot = [1.068, 0.469, 0.0]
-left_foot = [0.180, -0.012, 0.0]
-right_hand = [0.449, 1.063, 0.0]
-left_hand = [-0.278, 1.278, 0.0]
-right_foot_turn = [20, 6]
+tumble = 140.0
+hips = [0.969, -0.174, 0.0]
+right_foot = [1.396, 0.081, 0.0]
+left_foot = [0.529, 0.216, 0.0]
+right_hand = [0.442, 1.234, 0.0]
+left_hand = [0.082, 1.536, 0.0]
+right_foot_turn = [0, 0]
 left_foot_turn = [0, 0]
-right_fingers = "spread"
-left_fingers = "open"
-
-[poses.c11]  # t 0.620: tumble 118, pelvis (0.72, 0.63); feet R (0.22, 0.37) L (0.40, 1.30), hands R (0.95, 0.07) L (1.43, 0.35) in the world
-from = "lunge"
-tumble = 117.5
-hips = [0.723, -0.281, 0.0]
-right_foot = [1.183, 0.300, 0.0]
-left_foot = [0.279, 0.036, 0.0]
-right_hand = [0.391, 1.088, 0.0]
-left_hand = [-0.080, 1.381, 0.0]
-right_foot_turn = [15, 0]
-left_foot_turn = [0, 0]
-right_fingers = "spread"
-left_fingers = "open"
-
-[poses.c12]  # t 0.653: tumble 130, pelvis (0.86, 0.69); feet R (0.19, 0.68) L (0.72, 1.38), hands R (0.95, 0.07) L (1.42, 0.12) in the world
-from = "lunge"
-tumble = 130.0
-hips = [0.859, -0.222, 0.0]
-right_foot = [1.301, 0.178, 0.0]
-left_foot = [0.417, 0.136, 0.0]
-right_hand = [0.415, 1.155, 0.0]
-left_hand = [0.076, 1.489, 0.0]
-right_foot_turn = [7, 0]
-left_foot_turn = [0, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "spread"
 left_fingers = "spread"
 
-[poses.c13]  # t 0.687: tumble 143, pelvis (0.99, 0.75); feet R (0.25, 1.01) L (1.03, 1.43), hands R (0.95, 0.07) L (1.42, 0.07) in the world
+[poses.handstand]  # t 0.760: tumble 180, pelvis (1.19, 0.85); feet R (0.66, 1.47) L (1.66, 1.39), hands R (0.95, 0.07) L (1.42, 0.07) in the world
 from = "lunge"
-tumble = 143.3
-hips = [0.987, -0.165, 0.0]
-right_foot = [1.423, 0.094, 0.0]
-left_foot = [0.545, 0.224, 0.0]
-right_hand = [0.433, 1.265, 0.0]
-left_hand = [0.056, 1.546, 0.0]
+tumble = 180.0
+hips = [1.190, -0.060, 0.0]
+right_foot = [1.722, 0.233, 0.0]
+left_foot = [0.720, 0.310, 0.0]
+right_hand = [0.240, 1.630, 0.0]
+left_hand = [-0.230, 1.630, 0.0]
 right_foot_turn = [0, 0]
 left_foot_turn = [0, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "spread"
 left_fingers = "spread"
 
-[poses.c14]  # t 0.720: tumble 160, pelvis (1.08, 0.79); feet R (0.41, 1.23) L (1.33, 1.45), hands R (0.95, 0.07) L (1.42, 0.07) in the world
+[poses.pass]  # t 0.840: tumble 220, pelvis (1.47, 0.76); feet R (1.46, 1.54) L (2.22, 0.96), hands R (0.84, 0.47) L (1.42, 0.07) in the world
 from = "lunge"
-tumble = 160.0
-hips = [1.079, -0.117, 0.0]
-right_foot = [1.559, 0.157, 0.0]
-left_foot = [0.624, 0.263, 0.0]
-right_hand = [0.369, 1.428, 0.0]
-left_hand = [-0.073, 1.589, 0.0]
+tumble = 220.0
+hips = [1.471, -0.154, 0.0]
+right_foot = [1.984, 0.158, 0.0]
+left_foot = [1.025, 0.120, 0.0]
+right_hand = [0.300, 1.376, 0.0]
+left_hand = [-0.401, 1.314, 0.0]
 right_foot_turn = [0, 0]
 left_foot_turn = [0, 0]
-right_fingers = "spread"
-left_fingers = "spread"
-
-[poses.c15]  # t 0.753: tumble 177, pelvis (1.17, 0.84); feet R (0.61, 1.43) L (1.61, 1.41), hands R (0.95, 0.07) L (1.42, 0.07) in the world
-from = "lunge"
-tumble = 176.6
-hips = [1.171, -0.070, 0.0]
-right_foot = [1.695, 0.220, 0.0]
-left_foot = [0.704, 0.302, 0.0]
-right_hand = [0.266, 1.597, 0.0]
-left_hand = [-0.203, 1.624, 0.0]
-right_foot_turn = [0, 0]
-left_foot_turn = [0, 0]
-right_fingers = "spread"
-left_fingers = "spread"
-
-[poses.c16]  # t 0.787: tumble 193, pelvis (1.28, 0.82); feet R (0.91, 1.53) L (1.87, 1.27), hands R (0.92, 0.14) L (1.42, 0.07) in the world
-from = "lunge"
-tumble = 193.3
-hips = [1.284, -0.091, 0.0]
-right_foot = [1.810, 0.208, 0.0]
-left_foot = [0.822, 0.247, 0.0]
-right_hand = [0.201, 1.562, 0.0]
-left_hand = [-0.305, 1.515, 0.0]
-right_foot_turn = [0, 0]
-left_foot_turn = [0, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "open"
 left_fingers = "spread"
 
-[poses.c17]  # t 0.820: tumble 210, pelvis (1.40, 0.78); feet R (1.25, 1.56) L (2.10, 1.08), hands R (0.86, 0.31) L (1.42, 0.07) in the world
-from = "lunge"
-tumble = 210.0
-hips = [1.401, -0.131, 0.0]
-right_foot = [1.919, 0.177, 0.0]
-left_foot = [0.949, 0.167, 0.0]
-right_hand = [0.234, 1.454, 0.0]
-left_hand = [-0.371, 1.384, 0.0]
-right_foot_turn = [0, 0]
-left_foot_turn = [0, 0]
-right_fingers = "open"
-left_fingers = "spread"
-
-[poses.c18]  # t 0.853: tumble 226, pelvis (1.49, 0.74); feet R (1.56, 1.52) L (2.06, 0.84), hands R (0.83, 0.52) L (1.39, 0.07) in the world
-from = "lunge"
-tumble = 225.8
-hips = [1.486, -0.170, 0.0]
-right_foot = [1.993, 0.139, 0.0]
-left_foot = [1.158, 0.255, 0.0]
-right_hand = [0.300, 1.367, 0.0]
-left_hand = [-0.412, 1.272, 0.0]
-right_foot_turn = [0, 0]
-left_foot_turn = [0, 0]
-right_fingers = "open"
-left_fingers = "spread"
-
-[poses.c19]  # t 0.887: tumble 240, pelvis (1.52, 0.70); feet R (1.81, 1.43) L (1.84, 0.45), hands R (0.82, 0.64) L (1.25, 0.11) in the world
-from = "lunge"
-tumble = 240.4
-hips = [1.523, -0.210, 0.0]
-right_foot = [2.014, 0.091, 0.0]
-left_foot = [1.149, 0.553, 0.0]
-right_hand = [0.300, 1.343, 0.0]
-left_hand = [-0.382, 1.229, 0.0]
-right_foot_turn = [0, 0]
-left_foot_turn = [0, 0]
-right_fingers = "open"
-left_fingers = "spread"
-
-[poses.c20]  # t 0.920: tumble 255, pelvis (1.56, 0.66); feet R (2.03, 1.28) L (1.80, 0.10), hands R (0.84, 0.78) L (1.04, 0.21) in the world
+[poses.land]  # t 0.920: tumble 255, pelvis (1.56, 0.66); feet R (2.03, 1.28) L (1.80, 0.10), hands R (0.84, 0.78) L (1.04, 0.21) in the world
 from = "lunge"
 tumble = 255.0
 hips = [1.560, -0.250, 0.0]
@@ -319,205 +150,57 @@ right_hand = [0.300, 1.320, 0.0]
 left_hand = [-0.300, 1.280, 0.0]
 right_foot_turn = [0, 0]
 left_foot_turn = [0, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "open"
 left_fingers = "open"
 
-[poses.c21]  # t 0.953: tumble 270, pelvis (1.63, 0.67); feet R (2.24, 1.14) L (1.80, 0.10), hands R (0.96, 0.97) L (0.99, 0.37) in the world
+[poses.step]  # t 1.010: tumble 295, pelvis (1.74, 0.70); feet R (2.49, 0.84) L (1.80, 0.10), hands R (1.25, 1.26) L (1.02, 0.71) in the world
 from = "lunge"
-tumble = 269.8
-hips = [1.627, -0.235, 0.0]
-right_foot = [2.091, 0.058, 0.0]
-left_foot = [1.051, 0.503, 0.0]
-right_hand = [0.300, 1.342, 0.0]
-left_hand = [-0.300, 1.310, 0.0]
+tumble = 295.0
+hips = [1.740, -0.210, 0.0]
+right_foot = [2.186, 0.083, 0.0]
+left_foot = [1.222, 0.392, 0.0]
+right_hand = [0.300, 1.380, 0.0]
+left_hand = [-0.300, 1.360, 0.0]
 right_foot_turn = [0, 0]
 left_foot_turn = [0, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "open"
 left_fingers = "open"
 
-[poses.c22]  # t 0.987: tumble 285, pelvis (1.69, 0.69); feet R (2.41, 0.97) L (1.80, 0.10), hands R (1.12, 1.15) L (0.99, 0.56) in the world
+[poses.rise]  # t 1.070: tumble 325, pelvis (1.86, 0.78); feet R (2.59, 0.49) L (1.80, 0.10), hands R (1.69, 1.51) L (1.23, 1.19) in the world
 from = "lunge"
-tumble = 284.6
-hips = [1.693, -0.220, 0.0]
-right_foot = [2.147, 0.073, 0.0]
-left_foot = [1.150, 0.437, 0.0]
-right_hand = [0.300, 1.364, 0.0]
-left_hand = [-0.300, 1.339, 0.0]
+tumble = 325.0
+hips = [1.860, -0.130, 0.0]
+right_foot = [2.287, 0.125, 0.0]
+left_foot = [1.421, 0.257, 0.0]
+right_hand = [0.280, 1.480, 0.0]
+left_hand = [-0.280, 1.480, 0.0]
 right_foot_turn = [0, 0]
 left_foot_turn = [0, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "open"
 left_fingers = "open"
 
-[poses.c23]  # t 1.020: tumble 300, pelvis (1.76, 0.71); feet R (2.52, 0.79) L (1.80, 0.10), hands R (1.32, 1.31) L (1.03, 0.79) in the world
+[poses.finish]  # t 1.140: tumble 345, pelvis (1.92, 0.84); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.00, 1.57) L (1.48, 1.43) in the world
 from = "lunge"
-tumble = 300.0
-hips = [1.760, -0.197, 0.0]
-right_foot = [2.203, 0.090, 0.0]
-left_foot = [1.249, 0.372, 0.0]
-right_hand = [0.297, 1.397, 0.0]
-left_hand = [-0.297, 1.380, 0.0]
-right_foot_turn = [0, 0]
+tumble = 345.0
+hips = [1.920, -0.070, 0.0]
+right_foot = [1.825, 0.099, 0.0]
+left_foot = [1.613, 0.156, 0.0]
+right_hand = [0.270, 1.520, 0.0]
+left_hand = [-0.270, 1.520, 0.0]
+right_foot_turn = [6, 0]
 left_foot_turn = [0, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "open"
 left_fingers = "open"
 
-[poses.c24]  # t 1.053: tumble 317, pelvis (1.83, 0.76); feet R (2.58, 0.59) L (1.80, 0.10), hands R (1.56, 1.46) L (1.15, 1.06) in the world
-from = "lunge"
-tumble = 316.6
-hips = [1.827, -0.152, 0.0]
-right_foot = [2.259, 0.113, 0.0]
-left_foot = [1.356, 0.298, 0.0]
-right_hand = [0.286, 1.452, 0.0]
-left_hand = [-0.286, 1.447, 0.0]
-right_foot_turn = [0, 0]
-left_foot_turn = [0, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c25]  # t 1.087: tumble 330, pelvis (1.87, 0.79); feet R (2.26, 0.42) L (1.80, 0.10), hands R (1.76, 1.53) L (1.28, 1.26) in the world
-from = "lunge"
-tumble = 329.8
-hips = [1.874, -0.116, 0.0]
-right_foot = [2.025, 0.278, 0.0]
-left_foot = [1.461, 0.232, 0.0]
-right_hand = [0.278, 1.490, 0.0]
-left_hand = [-0.278, 1.490, 0.0]
-right_foot_turn = [1, 0]
-left_foot_turn = [0, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c26]  # t 1.120: tumble 339, pelvis (1.90, 0.82); feet R (2.03, 0.23) L (1.80, 0.10), hands R (1.92, 1.56) L (1.41, 1.37) in the world
-from = "lunge"
-tumble = 339.3
-hips = [1.903, -0.087, 0.0]
-right_foot = [1.813, 0.221, 0.0]
-left_foot = [1.551, 0.183, 0.0]
-right_hand = [0.273, 1.509, 0.0]
-left_hand = [-0.273, 1.509, 0.0]
-right_foot_turn = [4, 0]
-left_foot_turn = [0, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c27]  # t 1.153: tumble 346, pelvis (1.92, 0.84); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.02, 1.57) L (1.49, 1.44) in the world
-from = "lunge"
-tumble = 346.3
-hips = [1.919, -0.067, 0.0]
-right_foot = [1.841, 0.097, 0.0]
-left_foot = [1.627, 0.150, 0.0]
-right_hand = [0.273, 1.528, 0.0]
-left_hand = [-0.273, 1.528, 0.0]
-right_foot_turn = [6, 0]
-left_foot_turn = [-1, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c28]  # t 1.187: tumble 349, pelvis (1.92, 0.85); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.06, 1.59) L (1.51, 1.48) in the world
-from = "lunge"
-tumble = 349.2
-hips = [1.917, -0.059, 0.0]
-right_foot = [1.877, 0.094, 0.0]
-left_foot = [1.661, 0.135, 0.0]
-right_hand = [0.278, 1.548, 0.0]
-left_hand = [-0.278, 1.548, 0.0]
-right_foot_turn = [6, 0]
-left_foot_turn = [-2, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c29]  # t 1.220: tumble 352, pelvis (1.92, 0.86); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.09, 1.60) L (1.53, 1.52) in the world
-from = "lunge"
-tumble = 351.7
-hips = [1.916, -0.052, 0.0]
-right_foot = [1.910, 0.093, 0.0]
-left_foot = [1.692, 0.124, 0.0]
-right_hand = [0.283, 1.565, 0.0]
-left_hand = [-0.283, 1.565, 0.0]
-right_foot_turn = [6, 0]
-left_foot_turn = [-3, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c30]  # t 1.253: tumble 354, pelvis (1.91, 0.86); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.13, 1.61) L (1.55, 1.55) in the world
-from = "lunge"
-tumble = 354.0
-hips = [1.914, -0.046, 0.0]
-right_foot = [1.939, 0.093, 0.0]
-left_foot = [1.720, 0.116, 0.0]
-right_hand = [0.288, 1.580, 0.0]
-left_hand = [-0.288, 1.580, 0.0]
-right_foot_turn = [6, 0]
-left_foot_turn = [-4, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c31]  # t 1.287: tumble 356, pelvis (1.91, 0.87); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.15, 1.61) L (1.57, 1.57) in the world
-from = "lunge"
-tumble = 355.8
-hips = [1.913, -0.041, 0.0]
-right_foot = [1.964, 0.094, 0.0]
-left_foot = [1.744, 0.110, 0.0]
-right_hand = [0.292, 1.592, 0.0]
-left_hand = [-0.292, 1.592, 0.0]
-right_foot_turn = [6, 0]
-left_foot_turn = [-4, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c32]  # t 1.320: tumble 357, pelvis (1.91, 0.87); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.17, 1.62) L (1.58, 1.59) in the world
-from = "lunge"
-tumble = 357.4
-hips = [1.912, -0.037, 0.0]
-right_foot = [1.984, 0.096, 0.0]
-left_foot = [1.765, 0.106, 0.0]
-right_hand = [0.295, 1.602, 0.0]
-left_hand = [-0.295, 1.602, 0.0]
-right_foot_turn = [6, 0]
-left_foot_turn = [-5, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c33]  # t 1.353: tumble 359, pelvis (1.91, 0.88); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.19, 1.62) L (1.60, 1.60) in the world
-from = "lunge"
-tumble = 358.5
-hips = [1.911, -0.034, 0.0]
-right_foot = [2.000, 0.097, 0.0]
-left_foot = [1.780, 0.103, 0.0]
-right_hand = [0.297, 1.610, 0.0]
-left_hand = [-0.297, 1.610, 0.0]
-right_foot_turn = [6, 0]
-left_foot_turn = [-5, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c34]  # t 1.387: tumble 359, pelvis (1.91, 0.88); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.20, 1.62) L (1.60, 1.61) in the world
-from = "lunge"
-tumble = 359.4
-hips = [1.910, -0.032, 0.0]
-right_foot = [2.011, 0.099, 0.0]
-left_foot = [1.792, 0.101, 0.0]
-right_hand = [0.299, 1.616, 0.0]
-left_hand = [-0.299, 1.616, 0.0]
-right_foot_turn = [6, 0]
-left_foot_turn = [-6, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c35]  # t 1.420: tumble 360, pelvis (1.91, 0.88); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.21, 1.62) L (1.61, 1.62) in the world
-from = "lunge"
-tumble = 359.9
-hips = [1.910, -0.030, 0.0]
-right_foot = [2.018, 0.100, 0.0]
-left_foot = [1.798, 0.100, 0.0]
-right_hand = [0.300, 1.619, 0.0]
-left_hand = [-0.300, 1.619, 0.0]
-right_foot_turn = [6, 0]
-left_foot_turn = [-6, 0]
-right_fingers = "open"
-left_fingers = "open"
-
-[poses.c36]  # t 1.450: tumble 360, pelvis (1.91, 0.88); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.21, 1.62) L (1.61, 1.62) in the world
+[poses.end]  # t 1.450: tumble 360, pelvis (1.91, 0.88); feet R (2.02, 0.10) L (1.80, 0.10), hands R (2.21, 1.62) L (1.61, 1.62) in the world
 from = "lunge"
 tumble = 360.0
 hips = [1.910, -0.030, 0.0]
@@ -527,6 +210,8 @@ right_hand = [0.300, 1.620, 0.0]
 left_hand = [-0.300, 1.620, 0.0]
 right_foot_turn = [6, 0]
 left_foot_turn = [-6, 0]
+right_elbow = [0.6, 0.0, -0.8]
+left_elbow = [-0.6, 0.0, -0.8]
 right_fingers = "open"
 left_fingers = "open"
 
@@ -537,157 +222,90 @@ pose = "stand"
 t = 0.22
 pose = "ready"
 [[keys]]
-t = 0.2533
-pose = "c00"
-ease = "linear"
-[[keys]]
-t = 0.2867
-pose = "c01"
-ease = "linear"
-[[keys]]
-t = 0.3200
-pose = "c02"
-ease = "linear"
-[[keys]]
-t = 0.3533
-pose = "c03"
-ease = "linear"
-[[keys]]
-t = 0.3867
-pose = "c04"
-ease = "linear"
-[[keys]]
 t = 0.4200
-pose = "c05"
-ease = "linear"
-[[keys]]
-t = 0.4533
-pose = "c06"
-ease = "linear"
-[[keys]]
-t = 0.4867
-pose = "c07"
+pose = "drive"
 ease = "linear"
 [[keys]]
 t = 0.5200
-pose = "c08"
+pose = "push"
 ease = "linear"
 [[keys]]
-t = 0.5533
-pose = "c09"
+t = 0.6000
+pose = "reach"
 ease = "linear"
 [[keys]]
-t = 0.5867
-pose = "c10"
+t = 0.6800
+pose = "plant"
 ease = "linear"
 [[keys]]
-t = 0.6200
-pose = "c11"
+t = 0.7600
+pose = "handstand"
 ease = "linear"
 [[keys]]
-t = 0.6533
-pose = "c12"
-ease = "linear"
-[[keys]]
-t = 0.6867
-pose = "c13"
-ease = "linear"
-[[keys]]
-t = 0.7200
-pose = "c14"
-ease = "linear"
-[[keys]]
-t = 0.7533
-pose = "c15"
-ease = "linear"
-[[keys]]
-t = 0.7867
-pose = "c16"
-ease = "linear"
-[[keys]]
-t = 0.8200
-pose = "c17"
-ease = "linear"
-[[keys]]
-t = 0.8533
-pose = "c18"
-ease = "linear"
-[[keys]]
-t = 0.8867
-pose = "c19"
+t = 0.8400
+pose = "pass"
 ease = "linear"
 [[keys]]
 t = 0.9200
-pose = "c20"
+pose = "land"
 ease = "linear"
 [[keys]]
-t = 0.9533
-pose = "c21"
+t = 1.0100
+pose = "step"
 ease = "linear"
 [[keys]]
-t = 0.9867
-pose = "c22"
+t = 1.0700
+pose = "rise"
 ease = "linear"
 [[keys]]
-t = 1.0200
-pose = "c23"
-ease = "linear"
-[[keys]]
-t = 1.0533
-pose = "c24"
-ease = "linear"
-[[keys]]
-t = 1.0867
-pose = "c25"
-ease = "linear"
-[[keys]]
-t = 1.1200
-pose = "c26"
-ease = "linear"
-[[keys]]
-t = 1.1533
-pose = "c27"
-ease = "linear"
-[[keys]]
-t = 1.1867
-pose = "c28"
-ease = "linear"
-[[keys]]
-t = 1.2200
-pose = "c29"
-ease = "linear"
-[[keys]]
-t = 1.2533
-pose = "c30"
-ease = "linear"
-[[keys]]
-t = 1.2867
-pose = "c31"
-ease = "linear"
-[[keys]]
-t = 1.3200
-pose = "c32"
-ease = "linear"
-[[keys]]
-t = 1.3533
-pose = "c33"
-ease = "linear"
-[[keys]]
-t = 1.3867
-pose = "c34"
-ease = "linear"
-[[keys]]
-t = 1.4200
-pose = "c35"
+t = 1.1400
+pose = "finish"
 ease = "linear"
 [[keys]]
 t = 1.4500
-pose = "c36"
-ease = "linear"
+pose = "end"
+ease = "out"
+
+[[contacts]]
+part = "right_foot"
+at = [0.55, 0.100, 0.0]
+from = 0.42
+to = 0.52
+
+[[contacts]]
+part = "right_foot"
+at = [2.02, 0.100, 0.0]
+from = 1.14
+to = 1.45
+
+[[contacts]]
+part = "left_foot"
+at = [-0.11, 0.100, 0.0]
+from = 0.0
+to = 0.34
+
+[[contacts]]
+part = "left_foot"
+at = [1.80, 0.100, 0.0]
+from = 0.92
+to = 1.45
+
+[[contacts]]
+part = "right_hand"
+at = [0.95, 0.070, 0.0]
+from = 0.6
+to = 0.76
+
+[[contacts]]
+part = "left_hand"
+at = [1.42, 0.070, 0.0]
+from = 0.68
+to = 0.84
+
 [feel]
 track = 1       # the trunk, head and a free arm lag, overshoot and settle
 squash = 0.15   # the landing compresses the trunk and knees, then springs back
-leads = false   # the contacts are placed key by key; hips leading would drag them
+leads = false   # the keys are placed for the contacts; hips leading would shift them
 
 [track]
 bounce = 1      # anime overshoot: swing past each stop and back

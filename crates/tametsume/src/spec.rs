@@ -445,6 +445,39 @@ pub struct MotionSpec {
     /// Expressions over time.
     #[serde(default)]
     pub face: Vec<FaceKey>,
+    /// Hands and feet held on one spot of the world from one time to another, whatever the
+    /// body does over them: a cartwheel's hands, a vault, a foot pivoted on through a spin.
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
+}
+
+/// A hand or foot on one spot of the world from `from` to `to` seconds: `at` is where its
+/// wrist or ankle is, `[right, up, forward]` metres in the world the character starts in (a
+/// foot flat on the floor at 0.101 up, a palm flat at 0.07). The tool turns the spot back by
+/// the body's spin, flip and tumble on every frame, so the keys only shape the body; within
+/// `ease` seconds either side the part is drawn onto the spot and let go.
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Contact {
+    pub part: Limb,
+    pub at: [f32; 3],
+    pub from: f32,
+    pub to: f32,
+    #[serde(default = "contact_ease")]
+    pub ease: f32,
+}
+
+fn contact_ease() -> f32 {
+    0.06
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Limb {
+    LeftHand,
+    RightHand,
+    LeftFoot,
+    RightFoot,
 }
 
 #[derive(Deserialize, Clone, Copy)]
