@@ -200,9 +200,23 @@ fn described(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
         pose.hips.z = over.z;
         // The free hip drops (roll toward it) and the shoulders tilt back the other way, which
         // keeps the head over the standing foot: about 7 and 5 degrees with all the weight on one.
+        // A roll written in this pose's own `hips_turn` or `chest_turn` is the author's and stays.
         let toward_free = if w.foot == Side::Left { 1.0 } else { -1.0 };
-        pose.hips_turn.z = 7.0 * k * toward_free;
-        pose.chest_turn.z = -12.0 * k * toward_free;
+        // Drawn past life (5 to 8 degrees), as anime contrapposto is.
+        if s.hips_turn.is_none() {
+            pose.hips_turn.z = 10.0 * k * toward_free;
+        }
+        if s.chest_turn.is_none() {
+            pose.chest_turn.z = -15.0 * k * toward_free;
+        }
+        // The unweighted leg goes slack: its heel comes up onto the ball of the foot and the knee
+        // bends, unless the pose turns that foot itself.
+        let free = if w.foot == Side::Left { 1 } else { 0 };
+        let written = if free == 0 { s.left_foot_turn.is_some() } else { s.right_foot_turn.is_some() };
+        if !written {
+            let loose = ((w.share - 0.6) / 0.35).clamp(0.0, 1.0);
+            pose.foot_turn[free].y += 22.0 * loose;
+        }
     }
     // A crouch with the trunk pitched forward sits back: the pelvis goes behind the feet until
     // the body's weight is over them again. Dropped straight down under a leaning trunk the
@@ -306,6 +320,38 @@ fn reached(pose: &Pose, r: &crate::spec::Reach, target: Option<V3>) -> Result<Ve
     Ok(shoulder + way * ARM * r.extend.min(0.98))
 }
 
+/// An arm let hang: the wrist straight under the shoulder by gravity, a little ahead of it and
+/// short of the arm's length so the elbow keeps a soft bend, pointing back; the wrist dropped a
+/// little toward the palm and the fingers loose. What the pose writes for that arm stays.
+fn hung(pose: &mut Pose, p: &PoseSpec, side: crate::spec::Side, weapon: Kind) -> Result<(), String> {
+    use crate::spec::Side;
+    let left = side == Side::Left;
+    if !left && weapon != Kind::Empty {
+        return Err("`hang = \"right\"`: the right hand holds the weapon; it can hang only with `[weapon] kind = \"empty\"`".into());
+    }
+    let (chest, at) = chest_of(pose);
+    let out = if left { -1.0 } else { 1.0 };
+    let shoulder = at + chest * (SHOULDER * Vec3::new(out, 1.0, 1.0));
+    // Down in the world, not the chest: a lean or a tilt leaves the arm plumb. A few centimetres
+    // ahead and out, as a hanging hand rests by the front of the thigh.
+    let way = (Vec3::NEG_Y + Vec3::new(out * 0.08, 0.0, -0.12)).normalize();
+    let hand = shoulder + way * ARM * 0.93;
+    // Elbow back and a little out, in [right, up, forward] turned to model space.
+    let elbow = model([out * 0.35, -0.2, -0.9]).normalize();
+    if left {
+        pose.left_hand = hand;
+        if p.left_elbow.is_none() { pose.left_elbow = elbow }
+        if p.left_wrist.is_none() { pose.left_wrist = Vec2::new(14.0, 6.0) }
+        if p.left_fingers.is_none() { pose.fingers[0] = Hand::RELAX }
+    } else {
+        pose.right_hand = hand;
+        if p.right_elbow.is_none() { pose.right_elbow = elbow }
+        if p.right_wrist.is_none() { pose.right_wrist = Vec2::new(14.0, 6.0) }
+        if p.right_fingers.is_none() { pose.fingers[1] = Hand::RELAX }
+    }
+    Ok(())
+}
+
 pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
     let mut chain = Vec::new();
     let mut next = Some(name.to_string());
@@ -348,10 +394,13 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
     for side in [crate::spec::Side::Right, crate::spec::Side::Left] {
         let written = |p: &PoseSpec| if side == crate::spec::Side::Right { p.right_hand.is_some() } else { p.left_hand.is_some() };
         let reach = |p: &PoseSpec| p.reach.as_ref().and_then(|r| r.all().iter().find(|r| r.hand == side).cloned());
-        let nearest = chain.iter().find(|p| written(p) || reach(p).is_some());
+        let hangs = |p: &PoseSpec| p.hang.as_ref().is_some_and(|h| h.all().contains(&side));
+        let nearest = chain.iter().find(|p| written(p) || reach(p).is_some() || hangs(p));
         if let Some(r) = nearest.and_then(|p| if written(p) { None } else { reach(p) }) {
             let hand = reached(&pose, &r, spec.target)?;
             if side == crate::spec::Side::Right { pose.right_hand = hand } else { pose.left_hand = hand }
+        } else if let Some(p) = nearest.filter(|p| !written(p) && hangs(p)) {
+            hung(&mut pose, p, side, spec.weapon.kind)?;
         }
     }
     // The eyes: the nearest pose that writes `look` or `head_turn` says where they go.

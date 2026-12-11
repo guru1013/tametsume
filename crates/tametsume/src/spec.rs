@@ -126,6 +126,10 @@ pub struct PoseSpec {
     /// `forward_up`), or `"target"`; `extend` is the share of the arm's length, 1 straight. The shoulder is
     /// where the crouch, lean and twist of this pose put it. Several hands: a list.
     pub reach: Option<OneOrMany<Reach>>,
+    /// `"left"`, `"right"` or both: that arm hangs loose from its shoulder, straight down under
+    /// gravity whatever the trunk does, the elbow a little bent and pointing back, the wrist and
+    /// fingers relaxed. A hand, elbow, wrist or fingers written in the same pose win.
+    pub hang: Option<OneOrMany<Side>>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug)]
