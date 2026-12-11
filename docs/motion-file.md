@@ -154,7 +154,20 @@ may mix them with numbers; within one pose the description wins over the field i
 | `twist` | how far the chest turns against the hips, degrees right: the coil of a wind-up | the yaw of `chest_turn` |
 | `stance` | `{ width = 0.34, depth = 0.44, front = "left" }`: metres between the ankles across and front to back, and which foot leads, around the pelvis | both feet, flat on the floor |
 | `step` | `{ foot = "left", forward = 0.62, side = 0, up = 0 }`: one foot moved from where the pose it comes from has it, metres (`side` is away from the body's middle) | that foot |
+| `look` | where the eyes go: a direction by name (`"forward_down"`) or vector, or `"target"` | the yaw and pitch of `head_turn` |
 | `reach` | `{ hand = "right", toward = "forward", extend = 1.0 }`: a hand sent from its shoulder along a direction of the body, `[right, up, forward]` or named (`forward`, `back`, `up`, `down`, `out`, `across`, joined with `_`: `forward_up`), `extend` the share of the arm (0.2 to 1). The shoulder is where this pose's crouch, lean and twist put it. A list for both hands | that hand |
+
+Directions can be named everywhere a pose takes one: `right_elbow = "out_down"`,
+`left_knee = "forward_in"`, `blade = "forward_up"`. The words are `forward`, `back`, `up`,
+`down`, `right`, `left`, `out` (away from the body's middle on that limb's side), `in` and
+`across` (toward and past it), joined with `_`. A vector `[right, up, forward]` still works.
+
+When the motion is aimed at someone, write where they stand once, at the top of the file:
+`target = [right, up, forward]` metres in the world the character starts in, about the height
+the blow should land. Then `reach = { ..., toward = "target" }`, `look = "target"` and a hit key's
+`at = "target"` all follow it, and moving the opponent is one line. A blade is not pointed at it
+from the hand (that lies along the forearm, which no wrist holds): the hit's `at = "target"`
+turns it and moves the hand as far as the arm can, and `missed_target` says when it cannot.
 
 `motions/anime/study/thrust.toml` writes its guard and its drive this way:
 

@@ -41,15 +41,16 @@ pub struct PoseSpec {
     pub head_turn: Option<V3>,
     /// Right wrist, measured from the ground point under the pelvis.
     pub right_hand: Option<V3>,
-    /// Where the elbow points.
-    pub right_elbow: Option<V3>,
+    /// Where the elbow points. This and the other directions (`blade`, the knees) may be
+    /// written as a vector or by name, as `reach`'s `toward` is: `"out_down"`.
+    pub right_elbow: Option<Toward>,
     /// Direction the blade points.
-    pub blade: Option<V3>,
+    pub blade: Option<Toward>,
     /// Direction of the second sword (`dual`).
-    pub left_blade: Option<V3>,
+    pub left_blade: Option<Toward>,
     /// Left wrist. Ignored when `two_handed` is true.
     pub left_hand: Option<V3>,
-    pub left_elbow: Option<V3>,
+    pub left_elbow: Option<Toward>,
     /// A free left hand bent at the wrist, in degrees: [bend, sideways], read as the report's
     /// `left wrist bend` and `left wrist sideways` read them (bend -80 to 85, sideways -45 to
     /// 50). Unwritten, the hand hangs straight off the forearm. Ignored on a weapon.
@@ -76,8 +77,8 @@ pub struct PoseSpec {
     pub grip: Option<f32>,
     /// Where each knee points, as the elbow hints do. Left out, a knee points forward and a
     /// little toward its foot. A deep lunge's back knee usually wants to point down and in.
-    pub left_knee: Option<V3>,
-    pub right_knee: Option<V3>,
+    pub left_knee: Option<Toward>,
+    pub right_knee: Option<Toward>,
     /// `"chest"` writes `right_hand`, `left_hand`, the elbow hints and `blade` as seen from the
     /// chest of a body standing straight: dropping the hips and turning the trunk then carry the
     /// arms along instead of leaving the hands where they were over the floor. `"floor"`, the
@@ -107,10 +108,13 @@ pub struct PoseSpec {
     /// One foot moved from where the pose it comes from has it: `{ foot = "right", forward =
     /// 0.4, side = 0.1, up = 0 }`, metres. A step in, a step back (negative), a knee lifted.
     pub step: Option<Step>,
+    /// Where the head looks: a direction of the body by name or vector, or `"target"`. Sets
+    /// `head_turn`'s yaw and pitch.
+    pub look: Option<Toward>,
     /// A hand sent out from its shoulder: `{ hand = "right", toward = "forward", extend = 0.9 }`.
     /// `toward` is a direction of the body, `[right, up, forward]` or named (`forward`, `back`,
     /// `up`, `down`, `out` away from the body's middle, `across` past it, joined with `_`:
-    /// `forward_up`); `extend` is the share of the arm's length, 1 straight. The shoulder is
+    /// `forward_up`), or `"target"`; `extend` is the share of the arm's length, 1 straight. The shoulder is
     /// where the crouch, lean and twist of this pose put it. Several hands: a list.
     pub reach: Option<OneOrMany<Reach>>,
 }
@@ -176,6 +180,13 @@ pub struct Step {
 pub enum Toward {
     Named(String),
     Vector(V3),
+}
+
+impl Toward {
+    /// `"target"`: toward the motion's `target`, settled once the rest of the pose is.
+    pub fn is_target(&self) -> bool {
+        matches!(self, Toward::Named(n) if n == "target")
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -313,12 +324,13 @@ pub struct KeySpec {
     /// or kick. The impact speed, its timing and the whole-body chain are measured on it.
     #[serde(default)]
     pub strike: Strike,
-    /// At a hit: where the blow lands, `[right, up, forward]` metres in the world the
+    /// At a hit: where the blow lands (or `"target"`, the motion's `target`), `[right, up,
+    /// forward]` metres in the world the
     /// character starts in (as `[[contacts]]` write it): the weapon's tip, or the wrist or the
     /// toes of what `strike` names. The tool moves that hand or foot in this key until it
     /// arrives there, through any `spin`, `flip` or `tumble`; the rest of the pose is kept.
     #[serde(default)]
-    pub at: Option<V3>,
+    pub at: Option<Toward>,
     /// The hands let go of a thrown object here. The clip's `events` give the time, where the
     /// hands are and how fast they move, for the game to launch it from.
     #[serde(default)]
@@ -556,6 +568,10 @@ pub struct MotionSpec {
     /// How stiff each part is under `[feel] track`, as a multiple of the built-in stiffness.
     #[serde(default)]
     pub track: Track,
+    /// Where the one this motion is aimed at is, `[right, up, forward]` metres in the world the
+    /// character starts in: about chest height of the opponent. Poses may then `reach` and
+    /// `look` at `"target"`, and a hit may land `at = "target"`.
+    pub target: Option<V3>,
     /// Expressions over time.
     #[serde(default)]
     pub face: Vec<FaceKey>,
