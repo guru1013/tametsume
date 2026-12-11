@@ -121,6 +121,10 @@ it keeps creeping (`drift`).
 - Give the free hand a shape that says something (`left_fingers`: `claw` gathering power,
   `spread` releasing it, `seal` along a blade, `fist` tucked back). A relaxed hand in a big
   pose looks unfinished. Check the close-up row at the bottom of the sheet.
+- A hammer, axe or staff held in both hands lies diagonally across the palms, as a real haft
+  does: write `[weapon] lean` about 30 (and mount it in the game the same way). Held square
+  across the fist, the wrists cannot keep the haft in the body's middle through an overhead
+  smash, and it is tipped aside (`blade_adjusted`); the report's `try` offers the lean.
 - A long weapon has two ends: the butt points opposite the head. Check where it goes.
 - A blade carried trailing along the forearm (sakate) is `[weapon] reversed = true`, not `length`
   and `handle` swapped: swapped, the report takes the handle for the blade and `grip_inverted`
