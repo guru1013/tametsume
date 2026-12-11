@@ -250,6 +250,16 @@ pub struct Setup<'a> {
     pub root: f32,
     /// The cancel frame: after it the body settles into what follows without swinging past it.
     pub cancel: Option<usize>,
+    /// Per frame, 0 to 1, how far the left hand bears on the floor (a cartwheel, a hand
+    /// landing): held where it was compiled, as on a weapon, or the spring drags it off its spot.
+    pub left_on_floor: &'a [f32],
+}
+
+/// How far a hand at wrist height `y` (m above the floor) bears on it: fully with the palm
+/// down (the wrist 8 cm up or less), starting from 32 cm, so a hand coming down is taken
+/// over gradually rather than snapped onto its spot in one frame.
+pub fn on_floor(y: f32) -> f32 {
+    ((0.32 - y) / 0.24).clamp(0.0, 1.0)
 }
 
 /// What the simulation did on one frame: each joint's world rotation, in the order of
@@ -464,10 +474,11 @@ fn pin_out(pins: &[(usize, bool)], i: usize) -> f32 {
     pins.iter().map(|&(p, _)| (1.0 - p.abs_diff(i) as f32 / 3.0).max(0.0)).fold(0.0, f32::max)
 }
 
-/// How much the left hand is held to where it was compiled at frame `x`: on a weapon, or
-/// landing a blow.
+/// How much the left hand is held to where it was compiled at frame `x`: on a weapon, on the
+/// floor, or landing a blow.
 fn left_held(setup: &Setup, i: usize, x: f32) -> f32 {
     let on = if setup.weapon.kind == Kind::Dual { 1.0 } else { setup.poses[i].two_handed.clamp(0.0, 1.0) };
+    let on = on.max(setup.left_on_floor.get(i).copied().unwrap_or(0.0));
     let striking = setup
         .hits
         .iter()

@@ -45,8 +45,8 @@ chest_turn = [0, 0, 0]
 head_turn = [0, -6, 0]
 left_foot_turn = [-14, 25]
 right_foot_turn = [14, 25]
-right_hand = [0.22, 1.08, 0.32]
-left_hand = [-0.22, 1.08, 0.32]
+right_hand = [0.21, 1.10, 0.29]
+left_hand = [-0.18, 1.08, 0.24]
 right_elbow = [0.5, -0.8, 0.0]
 left_elbow = [-0.5, -0.8, 0.0]
 
@@ -87,8 +87,8 @@ right_foot = [0.14, 0.52, 0.08]
 left_foot = [-0.12, 0.14, -0.10]
 right_foot_turn = [10, 40]
 left_foot_turn = [-8, 45]
-right_hand = [0.56, 1.30, 0.00]
-left_hand = [-0.56, 1.30, 0.00]
+right_hand = [0.53, 1.30, 0.00]
+left_hand = [-0.53, 1.30, 0.00]
 right_elbow = [0.4, -0.8, -0.4]
 left_elbow = [-0.4, -0.8, -0.4]
 right_fingers = "spread"
@@ -103,7 +103,7 @@ head_turn = [0, 24, 0]
 right_foot = [0.14, 0.30, 0.04]
 left_foot = [-0.16, 0.20, 0.18]
 right_hand = [0.30, 1.40, 0.10]
-left_hand = [-0.40, 1.10, -0.24]
+left_hand = [-0.38, 1.11, -0.21]
 right_elbow = [0.8, 0.2, -0.5]
 left_elbow = [-0.6, -0.6, -0.4]
 right_fingers = "fist"
@@ -120,9 +120,10 @@ left_foot = [-0.20, 0.101, 0.42]
 right_foot = [0.16, 0.18, -0.38]
 left_foot_turn = [-10, 0]
 right_foot_turn = [20, 50]
-right_hand = [0.20, 0.70, 0.30]
-right_elbow = [0.7, 0.0, -0.7]
-left_hand = [-0.36, 0.98, -0.14]
+right_hand = [0.17, 0.58, 0.32]
+right_elbow = [0.6, -0.4, -0.7]
+left_hand = [-0.36, 0.90, -0.12]
+left_elbow = [-0.5, -0.6, -0.6]
 
 # The hero landing: right knee down behind, left foot flat in front, right fist on the
 # floor, left arm flung back, head up.
@@ -136,7 +137,7 @@ left_foot = [-0.20, 0.101, 0.42]
 right_foot = [0.16, 0.101, -0.38]
 left_foot_turn = [-10, 0]
 right_foot_turn = [20, 70]
-right_hand = [0.16, 0.20, 0.32]
+right_hand = [0.16, 0.22, 0.32]
 right_elbow = [0.6, -0.4, -0.7]
 left_hand = [-0.36, 0.76, -0.08]
 left_elbow = [-0.5, -0.6, -0.6]
@@ -147,7 +148,7 @@ left_fingers = "spread"
 from = "hero"
 hips = [0.0, -0.50, 0.0]
 head_turn = [0, 12, 0]
-right_hand = [0.16, 0.20, 0.32]
+right_hand = [0.16, 0.22, 0.32]
 left_hand = [-0.36, 0.74, -0.08]
 
 # Pushing up off the front leg.
@@ -159,7 +160,7 @@ chest_turn = [4, 6, 0]
 left_foot = [-0.16, 0.101, 0.16]
 right_foot = [0.16, 0.101, -0.38]
 left_foot_turn = [-8, 0]
-right_foot_turn = [16, 45]
+right_foot_turn = [16, 50]
 right_hand = [0.26, 0.70, 0.12]
 left_hand = [-0.34, 0.76, -0.10]
 left_elbow = [-0.5, -0.6, -0.6]
@@ -170,7 +171,7 @@ right_fingers = "fist"
 [poses.gather]
 from = "rising"
 hips = [0.0, -0.10, 0.06]
-right_foot = [0.12, 0.26, -0.10]
+right_foot = [0.13, 0.44, -0.24]
 right_foot_turn = [8, 50]
 left_hand = [-0.28, 0.82, 0.0]
 right_hand = [0.24, 0.78, 0.10]
@@ -204,18 +205,19 @@ ease = "out"
 t = 1.55
 pose = "hang"
 [[keys]]
-t = 1.70
+t = 1.66
 pose = "dive"
 ease = "smooth"
 [[keys]]
-t = 1.78
+t = 1.79
 pose = "strike"
 ease = "in"
 [[keys]]
 t = 1.85
 pose = "hero"
-ease = "in"
+ease = "linear"
 hit = true
+strike = "right_hand"  # the fist punched into the floor lands the blow
 stop = 0.2
 [[keys]]
 t = 2.45
