@@ -5,14 +5,17 @@ extends MeshInstance3D
 ## and a fist or foot as a streak tapering back along the frames it crossed. Add it under the node the
 ## character's skeleton is posed in, and each frame call `update(clip, clip.clip_time(played))`.
 
-## Colour of the smear; its alpha is the strength on the frame it is made.
-var color := Color(0.85, 0.95, 1.0, 0.75)
+## Colour of the smear; its alpha is the strength on the frame it is made. It is added to
+## what is behind it, as light: a slash glows rather than greys over the scene.
+var color := Color(0.55, 0.85, 1.0, 0.9)
 ## Where along the blade the sheet starts, from the hand (0) to the tip (1).
 var inner := 0.35
 ## Width of a fist's or foot's streak at its head, in metres.
 var width := 0.16
 ## Frames a smear stays, fading, after the one it was made on.
 var linger := 2.0
+## Steps each frame's sheet is bent through, following the tip's arc about the hand.
+var bend := 4
 ## Draw hands and feet too. By default only when the clip never smears a weapon: beside a
 ## blade's sheet, streaks off the fists and feet read as debris.
 var limbs := -1
@@ -25,6 +28,8 @@ func _init(skel: Skeleton3D) -> void:
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.no_depth_test = false
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.vertex_color_use_as_albedo = true
 	material_override = mat
@@ -55,10 +60,24 @@ func update(clip: TametsumeClip, time: float) -> void:
 		var to: Vector3 = s["to"]
 		if s["part"] == "weapon_tip" and hands.has(s["frame"]):
 			var h: Dictionary = hands[s["frame"]]
-			var a: Vector3 = (h["from"] as Vector3).lerp(from, inner)
-			var b: Vector3 = (h["to"] as Vector3).lerp(to, inner)
-			# Clear at the inner edge and where it was, full at the tip where it is.
-			_quad(tris, [a, from, to, b], [clear, Color(c.r, c.g, c.b, c.a * 0.4), c, clear])
+			var h0: Vector3 = h["from"]
+			var h1: Vector3 = h["to"]
+			# The blade swings about the hand: its tip goes round an arc, not along the chord,
+			# so the sheet is bent through `bend` steps. Clear at the inner edge and where it
+			# was, full at the tip where it is.
+			var d0 := from - h0
+			var d1 := to - h1
+			var steps := bend
+			for k in steps:
+				var u0 := float(k) / steps
+				var u1 := float(k + 1) / steps
+				var t0 := _swing(h0, h1, d0, d1, u0)
+				var t1 := _swing(h0, h1, d0, d1, u1)
+				var i0 := h0.lerp(h1, u0).lerp(t0, inner)
+				var i1 := h0.lerp(h1, u1).lerp(t1, inner)
+				var ca := Color(c.r, c.g, c.b, c.a * lerpf(0.4, 1.0, u0))
+				var cb := Color(c.r, c.g, c.b, c.a * lerpf(0.4, 1.0, u1))
+				_quad(tris, [i0, t0, t1, i1], [clear, ca, cb, clear])
 		elif limbs == 1 or s["part"] == "weapon_tip":
 			var part: String = s["part"]
 			if not paths.has(part): paths[part] = []
@@ -91,6 +110,16 @@ func update(clip: TametsumeClip, time: float) -> void:
 		im.surface_set_color(v[1])
 		im.surface_add_vertex(v[0])
 	im.surface_end()
+
+
+func _swing(h0: Vector3, h1: Vector3, d0: Vector3, d1: Vector3, u: float) -> Vector3:
+	var hand := h0.lerp(h1, u)
+	var l := lerpf(d0.length(), d1.length(), u)
+	if d0.length() < 1e-4 or d1.length() < 1e-4: return hand + d0.lerp(d1, u)
+	var a := d0.normalized()
+	var b := d1.normalized()
+	if a.dot(b) > 0.9999: return hand + a.lerp(b, u).normalized() * l
+	return hand + a.slerp(b, u) * l
 
 
 func _quad(tris: Array, p: Array, c: Array) -> void:
