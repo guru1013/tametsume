@@ -1,0 +1,152 @@
+# Leap with a hammer: gather sat back and deep, drive up onto the toes, fold the legs back
+# under the raised hammer, then kick them forward as it comes down the body's middle, and land.
+# The haft lies diagonally across both palms (`lean = 30`), as a real one does, which lets the
+# wrists keep it in the body's middle through the smash.
+name = "hammer_jump_smash"
+kind = "hammer_smash"
+
+[weapon]
+kind = "hammer"
+length = 1.0
+handle = 0.25
+gap = 0.12
+head = 0.10
+lean = 30
+
+[feel]
+track = 1
+squash = 0.25
+tsume = 1
+
+[poses.ready]
+crouch = 0.1
+face = 15
+stance = { width = 0.36, depth = 0.32, front = "left" }
+right_hand = [0.10, 0.92, 0.22]
+right_elbow = "out_down"
+blade = [0.2, 0.8, 0.5]
+two_handed = true
+left_elbow = "out_down"
+
+# Gathered: sat back and down, chest over the knees, the hammer held low in front.
+[poses.load]
+from = "ready"
+crouch = 0.38
+lean = 40
+face = 0
+look = "forward"
+stance = { width = 0.3, depth = 0.12, front = "left" }
+right_hand = [0.05, 0.77, 0.33]
+right_foot_turn = [15, 0]
+right_elbow = "out_down"
+left_elbow = "out_down"
+blade = [0.1, 0.78, 0.57]
+
+# Push-off: hips, knees and ankles all straight, up on the toes, the hammer driven up.
+[poses.push]
+from = "load"
+crouch = 0.0
+lean = -5
+hips = [0.0, 0.06, 0.0]
+look = "forward_up"
+left_foot_turn = [45, 0]
+right_foot_turn = [45, 0]
+right_hand = [0.03, 1.1, 0.3]
+right_elbow = "out_forward"
+left_elbow = "out_forward"
+blade = [0.0, 1.0, -0.07]
+
+# In the air: the hammer over the head, the body arched, both knees folded back behind it.
+[poses.arch]
+from = "ready"
+air = true
+face = 0
+lean = -15
+look = "forward_down"
+hips = [0.0, 0.0, 0.0]
+left_foot = [-0.12, 0.55, -0.35]
+right_foot = [0.12, 0.45, -0.40]
+left_foot_turn = [40, 0]
+right_foot_turn = [40, 0]
+right_hand = [0.0, 1.62, -0.02]
+right_elbow = "out_forward"
+left_elbow = "out_forward"
+blade = [0.0, -0.3, -1.0]
+
+# Over the top: the hammer comes up past vertical, the legs start forward.
+[poses.over]
+from = "arch"
+lean = 0
+left_foot = [-0.12, 0.5, 0.0]
+right_foot = [0.12, 0.42, -0.05]
+right_hand = [0.0, 1.55, 0.22]
+right_elbow = "out"
+left_elbow = "out"
+blade = [0.0, 1.0, -0.11]
+
+# The strike: the legs kicked forward and straight, the hammer down in front, the body jackknifed.
+[poses.strike]
+from = "arch"
+lean = 35
+look = "forward_down"
+left_foot = [-0.12, 0.5, 0.58]
+right_foot = [0.12, 0.46, 0.56]
+left_foot_turn = [-35, 0]
+right_foot_turn = [-35, 0]
+right_hand = [0.03, 0.94, 0.48]
+right_elbow = [1, -0.3, 0]
+left_elbow = [-1, -0.28, -0.1]
+blade = [0.0, -0.3, 1.0]
+
+[poses.land]
+from = "ready"
+crouch = 0.36
+lean = 40
+face = 0
+look = "forward_down"
+stance = { width = 0.36, depth = 0.4, front = "left" }
+right_hand = [0.04, 0.81, 0.43]
+right_foot_turn = [35, 0]
+right_elbow = [1, -0.3, 0]
+left_elbow = [-1, -0.3, 0]
+blade = [0.0, 0.1, 1.0]
+
+[[keys]]
+t = 0.0
+pose = "ready"
+[[keys]]
+t = 0.2
+pose = "load"
+ease = "out"
+[[keys]]
+t = 0.3
+pose = "load"
+[[keys]]
+t = 0.36
+pose = "push"
+ease = "in"
+[[keys]]
+t = 0.46
+pose = "arch"
+ease = "out"
+[[keys]]
+t = 0.56
+pose = "arch"
+[[keys]]
+t = 0.61
+pose = "over"
+ease = "in"
+[[keys]]
+t = 0.67
+pose = "strike"
+ease = "in"
+hit = true
+stop = 0.2
+[[keys]]
+t = 0.85
+pose = "land"
+ease = "in"
+[[keys]]
+t = 1.5
+pose = "ready"
+ease = "linear"

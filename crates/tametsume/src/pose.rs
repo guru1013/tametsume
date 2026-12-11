@@ -204,7 +204,54 @@ fn described(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
         pose.hips_turn.z = 7.0 * k * toward_free;
         pose.chest_turn.z = -12.0 * k * toward_free;
     }
+    // A crouch with the trunk pitched forward sits back: the pelvis goes behind the feet until
+    // the body's weight is over them again. Dropped straight down under a leaning trunk the
+    // knees shoot out past the toes and the body reads as falling forward, or folding.
+    if let Some(c) = s.crouch
+        && s.hips.is_none()
+        && pose.air < 0.5
+    {
+        let pitch = pose.hips_turn.y + pose.chest_turn.y * 0.5;
+        let back = sit_back(c, pitch);
+        let facing = turn(Vec3::new(pose.hips_turn.x, 0.0, 0.0));
+        pose.hips += facing * Vec3::Z * back;
+    }
     Ok(())
+}
+
+/// How far behind the ankles the pelvis sits, metres, for the body's weight to stay over the
+/// middle of the feet, in a crouch of `crouch` (share of the leg) with the trunk pitched
+/// `pitch` degrees forward. A side view of the body: the trunk with the head and arms (0.62 of
+/// the weight, its centre 0.3 m up the trunk), thighs (0.2) and shanks (0.12), knees forward.
+/// Never forward of the ankles: an upright crouch balances on its own, its knees over the toes.
+pub fn sit_back(crouch: f32, pitch: f32) -> f32 {
+    let (thigh, shank) = (0.40, 0.37);
+    let hip_y = LEG * (1.0 - crouch);
+    let trunk = 0.30 * pitch.to_radians().sin();
+    let weight = |back: f32| {
+        // Ankle at the origin, forward +x: the hip behind and above it.
+        let (hx, hy) = (-back, hip_y);
+        let (vx, vy) = (-hx, -hy);
+        let reach = (vx * vx + vy * vy).sqrt();
+        let (ux, uy) = (vx / reach, vy / reach);
+        let open = ((thigh * thigh + reach.min(thigh + shank) * reach.min(thigh + shank) - shank * shank)
+            / (2.0 * thigh * reach.min(thigh + shank)))
+            .clamp(-1.0, 1.0)
+            .acos();
+        let knee = |a: f32| hx + thigh * (ux * a.cos() - uy * a.sin());
+        let knee_x = knee(open).max(knee(-open));
+        0.62 * (hx + trunk) + 0.2 * (hx + knee_x) / 2.0 + 0.12 * knee_x / 2.0
+    };
+    // The middle of the foot is a few centimetres ahead of the ankle.
+    let (mut lo, mut hi) = (0.0f32, 0.4f32);
+    if weight(0.0) <= 0.05 {
+        return 0.0;
+    }
+    for _ in 0..30 {
+        let mid = (lo + hi) / 2.0;
+        if weight(mid) > 0.05 { lo = mid } else { hi = mid }
+    }
+    lo
 }
 
 /// A named direction of the body, or a written one, for a hand on `side`, in model space.

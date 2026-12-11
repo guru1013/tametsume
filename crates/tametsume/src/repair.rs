@@ -92,12 +92,17 @@ struct Change {
     size: f32,
 }
 
+/// Changes tried for each warning before the deadline may stop the tries.
+const MIN_TRIES: usize = 4;
+/// For a blow that falls short, every step `step_in` offers: the one hint that lands it.
+const MIN_STEPS: usize = 10;
+
 /// For each warning the profile judges and a pose change might cure, the smallest change found
 /// that clears it, as a hint beside it. `table` is the motion as its file writes it, `issues` the
 /// report as judged, and `judge` builds a changed copy and counts its warnings: exactly as a build
 /// would (with its `after`, `then` and settled arc) when asked to, otherwise quickly, in one pass
 /// at the arc the motion as written settled on. `limit` caps how many warnings are worked on,
-/// and the tries stop after 3 s.
+/// and past the smallest few the tries stop after 3 s.
 pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl Fn(toml::Table, bool) -> Option<Judged>) -> Vec<Issue> {
     // Every try is a build: about 0.05 s on an ordinary motion, four times that with `[feel] arc`.
     // The loop of writing and compiling should stay quick, so the tries stop after 3 s.
@@ -114,7 +119,7 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
         if out.len() >= limit {
             break;
         }
-        if let Some(hint) = slant(table, &spec, issue, &now, &judge, deadline) {
+        if let Some(hint) = slant(table, &spec, issue, &now, &judge) {
             done.push(issue.code);
             out.push(hint);
             continue;
@@ -184,8 +189,10 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
         let total = |m: &Judged| m.values().sum::<usize>();
         let mut fixed: Option<(Change, usize)> = None;
         let mut beyond = 0;
-        for c in tries {
-            if std::time::Instant::now() > deadline || fixed.is_some() && beyond >= 6 {
+        // The smallest few are always tried, however long the builds take, so that a busy
+        // machine gives the same hints as an idle one; the deadline only cuts the rest.
+        for (tried, c) in tries.into_iter().enumerate() {
+            if tried >= if stepping { MIN_STEPS } else { MIN_TRIES } && std::time::Instant::now() > deadline || fixed.is_some() && beyond >= 6 {
                 break;
             }
             if fixed.is_some() {
@@ -239,14 +246,14 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
 
 /// A hafted weapon (a hammer, a staff) held square across the fist cannot follow the body's
 /// middle in both hands: the wrists run out, and the solver tips the haft aside. A real haft
-/// lies diagonally across the palm, so `[weapon] lean` is tried on a copy first.
+/// lies diagonally across the palm, so `[weapon] lean` is tried on a copy first: two builds at
+/// most, always tried, as the smallest pose changes are.
 fn slant(
     table: &toml::Table,
     spec: &MotionSpec,
     issue: &Issue,
     now: &Judged,
     judge: &impl Fn(toml::Table, bool) -> Option<Judged>,
-    deadline: std::time::Instant,
 ) -> Option<Issue> {
     use crate::spec::Kind;
     if !["blade_adjusted", "left_hand_adjusted", "hand_off_haft"].contains(&issue.code)
@@ -257,9 +264,6 @@ fn slant(
     }
     let total = |m: &Judged| m.values().sum::<usize>();
     for lean in [30i64, 40] {
-        if std::time::Instant::now() > deadline {
-            return None;
-        }
         let mut copy = table.clone();
         let weapon = copy.entry("weapon").or_insert_with(|| toml::Value::Table(toml::Table::new())).as_table_mut()?;
         weapon.insert("lean".into(), lean.into());
