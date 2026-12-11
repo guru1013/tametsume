@@ -2757,3 +2757,40 @@ fn legs_thrown_out_in_front_in_the_air_keep_their_knees_up() {
     let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
     assert!(!codes(&clip).contains(&"joint_limit"), "{:?}", codes(&clip));
 }
+
+#[test]
+fn a_hanging_arm_falls_plumb_from_its_shoulder_whatever_the_trunk_does() {
+    let text = r#"
+name = "hang"
+[weapon]
+kind = "empty"
+[poses.a]
+lean = 30
+hang = ["left", "right"]
+[poses.b]
+from = "a"
+left_hand = [-0.2, 1.0, 0.3]
+[[keys]]
+t = 0.0
+pose = "a"
+[[keys]]
+t = 1.0
+pose = "b"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(text).unwrap();
+    let a = crate::pose::resolve(&spec, "a").unwrap();
+    let (chest, at) = crate::pose::chest_of(&a);
+    for (hand, out) in [(a.left_hand, -1.0), (a.right_hand, 1.0)] {
+        let shoulder = at + chest * (glam::Vec3::new(0.11 * out, 0.05, 0.03));
+        let d = hand - shoulder;
+        // Below the shoulder in the world, under a 30 degree lean: only a few centimetres off plumb.
+        assert!(d.y < -0.35 && (d.x * d.x + d.z * d.z).sqrt() < 0.08, "{d}");
+    }
+    // A hand written in a later pose wins over the hang it inherits.
+    let b = crate::pose::resolve(&spec, "b").unwrap();
+    assert!((b.left_hand.y - 1.0).abs() < 1e-4);
+    // A weapon hand cannot hang.
+    let held = text.replace("kind = \"empty\"", "kind = \"sword\"");
+    let spec: crate::spec::MotionSpec = toml::from_str(&held).unwrap();
+    assert!(crate::pose::resolve(&spec, "a").is_err());
+}

@@ -148,6 +148,8 @@ the blade and moves the hand or foot so the tip, fist or foot arrives there. Whe
 A warning that one key pose can cure comes with a `try` hint: the line to write (an elbow hint
 or `blade` turned, a hand moved) that the tool already tried on a copy, which cleared it and
 brought nothing new.
+An arm let go is `hang = "left"`: it falls plumb from its shoulder, the elbow soft and the
+fingers loose, as in a relaxed idle (`motions/anime/study/loose_idle.toml`).
 A crouch under a leaning trunk sits back over the feet by itself, as a body keeps its balance,
 so a deep gather reads as coiled rather than folding (`motions/hammer/jump_smash.toml`).
 A weapon that floats by the hand (a spellbook, an orb) is `[weapon] floats`: the hand stays free
