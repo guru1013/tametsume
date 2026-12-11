@@ -1525,11 +1525,23 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             })
             .collect(),
     });
-    // What a blow aimed with `at` costs around its hit is the aim's doing, not the keys': say so,
-    // with what it changed, rather than send the author to keys they did not get wrong.
+    // A jump between frames around a blow aimed with `at` is the aim's doing: the hit's key moved
+    // and the keys around it did not. Say so, with what it changed, rather than send the author
+    // to keys they did not get wrong. A wrong edge, grip or blade at the hit is no such thing:
+    // the blow lands badly wherever it lands, and keeps its own warning, with a note of the aim.
     for issue in &mut issues {
-        let strained = ["wrist_snap", "flat_cut", "limb_snap", "edge_trails", "grip_off", "blade_adjusted", "limb_pop"];
-        if !strained.contains(&issue.code) {
+        let aimed = clip.hits.iter().zip(&clip.aims).find(|(h, a)| a.is_some() && (issue.t - **h).abs() <= 0.15);
+        if let Some((_, Some(aim))) = aimed
+            && ["flat_cut", "edge_trails", "grip_off", "blade_adjusted"].contains(&issue.code)
+            && (aim.turned_deg >= 5.0 || aim.moved.length() >= 0.03)
+        {
+            issue.message += &format!(
+                " (`at` turned the blade {:.0} degrees and moved the hand {:.0} cm at this hit: fix the hit's own pose for the aimed blow)",
+                aim.turned_deg,
+                aim.moved.length() * 100.0
+            );
+        }
+        if !["wrist_snap", "limb_snap", "limb_pop"].contains(&issue.code) {
             continue;
         }
         let near = clip.hits.iter().zip(&clip.aims).find(|(h, a)| a.is_some() && (issue.t - **h).abs() <= 0.15);
