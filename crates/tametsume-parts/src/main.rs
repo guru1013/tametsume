@@ -3,18 +3,20 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       tametsume-parts assemble <character.toml>... [--out dir] [--clip file.clip.json]...\n       tametsume-parts mcp | guide";
+const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       tametsume-parts assemble <character.toml>... [--out dir] [--clip file.clip.json]... [--video]\n       tametsume-parts mcp | guide";
 
 /// Head, body and parts into one VRM, and posed by any clips given.
 fn assemble(args: &[String]) -> Result<bool, String> {
     let (mut out, mut files, mut clips) = (PathBuf::from("out"), Vec::new(), Vec::new());
     let mut checking = None;
+    let mut video = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--check" => checking = Some(rest.next().ok_or(USAGE)?.clone()),
             "--out" => out = rest.next().ok_or(USAGE)?.into(),
             "--clip" => clips.push(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            "--video" => video = true,
             _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
             _ => files.push(arg),
         }
@@ -28,7 +30,7 @@ fn assemble(args: &[String]) -> Result<bool, String> {
     for file in &files {
         let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
         let base = std::path::Path::new(file).parent().unwrap_or(std::path::Path::new("."));
-        let built = tametsume_parts::assemble::assemble_text(&text, base, &out, &clips).map_err(|e| format!("{file}: {e}"))?;
+        let built = tametsume_parts::assemble::assemble_filmed(&text, base, &out, &clips, video).map_err(|e| format!("{file}: {e}"))?;
         ok &= built.ok;
         println!("{}", built.report);
     }
