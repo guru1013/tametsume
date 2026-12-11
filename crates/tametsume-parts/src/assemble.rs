@@ -36,6 +36,13 @@ use tametsume_character::mesh::{Image, Material, Part as Kind, Surface as Look};
 const STEP: f32 = 0.008;
 /// Longest edge the body mesh keeps, metres.
 const EDGE: f32 = 0.012;
+/// The body's neck at its top, as a multiple of the head's own neck there.
+const NECK_ROOM: f32 = 1.04;
+/// The share of the neck's tube over which the body's section bends into the head's neck.
+const NECK_BLEND: f32 = 0.5;
+/// Where the body's own surface ends and the neck's tube begins, as a share of the neck bone (raised
+/// further where the trapezius still stands round it).
+const NECK_CUT: f32 = 0.3;
 
 pub const GUIDE: &str = "\
 `assemble`: `tametsume-parts assemble <character.toml>... [--out dir] [--clip a.clip.json]...`
@@ -256,13 +263,32 @@ fn body_surface(
         return Err("the body preset produced no surface".into());
     }
     body::decimate(&mut soup, EDGE);
-    let mut y_cut = j[body::NECK].y + 0.3 * (j[body::HEAD].y - j[body::NECK].y);
+    let mut y_cut = j[body::NECK].y + NECK_CUT * (j[body::HEAD].y - j[body::NECK].y);
     // A broad shoulder or a short neck leaves the trapezius above that: cut where only the neck
     // is left, or the cut has a loop for each shoulder.
-    while m.distance(vec3(0.09 * placement.scale, y_cut, 0.0)) < 0.0 && y_cut < j[body::HEAD].y {
+    // The probe stands past the neck itself, measured front to back where no trapezius reaches: a
+    // fixed probe stood inside a thick neck and carried the cut up into the jaw the mannequin
+    // blends onto its neck, whose swelling was then left under the skull as a ledge.
+    let half_depth = |y: f32| {
+        let mut d = 0.0;
+        while d < 0.2 && m.distance(vec3(0.0, y, j[body::NECK].z + d)) < 0.0 {
+            d += 0.002;
+        }
+        d
+    };
+    let probe = |y: f32| (0.09 * placement.scale).max(half_depth(y) * 1.35);
+    while m.distance(vec3(probe(y_cut), y_cut, 0.0)) < 0.0 && y_cut < j[body::HEAD].y {
         y_cut += 0.004;
     }
-    let (soup, rim) = body::cut_above(&soup, y_cut);
+    // A cut through the trapezius leaves a loop round each shoulder besides the neck's: raise it
+    // until the neck's is the only opening.
+    let (soup, rim) = loop {
+        let (cut, rim) = body::cut_above(&soup, y_cut);
+        if body::soup_open_edges(&cut) <= rim.len() || y_cut >= j[body::HEAD].y {
+            break (cut, rim);
+        }
+        y_cut += 0.004;
+    };
     if rim.len() < 8 {
         return Err("the body has no single opening at the neck; this preset cannot take a head".into());
     }
@@ -297,10 +323,15 @@ fn body_surface(
     let rings = 6;
     let mut previous: Vec<u32> = rim.clone();
     let first_tube = s.positions.len();
+    // How far each column of the tube stands from its middle: it may not grow on the way up. The
+    // head's neck flares where it meets the jaw, and a tube that followed it swelled into a collar
+    // under the skull's back, a ledge seen from the side and behind.
+    let mut reach: Vec<f32> = rim.iter().map(|&r| { let p = soup.p[r as usize]; vec2(p.x - centre.x, p.z - centre.z).length() }).collect();
     for k in 1..=rings {
         let u = k as f32 / rings as f32;
         let height = y_cut + (y_top - y_cut) * u;
-        let blend = smooth(0.0, 1.0, u);
+        // Into the head's neck within the lower half: a slow start is a long flare.
+        let blend = smooth(0.0, NECK_BLEND, u);
         let yh = placement.to_head_y(height);
         let mut ring = Vec::new();
         for &r in &rim {
@@ -309,6 +340,12 @@ fn body_surface(
             let target = neck.at(yh, t);
             let (tx, tz) = (-target.x * placement.scale * placement.neck, -(target.z - zc) * placement.scale * placement.neck);
             let p = vec3(base.x + (tx - base.x) * blend, height, base.z + (tz - base.z) * blend);
+            let middle = vec2(centre.x, centre.z).lerp(Vec2::ZERO, blend);
+            let out = vec2(p.x, p.z) - middle;
+            let column = ring.len();
+            let kept = out.length().min(reach[column]);
+            reach[column] = kept;
+            let p = { let o = middle + out.normalize_or_zero() * kept; vec3(o.x, height, o.y) };
             let mut dense_w = dense(&weights[r as usize]);
             let trunk = body::trunk_weights(height, j);
             let mix = smooth(0.0, 0.6, u);
@@ -536,7 +573,7 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
         let known: Vec<&str> = figure::presets().iter().map(|p| p.0.as_str()).collect();
         format!("no body preset `{}`; one of {}", spec.body, known.join(", "))
     })?;
-    let points = figure::resolve(preset, &BTreeMap::new())?;
+    let mut points = figure::resolve(preset, &BTreeMap::new())?;
     let mut parts = make_parts(spec)?;
     parts.extend(extra);
     let wearer = crate::Wearer::new(&spec.body)?;
@@ -557,12 +594,20 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
     let skin_material = head.primitives.iter().find(|p| p.group == "neck").map_or(2, |p| p.material);
     let mut placement = Placement { scale, y_chin, low, skin_material, neck: 1.0, zc: neck.centre_z(low) };
 
-    // The neck's width: the body's at the cut, bending into the head's own inside the jaw.
-    // A thick neck (a strong body, a small head) widens the head's side as well.
+    // The neck's width is the head's: a body neck thicker than the head's own was once met by
+    // widening the head's side, and the tube then stood out of the narrow nape of an anime head
+    // behind the ears and flared down to the shoulders like a trumpet. The body's neck is drawn in
+    // to the head's instead, its base by half as much, so it still spreads into the trapezius.
     let own = neck.at(placement.to_head_y(y_chin), std::f32::consts::FRAC_PI_2).x.abs() * scale;
     let body_half = points.iter().find(|p| p.name == "neck_top").map_or(0.04, |p| p.radii[3] / 1000.0 * preset.height / 1.6);
-    let ratio = (body_half / own.max(1e-4)).clamp(1.0, 2.0);
-    placement.neck = (1.0 + 0.7 * (ratio - 1.0)).min(1.45);
+    let thin = (own * NECK_ROOM / body_half.max(1e-4)).clamp(0.8, 1.0);
+    for p in points.iter_mut().filter(|p| p.group == "neck") {
+        let k = if p.name == "neck_top" { thin } else { 1.0 - (1.0 - thin) * 0.5 };
+        for r in &mut p.radii {
+            *r *= k;
+        }
+    }
+    placement.neck = 1.0;
     let mut joints = [Vec3::ZERO; COUNT];
     let body = body_surface(preset, &points, &mut joints, &neck, &placement, step)?;
 
