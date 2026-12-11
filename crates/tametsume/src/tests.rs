@@ -2538,3 +2538,46 @@ pose = "drive"
     assert_eq!(written.right_hand, crate::pose::model([0.2, 1.0, 0.3]));
     assert_eq!(written.left_hand, drive.left_hand);
 }
+
+#[test]
+fn directions_by_name_and_a_target_the_pose_reaches_and_looks_at() {
+    let text = r#"
+name = "aimed"
+target = [0.0, 1.0, 1.5]
+[poses.base]
+crouch = 0.2
+right_elbow = "out_down"
+left_knee = "forward_in"
+reach = { hand = "right", toward = "target", extend = 0.9 }
+look = "target"
+[[keys]]
+t = 0.0
+pose = "base"
+[[keys]]
+t = 0.5
+pose = "base"
+hit = true
+at = "target"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(text).unwrap();
+    let p = crate::pose::resolve(&spec, "base").unwrap();
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    assert!((p.right_elbow - glam::Vec3::new(s, -s, 0.0)).length() < 1e-4, "{}", p.right_elbow);
+    // The left knee's "in" is toward the body's middle: +X for the left side.
+    assert!(p.knees[0].x > 0.5 && p.knees[0].z < -0.5, "{}", p.knees[0]);
+    // The hand lies on the line from its shoulder to the target.
+    let (chest, at) = crate::pose::chest_of(&p);
+    let shoulder = at + chest * glam::Vec3::new(0.11, 0.05, 0.03);
+    let target = crate::pose::model([0.0, 1.0, 1.5]);
+    assert!((p.right_hand - shoulder).normalize().dot((target - shoulder).normalize()) > 0.999);
+    // Looking ahead and down at a target below the eyes: yaw small, pitch down.
+    assert!(p.head_turn.x.abs() < 6.0 && p.head_turn.y > 3.0, "{}", p.head_turn);
+    // A blade cannot be pointed at the target from the hand; the hit's `at` lands it there.
+    let bad = text.replace("look = \"target\"", "look = \"target\"\nblade = \"target\"");
+    let spec: crate::spec::MotionSpec = toml::from_str(&bad).unwrap();
+    assert!(crate::pose::resolve(&spec, "base").is_err());
+    // Without a `target`, "target" says what is missing.
+    let none = text.replace("target = [0.0, 1.0, 1.5]\n", "");
+    let spec: crate::spec::MotionSpec = toml::from_str(&none).unwrap();
+    assert!(crate::pose::resolve(&spec, "base").err().unwrap().contains("target"));
+}

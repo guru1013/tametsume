@@ -108,6 +108,9 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     if spec.keys.iter().any(|k| k.at.is_some() && !k.hit) {
         return Err("`at` says where a blow lands: write it on a `hit` key".into());
     }
+    if spec.keys.iter().any(|k| k.at.is_some() && landing_spot(spec, k).is_none()) {
+        return Err("`at` is a point `[right, up, forward]`, or \"target\" with the motion's `target` written".into());
+    }
     let aimed_keys: Vec<usize> = (0..spec.keys.len()).filter(|&i| spec.keys[i].hit).collect();
     // Bring each aimed blow onto its spot and compile again, until every one lands within a
     // centimetre. A blade is turned toward the spot and the hand moved only along it by what
@@ -214,6 +217,15 @@ struct Nudge {
 impl Default for Nudge {
     fn default() -> Self {
         Nudge { part: crate::spec::Strike::Weapon, by: Vec3::ZERO, turn: glam::Quat::IDENTITY }
+    }
+}
+
+/// Where a hit key's `at` is, `[right, up, forward]`: written, or the motion's `target`.
+fn landing_spot(spec: &MotionSpec, k: &crate::spec::KeySpec) -> Option<crate::spec::V3> {
+    match k.at.as_ref()? {
+        crate::spec::Toward::Vector(v) => Some(*v),
+        t if t.is_target() => spec.target,
+        _ => None,
     }
 }
 
@@ -456,7 +468,7 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
             })
             .collect(),
         planes: spec.keys.iter().filter(|k| k.hit).map(|k| k.plane).collect(),
-        targets: spec.keys.iter().filter(|k| k.hit).map(|k| k.at.map(|a| aimed(a, skeleton, spec.authored_hips))).collect(),
+        targets: spec.keys.iter().filter(|k| k.hit).map(|k| landing_spot(spec, k).map(|a| aimed(a, skeleton, spec.authored_hips))).collect(),
         aims: Vec::new(),
         profile,
         checks: spec.checks.clone(),

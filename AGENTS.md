@@ -32,7 +32,10 @@ Collect these from the target game. Guessing them is the main source of rework.
 Describe the pose before you number it: `crouch` (share of the leg), `face` and `twist`
 (degrees), `lean`, `stance` and `step` (metres between and by the feet), `reach` (a hand sent
 along a direction for a share of the arm) say what the body does, and the tool works out where
-each part goes on the body it is fitted to (docs/motion-file.md, "Describing a pose"). Fall back
+each part goes on the body it is fitted to (docs/motion-file.md, "Describing a pose"). Name
+directions instead of writing vectors (`right_elbow = "out_down"`, `look = "forward_down"`), and
+when the move is aimed at someone write `target = [right, up, forward]` once at the top and
+`reach`, `look` and the hit's `at` at `"target"`. Fall back
 to `hips`, `hips_turn`, `right_hand` and the rest where a description does not say enough.
 
 Order of keys: idle → wind-up (`out`) → hold → impact (`in`, `hit = true`) → follow-through

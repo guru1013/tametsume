@@ -89,7 +89,17 @@ pub fn least_grip(spec: &MotionSpec) -> f32 {
 }
 
 fn apply(pose: &mut Pose, s: &PoseSpec, least_grip: f32) -> Result<(), String> {
-    let direction = |v: V3| model(v).normalize_or_zero();
+    use crate::spec::Side::{Left, Right};
+    // A direction written by name or vector. A blade pointed straight from the hand at the
+    // target would lie along the forearm, which no wrist holds: a blow lands on the target with
+    // the hit's `at = "target"`, which turns the blade as far as the arm can.
+    let named = |v: &Option<crate::spec::Toward>, side, now: Vec3| -> Result<Vec3, String> {
+        match v {
+            Some(t) if t.is_target() => Err("\"target\" is for `reach`, `look` and a hit's `at`; a blade lands on it with `at = \"target\"`".into()),
+            Some(t) => toward(t, side),
+            None => Ok(now),
+        }
+    };
     if let Some(v) = s.hips { pose.hips = model(v) }
     if let Some(v) = s.spin { pose.spin = v }
     if let Some(v) = s.flip { pose.flip = v }
@@ -98,11 +108,11 @@ fn apply(pose: &mut Pose, s: &PoseSpec, least_grip: f32) -> Result<(), String> {
     if let Some(v) = s.chest_turn { pose.chest_turn = v.into() }
     if let Some(v) = s.head_turn { pose.head_turn = v.into() }
     if let Some(v) = s.right_hand { pose.right_hand = model(v) }
-    if let Some(v) = s.right_elbow { pose.right_elbow = direction(v) }
-    if let Some(v) = s.blade { pose.blade = direction(v) }
+    pose.right_elbow = named(&s.right_elbow, Right, pose.right_elbow)?;
+    pose.blade = named(&s.blade, Right, pose.blade)?;
     if let Some(v) = s.left_hand { pose.left_hand = model(v) }
-    if let Some(v) = s.left_blade { pose.left_blade = direction(v) }
-    if let Some(v) = s.left_elbow { pose.left_elbow = direction(v) }
+    pose.left_blade = named(&s.left_blade, Left, pose.left_blade)?;
+    pose.left_elbow = named(&s.left_elbow, Left, pose.left_elbow)?;
     if let Some(v) = s.left_wrist { pose.left_wrist = v.into() }
     if let Some(v) = s.two_handed { pose.two_handed = if v { 1.0 } else { 0.0 } }
     if let Some(v) = s.air { pose.air = if v { 1.0 } else { 0.0 } }
@@ -117,8 +127,8 @@ fn apply(pose: &mut Pose, s: &PoseSpec, least_grip: f32) -> Result<(), String> {
         pose.grip = v;
         pose.grip_firm = 1.0;
     }
-    if let Some(v) = s.left_knee { pose.knees[0] = direction(v) }
-    if let Some(v) = s.right_knee { pose.knees[1] = direction(v) }
+    pose.knees[0] = named(&s.left_knee, Left, pose.knees[0])?;
+    pose.knees[1] = named(&s.right_knee, Right, pose.knees[1])?;
     if let Some(v) = &s.left_fingers { pose.fingers[0] = Hand::parse(v)? }
     if let Some(v) = &s.right_fingers { pose.fingers[1] = Hand::parse(v)? }
     described(pose, s)
@@ -192,20 +202,30 @@ fn toward(t: &crate::spec::Toward, side: crate::spec::Side) -> Result<Vec3, Stri
                     "down" => Vec3::NEG_Y,
                     "out" => Vec3::X * out,
                     "across" => Vec3::X * -out,
-                    w => return Err(format!("`toward` = \"{name}\": `{w}` is not a direction (forward, back, up, down, out, across)")),
+                    "in" => Vec3::X * -out,
+                    "right" => Vec3::X,
+                    "left" => Vec3::NEG_X,
+                    w => return Err(format!("\"{name}\": `{w}` is not a direction (forward, back, up, down, right, left, out, in, across, or \"target\" alone)")),
                 };
             }
             v
         }
     };
     if v.length() < 1e-3 {
-        return Err("`toward` must point somewhere".into());
+        return Err("a direction must point somewhere".into());
     }
     Ok(v.normalize())
 }
 
+/// Where the motion's `target` is from the pose: hands are measured from the floor under the
+/// pelvis, so the hips' travel is taken off. Turns of the whole body (`spin`) are not.
+fn target_of(pose: &Pose, target: Option<V3>) -> Result<Vec3, String> {
+    let t = target.ok_or("`\"target\"` needs the motion's `target = [right, up, forward]`")?;
+    Ok(model(t) - Vec3::new(pose.hips.x, 0.0, pose.hips.z))
+}
+
 /// A hand `reach` sends out from its shoulder, where the pose's trunk has the shoulder.
-fn reached(pose: &Pose, r: &crate::spec::Reach) -> Result<Vec3, String> {
+fn reached(pose: &Pose, r: &crate::spec::Reach, target: Option<V3>) -> Result<Vec3, String> {
     if !(0.2..=1.0).contains(&r.extend) {
         return Err(format!("`extend` = {} is a share of the arm, 0.2 to 1", r.extend));
     }
@@ -214,7 +234,8 @@ fn reached(pose: &Pose, r: &crate::spec::Reach) -> Result<Vec3, String> {
     let shoulder = at + chest * (SHOULDER * side);
     // A wrist a hair short of the arm's full length: a locked-straight elbow reads as stiff
     // and leaves the solver nothing to bend.
-    Ok(shoulder + toward(&r.toward, r.hand)? * ARM * r.extend.min(0.98))
+    let way = if r.toward.is_target() { (target_of(pose, target)? - shoulder).normalize_or_zero() } else { toward(&r.toward, r.hand)? };
+    Ok(shoulder + way * ARM * r.extend.min(0.98))
 }
 
 pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
@@ -258,9 +279,20 @@ pub fn resolve(spec: &MotionSpec, name: &str) -> Result<Pose, String> {
         let reach = |p: &PoseSpec| p.reach.as_ref().and_then(|r| r.all().iter().find(|r| r.hand == side).cloned());
         let nearest = chain.iter().find(|p| written(p) || reach(p).is_some());
         if let Some(r) = nearest.and_then(|p| if written(p) { None } else { reach(p) }) {
-            let hand = reached(&pose, &r)?;
+            let hand = reached(&pose, &r, spec.target)?;
             if side == crate::spec::Side::Right { pose.right_hand = hand } else { pose.left_hand = hand }
         }
+    }
+    // The eyes: the nearest pose that writes `look` or `head_turn` says where they go.
+    let looks = chain.iter().find(|p| p.look.is_some() || p.head_turn.is_some()).and_then(|p| p.look.as_ref());
+    if let Some(l) = looks {
+        let (chest, at) = chest_of(&pose);
+        let head = at + chest * Vec3::new(0.0, 0.2, 0.0);
+        let d = if l.is_target() { target_of(&pose, spec.target)? - head } else { toward(l, crate::spec::Side::Right)? };
+        let flat = Vec2::new(d.x, d.z).length();
+        // Positive yaw turns right, positive pitch looks down, as `head_turn` writes them.
+        pose.head_turn.x = d.x.atan2(-d.z).to_degrees();
+        pose.head_turn.y = (-d.y).atan2(flat).to_degrees();
     }
     Ok(pose)
 }

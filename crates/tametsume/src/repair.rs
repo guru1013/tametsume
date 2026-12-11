@@ -39,6 +39,10 @@ fn written(table: &toml::Table, spec: &MotionSpec, pose: &str, field: &str) -> O
         }
         let p = poses.get(&n)?.as_table()?;
         chest |= p.get("arms").and_then(|a| a.as_str()) == Some("chest");
+        // Written by name (`"out_down"`): not a vector to turn, so not tried.
+        if found.is_none() && p.get(field).is_some_and(|v| !v.is_array()) {
+            return None;
+        }
         if found.is_none() {
             found = p.get(field).and_then(|v| v.as_array()).and_then(|a| {
                 let f = |i: usize| a.get(i).and_then(|x| x.as_float().or_else(|| x.as_integer().map(|n| n as f64)));
