@@ -42,7 +42,7 @@ pub fn handle(line: &str) -> Option<Value> {
               "inputSchema": { "type": "object", "required": ["toml"], "properties": {
                 "toml": { "type": "string", "description": "The part file's text." },
                 "out": { "type": "string", "description": "Output directory, default `out`." } } } },
-            { "name": "assemble", "description": "Join a generated head, a body preset and optional part files into one VRM 0.x model on the motion tool's skeleton. Writes <name>.vrm, .report.json and .sheet.png into `out`. Give clips made by the motion tool on that .vrm to pose, judge and draw it.",
+            { "name": "assemble", "description": "Join a generated head, a body preset and optional part files into one VRM 0.x model on the motion tool's skeleton. Writes <name>.glb (the native file: helper bones beyond the humanoid ones, every clip baked in as an animation), <name>.vrm (the same model for VRM tools, no helpers), .report.json and .sheet.png into `out`. Give clips made by the motion tool on that .vrm (`--skeleton`) to pose, judge and draw it.",
               "inputSchema": { "type": "object", "required": ["toml"], "properties": {
                 "toml": { "type": "string", "description": "The assembly file's text: name, head, body, parts." },
                 "dir": { "type": "string", "description": "Where the file's relative names start, default the working directory." },

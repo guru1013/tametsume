@@ -808,8 +808,9 @@ pub struct Built {
 }
 
 /// Build from the text of an assembly file; `base` is where its relative names start.
-/// Writes `<name>.vrm`, `<name>.report.json` and `<name>.sheet.png` into `out`. `clips` are
-/// `*.clip.json` files made by the motion tool on the written model.
+/// Writes `<name>.glb` (native: helper bones, the clips baked in), `<name>.vrm`, `<name>.report.json`
+/// and `<name>.sheet.png` into `out`. `clips` are `*.clip.json` files made by the motion tool on
+/// the written model.
 pub fn assemble_text(text: &str, base: &Path, out: &Path, clips: &[PathBuf]) -> Result<Built, String> {
     assemble_filmed(text, base, out, clips, false)
 }
