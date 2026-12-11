@@ -890,7 +890,10 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
                 let ankle = clip.skeleton.rest[foot as usize].y + 0.003;
                 // A finished clip read back has no written feet, only where they went.
                 let authored = !clip.key_times.is_empty();
-                let written = |j: usize| authored && clip.poses.get(j).is_some_and(|q| q.feet[side].y < ankle && q.foot_turn[side].y.abs() < 1.0);
+                // A tumble or flip turns the written feet about the pelvis first, so a foot
+                // written low there is not on the floor.
+                let upright = |q: &crate::pose::Pose| [q.tumble, q.flip].iter().all(|a| a.rem_euclid(360.0).min(360.0 - a.rem_euclid(360.0)) < 1.0);
+                let written = |j: usize| authored && clip.poses.get(j).is_some_and(|q| q.feet[side].y < ankle && q.foot_turn[side].y.abs() < 1.0 && upright(q));
                 let down = (last.position[toe as usize].y < floor && p(toe).y < floor) || (written(i - 1) && written(i));
                 if f.air < 0.5 && down {
                     // Pivoting on the heel or the toes is not sliding: both ends must travel.

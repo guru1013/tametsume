@@ -178,6 +178,8 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         let pinned = spec.cancel.map(|c| (c * FPS as f32).round() as usize);
         solve(skeleton, &poses, &spec.weapon, arms, &hit_frames, pinned)
     };
+    crate::solve::hands_on_floor(&mut frames, &poses, &spec.weapon);
+    crate::solve::feet_on_floor(&mut frames, &poses);
     let profile = crate::profile::resolve(spec.kind.as_deref().unwrap_or("default"), std::slice::from_ref(&spec.checks))?;
     if spec.feel.track > 0.0 {
         let strikes: Vec<_> = spec.keys.iter().filter(|k| k.hit).map(|k| k.strike).collect();
@@ -187,9 +189,10 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
         if cycle.is_none() {
             fixed.push(frames.len() - 1);
         }
+        let left_on_floor: Vec<f32> = frames.iter().map(|f| crate::track::on_floor(f.position[crate::skeleton::Bone::LHand as usize].y)).collect();
         let setup = crate::track::Setup {
             skeleton, poses: &poses, weapon: &spec.weapon, hits: &hits, fixed: &fixed, amount: spec.feel.track, gains: spec.track,
-            root: spec.track.root.unwrap_or(profile.track_root), cancel,
+            root: spec.track.root.unwrap_or(profile.track_root), cancel, left_on_floor: &left_on_floor,
         };
         crate::track::apply(&mut frames, &setup);
     }

@@ -359,6 +359,18 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
                 out.foot_turn[s].x = yaw(a) + (yaw(b) - yaw(a)) * x - out.spin;
             }
         }
+        // The same through a flip or a tumble, which turn about the pelvis: a foot standing on
+        // the floor while the body wheels over it (a cartwheel's landing, a walkover).
+        if (a.flip != b.flip || a.tumble != b.tumble) && a.spin == b.spin {
+            let pivot = |p: &Pose| Vec3::new(0.0, STANDING_HIPS, 0.0) + p.hips;
+            let over = |p: &Pose| crate::pose::turn(Vec3::new(0.0, p.flip, p.tumble));
+            let world = |p: &Pose, f: Vec3| pivot(p) + over(p) * (f - pivot(p));
+            let (w0, w1) = (world(a, a.feet[s]), world(b, b.feet[s]));
+            if w0.y < 0.13 && w1.y < 0.13 && w0.distance(w1) < 0.12 {
+                let w = w0.lerp(w1, x);
+                out.feet[s] = pivot(&out) + over(&out).inverse() * (w - pivot(&out));
+            }
+        }
     }
     // A hand closes from the little finger to the thumb, not all at once.
     for finger in 0..5 {

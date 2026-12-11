@@ -38,10 +38,7 @@ pub fn made_for(path: &Path) -> Result<Option<Skeleton>, String> {
 pub const KNOWN_DEFECTS: &[(&str, &[&str], &str)] = &[
     ("ual:sword_c", &["handle_in_body"], "the follow-through puts the butt 6 cm into this body's right thigh: the source body's thigh is thinner; a retarget artifact"),
     ("anime/air/backflip.toml", &["foot_slide"], "the feet slide 5-7 cm at take-off and landing"),
-    ("anime/air/front_flip.toml", &["foot_slide"], "the feet slide 8 cm as she rises onto the toes to take off"),
     ("anime/air/landing_roll.toml", &["foot_slide"], "the feet slide 5-8 cm on landing"),
-    ("anime/air/cartwheel.toml", &["foot_slide", "joint_limit", "weapon_in_floor"], "upside down the right hip rolls 97 degrees and the planted foot drags 29 cm: the legs read broken"),
-    ("anime/air/super_jump.toml", &["foot_slide", "limb_pop", "limb_snap", "out_of_reach", "weak_impact"], "the hero landing's fist is out of reach and snaps the elbow 83 degrees in a frame; the landing hit is timed on a blade the clip does not swing; landing, the raised left elbow rolls 24 degrees out and back in one frame"),
     ("anime/attack/aerial.toml", &["grip_off"], "in the wind-up the wrist cranks 36-40 degrees toward the thumb for 4 frames and the blade hangs down behind the head"),
     ("anime/study/cut_down.toml", &["edge_trails", "flat_cut"], "the edge is 39 degrees off the travel at the hit, and the blade rebounds off it back-first (107) the frame after"),
     ("anime/study/cut_rising.toml", &["blade_close", "edge_trails"], "the blade passes 3 cm from the head at the impact; it rebounds off the hit back-first (128) the frame after"),

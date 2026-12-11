@@ -862,6 +862,140 @@ fn finish(
     }
 }
 
+/// A free hand that bears on the floor lies flat on it, the wrist bent back, instead of
+/// running on from the forearm with its fingers into the ground (a cartwheel, a handstand, a
+/// hand landing). It starts to as it comes within 32 cm of the floor and is flat from 8, and
+/// it never changes by more than a quarter of the way in a frame, so a hand slapped down
+/// starts to open before it lands instead of whipping the wrist. As far as the wrist bends;
+/// the fingers along the floor the way the hand already pointed, leaning to the body's front
+/// where it pointed straight down, so they do not swing from frame to frame. Runs on the
+/// solved frames, where the floor is where it is: a tumble or a flip may have put a hand on it.
+pub fn hands_on_floor(frames: &mut [Solved], poses: &[Pose], weapon: &Weapon) {
+    for side in 0..2 {
+        // A fist punched into the floor stays a fist: only an open hand lies flat on it.
+        let open = |i: usize| poses[i].fingers[side].curl[1..].iter().sum::<f32>() < 2.0;
+        let free = |i: usize| open(i) && if side == 0 { poses[i].two_handed < 0.01 && weapon.kind != Kind::Dual } else { weapon.kind == Kind::Empty };
+        let want: Vec<f32> = frames
+            .iter()
+            .enumerate()
+            .map(|(i, f)| if free(i) { crate::track::on_floor(f.position[[Bone::LHand, Bone::RHand][side] as usize].y) } else { 0.0 })
+            .collect();
+        // Each frame takes the most its neighbours ask for, less a quarter a frame away.
+        let amount: Vec<f32> = (0..frames.len())
+            .map(|i| (0..frames.len()).map(|j| want[j] - 0.25 * i.abs_diff(j) as f32).fold(0.0, f32::max))
+            .collect();
+        for (i, f) in frames.iter_mut().enumerate() {
+            if amount[i] <= 0.0 || !free(i) {
+                continue;
+            }
+            // Where the character faces: its spin only, which a flip or a tumble leaves alone.
+            let front = turn(Vec3::new(poses[i].spin, 0.0, 0.0)) * Vec3::NEG_Z;
+            if let Some((wrist, turn)) = flat_on_floor(&mut f.rotation, &mut f.position, side, amount[i], front) {
+                // An empty right hand's "weapon" is the hand itself: it lies down with it.
+                if side == 1 {
+                    for p in [&mut f.grip, &mut f.tip, &mut f.pommel] {
+                        *p = wrist + turn * (*p - wrist);
+                    }
+                    f.edge = turn * f.edge;
+                }
+            }
+        }
+    }
+}
+
+/// A foot near the floor in a tumble or a flip stands on it: the turn that carries the body
+/// over would roll the sole with it, the edge of the foot dug in and the toes sweeping along
+/// the floor while the ankle stays put (a cartwheel's landing). The sole is turned level about
+/// the ankle as far as the ankle rolls, from 28 cm above the floor down to 13, never by more
+/// than a quarter of the way in a frame. An upright pose plants its feet itself.
+pub fn feet_on_floor(frames: &mut [Solved], poses: &[Pose]) {
+    use Bone::*;
+    let over = |p: &Pose| [p.tumble, p.flip].iter().any(|a| a.rem_euclid(360.0).min(360.0 - a.rem_euclid(360.0)) >= 1.0);
+    for (shin, foot, toe) in [(LLowerLeg, LFoot, LToe), (RLowerLeg, RFoot, RToe)] {
+        let (shin, foot, toe) = (shin as usize, foot as usize, toe as usize);
+        let want: Vec<f32> = frames
+            .iter()
+            .zip(poses)
+            .map(|(f, p)| if over(p) { ((0.28 - f.position[foot].y) / 0.15).clamp(0.0, 1.0) } else { 0.0 })
+            .collect();
+        let amount: Vec<f32> = (0..frames.len())
+            .map(|i| (0..frames.len()).map(|j| want[j] - 0.25 * i.abs_diff(j) as f32).fold(0.0, f32::max))
+            .collect();
+        for (i, f) in frames.iter_mut().enumerate() {
+            if amount[i] <= 0.0 || !over(&poses[i]) {
+                continue;
+            }
+            let up = f.rotation[foot] * Vec3::Y;
+            let full = Quat::from_rotation_arc(up, Vec3::Y);
+            let fits = |k: f32| {
+                let ankle = f.rotation[shin].inverse() * Quat::IDENTITY.slerp(full, k) * f.rotation[foot];
+                let ahead = ankle * Vec3::NEG_Z;
+                let side = (ankle * Vec3::Y).x;
+                (-62.0..=47.0).contains(&ahead.y.clamp(-1.0, 1.0).asin().to_degrees()) && side.abs() < 0.6
+            };
+            let on = amount[i];
+            let k = if fits(on) {
+                on
+            } else {
+                let (mut lo, mut hi) = (0.0, on);
+                for _ in 0..12 {
+                    let mid = (lo + hi) / 2.0;
+                    if fits(mid) { lo = mid } else { hi = mid }
+                }
+                lo
+            };
+            let turn = Quat::IDENTITY.slerp(full, k);
+            let ankle = f.position[foot];
+            for b in [foot, toe] {
+                f.rotation[b] = turn * f.rotation[b];
+                f.position[b] = ankle + turn * (f.position[b] - ankle);
+            }
+        }
+    }
+}
+
+/// `front`: the way the character faces, level, whatever flip or tumble it is in.
+fn flat_on_floor(rotation: &mut [Quat; COUNT], position: &mut [Vec3; COUNT], side: usize, on: f32, front: Vec3) -> Option<(Vec3, Quat)> {
+    use Bone::*;
+    let (lower, hand) = if side == 0 { (LLowerArm as usize, LHand as usize) } else { (RLowerArm as usize, RHand as usize) };
+    let wrist = position[hand];
+    let d = (position[finger(side, 2, 0)] - wrist).try_normalize()?;
+    if d.y >= 0.0 {
+        return None;
+    }
+    let forearm = wrist - position[lower];
+    let along = (Vec3::new(d.x, 0.0, d.z) + front * 0.4).try_normalize()?;
+    let full = Quat::from_rotation_arc(d, along);
+    let sign = if side == 0 { -1.0 } else { 1.0 };
+    let fits = |k: f32| {
+        let [bend, sideways] = crate::limits::wrist(forearm, Quat::IDENTITY.slerp(full, k) * rotation[hand], sign);
+        (-78.0..=83.0).contains(&bend) && (-43.0..=48.0).contains(&sideways)
+    };
+    // The most of it the wrist takes, found finely so that it does not step between frames.
+    let k = if fits(on) {
+        on
+    } else {
+        let (mut lo, mut hi) = (0.0, on);
+        for _ in 0..12 {
+            let mid = (lo + hi) / 2.0;
+            if fits(mid) { lo = mid } else { hi = mid }
+        }
+        lo
+    };
+    let turn = Quat::IDENTITY.slerp(full, k);
+    let mut bones = vec![hand];
+    for digit in 0..5 {
+        for joint in 0..3 {
+            bones.push(finger(side, digit, joint));
+        }
+    }
+    for b in bones {
+        rotation[b] = turn * rotation[b];
+        position[b] = wrist + turn * (position[b] - wrist);
+    }
+    Some((wrist, turn))
+}
+
 #[cfg(test)]
 mod fold_tests {
     use super::*;
