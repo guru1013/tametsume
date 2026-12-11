@@ -51,7 +51,9 @@ it keeps creeping (`drift`).
   the bat 10 to 15. A share over 1 means the trunk turns far more than the
   hand travels: the arm is being carried, not swinging.
 - The hit is the picture the game freezes on: the blade should already be at the target there,
-  arm long. Check that frame on the sheet. If `blade_adjusted` names the hit, the hand is too
+  arm long. When the game knows where the target stands, write it on the hit key as `at`
+  (`[right, up, forward]` in the world): the tool turns the blade and moves the hand, fist or
+  foot so the blow lands there; write the rest of the pose (the lean, the step) for that reach. Check that frame on the sheet. If `blade_adjusted` names the hit, the hand is too
   high or too close for that blade; lower it or reach further.
 - Two hands on the haft cannot drop the point below the forearms: in a downward two-handed cut,
   write the hit with the hands at chest to navel height, in front of the body's middle, and
@@ -260,6 +262,7 @@ The sheet cannot show a face; check it on the character.
 | `trunk_against` | the chest and hips turn the opposite way to the blade at the hit, taking force out of the blow. Twist them against the blow in the wind-up and with it into the hit |
 | `arms_only` | the trunk adds under 10% of the hand's speed (`chain.trunk_share`; the mocap cuts 0.37 to 0.67, every accepted blow 0.18 or more). Not judged under `[float]`, where the body turns back against the blow. Put more `chest_turn` and `hips_turn` between the wind-up and the hit, and step in |
 | `chain_reversed` | the hips or chest are still speeding up after the weapon has peaked. Move hip and chest turn out of the follow-through pose into the stretch before the hit |
+| `missed_target` | the blow aimed with `at` cannot reach its spot from this pose, so the key was left as written. Step in or move `hips` toward the spot (the message gives the distance from the pelvis), or point the arm or leg more straight at it |
 | `try` | a hint beside a warning: the change the tool tried on a copy that cleared that warning and brought no new one, as the line to write and the pose to write it in. Write it, compile and look: it fixes the numbers, not necessarily the picture |
 | `whole_body` | the trunk carries too much or too little of the blow, or turns after the weapon. The tool tried changes on a copy and prints the values that worked (`pose`: field [now] -> [try]); write those, compile and look. If nothing worked it says what to move by hand: usually the wind-up hand further back against the chest and the follow-through's chest turn carried on less |
 | `wrist_edge` | the edge leads only because the wrist is cranked round (`chain.edge_deg` second number large). Turn `blade` toward where the forearm already faces, or aim `right_elbow` so the forearm faces the travel |

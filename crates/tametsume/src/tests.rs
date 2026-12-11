@@ -2461,3 +2461,33 @@ fn a_warning_one_pose_change_cures_comes_with_that_change_tried_and_working() {
     let count = |r: &serde_json::Value| r["issues"].as_array().unwrap().iter().filter(|i| i["level"] != "hint").count();
     assert!(count(&fixed) < count(&report), "{message}");
 }
+
+#[test]
+fn a_blow_aimed_with_at_lands_there_and_one_out_of_reach_is_left_as_written() {
+    let text = include_str!("../../../motions/anime/study/kick.toml");
+    let aimed = |at: &str| {
+        let mut table: toml::Table = text.parse().unwrap();
+        table.remove("then");
+        for k in table["keys"].as_array_mut().unwrap() {
+            let k = k.as_table_mut().unwrap();
+            if k.get("hit").and_then(|h| h.as_bool()) == Some(true) && !at.is_empty() {
+                k.insert("at".into(), toml::from_str::<toml::Table>(&format!("v = {at}")).unwrap()["v"].clone());
+            }
+        }
+        let spec: crate::spec::MotionSpec = table.try_into().unwrap();
+        let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
+        let f = (clip.hits[0] * 60.0).round() as usize;
+        let toe = clip.frames[f].position[Bone::RToe as usize];
+        let codes: Vec<&str> = crate::check::check(&clip, None).issues.iter().filter(|i| i.level != "hint").map(|i| i.code).collect();
+        (toe, codes)
+    };
+    // A low kick to the shin: the foot is brought down onto the spot.
+    let (toe, codes) = aimed("[0.15, 0.55, 0.85]");
+    assert!(toe.distance(crate::pose::model([0.15, 0.55, 0.85])) < 0.03, "{toe}");
+    assert!(!codes.contains(&"missed_target") && !codes.contains(&"joint_limit"), "{codes:?}");
+    // Head height from this stance is beyond the leg: the kick stays as written and says so.
+    let (written, _) = aimed("");
+    let (toe, codes) = aimed("[0.30, 1.45, 0.75]");
+    assert!(toe.distance(written) < 1e-4);
+    assert!(codes.contains(&"missed_target"), "{codes:?}");
+}

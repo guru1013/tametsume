@@ -57,6 +57,8 @@ pub struct Clip {
     pub tuck_ok: Vec<[f32; 2]>,
     /// The plane asked for each of `hits`, if any.
     pub planes: Vec<Option<crate::spec::Plane>>,
+    /// Where each of `hits` is meant to land (`at`), in model space, if written.
+    pub targets: Vec<Option<Vec3>>,
     /// The harness this motion is judged by: its `kind`, laid over with its `[checks]`.
     pub profile: crate::profile::Profile,
     /// The motion's own `[checks]`, kept so a clip can be judged again under another kind.
@@ -83,8 +85,141 @@ impl Clip {
 }
 
 pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) -> Result<Clip, String> {
+    let mut nudge = vec![Nudge::default(); spec.keys.len()];
+    let written = compile_nudged(spec, skeleton, previous, &nudge)?;
+    if !spec.keys.iter().any(|k| k.at.is_some()) {
+        return Ok(written);
+    }
+    if spec.keys.iter().any(|k| k.at.is_some() && !k.hit) {
+        return Err("`at` says where a blow lands: write it on a `hit` key".into());
+    }
+    let aimed_keys: Vec<usize> = (0..spec.keys.len()).filter(|&i| spec.keys[i].hit).collect();
+    // Bring each aimed blow onto its spot and compile again, until every one lands within a
+    // centimetre. A blade is turned toward the spot and the hand moved only along it by what
+    // the length leaves; a hand or foot is moved by what it misses by. Both are turned back by
+    // the key's own spin, flip and tumble, since the pose is written before them.
+    use crate::spec::Strike;
+    let plain = keys(spec)?;
+    let mut latest: Option<Clip> = None;
+    let mut worst = f32::MAX;
+    for round in 0..10 {
+        // Smaller steps each round: where the arm answers more than it is asked (a wrist that
+        // turns the blade as the hand comes in), full steps swing back and forth past the spot.
+        let step = 1.0 / (1.0 + 0.5 * round as f32);
+        let clip = latest.as_ref().unwrap_or(&written);
+        worst = 0.0;
+        for (n, &i) in aimed_keys.iter().enumerate() {
+            let (Some(target), Some(&t)) = (clip.targets.get(n).copied().flatten(), clip.hits.get(n)) else { continue };
+            let f = ((t * FPS as f32).round() as usize).min(clip.frames.len() - 1);
+            let s = &clip.frames[f];
+            let strike = spec.keys[i].strike;
+            let miss = target - landing(s, strike);
+            worst = worst.max(miss.length());
+            let p = crate::pose::resolve(spec, &spec.keys[i].pose)?;
+            let turned = crate::pose::turn(Vec3::new(p.spin, 0.0, 0.0)) * crate::pose::turn(Vec3::new(0.0, p.flip, p.tumble));
+            let limb = match strike {
+                Strike::Weapon | Strike::RightHand => 0,
+                Strike::LeftHand => 1,
+                Strike::LeftFoot => 2,
+                Strike::RightFoot => 3,
+            };
+            // Past the limb's reach the solver stops short; ask only for where the limb gets.
+            let short = if s.overreach[limb] > 0.005 { Vec3::new(s.miss[limb].x, s.miss[limb].y, -s.miss[limb].z) } else { Vec3::ZERO };
+            let bladed = strike == Strike::Weapon && s.kind != crate::spec::Kind::Empty;
+            let (by, turn) = if bladed {
+                let (now, want) = (s.tip - s.grip, target - s.grip);
+                // Half the turn: the other half of the miss across the blade goes to the hand
+                // below, so where the blade turns freely the two add up to the whole.
+                let turn = glam::Quat::IDENTITY.slerp(glam::Quat::from_rotation_arc(now.normalize_or_zero(), want.normalize_or_zero()), 0.5);
+                // Where a wrist or the second hand stops the blade turning, the hand carries
+                // the point the rest of the way.
+                let along = want.normalize_or_zero();
+                let across = miss - along * miss.dot(along);
+                (along * (want.length() - now.length()) + across * 0.5, turn)
+            } else {
+                (miss, glam::Quat::IDENTITY)
+            };
+            let k = &mut nudge[i];
+            k.part = strike;
+            k.by = (k.by + turned.inverse() * (by + short) * step).clamp_length_max(0.5);
+            k.turn = (turned.inverse() * glam::Quat::IDENTITY.slerp(turn, step) * turned * k.turn).normalize();
+            // The keys after it that keep the striking hand or foot where the hit put it (a
+            // `hold`, a pose that extends from the hit's) stay where the blow landed.
+            let part = |k: &Key| match strike {
+                Strike::Weapon | Strike::RightHand => k.pose.right_hand,
+                Strike::LeftHand => k.pose.left_hand,
+                Strike::LeftFoot => k.pose.feet[0],
+                Strike::RightFoot => k.pose.feet[1],
+            };
+            for j in i + 1..spec.keys.len() {
+                if spec.keys[j].hit || part(&plain[j]).distance(part(&plain[i])) > 1e-4 {
+                    break;
+                }
+                nudge[j] = nudge[i];
+            }
+        }
+        if worst < 0.01 {
+            break;
+        }
+        latest = Some(compile_nudged(spec, skeleton, previous, &nudge)?);
+    }
+    // A spot the body cannot reach from this pose is not chased: the limb would only be
+    // dragged out of shape. The pose stays as written and `missed_target` says how far short.
+    Ok(match latest {
+        Some(clip) if worst < 0.03 => clip,
+        _ => written,
+    })
+}
+
+/// How an aimed key's striking hand or foot is moved, and its blade turned, to land on `at`.
+#[derive(Clone, Copy)]
+struct Nudge {
+    part: crate::spec::Strike,
+    by: Vec3,
+    turn: glam::Quat,
+}
+
+impl Default for Nudge {
+    fn default() -> Self {
+        Nudge { part: crate::spec::Strike::Weapon, by: Vec3::ZERO, turn: glam::Quat::IDENTITY }
+    }
+}
+
+/// Where `at` is in model space, fitted to the body as the keys are.
+fn aimed(at: crate::spec::V3, skeleton: &Skeleton, authored_hips: Option<f32>) -> Vec3 {
+    let hips = Bone::Hips as usize;
+    let scale = skeleton.rest[hips].y / authored_hips.unwrap_or(Skeleton::default().rest[hips].y);
+    crate::pose::model(at) * scale
+}
+
+/// What lands the blow, where it is: the weapon's tip, or the wrist or toes named.
+pub(crate) fn landing(s: &Solved, strike: crate::spec::Strike) -> Vec3 {
+    use crate::spec::Strike;
+    match strike {
+        Strike::Weapon if s.kind != crate::spec::Kind::Empty => s.tip,
+        Strike::Weapon | Strike::RightHand => s.position[Bone::RHand as usize],
+        Strike::LeftHand => s.position[Bone::LHand as usize],
+        Strike::LeftFoot => s.position[Bone::LToe as usize],
+        Strike::RightFoot => s.position[Bone::RToe as usize],
+    }
+}
+
+fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>, nudge: &[Nudge]) -> Result<Clip, String> {
     let mut keys = keys(spec)?;
     fit(&mut keys, skeleton, spec.authored_hips);
+    for (key, n) in keys.iter_mut().zip(nudge) {
+        use crate::spec::Strike;
+        let d = n.by;
+        if n.part == Strike::Weapon {
+            key.pose.blade = n.turn * key.pose.blade;
+        }
+        match n.part {
+            Strike::Weapon | Strike::RightHand => key.pose.right_hand += d,
+            Strike::LeftHand => key.pose.left_hand += d,
+            Strike::LeftFoot => key.pose.feet[0] += d,
+            Strike::RightFoot => key.pose.feet[1] += d,
+        }
+    }
     if let Some(p) = previous {
         let frame = p.cancel_frame().ok_or(format!("`{}` has no `cancel` time to follow", p.name))?;
         keys[0].pose = p.poses[frame];
@@ -289,6 +424,7 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
             })
             .collect(),
         planes: spec.keys.iter().filter(|k| k.hit).map(|k| k.plane).collect(),
+        targets: spec.keys.iter().filter(|k| k.hit).map(|k| k.at.map(|a| aimed(a, skeleton, spec.authored_hips))).collect(),
         profile,
         checks: spec.checks.clone(),
     })
@@ -448,6 +584,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         floating: clips.iter().all(|c| c.floating),
         tuck_ok: Vec::new(),
         planes: Vec::new(),
+        targets: Vec::new(),
         profile: clips.first().map(|c| c.profile.clone()).unwrap_or_default(),
         checks: toml::Table::new(),
     };
@@ -464,6 +601,7 @@ pub fn join(clips: &[Clip]) -> Clip {
             out.stops.push(*stop);
             out.strikes.push(clip.strike(i));
             out.planes.push(clip.planes.get(i).copied().flatten());
+            out.targets.push(clip.targets.get(i).copied().flatten());
         }
         out.tuck_ok.extend(clip.tuck_ok.iter().map(|[a, b]| [a + offset, b + offset]));
         out.key_times.extend(clip.key_times.iter().filter(kept).map(|t| t + offset));
@@ -696,6 +834,7 @@ fn events(clip: &Clip) -> Vec<serde_json::Value> {
                 "between_hands": out(between(&frames[i])),
                 "hands_velocity": out(speed(&between)),
                 "tip": out(frames[i].tip),
+                "at": (kind == "hit").then(|| clip.hits.iter().position(|&h| h == t)).flatten().and_then(|n| clip.targets.get(n).copied().flatten()).map(out),
                 "tip_velocity": out(speed(&|f: &Solved| f.tip)),
             })
         })

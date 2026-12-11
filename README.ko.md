@@ -36,6 +36,7 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 - 관절은 52개(몸 22 + 손가락 30). 쇄골, 척추, 발끝은 자동이고 손은 이름으로 고른다:
   `left_fingers = "seal"` (`open`, `fist`, `claw`, `point`, `seal`, `gun` 등). 시트 맨 아래 줄이 손 확대다.
 - 한 파일이 키가 다른 캐릭터에 맞춰진다. 연속기는 `after` / `cancel`, 회전은 `spin`.
+- 타격 키에 `at = [오른쪽, 위, 앞]`(세상 좌표)을 적으면 칼끝·주먹·발끝이 그 자리에 맞도록 도구가 칼 방향과 손·발 위치를 맞춘다. 닿지 않는 자리면 자세를 그대로 두고 `missed_target`으로 얼마나 모자란지 알린다.
 - 자세 하나만 고치면 풀리는 경고(팔꿈치 튐, 손목 꺾임, 칼이 몸에 닿음 등)에는 `try` 힌트가 붙는다: 도구가 사본에 미리 적용해서 그 경고를 없애고 새 경고도 만들지 않은 한 줄(팔꿈치 방향·`blade` 회전·손 이동)과 적을 자세.
 - `[[contacts]]`: 몸이 그 위로 돌아가는 동안 손·발이 세상의 한 지점을 짚는다(`part`, `at`, `from`, `to`). `spin`·`flip`·`tumble`을 거꾸로 돌려 매 프레임 그 자리에 두므로 키는 몸만 잡으면 된다. 옆돌기는 키 13개와 접점 6개.
 - Godot 4와 VRoid(`J_Bip_*`) 골격: `godot/tametsume_clip.gd`로 직접 구동하거나 `godot/tametsume_bake.gd`로 Animation을 굽는다.

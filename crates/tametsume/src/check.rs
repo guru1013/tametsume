@@ -1222,6 +1222,20 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
+    // A blow aimed with `at` that the body could not bring there.
+    for (n, &hit) in clip.hits.iter().enumerate() {
+        let Some(target) = clip.targets.get(n).copied().flatten() else { continue };
+        let at = &frames[((hit * FPS as f32).round() as usize).min(frames.len() - 1)];
+        let miss = target - crate::compile::landing(at, clip.strike(n));
+        if miss.length() > 0.03 {
+            let pelvis = at.position[Hips as usize];
+            let reach = Vec3::new(target.x - pelvis.x, 0.0, target.z - pelvis.z).length();
+            issue("warning", "missed_target", hit, format!(
+                "the blow lands {:.0} cm short of `at` (still [{:.2}, {:.2}, {:.2}] to go); the spot is {:.2} m from the pelvis across the floor: step in or move `hips` toward it, or aim the arm or leg more straight at it",
+                miss.length() * 100.0, miss.x, miss.y, -miss.z, reach));
+        }
+    }
+
     // A parry that lands after the blow it meets has met nothing.
     if let (Some(by), Some(&hit)) = (clip.profile.hit_by_s, clip.hits.first())
         && hit > by + 0.001
