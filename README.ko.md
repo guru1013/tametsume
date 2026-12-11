@@ -36,6 +36,7 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 - 관절은 52개(몸 22 + 손가락 30). 쇄골, 척추, 발끝은 자동이고 손은 이름으로 고른다:
   `left_fingers = "seal"` (`open`, `fist`, `claw`, `point`, `seal`, `gun` 등). 시트 맨 아래 줄이 손 확대다.
 - 한 파일이 키가 다른 캐릭터에 맞춰진다. 연속기는 `after` / `cancel`, 회전은 `spin`.
+- `[[contacts]]`: 몸이 그 위로 돌아가는 동안 손·발이 세상의 한 지점을 짚는다(`part`, `at`, `from`, `to`). `spin`·`flip`·`tumble`을 거꾸로 돌려 매 프레임 그 자리에 두므로 키는 몸만 잡으면 된다. 옆돌기는 키 13개와 접점 6개.
 - Godot 4와 VRoid(`J_Bip_*`) 골격: `godot/tametsume_clip.gd`로 직접 구동하거나 `godot/tametsume_bake.gd`로 Animation을 굽는다.
 
 필드 전체와 파일 형식은 [README.md](README.md)와 [spec.rs](crates/tametsume/src/spec.rs), 계획은 [ROADMAP.md](ROADMAP.md).

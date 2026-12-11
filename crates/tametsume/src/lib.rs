@@ -4,6 +4,7 @@ pub mod advise;
 pub mod anime;
 pub mod check;
 pub mod compile;
+pub mod contact;
 pub mod dryrun;
 pub mod face;
 pub mod hand;
