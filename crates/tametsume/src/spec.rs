@@ -162,7 +162,9 @@ fn held_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<KeySpec>, D::
             ease: Ease::Linear,
             follow: 0.0,
             hit: false,
-            strike: Strike::Weapon,
+            // What the key it holds strikes with, so a blow aimed with `at` stays where it landed.
+            strike: k.strike,
+            at: None,
             release: false,
             stop: 0.0,
             hold: 0.0,
@@ -205,6 +207,12 @@ pub struct KeySpec {
     /// or kick. The impact speed, its timing and the whole-body chain are measured on it.
     #[serde(default)]
     pub strike: Strike,
+    /// At a hit: where the blow lands, `[right, up, forward]` metres in the world the
+    /// character starts in (as `[[contacts]]` write it): the weapon's tip, or the wrist or the
+    /// toes of what `strike` names. The tool moves that hand or foot in this key until it
+    /// arrives there, through any `spin`, `flip` or `tumble`; the rest of the pose is kept.
+    #[serde(default)]
+    pub at: Option<V3>,
     /// The hands let go of a thrown object here. The clip's `events` give the time, where the
     /// hands are and how fast they move, for the game to launch it from.
     #[serde(default)]

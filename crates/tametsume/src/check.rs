@@ -1222,6 +1222,20 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
+    // A blow aimed with `at` that the body could not bring there.
+    for (n, &hit) in clip.hits.iter().enumerate() {
+        let Some(target) = clip.targets.get(n).copied().flatten() else { continue };
+        let at = &frames[((hit * FPS as f32).round() as usize).min(frames.len() - 1)];
+        let miss = target - crate::compile::landing(at, clip.strike(n));
+        if miss.length() > 0.03 {
+            let pelvis = at.position[Hips as usize];
+            let reach = Vec3::new(target.x - pelvis.x, 0.0, target.z - pelvis.z).length();
+            issue("warning", "missed_target", hit, format!(
+                "the blow lands {:.0} cm short of `at` (still [{:.2}, {:.2}, {:.2}] to go); the spot is {:.2} m from the pelvis across the floor: step in or move `hips` toward it, or aim the arm or leg more straight at it",
+                miss.length() * 100.0, miss.x, miss.y, -miss.z, reach));
+        }
+    }
+
     // A parry that lands after the blow it meets has met nothing.
     if let (Some(by), Some(&hit)) = (clip.profile.hit_by_s, clip.hits.first())
         && hit > by + 0.001
@@ -1511,6 +1525,53 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             })
             .collect(),
     });
+    // A jump between frames around a blow aimed with `at` is the aim's doing: the hit's key moved
+    // and the keys around it did not. Say so, with what it changed, rather than send the author
+    // to keys they did not get wrong. A wrong edge, grip or blade at the hit is no such thing:
+    // the blow lands badly wherever it lands, and keeps its own warning, with a note of the aim.
+    for issue in &mut issues {
+        let aimed = clip.hits.iter().zip(&clip.aims).find(|(h, a)| a.is_some() && (issue.t - **h).abs() <= 0.15);
+        if let Some((_, Some(aim))) = aimed
+            && ["flat_cut", "edge_trails", "grip_off", "blade_adjusted"].contains(&issue.code)
+            && (aim.turned_deg >= 5.0 || aim.moved.length() >= 0.03)
+        {
+            issue.message += &format!(
+                " (`at` turned the blade {:.0} degrees and moved the hand {:.0} cm at this hit: fix the hit's own pose for the aimed blow)",
+                aim.turned_deg,
+                aim.moved.length() * 100.0
+            );
+        }
+        if !["wrist_snap", "limb_snap", "limb_pop"].contains(&issue.code) {
+            continue;
+        }
+        let near = clip.hits.iter().zip(&clip.aims).find(|(h, a)| a.is_some() && (issue.t - **h).abs() <= 0.15);
+        let Some((&hit, Some(aim))) = near else { continue };
+        if aim.turned_deg < 5.0 && aim.moved.length() < 0.03 {
+            continue;
+        }
+        let pose = clip.key_times.iter().zip(&clip.key_poses).find(|(t, _)| (**t - hit).abs() < 0.01).map_or("the hit", |(_, p)| p.as_str());
+        let (b, m) = (aim.blade, aim.moved);
+        let part = match aim.part {
+            crate::spec::Strike::Weapon | crate::spec::Strike::RightHand => "right_hand",
+            crate::spec::Strike::LeftHand => "left_hand",
+            crate::spec::Strike::LeftFoot => "left_foot",
+            crate::spec::Strike::RightFoot => "right_foot",
+        };
+        let mut done = Vec::new();
+        let mut fix = Vec::new();
+        if aim.turned_deg >= 5.0 {
+            done.push(format!("turned the blade {:.0} degrees", aim.turned_deg));
+            fix.push(format!("`blade = [{:.2}, {:.2}, {:.2}]`", b.x, b.y, b.z));
+        }
+        if m.length() >= 0.01 {
+            done.push(format!("moved `{part}` {:.0} cm", m.length() * 100.0));
+            fix.push(format!("`{part}` moved by [{:.2}, {:.2}, {:.2}]", m.x, m.y, m.z));
+        }
+        issue.message = format!(
+            "landing the blow on `at` {} in `{pose}`, and the swing pays for it: {} ({}). The key before it was written for the blow as written: turn or move it toward the aimed hit ({} in `{pose}`) so the swing leads into it, or give the swing more frames, or move `at` toward where the blow lands as written",
+            done.join(" and "), issue.message, issue.code, fix.join(", "));
+        issue.code = "aim_strain";
+    }
     Report {
         edge,
         grip,
