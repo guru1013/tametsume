@@ -2581,3 +2581,41 @@ at = "target"
     let spec: crate::spec::MotionSpec = toml::from_str(&none).unwrap();
     assert!(crate::pose::resolve(&spec, "base").err().unwrap().contains("target"));
 }
+
+#[test]
+fn a_blow_that_falls_short_of_its_target_comes_with_a_step_in_that_lands_it() {
+    // A low kick aimed a little further than the leg reaches from where it stands.
+    let text = include_str!("../../../motions/anime/study/kick.toml");
+    let mut table: toml::Table = text.parse().unwrap();
+    table.remove("then");
+    for k in table["keys"].as_array_mut().unwrap() {
+        let k = k.as_table_mut().unwrap();
+        if k.get("hit").and_then(|h| h.as_bool()) == Some(true) {
+            k.insert("at".into(), toml::Value::try_from([0.15, 0.55, 1.1]).unwrap());
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("tametsume-step-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("kick.toml");
+    let build = |table: &toml::Table| {
+        std::fs::write(&file, toml::to_string(table).unwrap()).unwrap();
+        crate::build_with(&file, &dir, &Skeleton::default(), &[], true).unwrap().report
+    };
+    let warned = |report: &serde_json::Value| report["issues"].as_array().unwrap().iter().any(|i| i["code"] == "missed_target");
+    let report = build(&table);
+    assert!(warned(&report));
+    let tried = report["issues"].as_array().unwrap().iter().find(|i| i["code"] == "try" && i["message"].as_str().unwrap().contains("missed_target")).expect("a step to try").clone();
+    let message = tried["message"].as_str().unwrap();
+    // "write `hips = [..]` and `left_foot = [..]` in `[poses.impact]`": the hips go toward the
+    // spot and the standing foot steps with them.
+    assert!(message.contains("write `hips = ") && message.contains("and `left_foot = "), "{message}");
+    let pose = message.split("[poses.").nth(1).unwrap().split(']').next().unwrap();
+    let entry = table["poses"].as_table_mut().unwrap()[pose].as_table_mut().unwrap();
+    for part in message.split("write ").nth(1).unwrap().split(" in `").next().unwrap().split(" and ") {
+        let (field, value) = part.trim_matches('`').split_once(" = ").unwrap();
+        entry.insert(field.into(), toml::from_str::<toml::Table>(&format!("v = {value}")).unwrap()["v"].clone());
+    }
+    let fixed = build(&table);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!warned(&fixed), "{message}");
+}
