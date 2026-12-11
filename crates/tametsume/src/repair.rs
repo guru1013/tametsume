@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 fn remedies(code: &str) -> Option<(bool, bool, bool)> {
     Some(match code {
         "limb_pop" | "raised_elbow" | "wrist_snap" | "limb_snap" => (true, false, false),
-        "arm_in_body" | "arms_cross" => (true, false, true),
+        "arm_in_body" | "arms_cross" | "aim_strain" => (true, true, true),
         "wrist_bent" | "grip_off" | "flat_cut" | "joint_limit" => (true, true, false),
         "blade_tucked" | "blade_close" | "blade_hits_body" | "handle_in_body" => (false, true, true),
         "weapon_in_floor" | "blade_hidden" | "blade_off" | "blade_adjusted" | "edge_trails" => (false, true, false),

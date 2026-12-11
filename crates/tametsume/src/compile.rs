@@ -59,6 +59,8 @@ pub struct Clip {
     pub planes: Vec<Option<crate::spec::Plane>>,
     /// Where each of `hits` is meant to land (`at`), in model space, if written.
     pub targets: Vec<Option<Vec3>>,
+    /// What landing each of `hits` on its `at` changed in its key, where it changed anything.
+    pub aims: Vec<Option<Aim>>,
     /// The harness this motion is judged by: its `kind`, laid over with its `[checks]`.
     pub profile: crate::profile::Profile,
     /// The motion's own `[checks]`, kept so a clip can be judged again under another kind.
@@ -66,6 +68,19 @@ pub struct Clip {
 }
 
 pub const TAIL: usize = 7;
+
+/// What the tool changed in a hit's key to land the blow on its `at`.
+#[derive(Clone, Copy, Debug)]
+pub struct Aim {
+    /// How far the blade was turned, degrees.
+    pub turned_deg: f32,
+    /// How far the striking hand or foot was moved, `[right, up, forward]` metres of the body.
+    pub moved: Vec3,
+    /// Which hand or foot.
+    pub part: crate::spec::Strike,
+    /// The blade as it is now held in the key, `[right, up, forward]` of the body.
+    pub blade: Vec3,
+}
 
 impl Clip {
     /// The frames as the game draws them: stretched where anime stretch is on.
@@ -166,7 +181,24 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
     // A spot the body cannot reach from this pose is not chased: the limb would only be
     // dragged out of shape. The pose stays as written and `missed_target` says how far short.
     Ok(match latest {
-        Some(clip) if worst < 0.03 => clip,
+        Some(mut clip) if worst < 0.03 => {
+            clip.aims = aimed_keys
+                .iter()
+                .map(|&i| {
+                    let n = nudge[i];
+                    let turned_deg = n.turn.angle_between(glam::Quat::IDENTITY).to_degrees();
+                    let blade = n.turn * plain[i].pose.blade;
+                    (spec.keys[i].at.is_some() && (turned_deg > 0.5 || n.by.length() > 0.005))
+                        .then_some(Aim {
+                            turned_deg,
+                            moved: Vec3::new(n.by.x, n.by.y, -n.by.z),
+                            part: n.part,
+                            blade: Vec3::new(blade.x, blade.y, -blade.z),
+                        })
+                })
+                .collect();
+            clip
+        }
         _ => written,
     })
 }
@@ -425,6 +457,7 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
             .collect(),
         planes: spec.keys.iter().filter(|k| k.hit).map(|k| k.plane).collect(),
         targets: spec.keys.iter().filter(|k| k.hit).map(|k| k.at.map(|a| aimed(a, skeleton, spec.authored_hips))).collect(),
+        aims: Vec::new(),
         profile,
         checks: spec.checks.clone(),
     })
@@ -585,6 +618,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         tuck_ok: Vec::new(),
         planes: Vec::new(),
         targets: Vec::new(),
+        aims: Vec::new(),
         profile: clips.first().map(|c| c.profile.clone()).unwrap_or_default(),
         checks: toml::Table::new(),
     };
@@ -602,6 +636,7 @@ pub fn join(clips: &[Clip]) -> Clip {
             out.strikes.push(clip.strike(i));
             out.planes.push(clip.planes.get(i).copied().flatten());
             out.targets.push(clip.targets.get(i).copied().flatten());
+            out.aims.push(clip.aims.get(i).copied().flatten());
         }
         out.tuck_ok.extend(clip.tuck_ok.iter().map(|[a, b]| [a + offset, b + offset]));
         out.key_times.extend(clip.key_times.iter().filter(kept).map(|t| t + offset));

@@ -1525,6 +1525,41 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             })
             .collect(),
     });
+    // What a blow aimed with `at` costs around its hit is the aim's doing, not the keys': say so,
+    // with what it changed, rather than send the author to keys they did not get wrong.
+    for issue in &mut issues {
+        let strained = ["wrist_snap", "flat_cut", "limb_snap", "edge_trails", "grip_off", "blade_adjusted", "limb_pop"];
+        if !strained.contains(&issue.code) {
+            continue;
+        }
+        let near = clip.hits.iter().zip(&clip.aims).find(|(h, a)| a.is_some() && (issue.t - **h).abs() <= 0.15);
+        let Some((&hit, Some(aim))) = near else { continue };
+        if aim.turned_deg < 5.0 && aim.moved.length() < 0.03 {
+            continue;
+        }
+        let pose = clip.key_times.iter().zip(&clip.key_poses).find(|(t, _)| (**t - hit).abs() < 0.01).map_or("the hit", |(_, p)| p.as_str());
+        let (b, m) = (aim.blade, aim.moved);
+        let part = match aim.part {
+            crate::spec::Strike::Weapon | crate::spec::Strike::RightHand => "right_hand",
+            crate::spec::Strike::LeftHand => "left_hand",
+            crate::spec::Strike::LeftFoot => "left_foot",
+            crate::spec::Strike::RightFoot => "right_foot",
+        };
+        let mut done = Vec::new();
+        let mut fix = Vec::new();
+        if aim.turned_deg >= 5.0 {
+            done.push(format!("turned the blade {:.0} degrees", aim.turned_deg));
+            fix.push(format!("`blade = [{:.2}, {:.2}, {:.2}]`", b.x, b.y, b.z));
+        }
+        if m.length() >= 0.01 {
+            done.push(format!("moved `{part}` {:.0} cm", m.length() * 100.0));
+            fix.push(format!("`{part}` moved by [{:.2}, {:.2}, {:.2}]", m.x, m.y, m.z));
+        }
+        issue.message = format!(
+            "landing the blow on `at` {} in `{pose}`, and the swing pays for it: {} ({}). The key before it was written for the blow as written: turn or move it toward the aimed hit ({} in `{pose}`) so the swing leads into it, or give the swing more frames, or move `at` toward where the blow lands as written",
+            done.join(" and "), issue.message, issue.code, fix.join(", "));
+        issue.code = "aim_strain";
+    }
     Report {
         edge,
         grip,

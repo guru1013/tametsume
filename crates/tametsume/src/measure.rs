@@ -214,6 +214,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         floating: false,
         tuck_ok: Vec::new(),
         targets: Vec::new(),
+        aims: Vec::new(),
         planes: Vec::new(),
         // A clip this tool wrote says what it was judged by; any other is a sword cut.
         profile: match ext.profile {
