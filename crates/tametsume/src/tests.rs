@@ -2714,3 +2714,34 @@ pose = "left"
     let spec: crate::spec::MotionSpec = toml::from_str(&bad).unwrap();
     assert!(crate::pose::resolve(&spec, "left").is_err());
 }
+
+#[test]
+fn a_crouch_under_a_leaning_trunk_sits_back_over_the_feet() {
+    use crate::pose::sit_back;
+    // Upright, the knees over the toes balance it: no shift.
+    assert_eq!(sit_back(0.3, 0.0), 0.0);
+    // Pitched forward, the pelvis goes back, more the further the trunk leans.
+    let (a, b) = (sit_back(0.3, 15.0), sit_back(0.3, 35.0));
+    assert!(a > 0.03 && b > a + 0.04 && b < 0.2, "{a} {b}");
+    let text = r#"
+name = "sit"
+[poses.a]
+crouch = 0.3
+lean = 40
+[poses.b]
+crouch = 0.3
+lean = 40
+hips = [0, -0.2, 0]
+[[keys]]
+t = 0.0
+pose = "a"
+[[keys]]
+t = 1.0
+pose = "b"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(text).unwrap();
+    let sat = crate::pose::resolve(&spec, "a").unwrap();
+    // Back is +z in model space; a pelvis written by hand is left where it is.
+    assert!(sat.hips.z > 0.05, "{}", sat.hips);
+    assert_eq!(crate::pose::resolve(&spec, "b").unwrap().hips.z, 0.0);
+}

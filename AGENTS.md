@@ -105,6 +105,12 @@ it keeps creeping (`drift`).
   the spot back by the body's turn on every frame; the keys shape only the body. Give the free
   hand an open shape and it lies flat (`motions/anime/air/cartwheel.toml`, docs/motion-file.md).
 - A character that hovers or floats the whole motion gets `[float]` (docs/motion-file.md): no floor, hanging legs that trail the pelvis, and a body that turns back against its own blows. Write the legs only where they act (a kick, a tuck); the hang is supplied. Exaggerate the reaction for anime: a big swing should fold the whole body round it.
+- A jump that reads as powerful gathers and then drives (`motions/hammer/jump_smash.toml`). The
+  gather is deep and sat back: `crouch` 0.35 to 0.4 with `lean` 35 to 45, which carries the
+  pelvis behind the feet; a deep `crouch` under an upright trunk pushes the knees out past the
+  toes and reads as the legs giving way. Hold it a few frames, then key a push-off before the
+  tuck: `crouch = 0`, the trunk upright, both heels up (`foot_turn` pitch about 45), the hands
+  driving up. Legs that go from bent straight to tucked never push, and the jump floats.
 - Off the ground (jumps, dives) set `air = true` on those poses. The game moves the body, so keep
   the hips at standing height and tuck or trail the feet; the floor checks and foot planting are
   off there. Drop it again on the landing pose.

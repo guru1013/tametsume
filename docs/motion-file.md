@@ -149,7 +149,7 @@ may mix them with numbers; within one pose the description wins over the field i
 
 | field | says | sets |
 |---|---|---|
-| `crouch` | how low the body sinks, as a share of the leg: 0.12 a guard, 0.15 a fencing lunge, 0.3 a deep stance, 0.5 a squat | the height of `hips` |
+| `crouch` | how low the body sinks, as a share of the leg: 0.12 a guard, 0.15 a fencing lunge, 0.3 a deep stance, 0.5 a squat. With the trunk pitched forward (`lean`) the pelvis also sits back behind the feet until the body's weight is over them, about 11 cm at `crouch` 0.3 and `lean` 40; upright, it stays over them. Writing `hips` places the pelvis by hand instead | the height of `hips`, and its forward place under a lean |
 | `face` | which way the hips face, degrees right of forward: 0 square on, 90 side-on | the yaw of `hips_turn` |
 | `lean` | how far the trunk leans, degrees forward (negative back), or `[forward, right]` to tilt it sideways too; half in the pelvis, half in the spine above it | the pitch (and roll) of `hips_turn` and `chest_turn` |
 | `twist` | how far the chest turns against the hips, degrees right: the coil of a wind-up | the yaw of `chest_turn` |
