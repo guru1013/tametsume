@@ -190,6 +190,17 @@ pub fn cut_above(s: &Soup, y: f32) -> (Soup, Vec<u32>) {
 }
 
 /// The longest closed chain of edges that belong to one triangle only.
+/// How many edges of the welded soup have a triangle on one side only.
+pub fn soup_open_edges(s: &Soup) -> usize {
+    let mut directed: std::collections::HashSet<(u32, u32)> = Default::default();
+    for t in &s.t {
+        for k in 0..3 {
+            directed.insert((t[k], t[(k + 1) % 3]));
+        }
+    }
+    directed.iter().filter(|&&(a, b)| !directed.contains(&(b, a))).count()
+}
+
 pub fn open_loop(s: &Soup) -> Vec<u32> {
     let mut directed: HashMap<(u32, u32), u32> = HashMap::new();
     for t in &s.t {

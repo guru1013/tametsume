@@ -374,7 +374,7 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
     if loaded.meshes.len() != rig.surfaces.iter().filter(|s| !s.indices.is_empty()).count() {
         return Err("the written file and the model disagree on the meshes".into());
     }
-    let columns = 7;
+    let columns = 9;
     let rows = 1 + 2 * clips.len();
     let mut sheet = Image::new(columns * (W + 2), rows * (H + 2), [196, 199, 210]);
     // Standing as the shoes ask: heels pitch the feet and lift the figure.
@@ -384,6 +384,15 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
     };
     let still = render_model(rig, loaded, &at_rest, None);
     let renderer = Renderer::new(&still);
+    // The neck's close-ups without the hair over it, nor the arm held out toward the camera.
+    let bare: Vec<(Vec<Vec3>, Vec<Vec3>)> = at_rest
+        .iter()
+        .zip(&rig.surfaces)
+        .map(|(m, s)| if s.name.starts_with("hair") { (Vec::new(), Vec::new()) } else { m.clone() })
+        .collect();
+    let mut shorn = render_model(rig, loaded, &bare, None);
+    shorn.primitives.retain(|p| !p.mesh.positions.is_empty());
+    let neck_view = Renderer::new(&shorn);
     let (_, high) = bounds(at_rest.iter().flat_map(|m| m.0.iter().copied()));
     let whole = rest_frame(at_rest.iter().flat_map(|m| m.0.iter().copied()));
     let neck = rest[body::NECK];
@@ -392,14 +401,19 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
         (whole, 0.0), (whole, 35.0), (whole, 90.0), (whole, 180.0),
         ((vec3(-0.30, neck.y - 0.22, -0.2), vec3(0.30, high.y, 0.2)), 25.0),
         ((hand - vec3(0.12, 0.14, 0.14), hand + vec3(0.28, 0.14, 0.14)), 0.0),
+        // The neck from the side and from behind, where it joins the head: a neck too thick for
+        // the skull shows here first, as a lump behind the ear and a column up the back.
+        ((vec3(-0.2, neck.y - 0.16, -0.2), vec3(0.2, high.y, 0.2)), 90.0),
+        ((vec3(-0.2, neck.y - 0.16, -0.2), vec3(0.2, high.y, 0.2)), 145.0),
     ];
     for (column, ((l, h), yaw)) in close.into_iter().enumerate() {
-        sheet.blit(&renderer.picture(&look(l, h, yaw, W, H)), column * (W + 2), 0);
+        let by = if column >= 6 { &neck_view } else { &renderer };
+        sheet.blit(&by.picture(&look(l, h, yaw, W, H)), column * (W + 2), 0);
     }
     // The game's camera: high and far, the figure about 150 pixels tall, seen from above.
     let mut game = look(whole.0, whole.1, 20.0, 100, 160);
     game.pitch = 35.0;
-    sheet.blit(&renderer.picture(&game), 6 * (W + 2) + 10, 10);
+    sheet.blit(&renderer.picture(&game), 8 * (W + 2) + 10, 10);
     for (number, clip) in clips.iter().enumerate() {
         let frames = chosen_frames(clip);
         let poses: Vec<Pose> = frames.iter().map(|&f| forward(&rest, clip, f)).collect();
