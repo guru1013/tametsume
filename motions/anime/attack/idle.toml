@@ -21,18 +21,31 @@ blade = [-0.1, 0.45, 1.0]
 two_handed = true
 left_elbow = [-0.8, -0.6, -0.3]
 
-[poses.shift]
+# The feet stay planted; the body settles back onto the rear foot, then rocks forward onto the
+# front one, the free hip dropping and the shoulders tilting back over the standing leg.
+[poses.back]
 from = "stance"
-hips = [0.01, -0.11, 0.01]
-hips_turn = [24, 5, 0]
+crouch = 0.13
+weight_on = { foot = "right", share = 0.68 }
+hips_turn = [24, 4, 0]
 chest_turn = [-8, 3, 0]
+
+[poses.front]
+from = "stance"
+crouch = 0.12
+weight_on = { foot = "left", share = 0.66 }
+hips_turn = [20, 6, 0]
+chest_turn = [-5, 5, 0]
 
 [[keys]]
 t = 0.0
 pose = "stance"
 [[keys]]
-t = 1.5
-pose = "shift"
+t = 0.9
+pose = "back"
 [[keys]]
-t = 3.0
+t = 2.3
+pose = "front"
+[[keys]]
+t = 3.2
 pose = "stance"
