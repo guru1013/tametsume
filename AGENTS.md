@@ -84,7 +84,10 @@ it keeps creeping (`drift`).
   hit-stop into the poses.
 - An idle or hover is a `loop = true` motion: start and end on one pose, two to four seconds,
   a slow shift of the hips against the chest. Breath is added for you; a pose keyed once each
-  way is enough.
+  way is enough. A standing idle shifts its weight, it does not step: keep the feet where they
+  are and write `weight_on = { foot = "right", share = 0.68 }` on one key and the other foot on
+  the next, so the pelvis rocks over each foot and tilts (`motions/anime/attack/idle.toml`).
+  A foot lifted and set down again reads as fidgeting.
 - A guard reaches its pose in about 0.08 s and then barely moves. If the hands start far from it
   and `hand_jump` fires, ease with `out` or take a few frames more rather than `snap`.
 - A parry is a short strike that knocks the blow aside, not a held guard: set `windup = false`, put the

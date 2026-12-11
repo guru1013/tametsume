@@ -186,6 +186,24 @@ fn described(pose: &mut Pose, s: &PoseSpec) -> Result<(), String> {
         let out = if st.foot == Side::Left { -1.0 } else { 1.0 };
         pose.feet[i] += Vec3::new(st.side * out, st.up, -st.forward);
     }
+    if let Some(w) = s.weight_on {
+        if !(0.5..=1.0).contains(&w.share) {
+            return Err(format!("`weight_on` share = {} is the part of the body on that foot, 0.5 (even) to 1", w.share));
+        }
+        // How far off even: 0 even, 1 all on one foot.
+        let k = (w.share - 0.5) * 2.0;
+        let (stand, other) = if w.foot == Side::Left { (pose.feet[0], pose.feet[1]) } else { (pose.feet[1], pose.feet[0]) };
+        let mid = (stand + other) / 2.0;
+        // The pelvis travels most of the way over the standing foot, never past it.
+        let over = mid + (stand - mid) * (0.85 * k);
+        pose.hips.x = over.x;
+        pose.hips.z = over.z;
+        // The free hip drops (roll toward it) and the shoulders tilt back the other way, which
+        // keeps the head over the standing foot: about 7 and 5 degrees with all the weight on one.
+        let toward_free = if w.foot == Side::Left { 1.0 } else { -1.0 };
+        pose.hips_turn.z = 7.0 * k * toward_free;
+        pose.chest_turn.z = -12.0 * k * toward_free;
+    }
     Ok(())
 }
 

@@ -108,6 +108,12 @@ pub struct PoseSpec {
     /// metres between the ankles across and front to back, and which foot is in front. Sets
     /// both feet flat on the floor.
     pub stance: Option<Stance>,
+    /// Which foot carries the body, and how much of it: `{ foot = "left", share = 0.7 }`. The
+    /// feet stay where they are; the pelvis moves over that foot, drops on the free side and the
+    /// chest tilts back over the standing leg, as a body at rest shifts its weight. 0.5 is even,
+    /// 1 all of it. Sets the across and front-to-back of `hips` and the roll of `hips_turn` and
+    /// `chest_turn`.
+    pub weight_on: Option<WeightOn>,
     /// One foot moved from where the pose it comes from has it: `{ foot = "right", forward =
     /// 0.4, side = 0.1, up = 0 }`, metres. A step in, a step back (negative), a knee lifted.
     pub step: Option<Step>,
@@ -164,6 +170,13 @@ pub struct Stance {
 
 fn left() -> Side {
     Side::Left
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct WeightOn {
+    pub foot: Side,
+    pub share: f32,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug)]

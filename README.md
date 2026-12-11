@@ -137,7 +137,7 @@ Keys: `ease` (`smooth`, `out`, `in`, `snap`, `linear`), `follow` (overshoot afte
 A strike is usually wind-up `out` → hold → impact `in` → follow-through `snap` → zanshin → recover.
 A pose may describe what the body does instead of numbering every part: `crouch = 0.42` (a
 share of the leg), `face = 16`, `lean = 50`, `twist = -10`, `stance = { width, depth, front }`,
-`step = { foot = "left", forward = 0.62 }`, `reach = { hand = "right", toward = "forward",
+`step = { foot = "left", forward = 0.62 }`, `weight_on = { foot = "right", share = 0.7 }`, `reach = { hand = "right", toward = "forward",
 extend = 1.0 }`, `look = "forward_down"`. Directions take names (`right_elbow = "out_down"`),
 and a motion aimed at someone writes `target = [right, up, forward]` once, then reaches, looks
 and lands its hit `at = "target"`. The tool works out the hips, turns, feet and hands on the

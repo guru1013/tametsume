@@ -2683,3 +2683,34 @@ pose = "b"
     let spec: crate::spec::MotionSpec = toml::from_str(&held).unwrap();
     assert!(crate::compile::compile(&spec, &Skeleton::default(), None).is_err());
 }
+
+#[test]
+fn weight_shifted_onto_a_foot_moves_the_pelvis_over_it_and_leaves_the_feet() {
+    let text = r#"
+name = "shift"
+[poses.even]
+stance = { width = 0.36, depth = 0.2, front = "left" }
+[poses.left]
+from = "even"
+weight_on = { foot = "left", share = 0.75 }
+[[keys]]
+t = 0.0
+pose = "even"
+[[keys]]
+t = 1.0
+pose = "left"
+"#;
+    let spec: crate::spec::MotionSpec = toml::from_str(text).unwrap();
+    let even = crate::pose::resolve(&spec, "even").unwrap();
+    let left = crate::pose::resolve(&spec, "left").unwrap();
+    // The feet stay; the pelvis goes most of the way toward the left foot (half of k = 0.5).
+    assert_eq!(left.feet, even.feet);
+    let want = even.feet[0].x * 0.85 * 0.5;
+    assert!((left.hips.x - want).abs() < 1e-4, "{} {}", left.hips.x, want);
+    assert!(left.hips.x < -0.05);
+    // The free (right) hip drops and the shoulders tilt back over the standing leg.
+    assert!(left.hips_turn.z > 3.0 && left.chest_turn.z + left.hips_turn.z < -1.0, "{} {}", left.hips_turn, left.chest_turn);
+    let bad = text.replace("share = 0.75", "share = 0.3");
+    let spec: crate::spec::MotionSpec = toml::from_str(&bad).unwrap();
+    assert!(crate::pose::resolve(&spec, "left").is_err());
+}
