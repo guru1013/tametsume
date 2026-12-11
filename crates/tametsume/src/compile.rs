@@ -289,27 +289,51 @@ pub fn compile(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip>) 
 
 /// Frames where a part crosses more in one frame than the eye follows: in anime spacing these
 /// are drawn as smears, multiples or speed lines, which the game does. Each gives the part and
-/// where it was on the frame before and on this one, in `[right, up, forward]`.
+/// where it was on the frame before and on this one, in `[right, up, forward]`, and `base_from`
+/// and `base_to`, the other end of what sweeps (the hand for the weapon's tip, the elbow for a
+/// hand, the knee for a foot), so a sheet can be drawn between them. `blow` marks the part that
+/// lands a hit (`strike`), over the 0.3 s into it: drawn alone, it is the blow that reads.
 pub fn smears(clip: &Clip) -> serde_json::Value {
     use crate::skeleton::Bone;
+    use crate::spec::Strike;
     let out = |v: glam::Vec3| [v.x, v.y, -v.z];
+    let empty = clip.frames.first().is_some_and(|f| f.kind == crate::spec::Kind::Empty);
+    let hits: Vec<(usize, &str)> = clip
+        .hits
+        .iter()
+        .enumerate()
+        .map(|(n, &t)| {
+            let part = match clip.strike(n) {
+                Strike::Weapon if empty => "right_hand",
+                Strike::Weapon => "weapon_tip",
+                Strike::LeftHand => "left_hand",
+                Strike::RightHand => "right_hand",
+                Strike::LeftFoot => "left_foot",
+                Strike::RightFoot => "right_foot",
+            };
+            ((t * FPS as f32).round() as usize, part)
+        })
+        .collect();
+    let blow = |i: usize, part: &str| hits.iter().any(|&(h, p)| p == part && i <= h + 1 && i + FPS as usize * 3 / 10 >= h);
     let mut list = Vec::new();
     for i in 1..clip.frames.len() {
         let (a, b) = (&clip.frames[i - 1], &clip.frames[i]);
-        let mut parts: Vec<(&str, glam::Vec3, glam::Vec3)> = vec![
-            ("right_hand", a.position[Bone::RHand as usize], b.position[Bone::RHand as usize]),
-            ("left_hand", a.position[Bone::LHand as usize], b.position[Bone::LHand as usize]),
-            ("right_foot", a.position[Bone::RFoot as usize], b.position[Bone::RFoot as usize]),
-            ("left_foot", a.position[Bone::LFoot as usize], b.position[Bone::LFoot as usize]),
+        let at = |f: &crate::solve::Solved, bone: Bone| f.position[bone as usize];
+        let mut parts: Vec<(&str, glam::Vec3, glam::Vec3, glam::Vec3, glam::Vec3)> = vec![
+            ("right_hand", at(a, Bone::RHand), at(b, Bone::RHand), at(a, Bone::RLowerArm), at(b, Bone::RLowerArm)),
+            ("left_hand", at(a, Bone::LHand), at(b, Bone::LHand), at(a, Bone::LLowerArm), at(b, Bone::LLowerArm)),
+            ("right_foot", at(a, Bone::RFoot), at(b, Bone::RFoot), at(a, Bone::RLowerLeg), at(b, Bone::RLowerLeg)),
+            ("left_foot", at(a, Bone::LFoot), at(b, Bone::LFoot), at(a, Bone::LLowerLeg), at(b, Bone::LLowerLeg)),
         ];
         if a.kind != crate::spec::Kind::Empty {
-            parts.insert(0, ("weapon_tip", a.tip, b.tip));
+            parts.insert(0, ("weapon_tip", a.tip, b.tip, a.grip, b.grip));
         }
-        for (part, from, to) in parts {
+        for (part, from, to, base_from, base_to) in parts {
             // About a hand's length a frame at 60 fps: 6 m/s, past what reads as motion.
             if from.distance(to) > 0.1 {
                 list.push(serde_json::json!({
                     "t": i as f32 / FPS as f32, "frame": i, "part": part, "from": out(from), "to": out(to),
+                    "base_from": out(base_from), "base_to": out(base_to), "blow": blow(i, part),
                 }));
             }
         }

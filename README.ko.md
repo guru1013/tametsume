@@ -29,7 +29,7 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 - `[feel] stretch`: 빠르게 지나가는 프레임에서 팔(두 손 파지면 칼)을 길게 그린다. 검사는 늘이기 전 몸으로 하고, clip.json(`lengths`, `blade_lengths`)·.vrma·Godot 플레이어는 늘인 모양을 재생한다.
 - `[feel] squash`: 타격·착지 순간 몸통이 짧아지고 무릎이 더 굽었다가 튕겨 돌아온다. `[track] bounce`: 몸 스프링의 감쇠를 줄여 멈출 자리를 지나쳤다 돌아온다.
 - `[feel] arc`: 척추의 C자·역C자 휨을 검사가 허락하는 만큼 더 깊게 그린다.
-- clip.json `accents`: 타격과 착지마다 카메라 흔들림, 섬광, 히트스톱 뒤 머리카락·옷자락·칼집을 튕길 속도(`parts`, 각각 매달린 자리의 속도 반영). Godot 스크립트는 히트스톱을 포함한 재생 시간으로 동작: `clip_time(played)`(자세), `shake(played)`, `flash(played)`, `secondary_held(played)`(히트스톱 동안 스프링 본 정지; `godot/tametsume_springs.gd`가 멈춘 자리에 붙잡고 끝나면 튕겨 줌), `secondary_push(played)`(부위별 밀어내기). clip.json `smears`는 `godot/tametsume_smear.gd`가 그림: 칼이 지나간 면을 칼날 중간부터 끝까지 판으로, 두 프레임에 걸쳐 흐려지며 히트스톱 동안 유지; 맨손 타격은 주먹·발이 지나간 프레임을 잇는 줄기.
+- clip.json `accents`: 타격과 착지마다 카메라 흔들림, 섬광, 히트스톱 뒤 머리카락·옷자락·칼집을 튕길 속도(`parts`, 각각 매달린 자리의 속도 반영). Godot 스크립트는 히트스톱을 포함한 재생 시간으로 동작: `clip_time(played)`(자세), `shake(played)`, `flash(played)`, `secondary_held(played)`(히트스톱 동안 스프링 본 정지; `godot/tametsume_springs.gd`가 멈춘 자리에 붙잡고 끝나면 튕겨 줌), `secondary_push(played)`(부위별 밀어내기). clip.json `smears`는 `godot/tametsume_smear.gd`가 그림: 칼이 지나간 면을 칼날 중간부터 끝까지 판으로, 두 프레임에 걸쳐 흐려지며 히트스톱 동안 유지; 맨손 타격은 그 타격을 넣는 정강이·팔뚝이 무릎·팔꿈치에서 쓸고 간 면.
 - `[weapon]`: `sword`, `dual`, `hammer`, `staff`, `pistol`.
 - 칼은 타격 때 날이 앞서도록 손목을 돌린다. 어떤 손목으로도 안 되는 베기는 `flat_cut`으로 알려준다.
 - 손목과 팔뚝은 사람의 가동 범위를 넘지 않는다. 적은 `blade` 방향을 팔이 못 만들면 무기를 돌리고, 실제 방향을 보고서에 알려준다.

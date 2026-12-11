@@ -111,8 +111,9 @@ func blade_length(time: float) -> float:
 
 ## The clip's own time at `played`, held on each hit for its hit-stop (`accents[i].stop`).
 ## The smears to draw at clip time `time` (pose time: `clip_time(played)`, so a smear caught by
-## a hit-stop stays on screen through it): each `{part, frame, from, to, alpha}`, positions in the
-## character's space as `apply` poses it. A smear is drawn full on the frame it was made and
+## a hit-stop stays on screen through it): each `{part, frame, from, to, base_from, base_to,
+## blow, alpha}`, positions in the character's space as `apply` poses it (`base_*`, the other
+## end of what sweeps, and `blow`, whether it lands a hit, are missing in older clips). A smear is drawn full on the frame it was made and
 ## fades over the `linger` frames after.
 func smears_at(time: float, skel: Skeleton3D, linger: float = 2.0) -> Array:
 	var now := time * fps
@@ -121,12 +122,12 @@ func smears_at(time: float, skel: Skeleton3D, linger: float = 2.0) -> Array:
 	for s: Dictionary in smears:
 		var age: float = now - float(s["frame"])
 		if age < -0.5 or age > linger + 0.5: continue
-		var from := _vec(s["from"])
-		var to := _vec(s["to"])
-		if turned:
-			from = Vector3(-from.x, from.y, -from.z)
-			to = Vector3(-to.x, to.y, -to.z)
-		out.append({"part": s["part"], "frame": s["frame"], "from": from, "to": to, "alpha": clampf(1.0 - maxf(age, 0.0) / (linger + 1.0), 0.0, 1.0)})
+		var e := {"part": s["part"], "frame": s["frame"], "blow": s.get("blow", true), "alpha": clampf(1.0 - maxf(age, 0.0) / (linger + 1.0), 0.0, 1.0)}
+		for key in ["from", "to", "base_from", "base_to"]:
+			if not s.has(key): continue
+			var v := _vec(s[key])
+			e[key] = Vector3(-v.x, v.y, -v.z) if turned else v
+		out.append(e)
 	return out
 
 
