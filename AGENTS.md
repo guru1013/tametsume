@@ -336,7 +336,10 @@ does not know which clip is yours compare it with the motion it replaces.
 
 `tametsume other.clip.json` runs the joint-limit check and the whole report on any clip in this
 format (`--length` and `--handle` say what it holds if the file does not), which is how to test a
-new check against motion made by professionals before believing it. `ual:sword_a`, `ual:sword_b`
+new check against motion made by professionals before believing it. A clip.json this tool wrote keeps
+whether the motion winds up, floats, and which frames are in the air, so a clip judged again is
+judged as it was compiled; for a file that does not say (older ones, other tools), the output's
+`assumed` lists what was taken instead (a wind-up, the floor, no float, no tsume). `ual:sword_a`, `ual:sword_b`
 and `ual:sword_c` name three built-in CC0 mocap sword cuts.
 
 `tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a
