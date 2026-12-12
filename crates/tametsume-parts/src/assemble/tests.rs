@@ -1468,3 +1468,134 @@ fn the_native_file_keeps_the_shoulder_full_where_the_vrm_folds_it() {
     eprintln!("arm root across: native {full:.3} m, vrm {folded:.3} m");
     assert!(full > folded * 1.05, "native {full:.3} m, vrm {folded:.3} m");
 }
+
+#[test]
+#[ignore = "prints how far the clips roll each arm part: ASSEMBLE_CLIPS=dir"]
+fn arm_rolls() {
+    let rig = build_rig(&spec("standard")).unwrap();
+    let rest = rig.joints;
+    let roll = |q: Quat, axis: Vec3| {
+        let along = Vec3::new(q.x, q.y, q.z).dot(axis);
+        (2.0 * along.atan2(q.w)).to_degrees().abs().min(360.0 - (2.0 * along.atan2(q.w)).to_degrees().abs())
+    };
+    for entry in std::fs::read_dir(std::env::var("ASSEMBLE_CLIPS").unwrap()).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.to_string_lossy().ends_with(".clip.json") {
+            continue;
+        }
+        let Ok(clip) = Clip::parse(&std::fs::read_to_string(&path).unwrap()) else { continue };
+        let mut most = [0.0f32; 4];
+        for r in &clip.rotations {
+            for (k, (s, u, l, h)) in [(body::L_SHOULDER, body::L_UPPER_ARM, body::L_LOWER_ARM, body::L_HAND), (body::R_SHOULDER, body::R_UPPER_ARM, body::R_LOWER_ARM, body::R_HAND)].into_iter().enumerate() {
+                let up = (rest[l] - rest[u]).normalize();
+                let fore = (rest[h] - rest[l]).normalize();
+                most[k * 2] = most[k * 2].max(roll(r[s].inverse() * r[u], up));
+                most[k * 2 + 1] = most[k * 2 + 1].max(roll(r[u].inverse() * r[h], fore));
+            }
+        }
+        eprintln!("{:40} upper L {:5.0} fore L {:5.0} | upper R {:5.0} fore R {:5.0}", path.file_name().unwrap().to_string_lossy(), most[0], most[1], most[2], most[3]);
+    }
+}
+
+/// A level left arm rolled about its length: the upper arm `upper` degrees, the forearm half way
+/// to the hand and the hand `hand` degrees past the upper arm, as the motion tool shares a roll.
+fn rolled_arm(l: &vrm::Loaded, upper: f32, hand: f32) -> Clip {
+    let rest = l.rest().unwrap();
+    let axis = (rest[body::L_LOWER_ARM] - rest[body::L_UPPER_ARM]).normalize();
+    let q = |a: f32| Quat::from_axis_angle(axis, a.to_radians());
+    let mut turns = vec![(body::L_UPPER_ARM, q(upper)), (body::L_LOWER_ARM, q(upper + hand * 0.5)), (body::L_HAND, q(upper + hand))];
+    turns.extend((0..15).map(|i| (body::BODY + i, q(upper + hand))));
+    clip_of(l, &[&[], &turns[..]])
+}
+
+/// The narrowest width, metres, of the posed left arm's skin across its length, over the
+/// vertices whose rest place lies between `from` and `to` along the arm from the shoulder joint.
+fn arm_width(l: &vrm::Loaded, clip: &Clip, from: f32, to: f32) -> f32 {
+    let rest = l.rest().unwrap();
+    let pose = forward(&rest, clip, 1);
+    let body = l.mesh("body").unwrap();
+    let axis = (rest[body::L_HAND] - rest[body::L_UPPER_ARM]).normalize();
+    let mut extent = [(f32::MAX, f32::MIN); 12];
+    for i in 0..body.positions.len() {
+        let r = body.positions[i] - rest[body::L_UPPER_ARM];
+        let along = r.dot(axis);
+        if !(from..to).contains(&along) || (r - axis * along).length() > 0.07 {
+            continue;
+        }
+        let p = super::pose::skin_vertex(&rest, &pose, body.joints[i], body.weights[i], body.positions[i], body.normals[i]).0;
+        let off = p - pose.position[body::L_UPPER_ARM];
+        for (k, e) in extent.iter_mut().enumerate() {
+            let a = k as f32 * std::f32::consts::PI / 12.0;
+            let d = Vec3::Y * a.cos() + Vec3::Z * a.sin();
+            let v = off.dot(d);
+            *e = (e.0.min(v), e.1.max(v));
+        }
+    }
+    extent.iter().map(|e| e.1 - e.0).fold(f32::MAX, f32::min)
+}
+
+#[test]
+fn the_native_file_rolls_the_arms_without_wringing_them() {
+    let rig = build_rig(&spec("standard")).unwrap();
+    let vrm_loaded = through_file(&rig, "roll_vrm");
+    let clip = rolled_arm(&vrm_loaded, 90.0, 100.0);
+    let path = scratch("roll").join("model.glb");
+    std::fs::write(&path, vrm::write_native(&rig, std::slice::from_ref(&clip)).unwrap()).unwrap();
+    let native = vrm::read(&path).unwrap();
+    let rest = vrm_loaded.rest().unwrap();
+    let (upper, fore) = (rest[body::L_UPPER_ARM].distance(rest[body::L_LOWER_ARM]), rest[body::L_LOWER_ARM].distance(rest[body::L_HAND]));
+    // The arm's root, the elbow and the wrist each keep their rest width, nearer it than the VRM's.
+    for (name, from, to) in [("root", 0.02, 0.06), ("elbow", upper - 0.02, upper + 0.02), ("forearm", upper + fore - 0.05, upper + fore - 0.01), ("wrist", upper + fore - 0.01, upper + fore + 0.015)] {
+        let still = rolled_arm(&vrm_loaded, 0.0, 0.0);
+        let at_rest = arm_width(&vrm_loaded, &still, from, to);
+        let (wrung, kept) = (arm_width(&vrm_loaded, &clip, from, to), arm_width(&native, &clip, from, to));
+        eprintln!("{name}: rest {at_rest:.3} m, vrm {wrung:.3} m, native {kept:.3} m");
+        // Along the forearm, a blend between two thirds of the roll narrows it a little.
+        let closer = (kept - at_rest).abs() <= (wrung - at_rest).abs() + 0.001;
+        assert!(kept > at_rest * 0.94 && (name == "forearm" || closer), "{name}: rest {at_rest:.3} m, vrm {wrung:.3} m, native {kept:.3} m");
+    }
+}
+
+#[test]
+#[ignore = "writes pictures of the helpers at work, .vrm against .glb: ASSEMBLE_OUT=dir"]
+fn helpers_look() {
+    let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let rig = build_rig(&spec("standard")).unwrap();
+    let vrm_loaded = through_file(&rig, "look_vrm");
+    let rest = vrm_loaded.rest().unwrap();
+    // Both arms reaching forward and up, as a two-handed overhead guard does, and rolled.
+    let reach = |side: f32, lift: f32| {
+        let s = if side > 0.0 { [body::L_SHOULDER, body::L_UPPER_ARM, body::L_LOWER_ARM, body::L_HAND] } else { [body::R_SHOULDER, body::R_UPPER_ARM, body::R_LOWER_ARM, body::R_HAND] };
+        let arm = (rest[s[2]] - rest[s[1]]).normalize();
+        let forward = Quat::from_rotation_arc(arm, vec3(0.0, lift.sin(), lift.cos()).normalize());
+        let rolled = forward * Quat::from_axis_angle(arm, (side * 70.0f32).to_radians());
+        let hand = forward * Quat::from_axis_angle(arm, (side * 150.0f32).to_radians());
+        let mut t = vec![(s[0], Quat::from_axis_angle(Vec3::Y, side * 0.25)), (s[1], rolled), (s[2], forward * Quat::from_axis_angle(arm, (side * 110.0f32).to_radians())), (s[3], hand)];
+        let first = body::BODY + if side > 0.0 { 0 } else { 15 };
+        t.extend((first..first + 15).map(|i| (i, hand)));
+        t
+    };
+    let mut turns = reach(1.0, 0.9);
+    turns.extend(reach(-1.0, 0.9));
+    let clips = [("rolled", rolled_arm(&vrm_loaded, 90.0, 120.0)), ("reach", clip_of(&vrm_loaded, &[&[], &turns[..]]))];
+    for (name, clip) in &clips {
+        let path = out.join(format!("{name}.glb"));
+        std::fs::write(&path, vrm::write_native(&rig, std::slice::from_ref(clip)).unwrap()).unwrap();
+        let native = vrm::read(&path).unwrap();
+        let pose = forward(&rest, clip, 1);
+        let neck = pose.position[body::NECK];
+        let focus = if *name == "rolled" {
+            let a = pose.position[body::L_UPPER_ARM];
+            (a - vec3(0.05, 0.15, 0.2), a + vec3(0.5, 0.15, 0.2))
+        } else {
+            (vec3(-0.45, neck.y - 0.45, -0.4), vec3(0.45, neck.y + 0.35, 0.6))
+        };
+        for yaw in [0.0, 150.0, 210.0] {
+            for (file, l) in [("vrm", &vrm_loaded), ("glb", &native)] {
+                let image = pose::detail(&rig, l, clip, 1, focus, yaw, 460, 480).unwrap();
+                std::fs::write(out.join(format!("{name}_{yaw:.0}_{file}.png")), image.png().unwrap()).unwrap();
+            }
+        }
+    }
+}

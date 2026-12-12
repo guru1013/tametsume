@@ -281,7 +281,8 @@ report of what is wrong, and an MCP server (`mcp`) for agents.
   ranged values, fitted to the body that wears them, and `assemble` dresses a character with
   them, checks the dressed character as a whole, and writes one VRM. [CONTRACT.md](crates/tametsume-parts/CONTRACT.md) says what
   every part harness must have. Its native output is a `.glb` with helper bones beyond the
-  humanoid ones (the deltoids keep a raised shoulder full) and each `--clip` baked into it as a
+  humanoid ones (the deltoids keep a raised shoulder full, the shoulder
+  blades slide with the arm, and roll bones spread a twisted arm's skin along it) and each `--clip` baked into it as a
   glTF animation of every bone; the `.vrm` beside it is the same model for VRM tools, without
   the helpers. `assemble ... --clip move.clip.json --video` also plays the
   clip on the dressed character as an mp4 (compile the clip with `--skeleton` set to the

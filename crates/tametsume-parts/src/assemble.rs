@@ -55,7 +55,9 @@ parts = [\"scarf.toml\"]    # optional part files; each is built on this body
 `assemble --check model.vrm [--clip a.clip.json]...` judges a file already written.
 
 Writes <name>.glb, the native file: the model with helper bones beyond the humanoid ones (the
-deltoids, which turn half as far as the upper arm and keep a raised shoulder full) and every
+deltoids, which keep a raised shoulder full; the shoulder blades, which slide with the arm; and
+roll bones along each arm, which spread a twist from shoulder to elbow and elbow to wrist instead
+of wringing the skin at one joint) and every
 --clip baked as a glTF animation of every bone, helpers included, for a game to play back as it
 is. <name>.vrm is the same model for VRM tools, without the helpers (a .vrma can move only
 humanoid bones). Also <name>.report.json

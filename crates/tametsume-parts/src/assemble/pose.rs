@@ -102,7 +102,7 @@ pub fn skin_vertex(rest: &[Vec3; COUNT], pose: &Pose, joints: [usize; 4], weight
             b if b < COUNT => (rest[b], pose.position[b], pose.rotation[b]),
             b if b < COUNT + body::HELPERS.len() => {
                 let h = &body::HELPERS[b - COUNT];
-                (rest[h.child], pose.position[h.child], body::helper_turn(h, &pose.rotation))
+                (rest[h.joint], pose.position[h.joint], body::helper_turn(h, rest, &pose.rotation))
             }
             _ => continue,
         };

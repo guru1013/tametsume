@@ -477,60 +477,170 @@ mod tests {
 // ---- Helper bones of the native file -----------------------------------------------------------
 
 /// A bone beyond the humanoid skeleton that the native `.glb` carries and its animations drive.
-/// It sits at `child`'s joint and turns `share` of the way from `parent`'s turn to `child`'s,
-/// baked into every frame when the file is written: the game only plays it back.
+/// It is a child of `parent`, sits at `joint`'s joint and turns by its `rule`, baked into every
+/// frame when the file is written: the game only plays it back.
 pub struct Helper {
     pub name: &'static str,
     pub parent: usize,
-    pub child: usize,
-    pub share: f32,
-    /// How far from the joint, metres, the skin is handed to it.
-    pub reach: f32,
+    pub joint: usize,
+    pub rule: Rule,
 }
 
-/// The deltoids: the skin over the shoulder's cap turns half as far as the upper arm, so a raised
+pub enum Rule {
+    /// `share` of the way from the parent's turn to `toward`'s swing (its turn less its roll
+    /// about its own length): skin that follows a limb part of the way.
+    Follow { toward: usize, share: f32 },
+    /// `joint`'s swing from the parent, rolled `phase` of the way to `end`'s roll about `joint`'s
+    /// length: the roll of a limb spread along it, as a real forearm's two bones spread it,
+    /// instead of wringing the skin at one end.
+    Roll { end: usize, phase: f32 },
+}
+
+const fn follow(name: &'static str, parent: usize, joint: usize, toward: usize, share: f32) -> Helper {
+    Helper { name, parent, joint, rule: Rule::Follow { toward, share } }
+}
+
+const fn roll(name: &'static str, parent: usize, joint: usize, end: usize, phase: f32) -> Helper {
+    Helper { name, parent, joint, rule: Rule::Roll { end, phase } }
+}
+
+/// The deltoids: the skin over the shoulder's cap swings half as far as the upper arm, so a raised
 /// arm keeps the cap's volume instead of folding to a thin neck between the collarbone and the arm,
-/// as linear blend skinning does with no bone between them.
-pub const HELPERS: [Helper; 2] = [
-    Helper { name: "J_Adj_L_Deltoid", parent: L_SHOULDER, child: L_UPPER_ARM, share: 0.5, reach: 0.13 },
-    Helper { name: "J_Adj_R_Deltoid", parent: R_SHOULDER, child: R_UPPER_ARM, share: 0.5, reach: 0.13 },
+/// as linear blend skinning does with no bone between them. The shoulder blades: the skin over
+/// them follows the collarbone and a quarter of the arm's swing, sliding round the ribs when the
+/// arm reaches forward and turning up when it rises. The arms' rolls: the upper arm's skin rolls
+/// from none at the shoulder to all of it at the elbow, the forearm's from none at the elbow to
+/// the hand's at the wrist.
+pub const HELPERS: [Helper; 18] = [
+    follow("J_Adj_L_Deltoid", L_SHOULDER, L_UPPER_ARM, L_UPPER_ARM, 0.5),
+    follow("J_Adj_R_Deltoid", R_SHOULDER, R_UPPER_ARM, R_UPPER_ARM, 0.5),
+    follow("J_Adj_L_Scapula", L_SHOULDER, L_SHOULDER, L_UPPER_ARM, SCAPULA_SHARE),
+    follow("J_Adj_R_Scapula", R_SHOULDER, R_SHOULDER, R_UPPER_ARM, SCAPULA_SHARE),
+    roll("J_Adj_L_UpperArmTwist0", L_SHOULDER, L_UPPER_ARM, L_UPPER_ARM, 0.0),
+    roll("J_Adj_L_UpperArmTwist1", L_SHOULDER, L_UPPER_ARM, L_UPPER_ARM, 1.0 / 3.0),
+    roll("J_Adj_L_UpperArmTwist2", L_SHOULDER, L_UPPER_ARM, L_UPPER_ARM, 2.0 / 3.0),
+    roll("J_Adj_R_UpperArmTwist0", R_SHOULDER, R_UPPER_ARM, R_UPPER_ARM, 0.0),
+    roll("J_Adj_R_UpperArmTwist1", R_SHOULDER, R_UPPER_ARM, R_UPPER_ARM, 1.0 / 3.0),
+    roll("J_Adj_R_UpperArmTwist2", R_SHOULDER, R_UPPER_ARM, R_UPPER_ARM, 2.0 / 3.0),
+    roll("J_Adj_L_ForeArmTwist0", L_UPPER_ARM, L_LOWER_ARM, L_HAND, 0.0),
+    roll("J_Adj_L_ForeArmTwist1", L_UPPER_ARM, L_LOWER_ARM, L_HAND, 1.0 / 3.0),
+    roll("J_Adj_L_ForeArmTwist2", L_UPPER_ARM, L_LOWER_ARM, L_HAND, 2.0 / 3.0),
+    roll("J_Adj_L_ForeArmTwist3", L_UPPER_ARM, L_LOWER_ARM, L_HAND, 1.0),
+    roll("J_Adj_R_ForeArmTwist0", R_UPPER_ARM, R_LOWER_ARM, R_HAND, 0.0),
+    roll("J_Adj_R_ForeArmTwist1", R_UPPER_ARM, R_LOWER_ARM, R_HAND, 1.0 / 3.0),
+    roll("J_Adj_R_ForeArmTwist2", R_UPPER_ARM, R_LOWER_ARM, R_HAND, 2.0 / 3.0),
+    roll("J_Adj_R_ForeArmTwist3", R_UPPER_ARM, R_LOWER_ARM, R_HAND, 1.0),
 ];
 
-/// A helper's turn in a frame, from the world turns of the humanoid bones.
-pub fn helper_turn(h: &Helper, rotation: &[Quat; COUNT]) -> Quat {
-    rotation[h.parent].slerp(rotation[h.child], h.share)
+/// How much of the arm's swing the skin over the shoulder blade takes, past the collarbone's.
+const SCAPULA_SHARE: f32 = 0.25;
+/// How far from the shoulder joint, metres, the deltoid takes skin.
+const DELTOID_REACH: f32 = 0.13;
+
+/// The part of `q` that turns about `axis`, and the rest: `q = swing * twist`.
+fn swing_twist(q: Quat, axis: Vec3) -> (Quat, Quat) {
+    let along = Vec3::new(q.x, q.y, q.z).dot(axis) * axis;
+    let twist = Quat::from_xyzw(along.x, along.y, along.z, q.w);
+    let twist = if twist.length_squared() < 1e-12 { Quat::IDENTITY } else { twist.normalize() };
+    ((q * twist.inverse()).normalize(), twist)
 }
 
-/// Weights for the native file: where a vertex near a helper's joint is shared between the side
-/// before the joint (the helper's parent and the trunk) and the bone after it, the shared part
-/// goes to the helper. `first_helper` is the helper's first index among the skin's joints; the
-/// result keeps the four largest, summing to one.
+/// The rest direction of a limb part: from its joint to the next one along the arm.
+fn length_of(rest: &[Vec3; COUNT], bone: usize) -> Vec3 {
+    (rest[bone + 1] - rest[bone]).normalize()
+}
+
+/// A helper's turn in a frame, from the world turns of the humanoid bones.
+pub fn helper_turn(h: &Helper, rest: &[Vec3; COUNT], rotation: &[Quat; COUNT]) -> Quat {
+    let from = rotation[h.parent];
+    match h.rule {
+        Rule::Follow { toward, share } => {
+            let (swing, _) = swing_twist(from.inverse() * rotation[toward], length_of(rest, toward));
+            (from * Quat::IDENTITY.slerp(swing, share)).normalize()
+        }
+        Rule::Roll { end, phase } => {
+            let axis = length_of(rest, h.joint);
+            let (swing, _) = swing_twist(from.inverse() * rotation[h.joint], axis);
+            let base = from * swing;
+            let (_, twist) = swing_twist(base.inverse() * rotation[end], axis);
+            (base * Quat::IDENTITY.slerp(twist, phase)).normalize()
+        }
+    }
+}
+
+/// Weights for the native file. Where a vertex near the shoulder is shared between the trunk's
+/// side and the upper arm, the shared part goes to the deltoid; the collarbone's share of the
+/// back goes to the shoulder blade; each arm part's own weight is spread over its roll helpers by
+/// how far along the part the vertex lies. `first_helper` is the helpers' first index among the
+/// skin's joints; the result keeps the four largest, summing to one.
 pub fn helper_weights(rest: &[Vec3; COUNT], p: Vec3, joints: [u8; 4], weights: [f32; 4], first_helper: usize) -> ([u8; 4], [f32; 4]) {
     let mut row: Vec<(usize, f32)> = joints.iter().zip(weights).filter(|e| e.1 > 0.0).map(|(&j, w)| (j as usize, w)).collect();
-    for (k, h) in HELPERS.iter().enumerate() {
-        let d = p.distance(rest[h.child]);
-        if d >= h.reach {
-            continue;
-        }
-        // Over the cap and the arm's root only: inward of the joint the chest is the trunk's.
-        let outward = smooth(rest[h.child].x.abs() - 0.06, rest[h.child].x.abs() - 0.02, p.x.abs());
-        let near = smooth(h.reach, h.reach * 0.5, d) * outward;
-        let before = |b: usize| b == h.parent || b == UPPER_CHEST || b == CHEST;
-        let a: f32 = row.iter().filter(|e| before(e.0)).map(|e| e.1).sum();
-        let b: f32 = row.iter().filter(|e| e.0 == h.child).map(|e| e.1).sum();
-        let shared = 2.0 * a.min(b) * near;
-        if shared <= 1e-4 {
-            continue;
-        }
-        for e in &mut row {
-            if before(e.0) {
-                e.1 *= 1.0 - shared * 0.5 / a;
-            } else if e.0 == h.child {
-                e.1 *= 1.0 - shared * 0.5 / b;
+    let index = |name: &str| first_helper + HELPERS.iter().position(|h| h.name == name).unwrap();
+    for side in ["L", "R"] {
+        let (shoulder, upper) = if side == "L" { (L_SHOULDER, L_UPPER_ARM) } else { (R_SHOULDER, R_UPPER_ARM) };
+        // The deltoid: over the cap and the arm's root only; inward of the joint the chest is the trunk's.
+        let d = p.distance(rest[upper]);
+        if d < DELTOID_REACH {
+            let outward = smooth(rest[upper].x.abs() - 0.06, rest[upper].x.abs() - 0.02, p.x.abs());
+            let near = smooth(DELTOID_REACH, DELTOID_REACH * 0.5, d) * outward;
+            let before = |b: usize| b == shoulder || b == UPPER_CHEST || b == CHEST;
+            let a: f32 = row.iter().filter(|e| before(e.0)).map(|e| e.1).sum();
+            let b: f32 = row.iter().filter(|e| e.0 == upper).map(|e| e.1).sum();
+            let shared = 2.0 * a.min(b) * near;
+            if shared > 1e-4 {
+                for e in &mut row {
+                    if before(e.0) {
+                        e.1 *= 1.0 - shared * 0.5 / a;
+                    } else if e.0 == upper {
+                        e.1 *= 1.0 - shared * 0.5 / b;
+                    }
+                }
+                row.push((index(&format!("J_Adj_{side}_Deltoid")), shared));
             }
         }
-        row.push((first_helper + k, shared));
+        // The shoulder blade: the collarbone's share of the skin behind the shoulder.
+        let back = smooth(rest[shoulder].z - 0.01, rest[shoulder].z - 0.04, p.z);
+        if back > 0.0 {
+            let blade = index(&format!("J_Adj_{side}_Scapula"));
+            let mut moved = 0.0;
+            for e in &mut row {
+                if e.0 == shoulder {
+                    moved += e.1 * back;
+                    e.1 *= 1.0 - back;
+                }
+            }
+            if moved > 1e-4 {
+                row.push((blade, moved));
+            }
+        }
+        // The rolls: each part's weight spread between the helpers at the phases either side of
+        // where along it the vertex lies; the upper arm itself is phase 1.
+        // Thirds keep a blend between two neighbours from narrowing a rolled arm by more than a few
+        // per cent.
+        for (bone, names) in [(upper, ["UpperArmTwist0", "UpperArmTwist1", "UpperArmTwist2", ""]), (upper + 1, ["ForeArmTwist0", "ForeArmTwist1", "ForeArmTwist2", "ForeArmTwist3"])] {
+            let (a, b) = (rest[bone], rest[bone + 1]);
+            let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+            let slots: Vec<usize> = names.iter().map(|n| if n.is_empty() { bone } else { index(&format!("J_Adj_{side}_{n}")) }).collect();
+            let k = ((t * 3.0) as usize).min(2);
+            let f = t * 3.0 - k as f32;
+            let w: f32 = row.iter().filter(|e| e.0 == bone).map(|e| e.1).sum();
+            if w <= 0.0 {
+                continue;
+            }
+            row.retain(|e| e.0 != bone);
+            row.push((slots[k], w * (1.0 - f)));
+            row.push((slots[k + 1], w * f));
+        }
     }
+    // The same bone may now appear twice.
+    let mut merged: Vec<(usize, f32)> = Vec::new();
+    for (b, w) in row {
+        match merged.iter_mut().find(|e| e.0 == b) {
+            Some(e) => e.1 += w,
+            None => merged.push((b, w)),
+        }
+    }
+    let mut row = merged;
     row.sort_by(|x, y| y.1.total_cmp(&x.1));
     row.truncate(4);
     let total: f32 = row.iter().map(|e| e.1).sum::<f32>().max(1e-6);
