@@ -324,7 +324,10 @@ judge the record: `tametsume record.clip.json`. Each warning comes with what was
 (`record.at_issues`); compare it with the same clip judged alone before blaming the clip. Give the
 recorder the held prop and say when each hand holds and lets go (`rec.prop`, `rec.hold`,
 `rec.release`): the record then follows the hands on the prop as drawn, through blends and
-cancels, not as the clip meant them. Godot
+cancels, not as the clip meant them. `record.support` says which feet carry the body tick by tick (both, left,
+right, none, and whether the game called it air), and each entry of `record.at_issues` which
+carried at that moment: a normal change of support foot is not a fault, a warning in a tick
+where neither carries and the game did not say air usually is. Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
 
