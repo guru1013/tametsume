@@ -9,6 +9,8 @@ extends RefCounted
 ##     var rec := TametsumeRecord.new($Model/Skeleton3D, self)
 ##     rec.watch($Model/AnimationPlayer)        # or call rec.layer(...) for what an AnimationTree draws
 ##     rec.prop($Model/Skeleton3D/Hand/Sword)   # the held prop, measured from its own mesh
+##     rec.node("shield", $IceShield)           # anything else the player sees move: effects, a book
+##     rec.face($Model/Face)                    # the blend shapes of the face mesh
 ##     # every 60 Hz tick, after the animation, the IK and the springs have run:
 ##     rec.request("combo_1")                   # each animation the game asks for, in order
 ##     rec.event("hit")                         # hit, stop, air, land, release, ...
@@ -64,6 +66,10 @@ var _prop: Node3D
 var _prop_ends: Array = []
 var _prop_range := Vector2(NAN, NAN)
 var _prop_rows: Array = []
+var _nodes := {}
+var _node_rows := {}
+var _faces: Array[MeshInstance3D] = []
+var _face_rows := {}
 
 
 ## `root` is the node the game moves and turns: its place and yaw are recorded apart from the
@@ -118,6 +124,24 @@ func hold(hand: String, within := 0.1) -> void:
 ## From this tick the hand is free on purpose.
 func release(hand: String) -> void:
 	_events.append("release:" + hand)
+
+
+## Another thing the player sees move, recorded each tick as `[x, y, z, fx, fy, fz, ux, uy, uz,
+## shown]` in the world (its front -Z and top +Y, and 1 while visible): an effect's centre and
+## tilt, a shield, a spellbook, a projectile.
+func node(label: String, what: Node3D) -> void:
+	_nodes[label] = what
+	if not _node_rows.has(label):
+		# Ticks before it was named, as not shown.
+		var empty := []
+		for i in _rotations.size():
+			empty.append([0, 0, 0, 0, 0, -1, 0, 1, 0, 0])
+		_node_rows[label] = empty
+
+
+## A mesh whose blend shapes make the face: every shape's weight is recorded each tick.
+func face(mesh: MeshInstance3D) -> void:
+	_faces.append(mesh)
 
 
 ## An animation the game asked for in this tick, whether or not it is drawn.
@@ -176,6 +200,32 @@ func capture(game_time: float) -> void:
 		var a: Vector3 = _prop.global_transform * _prop_ends[0]
 		var b: Vector3 = _prop.global_transform * _prop_ends[1]
 		_prop_rows.append([a.x, a.y - floor_y, a.z, b.x, b.y - floor_y, b.z])
+	for label in _nodes:
+		var n: Node3D = _nodes[label]
+		var at := [0, 0, 0, 0, 0, -1, 0, 1, 0, 0]
+		if is_instance_valid(n) and n.is_inside_tree():
+			var g := n.global_transform
+			var f := -g.basis.z.normalized()
+			var u := g.basis.y.normalized()
+			at = [g.origin.x, g.origin.y - floor_y, g.origin.z, f.x, f.y, f.z, u.x, u.y, u.z, 1 if n.is_visible_in_tree() else 0]
+		_node_rows[label].append(at)
+	# The face: each shape's weight this tick, the strongest where meshes share a name.
+	var tick := _rotations.size() - 1
+	var now := {}
+	for m in _faces:
+		if m.mesh == null:
+			continue
+		for k in m.get_blend_shape_count():
+			var shape := String(m.mesh.get_blend_shape_name(k))
+			now[shape] = maxf(now.get(shape, 0.0), m.get_blend_shape_value(k))
+	for shape in now:
+		if not _face_rows.has(shape) and now[shape] != 0.0:
+			var zeros := []
+			zeros.resize(tick)
+			zeros.fill(0.0)
+			_face_rows[shape] = zeros
+	for shape in _face_rows:
+		_face_rows[shape].append(now.get(shape, 0.0))
 	_requests.clear()
 	_layers.clear()
 	_events.clear()
@@ -193,6 +243,10 @@ func save(path: String) -> Error:
 		record["soles"] = _sole_rows
 	if not _prop_rows.is_empty():
 		record["prop"] = _prop_rows
+	if not _node_rows.is_empty():
+		record["nodes"] = _node_rows
+	if not _face_rows.is_empty():
+		record["face"] = _face_rows
 	var data := {"format": "tametsume-clip-1", "name": name, "kind": kind, "fps": 60, "hits": [],
 		"bones": _names, "rotations": _rotations, "hips": _hips, "skeleton": skeleton, "record": record}
 	if not weapon.is_empty():

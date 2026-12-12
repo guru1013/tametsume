@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct Record {
     /// Per tick, the character node's place in the world and its turn about the vertical,
     /// degrees, for a model facing -Z: `[x, y, z, yaw]`. Absent: the clip is in the model's
@@ -34,6 +34,13 @@ pub struct Record {
     /// `[ax, ay, az, bx, by, bz]`, taken from its own mesh.
     #[serde(default)]
     pub prop: Vec<[f32; 6]>,
+    /// Per named thing the player sees move (an effect, a shield, a book), per tick:
+    /// `[x, y, z, fx, fy, fz, ux, uy, uz, shown]` in the world.
+    #[serde(default)]
+    pub nodes: std::collections::BTreeMap<String, Vec<[f32; 10]>>,
+    /// Per blend shape of the face, its weight per tick.
+    #[serde(default)]
+    pub face: std::collections::BTreeMap<String, Vec<f32>>,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -395,6 +402,34 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
         }
     }
 
+    // Each named thing: how long it was shown and its largest move in one tick, with what was
+    // on screen then (a shield that leaps when the clip under it changes).
+    let node_summary: serde_json::Map<String, Value> = record
+        .nodes
+        .iter()
+        .map(|(k, rows)| {
+            let shown = rows.iter().filter(|r| r[9] > 0.5).count();
+            let jump = rows
+                .windows(2)
+                .enumerate()
+                .filter(|(_, w)| w[0][9] > 0.5 && w[1][9] > 0.5)
+                .map(|(i, w)| (i + 1, Vec3::new(w[1][0], w[1][1], w[1][2]).distance(Vec3::new(w[0][0], w[0][1], w[0][2]))))
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            (k.clone(), json!({ "shown_ticks": shown, "largest_tick_move": jump.map(|(i, d)| json!({ "tick": i, "cm": (d * 1000.0).round() / 10.0 })) }))
+        })
+        .collect();
+    // Each face shape: its strongest weight and its largest change in one tick (a face that
+    // snaps to an expression instead of reaching it).
+    let face_summary: serde_json::Map<String, Value> = record
+        .face
+        .iter()
+        .map(|(k, w)| {
+            let peak = w.iter().copied().fold(0.0f32, f32::max);
+            let snap = w.windows(2).enumerate().map(|(i, p)| (i + 1, (p[1] - p[0]).abs())).max_by(|a, b| a.1.total_cmp(&b.1));
+            (k.clone(), json!({ "peak": (peak * 100.0).round() / 100.0, "largest_tick_change": snap.map(|(i, d)| json!({ "tick": i, "by": (d * 100.0).round() / 100.0 })) }))
+        })
+        .collect();
+
     // What was on screen at each issue.
     let shown = |i: usize| -> Value {
         let Some(t) = record.ticks.get(i) else { return Value::Null };
@@ -419,7 +454,27 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
         let blending = t.layers.iter().filter(|l| l.weight > 0.005 && l.weight < 0.995).count() > 0;
         // Asked for something this tick that is not what was drawn.
         let hidden: Vec<&String> = t.requests.iter().filter(|r| !t.layers.iter().any(|l| &l.clip == *r)).collect();
-        json!({ "tick": i, "game_t": t.t, "shown": layers, "blending": blending, "requests": t.requests, "not_shown": hidden, "events": t.events, "support": support_at(i) })
+        let mut v = json!({ "tick": i, "game_t": t.t, "shown": layers, "blending": blending, "requests": t.requests, "not_shown": hidden, "events": t.events, "support": support_at(i) });
+        let face: serde_json::Map<String, Value> =
+            record.face.iter().filter_map(|(k, w)| w.get(i).filter(|w| **w > 0.1).map(|w| (k.clone(), json!((w * 100.0).round() / 100.0)))).collect();
+        if !face.is_empty() {
+            v["face"] = json!(face);
+        }
+        // Where each shown thing is from the pelvis, cm in the world.
+        let pelvis = clip.frames.get(i).map(|f| f.position[Bone::Hips as usize]);
+        let near: serde_json::Map<String, Value> = record
+            .nodes
+            .iter()
+            .filter_map(|(k, rows)| {
+                let r = rows.get(i).filter(|r| r[9] > 0.5)?;
+                let d = Vec3::new(r[0], r[1], r[2]) - pelvis?;
+                Some((k.clone(), json!([(d.x * 100.0).round(), (d.y * 100.0).round(), (d.z * 100.0).round()])))
+            })
+            .collect();
+        if !near.is_empty() {
+            v["nodes_from_pelvis_cm"] = json!(near);
+        }
+        v
     };
     let at_issues: Vec<Value> = issues
         .iter()
@@ -458,7 +513,7 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                     "files": files.iter().map(|(h, r)| json!({ "resource": r, "hash": h })).collect::<Vec<_>>() })
         })
         .collect();
-    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "at_issues": at_issues, "unchecked": unchecked })
+    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "at_issues": at_issues, "unchecked": unchecked })
 }
 
 #[cfg(test)]
@@ -516,7 +571,7 @@ mod tests {
     fn a_sunk_shoe_and_a_sliding_one_are_found_and_a_planted_one_is_not() {
         let clip = still(30);
         let judge_soles = |s: Vec<[[f32; 4]; 2]>| {
-            let record = Record { root: vec![], ticks: vec![], soles: s, model: None, prop: vec![] };
+            let record = Record { root: vec![], ticks: vec![], soles: s, model: None, prop: vec![], ..Default::default() };
             let mut issues = Vec::new();
             judge(&record, &clip, &mut issues);
             issues.iter().map(|i| (i.level, i.code)).collect::<Vec<_>>()
@@ -542,7 +597,7 @@ mod tests {
         let layer = |hash: &str, weight: f32| Layer { clip: "idle".into(), resource: format!("res://{hash}.glb"), hash: hash.into(), weight, ..Default::default() };
         let mut ticks: Vec<Tick> = (0..10).map(|_| Tick { layers: vec![layer("aaa", 1.0)], ..Default::default() }).collect();
         ticks[6] = Tick { requests: vec!["run".into(), "idle".into()], layers: vec![layer("bbb", 0.4)], ..Default::default() };
-        let record = Record { root: vec![], ticks, soles: vec![], model: None, prop: vec![] };
+        let record = Record { root: vec![], ticks, soles: vec![], model: None, prop: vec![], ..Default::default() };
         let clip = still(10);
         let mut issues = Vec::new();
         let out = judge(&record, &clip, &mut issues);
@@ -578,7 +633,7 @@ mod tests {
             for (i, e) in events {
                 ticks[*i].events.push(e.to_string());
             }
-            let record = Record { root: vec![], ticks, soles: vec![], model: None, prop };
+            let record = Record { root: vec![], ticks, soles: vec![], model: None, prop, ..Default::default() };
             let mut issues = Vec::new();
             let out = judge(&record, &clip, &mut issues);
             let mut codes: Vec<&str> = issues.iter().map(|i| i.code).filter(|c| ["hand_off_prop", "late_regrip", "open_grip"].contains(c)).collect();
@@ -614,12 +669,38 @@ mod tests {
                 [[0.1, l, 0.0, 1.0], [-0.1, r, 0.0, 2.0]]
             })
             .collect();
-        let record = Record { root: vec![], ticks: vec![], soles, model: None, prop: vec![] };
+        let record = Record { root: vec![], ticks: vec![], soles, model: None, prop: vec![], ..Default::default() };
         let out = judge(&record, &still(30), &mut Vec::new());
         let spans: Vec<(String, u64, u64)> = out["support"].as_array().unwrap().iter()
             .map(|s| (s["feet"].as_str().unwrap().to_string(), s["from"].as_u64().unwrap(), s["to"].as_u64().unwrap()))
             .collect();
         let want = [("both", 0, 9), ("right", 10, 19), ("none", 20, 24), ("both", 25, 29)];
         assert_eq!(spans, want.map(|(f, a, b)| (f.to_string(), a, b)).to_vec());
+    }
+
+    #[test]
+    fn named_things_and_the_face_are_summed_up_and_laid_beside_each_issue() {
+        // An effect shown from tick 5 that leaps 40 cm at tick 12; a smile snapped on at 8.
+        let spark: Vec<[f32; 10]> = (0..20)
+            .map(|i| {
+                let x = if i >= 12 { 0.4 } else { 0.0 };
+                [x, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, if i >= 5 { 1.0 } else { 0.0 }]
+            })
+            .collect();
+        let smile: Vec<f32> = (0..20).map(|i| if i >= 8 { 1.0 } else { 0.0 }).collect();
+        let record = Record {
+            ticks: (0..20).map(|_| Tick::default()).collect(),
+            nodes: [("spark".to_string(), spark)].into(),
+            face: [("happy".to_string(), smile)].into(),
+            ..Default::default()
+        };
+        let mut issues = vec![Issue { level: "warning", code: "test", t: 15.0 / FPS as f32, message: String::new() }];
+        let out = judge(&record, &still(20), &mut issues);
+        assert_eq!(out["nodes"]["spark"]["shown_ticks"], 15);
+        assert_eq!(out["nodes"]["spark"]["largest_tick_move"]["tick"], 12);
+        assert_eq!(out["face"]["happy"]["largest_tick_change"]["tick"], 8);
+        let at = &out["at_issues"][0];
+        assert_eq!(at["face"]["happy"], 1.0);
+        assert!(at["nodes_from_pelvis_cm"]["spark"].is_array());
     }
 }

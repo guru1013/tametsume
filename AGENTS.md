@@ -336,7 +336,10 @@ recorder the held prop and say when each hand holds and lets go (`rec.prop`, `re
 cancels, not as the clip meant them. `record.support` says which feet carry the body tick by tick (both, left,
 right, none, and whether the game called it air), and each entry of `record.at_issues` which
 carried at that moment: a normal change of support foot is not a fault, a warning in a tick
-where neither carries and the game did not say air usually is. Godot
+where neither carries and the game did not say air usually is. Name the effects and other
+things that move (`rec.node`) and the face (`rec.face`): each warning then says where they were
+and which expression was on, and a shield or a face that jumps in one tick shows in
+`record.nodes` and `record.face`. Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
 
