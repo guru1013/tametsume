@@ -295,7 +295,7 @@ cargo run --release -p tametsume-parts -- assemble crates/tametsume-parts/exampl
 
 ## Playing a clip in Godot 4
 
-Copy the two scripts in `godot/` into your project. Bones may be named as VRoid names them
+Copy the scripts in `godot/` into your project. Bones may be named as VRoid names them
 (`J_Bip_*`) or as Godot's `SkeletonProfileHumanoid` does, which is what a retargeted import
 gives. Rest axes, facing and `motion_scale` are read from the skeleton. Baked animations carry
 `hit_1`, `hit_2`, ... and `cancel` markers. Tested in Godot 4.7 on a VRoid model and on a copy
@@ -323,6 +323,42 @@ func _process(delta):
     played += delta
     clip.apply($Model/Skeleton3D, clip.clip_time(played))     # held on each hit for its stop
     springs.update(clip, played)
+```
+
+The native `.glb` from `tametsume-parts assemble` carries every clip baked at 60 fps. Godot
+imports a glTF's animations at 30 fps by default, which drops every other frame: an anime burst
+written to cross in two frames is smeared over four and planted feet slide. Set the file's
+`animation/fps` to 60 in the Import dock, or for every model in `project.godot`:
+
+```
+[importer_defaults]
+
+scene={
+"animation/fps": 60
+}
+```
+
+### Judging what the game showed
+
+A single clip passing its checks says nothing of how the game plays it: cut in by input,
+cross-faded, layered, sped up, carried by the character node, re-imported. `godot/tametsume_record.gd`
+records the pose on screen every tick, after every blend, spring and IK, with the clips asked for
+and drawn, the node's place and turn, game events and the lowest point of each skinned shoe, as
+a clip.json with a `record` table. `tametsume record.clip.json` judges it with every check, on
+the skeleton it was taken on and where the game moved it, and adds `name_clash` (one clip name
+played from two files), `sole_in_floor` and `sole_slide` (the shoe as the game skinned it), what
+was on screen at each warning (`record.at_issues`: clip and time, how long after the clip before
+it, what was asked that tick and not drawn) and what the record could not judge (`unchecked`).
+A record names no weapon unless the game sets `rec.weapon`.
+
+```gdscript
+var rec := TametsumeRecord.new($Model/Skeleton3D, self)
+rec.watch($Model/AnimationPlayer)            # or rec.layer(...) for what an AnimationTree draws
+func _physics_process(delta):                # at 60 Hz, after the animation, IK and springs
+    rec.request("combo_1")                   # every animation asked for, in order
+    rec.event("hit")                         # hit, stop, air, land, release, ...
+    rec.capture(game_time)
+rec.save("user://combo.record.clip.json")
 ```
 
 The smears clip.json lists are drawn by `godot/tametsume_smear.gd`: the blade's sweep as a
