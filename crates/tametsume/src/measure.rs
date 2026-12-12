@@ -50,6 +50,8 @@ struct External {
     tsume: f32,
     #[serde(default)]
     air: Vec<f32>,
+    #[serde(default)]
+    braces: Vec<(usize, [Option<f32>; 3])>,
     weapon: Option<Held>,
     kind: Option<String>,
     #[serde(default)]
@@ -236,6 +238,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         targets: Vec::new(),
         aims: Vec::new(),
         planes: Vec::new(),
+        braces: ext.braces,
         // A clip this tool wrote says what it was judged by; any other is a sword cut.
         profile: match ext.profile {
             Some(profile) => profile,
@@ -281,6 +284,25 @@ pub fn label(clip: &Clip, frame: usize) -> String {
     let mut text = format!("F{frame} {:.2}", frame as f32 / FPS as f32);
     if clip.hits.iter().any(|&t| (t * FPS as f32).round() as usize == frame) {
         text.push_str(" HIT");
+    }
+    // Which stretch of a blow met and thrown back this frame is in: giving under the contact,
+    // at its compress, driving out, at its rebound, settling, back on guard.
+    let at = |t: f32| (t * FPS as f32).round() as usize;
+    for &(n, stages) in &clip.braces {
+        let Some(&hit) = clip.hits.get(n) else { continue };
+        let mut stage = (at(hit) < frame).then_some("GIVE");
+        for (k, t) in stages.iter().enumerate() {
+            let Some(t) = *t else { continue };
+            if at(t) == frame {
+                stage = Some(["COMPRESS", "REBOUND", "RECOVER"][k]);
+            } else if at(t) < frame {
+                stage = [Some("DRIVE"), Some("SETTLE"), None][k];
+            }
+        }
+        if let Some(s) = stage {
+            text.push(' ');
+            text.push_str(s);
+        }
     }
     if tucked(f, &clip.skeleton, clip.profile.tuck_cm).is_some() {
         text.push_str(" TUCK");

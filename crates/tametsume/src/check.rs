@@ -58,6 +58,9 @@ pub struct Report {
     pub chain: Vec<Chain>,
     /// Per hit: how the blow is staged, its 溜め against its release.
     pub staging: Vec<Staging>,
+    /// Per blow met and thrown back (`brace` keys): each stretch from contact to recovery.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub brace: Vec<BraceReport>,
     /// With `[physics]`: what the motors were asked, as multiples of what they have.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub load: Option<crate::physics::Load>,
@@ -643,6 +646,100 @@ fn front_share(f: &Solved) -> f32 {
 }
 
 pub fn chain(clip: &Clip) -> Vec<Chain> {
+    let hits: Vec<(usize, f32)> = clip.hits.iter().copied().enumerate().collect();
+    chain_at(clip, &hits)
+}
+
+/// The share of the striking hand's travel from frame `a` to `b` that the chest carries, as
+/// `Chain::trunk_share` measures it, frame by frame.
+fn carried_share(frames: &[Solved], a: usize, b: usize) -> f32 {
+    use Bone::*;
+    let shares: Vec<f32> = (a.max(1)..=b)
+        .filter_map(|i| {
+            let (a, b) = (&frames[i - 1], &frames[i]);
+            let v = b.grip - a.grip;
+            if v.length() < 1e-4 {
+                return None;
+            }
+            let chest = |f: &Solved| (f.position[UpperChest as usize], f.rotation[UpperChest as usize]);
+            let ((pa, qa), (pb, qb)) = (chest(a), chest(b));
+            let carried = pb + qb * qa.inverse() * (a.grip - pa) - a.grip;
+            Some(carried.dot(v) / v.length_squared())
+        })
+        .collect();
+    if shares.is_empty() { 0.0 } else { shares.iter().sum::<f32>() / shares.len() as f32 }
+}
+
+/// A blow met and thrown back (`Key::brace`): its stages and what each stretch between them does.
+#[derive(Serialize, Clone)]
+pub struct BraceReport {
+    /// The contact: the hit key.
+    pub t: f32,
+    /// Seconds of the compress, rebound and recover keys, where written.
+    pub stages: [Option<f32>; 3],
+    /// Each stretch from one stage to the next.
+    pub stretches: Vec<Stretch>,
+    /// The rebound judged as the blow, timed on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rebound_chain: Option<Chain>,
+}
+
+/// One stretch of a brace: how far the pelvis, chest and weapon hand travel, cm as
+/// `[right, up, forward]` of the model, and the trunk's share of the hand's travel there.
+#[derive(Serialize, Clone)]
+pub struct Stretch {
+    pub from: &'static str,
+    pub to: &'static str,
+    pub seconds: [f32; 2],
+    pub hips_cm: [f32; 3],
+    pub chest_cm: [f32; 3],
+    pub hand_cm: [f32; 3],
+    pub trunk_share: f32,
+}
+
+/// Least travel, cm, of the weapon hand from a brace's compress to its rebound before the blow
+/// counts as thrown back. The braced parry study drives it 36 cm; a parry that stays pressed
+/// moves it a few with the settling body.
+const REBOUND_CM: f32 = 10.0;
+
+pub fn braces(clip: &Clip) -> Vec<BraceReport> {
+    use Bone::*;
+    let frames = &clip.frames;
+    let last = frames.len().saturating_sub(1);
+    let at = |t: f32| ((t * FPS as f32).round() as usize).min(last);
+    let cm = |v: Vec3| [(v.x * 1000.0).round() / 10.0, (v.y * 1000.0).round() / 10.0, (-v.z * 1000.0).round() / 10.0];
+    clip.braces
+        .iter()
+        .filter_map(|&(n, stages)| {
+            let hit = *clip.hits.get(n)?;
+            let named = ["contact", "compress", "rebound", "recover"];
+            let points: Vec<(&'static str, f32)> = std::iter::once((named[0], hit))
+                .chain(stages.iter().enumerate().filter_map(|(k, t)| t.map(|t| (named[k + 1], t))))
+                .collect();
+            let stretches = points
+                .windows(2)
+                .map(|w| {
+                    let (a, b) = (at(w[0].1), at(w[1].1));
+                    let moved = |bone: Bone| frames[b].position[bone as usize] - frames[a].position[bone as usize];
+                    Stretch {
+                        from: w[0].0,
+                        to: w[1].0,
+                        seconds: [w[0].1, w[1].1],
+                        hips_cm: cm(moved(Hips)),
+                        chest_cm: cm(moved(UpperChest)),
+                        hand_cm: cm(frames[b].grip - frames[a].grip),
+                        trunk_share: (carried_share(frames, a + 1, b) * 100.0).round() / 100.0,
+                    }
+                })
+                .collect();
+            let rebound_chain = stages[1].and_then(|t| chain_at(clip, &[(n, t)]).into_iter().next());
+            Some(BraceReport { t: hit, stages, stretches, rebound_chain })
+        })
+        .collect()
+}
+
+/// The chain of each `(hit index, time)`: the blow timed at that time.
+fn chain_at(clip: &Clip, hits: &[(usize, f32)]) -> Vec<Chain> {
     use Bone::*;
     let frames = &clip.frames;
     if frames.len() < 3 || matches!(frames[0].kind, Kind::Pistol) {
@@ -658,11 +755,9 @@ pub fn chain(clip: &Clip) -> Vec<Chain> {
     ];
     let last = frames.len() - 1;
     // A kick's chain runs through the leg, which these speeds do not follow: not judged.
-    clip.hits
-        .iter()
-        .enumerate()
+    hits.iter()
         .filter(|(n, _)| !clip.strike(*n).is_foot())
-        .map(|(_, &hit)| {
+        .map(|&(_, hit)| {
             let at = ((hit * FPS as f32).round() as usize).min(last);
             let before = (at.saturating_sub(FPS as usize * 3 / 10)).max(1);
             let after = (at + FPS as usize / 10).min(last);
@@ -689,20 +784,7 @@ pub fn chain(clip: &Clip) -> Vec<Chain> {
             let frame = (1000.0 / FPS as f32).ceil() as i32;
             let in_order = peak_ms.windows(2).filter(|w| w[0] <= w[1] + frame).count() as u8;
             // The trunk's share: move the hand rigidly with the chest from one frame to the next.
-            let shares: Vec<f32> = (at.saturating_sub(2).max(1)..=at)
-                .filter_map(|i| {
-                    let (a, b) = (&frames[i - 1], &frames[i]);
-                    let v = b.grip - a.grip;
-                    if v.length() < 1e-4 {
-                        return None;
-                    }
-                    let chest = |f: &Solved| (f.position[UpperChest as usize], f.rotation[UpperChest as usize]);
-                    let ((pa, qa), (pb, qb)) = (chest(a), chest(b));
-                    let carried = pb + qb * qa.inverse() * (a.grip - pa) - a.grip;
-                    Some(carried.dot(v) / v.length_squared())
-                })
-                .collect();
-            let trunk_share = if shares.is_empty() { 0.0 } else { shares.iter().sum::<f32>() / shares.len() as f32 };
+            let trunk_share = carried_share(frames, at.saturating_sub(2), at);
             let f = &frames[at];
             let p = |b: Bone| f.position[b as usize];
             let elbow = (p(RUpperArm) - p(RLowerArm)).angle_between(p(RHand) - p(RLowerArm)).to_degrees();
@@ -1000,7 +1082,12 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             let speed = |i: usize| striking(&frames[i], strike).distance(striking(&frames[i - 1], strike));
             (lo..=hi).max_by(|&a, &b| speed(a).total_cmp(&speed(b))).map_or(hit, |i| i as f32 / FPS as f32)
         };
-        if (fastest - hit).abs() > 0.07 {
+        // A blow met and thrown back peaks in its rebound, after the contact.
+        let thrown_back = clip.braces.iter().find(|b| b.0 == n).is_some_and(|(_, st)| {
+            let end = st[2].or(st[1].map(|t| t + 0.1)).unwrap_or(hit);
+            fastest >= hit && fastest <= end + 1.0 / FPS as f32
+        });
+        if (fastest - hit).abs() > 0.07 && !thrown_back {
             issue("warning", "weak_impact", fastest, format!(
                 "the {} is fastest at {fastest:.2} s but the hit key is at {hit:.2} s; ease into the hit with `in`", strike.name()));
         }
@@ -1291,9 +1378,28 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     }
 
     // Weightless, the hips swing back against a blow by design: the ground-driven chain is moot.
-    for c in chained.iter().filter(|_| clip.windup && !clip.floating) {
+    // A contact that is met and thrown back gives way on purpose: its rebound is the blow.
+    let braced = braces(clip);
+    let met = |t: f32| braced.iter().any(|b| (b.t - t).abs() < 1e-3);
+    for c in chained.iter().filter(|c| clip.windup && !clip.floating && !met(c.t)) {
         for (level, code, message) in chain_issues(c) {
             issue(level, code, c.t, message);
+        }
+    }
+    for b in braced.iter().filter(|_| !clip.floating) {
+        // Met and never thrown back: the drive out of the compress barely moves the weapon hand.
+        if let Some(drive) = b.stretches.iter().find(|s| s.to == "rebound") {
+            let moved = Vec3::from(drive.hand_cm).length();
+            if moved < REBOUND_CM {
+                issue("warning", "no_rebound", drive.seconds[1], format!(
+                    "the rebound carries the weapon hand {moved:.0} cm from the compress: the blow is met and never thrown back; drive the hips and chest up and through it into the `rebound` key, the hands after them"));
+                continue;
+            }
+        }
+        if let Some(c) = &b.rebound_chain {
+            for (level, code, message) in chain_issues(c) {
+                issue(level, code, c.t, format!("the rebound: {message}"));
+            }
         }
     }
 
@@ -1619,6 +1725,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             .collect(),
         seam_cm: seam,
         chain: chained,
+        brace: braced,
         staging: staging(clip),
         issues,
     }
