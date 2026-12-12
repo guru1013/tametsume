@@ -196,7 +196,7 @@ fn encode(rig: &Rig, native: Option<&[super::pose::Clip]>) -> Result<Vec<u8>, St
     let helpers: &[super::body::Helper] = if native.is_some() { &HELPERS } else { &[] };
     for h in helpers {
         let node = nodes.len();
-        nodes.push(json!({ "name": h.name, "translation": (rig.joints[h.child] - rig.joints[h.parent]).to_array() }));
+        nodes.push(json!({ "name": h.name, "translation": (rig.joints[h.joint] - rig.joints[h.parent]).to_array() }));
         children.push(Vec::new());
         children[1 + h.parent].push(node);
         skin_joints.push(node);
@@ -205,7 +205,7 @@ fn encode(rig: &Rig, native: Option<&[super::pose::Clip]>) -> Result<Vec<u8>, St
         .joints
         .iter()
         .chain(rig.extra.iter().map(|e| &e.at))
-        .chain(helpers.iter().map(|h| &rig.joints[h.child]))
+        .chain(helpers.iter().map(|h| &rig.joints[h.joint]))
         .flat_map(|p| [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -p.x, -p.y, -p.z, 1.0f32])
         .flat_map(|f| f.to_le_bytes())
         .collect();
@@ -277,7 +277,7 @@ fn encode(rig: &Rig, native: Option<&[super::pose::Clip]>) -> Result<Vec<u8>, St
         }
         track(&mut bin, 1, "translation", clip.hips.iter().flat_map(|h| (rig.joints[0] + *h * rig.joints[0].y).to_array()).collect(), "VEC3");
         for (k, h) in helpers.iter().enumerate() {
-            let values = clip.rotations.iter().flat_map(|r| (r[h.parent].inverse() * helper_turn(h, r)).normalize().to_array()).collect();
+            let values = clip.rotations.iter().flat_map(|r| (r[h.parent].inverse() * helper_turn(h, &rig.joints, r)).normalize().to_array()).collect();
             track(&mut bin, skin_joints[first_helper + k], "rotation", values, "VEC4");
         }
         animations.push(json!({ "name": clip.name, "samplers": samplers, "channels": channels }));
