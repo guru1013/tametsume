@@ -8,9 +8,12 @@ extends RefCounted
 ##
 ##     var rec := TametsumeRecord.new($Model/Skeleton3D, self)
 ##     rec.watch($Model/AnimationPlayer)        # or call rec.layer(...) for what an AnimationTree draws
+##     rec.prop($Model/Skeleton3D/Hand/Sword)   # the held prop, measured from its own mesh
 ##     # every 60 Hz tick, after the animation, the IK and the springs have run:
 ##     rec.request("combo_1")                   # each animation the game asks for, in order
 ##     rec.event("hit")                         # hit, stop, air, land, release, ...
+##     rec.hold("left", 0.08)                   # the left hand is to be on the prop within 0.08 s
+##     rec.release("left")                      # and is let go on purpose
 ##     rec.capture(game_time)
 ##     rec.save("user://combo.record.clip.json")
 
@@ -56,6 +59,11 @@ var _hips: Array = []
 var _roots: Array = []
 var _ticks: Array = []
 var _sole_rows: Array = []
+var _prop: Node3D
+## The prop's long axis in its own space: from, to.
+var _prop_ends: Array = []
+var _prop_range := Vector2(NAN, NAN)
+var _prop_rows: Array = []
 
 
 ## `root` is the node the game moves and turns: its place and yaw are recorded apart from the
@@ -90,6 +98,26 @@ func watch(player: AnimationPlayer) -> void:
 					fine += 1
 	if gaps > 20 and fine < gaps * 0.1:
 		push_warning("hardly any keys a 60th of a second apart (%d of %d): the clips were imported below 60 fps and lost frames. Set the .glb's animation/fps to 60 (Import dock, or [importer_defaults] scene={\"animation/fps\": 60} in project.godot)" % [fine, gaps])
+
+
+## The prop the hands hold, as drawn: its ends are the ends of its meshes' long axis, measured
+## in its own space the first time it is captured. `from` and `to`, metres along that axis from
+## the node's origin, keep only part of it (the handle).
+func prop(node: Node3D, from := NAN, to := NAN) -> void:
+	_prop = node
+	_prop_ends = []
+	_prop_range = Vector2(from, to)
+
+
+## From this tick the hand (`left`, `right`, `both`) is to be on the prop, reaching it within
+## `within` seconds: a hand that then leaves it is `hand_off_prop`, one late `late_regrip`.
+func hold(hand: String, within := 0.1) -> void:
+	_events.append("hold:%s:%.3f" % [hand, within])
+
+
+## From this tick the hand is free on purpose.
+func release(hand: String) -> void:
+	_events.append("release:" + hand)
 
 
 ## An animation the game asked for in this tick, whether or not it is drawn.
@@ -142,6 +170,12 @@ func capture(game_time: float) -> void:
 	_ticks.append({"t": game_time, "requests": _requests.duplicate(), "layers": _layers.duplicate(true), "events": _events.duplicate()})
 	if not _soles[0].is_empty() and not _soles[1].is_empty():
 		_sole_rows.append([_lowest(0), _lowest(1)])
+	if _prop != null:
+		if _prop_ends.is_empty():
+			_measure_prop()
+		var a: Vector3 = _prop.global_transform * _prop_ends[0]
+		var b: Vector3 = _prop.global_transform * _prop_ends[1]
+		_prop_rows.append([a.x, a.y - floor_y, a.z, b.x, b.y - floor_y, b.z])
 	_requests.clear()
 	_layers.clear()
 	_events.clear()
@@ -157,6 +191,8 @@ func save(path: String) -> Error:
 	var record := {"root": _roots, "ticks": _ticks}
 	if not _sole_rows.is_empty():
 		record["soles"] = _sole_rows
+	if not _prop_rows.is_empty():
+		record["prop"] = _prop_rows
 	var data := {"format": "tametsume-clip-1", "name": name, "kind": kind, "fps": 60, "hits": [],
 		"bones": _names, "rotations": _rotations, "hips": _hips, "skeleton": skeleton, "record": record}
 	if not weapon.is_empty():
@@ -251,3 +287,28 @@ func _lowest(side: int) -> Array:
 # The skeleton's place in the world (its own transform while it is not yet in a tree).
 func _frame() -> Transform3D:
 	return _skel.global_transform if _skel.is_inside_tree() else _skel.transform
+
+
+# The long axis of the prop's meshes, in the prop's own space.
+func _measure_prop() -> void:
+	var box := AABB()
+	var first := true
+	var meshes: Array = _prop.find_children("*", "MeshInstance3D", true, false)
+	if _prop is MeshInstance3D:
+		meshes.append(_prop)
+	var inverse := _prop.global_transform.affine_inverse()
+	for m: MeshInstance3D in meshes:
+		var local := inverse * m.global_transform
+		var b := local * m.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	var axis := box.get_longest_axis()
+	var along := box.get_longest_axis_size()
+	var centre := box.get_center()
+	var a := centre - axis * along * 0.5
+	var b := centre + axis * along * 0.5
+	if not is_nan(_prop_range.x):
+		a = axis * _prop_range.x
+	if not is_nan(_prop_range.y):
+		b = axis * _prop_range.y
+	_prop_ends = [a, b]

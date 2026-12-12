@@ -30,6 +30,10 @@ pub struct Record {
     /// The model the game drew, as it names it: file and hash.
     #[serde(default)]
     pub model: Option<Value>,
+    /// Per tick, the held prop as it was drawn: the two ends of its long axis in the world,
+    /// `[ax, ay, az, bx, by, bz]`, taken from its own mesh.
+    #[serde(default)]
+    pub prop: Vec<[f32; 6]>,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -136,10 +140,156 @@ pub fn in_world(text: &str, skeleton: &Skeleton) -> Result<String, String> {
 const SOLE_SUNK: f32 = 0.015;
 /// A sole point under this height, metres, is on the floor.
 const SOLE_TOUCH: f32 = 0.005;
+/// A sole this near the floor, metres, carries weight: the support timeline's line between a
+/// planted and a lifted foot. Wider than `SOLE_TOUCH`, which judges a slide along the floor.
+const SOLE_CARRIES: f32 = 0.012;
+
+/// A palm this near the prop's axis, metres, is on it: a fist round a haft holds it about this
+/// far from the point the tool takes for the palm (`hand_off_haft` uses the same).
+const ON_PROP: f32 = 0.06;
+/// Fingers that bend less than this, degrees from the back of the hand to the last joint of the
+/// middle finger, are open: a fist round a haft bends them 150 or more, a relaxed hand about 50.
+const OPEN_FINGERS: f32 = 70.0;
+/// How long a hand told to take hold may take to reach the prop when the game does not say.
+const REGRIP_S: f32 = 0.1;
+
+/// What a hand was told to do, from the record's `hold:<hand>[:<seconds>]` and
+/// `release:<hand>` events.
+#[derive(Clone, Copy, PartialEq)]
+enum Intent {
+    Free,
+    /// Hold from this tick, reaching the prop within that many ticks.
+    Hold(usize, usize),
+}
+
+/// Each hand against the prop, tick by tick: the state, the distance, intervals and issues.
+fn hands(record: &Record, clip: &crate::compile::Clip, profile: &Profile, new: &mut Vec<Issue>) -> Value {
+    use crate::skeleton::finger;
+    let dt = 1.0 / FPS as f32;
+    let n = record.prop.len().min(clip.frames.len());
+    let mut out = Vec::new();
+    for side in 0..2 {
+        let name = if side == 0 { "left" } else { "right" };
+        let hand = if side == 0 { Bone::LHand } else { Bone::RHand } as usize;
+        let mut intent = Intent::Free;
+        let mut rows: Vec<(&str, f32)> = Vec::with_capacity(n);
+        // This hold: whether the hand has been on yet, the current run off it and the worst.
+        let (mut reached, mut off_run, mut worst_off) = (false, 0usize, (0usize, 0usize, 0.0f32));
+        let (mut open_run, mut worst_open) = (0usize, (0usize, 0usize, 0.0f32));
+        // Holds not reached in time: told at, seen at, still that far off (0 once on), allowed ticks.
+        let mut late: Vec<(usize, usize, f32, usize)> = Vec::new();
+        for i in 0..n {
+            for e in record.ticks.get(i).map_or(&[][..], |t| &t.events[..]) {
+                let mut parts = e.split(':');
+                match (parts.next(), parts.next()) {
+                    (Some("hold"), Some(h)) if h == name || h == "both" => {
+                        let within = parts.next().and_then(|w| w.parse::<f32>().ok()).unwrap_or(REGRIP_S);
+                        if !matches!(intent, Intent::Hold(..)) {
+                            intent = Intent::Hold(i, (within / dt).round() as usize);
+                            reached = false;
+                        }
+                    }
+                    (Some("release"), Some(h)) if h == name || h == "both" => intent = Intent::Free,
+                    _ => {}
+                }
+            }
+            let f = &clip.frames[i];
+            let palm = f.position[hand] + f.rotation[hand] * crate::solve::palm(&clip.skeleton, side);
+            let p = record.prop[i];
+            let (a, b) = (Vec3::new(p[0], p[1], p[2]), Vec3::new(p[3], p[4], p[5]));
+            let along = ((palm - a).dot(b - a) / (b - a).length_squared().max(1e-9)).clamp(0.0, 1.0);
+            let d = palm.distance(a + (b - a) * along);
+            let on = d < ON_PROP;
+            // How far the middle finger bends: the back of the hand against its last bone.
+            let back = (f.position[finger(side, 2, 0)] - f.position[hand]).normalize_or_zero();
+            let tip = (f.position[finger(side, 2, 2)] - f.position[finger(side, 2, 1)]).normalize_or_zero();
+            let curl = back.dot(tip).clamp(-1.0, 1.0).acos().to_degrees();
+            let state = match intent {
+                Intent::Free => if on { "touch" } else { "free" },
+                Intent::Hold(since, within) => {
+                    if on {
+                        if !reached && i > since + within {
+                            late.push((since, i, 0.0, within));
+                        }
+                        reached = true;
+                        "hold"
+                    } else if !reached && i <= since + within {
+                        "approach"
+                    } else {
+                        "off"
+                    }
+                }
+            };
+            // A hand that held and lost it, run by run.
+            if state == "off" && reached {
+                off_run += 1;
+                if off_run > worst_off.0 || (off_run == worst_off.0 && d > worst_off.2) {
+                    worst_off = (off_run, i + 1 - off_run, worst_off.2.max(d));
+                }
+            } else {
+                off_run = 0;
+            }
+            if state == "hold" && curl < OPEN_FINGERS {
+                open_run += 1;
+                if open_run > worst_open.0 {
+                    worst_open = (open_run, i + 1 - open_run, curl);
+                }
+            } else {
+                open_run = 0;
+            }
+            // Never reached within the hold's time: report once, at its deadline.
+            if let Intent::Hold(since, within) = intent
+                && !reached
+                && i == since + within + 1
+            {
+                late.push((since, i, d, within));
+            }
+            rows.push((state, d));
+        }
+        if worst_off.0 >= profile.grip_frames {
+            new.push(Issue { level: "warning", code: "hand_off_prop", t: worst_off.1 as f32 * dt, message: format!(
+                "the {name} hand, told to hold, leaves the prop for {} ticks from tick {}, {:.0} cm from its axis at most; keep it on the haft there, or `release` it on purpose",
+                worst_off.0, worst_off.1, worst_off.2 * 100.0) });
+        }
+        // Each late hold once: the tick it arrived, or how far it still was at the deadline.
+        let mut told = std::collections::BTreeSet::new();
+        for (since, at, d, within) in late {
+            if !told.insert(since) {
+                continue;
+            }
+            let message = if d > 0.0 {
+                format!("the {name} hand was told to take hold at tick {since} and is still {:.0} cm off the prop at tick {at}; bring it there sooner or give it longer (`hold:{name}:<seconds>`)", d * 100.0)
+            } else {
+                format!("the {name} hand was told to take hold at tick {since} within {:.0} ms and reaches the prop only at tick {at}, {:.0} ms late", within as f32 * dt * 1000.0, (at - since - within) as f32 * dt * 1000.0)
+            };
+            new.push(Issue { level: "warning", code: "late_regrip", t: since as f32 * dt, message });
+        }
+        if worst_open.0 >= profile.grip_frames {
+            new.push(Issue { level: "hint", code: "open_grip", t: worst_open.1 as f32 * dt, message: format!(
+                "the {name} hand is on the prop for {} ticks from tick {} with its fingers open ({:.0} degrees); close them round the haft, or let go",
+                worst_open.0, worst_open.1, worst_open.2) });
+        }
+        // The ticks as intervals of one state.
+        let mut spans: Vec<Value> = Vec::new();
+        let mut start = 0;
+        for i in 1..=rows.len() {
+            if i == rows.len() || rows[i].0 != rows[start].0 {
+                let far = rows[start..i].iter().map(|r| r.1).fold(0.0f32, f32::max);
+                let near = rows[start..i].iter().map(|r| r.1).fold(f32::MAX, f32::min);
+                spans.push(json!({ "state": rows[start].0, "from": start, "to": i - 1, "cm": [(near * 1000.0).round() / 10.0, (far * 1000.0).round() / 10.0] }));
+                start = i;
+            }
+        }
+        out.push(json!({ "hand": name, "spans": spans }));
+    }
+    json!(out)
+}
 
 /// The record's facts beside a report of its pose: what was on screen at each issue, the clips
-/// played, the soles; new issues are added to `issues`.
-pub fn judge(record: &Record, frames: usize, profile: &Profile, issues: &mut Vec<Issue>) -> Value {
+/// played, the soles, the hands on the prop; new issues are added to `issues`.
+pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issue>) -> Value {
+    let frames = clip.frames.len();
+    let profile = &clip.profile;
     let dt = 1.0 / FPS as f32;
     let tick = |t: f32| ((t / dt).round() as usize).min(frames.saturating_sub(1));
     let mut new = Vec::new();
@@ -218,9 +368,30 @@ pub fn judge(record: &Record, frames: usize, profile: &Profile, issues: &mut Vec
             soles.push(json!({ "foot": side, "lowest_mm": (lowest * 1000.0).round(), "lowest_tick": at, "slide_cm": (slid * 1000.0).round() / 10.0 }));
         }
     }
+    let held = if record.prop.is_empty() { Value::Null } else { hands(record, clip, profile, &mut new) };
     for i in new {
         if profile.judges(i.code) {
             issues.push(Issue { level: profile.level(i.level, i.code), ..i });
+        }
+    }
+
+    // Which feet carry the body, tick by tick, as spans; an issue says which carried then.
+    let support_at = |i: usize| -> &'static str {
+        let Some(s) = record.soles.get(i) else { return "" };
+        match (s[0][1] < SOLE_CARRIES, s[1][1] < SOLE_CARRIES) {
+            (true, true) => "both",
+            (true, false) => "left",
+            (false, true) => "right",
+            (false, false) => "none",
+        }
+    };
+    let mut support: Vec<Value> = Vec::new();
+    let mut start = 0;
+    for i in 1..=record.soles.len() {
+        if i == record.soles.len() || support_at(i) != support_at(start) {
+            let air = (start..i).any(|k| record.ticks.get(k).is_some_and(|t| t.events.iter().any(|e| e == "air")));
+            support.push(json!({ "feet": support_at(start), "from": start, "to": i - 1, "air_event": air }));
+            start = i;
         }
     }
 
@@ -248,7 +419,7 @@ pub fn judge(record: &Record, frames: usize, profile: &Profile, issues: &mut Vec
         let blending = t.layers.iter().filter(|l| l.weight > 0.005 && l.weight < 0.995).count() > 0;
         // Asked for something this tick that is not what was drawn.
         let hidden: Vec<&String> = t.requests.iter().filter(|r| !t.layers.iter().any(|l| &l.clip == *r)).collect();
-        json!({ "tick": i, "game_t": t.t, "shown": layers, "blending": blending, "requests": t.requests, "not_shown": hidden, "events": t.events })
+        json!({ "tick": i, "game_t": t.t, "shown": layers, "blending": blending, "requests": t.requests, "not_shown": hidden, "events": t.events, "support": support_at(i) })
     };
     let at_issues: Vec<Value> = issues
         .iter()
@@ -275,6 +446,11 @@ pub fn judge(record: &Record, frames: usize, profile: &Profile, issues: &mut Vec
     if record.ticks.iter().all(|t| t.layers.iter().all(|l| l.hash.is_empty())) {
         unchecked.push(json!({ "what": "name_clash", "why": "no layer gives its file's hash" }));
     }
+    if record.prop.is_empty() {
+        unchecked.push(json!({ "what": "hand_off_prop, late_regrip, open_grip", "why": "the record has no prop" }));
+    } else if !record.ticks.iter().any(|t| t.events.iter().any(|e| e.starts_with("hold:"))) {
+        unchecked.push(json!({ "what": "hand_off_prop, late_regrip", "why": "no hand was told to hold (`hold:<hand>` events): the distances are reported, not judged" }));
+    }
     let played: Vec<Value> = played
         .iter()
         .map(|(name, (files, first, last, ticks))| {
@@ -282,7 +458,7 @@ pub fn judge(record: &Record, frames: usize, profile: &Profile, issues: &mut Vec
                     "files": files.iter().map(|(h, r)| json!({ "resource": r, "hash": h })).collect::<Vec<_>>() })
         })
         .collect();
-    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "at_issues": at_issues, "unchecked": unchecked })
+    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "at_issues": at_issues, "unchecked": unchecked })
 }
 
 #[cfg(test)]
@@ -323,17 +499,26 @@ mod tests {
         assert_eq!(codes(&plain), codes(&turned));
     }
 
+    /// A clip of `n` frames, every one the first pose of a shipped motion.
+    fn still(n: usize) -> crate::compile::Clip {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/attack/combo_1.toml");
+        let mut clip = crate::load(&path, &Skeleton::default(), &[]).unwrap().clip;
+        let first = clip.frames[0].clone();
+        clip.frames = vec![first; n];
+        clip
+    }
+
     fn soles(left: impl Fn(usize) -> [f32; 4]) -> Vec<[[f32; 4]; 2]> {
         (0..30).map(|i| [left(i), [0.3, 0.0, 0.0, 7.0]]).collect()
     }
 
     #[test]
     fn a_sunk_shoe_and_a_sliding_one_are_found_and_a_planted_one_is_not() {
-        let profile = Profile::default();
+        let clip = still(30);
         let judge_soles = |s: Vec<[[f32; 4]; 2]>| {
-            let record = Record { root: vec![], ticks: vec![], soles: s, model: None };
+            let record = Record { root: vec![], ticks: vec![], soles: s, model: None, prop: vec![] };
             let mut issues = Vec::new();
-            judge(&record, 30, &profile, &mut issues);
+            judge(&record, &clip, &mut issues);
             issues.iter().map(|i| (i.level, i.code)).collect::<Vec<_>>()
         };
         // Planted, a millimetre under: nothing.
@@ -357,9 +542,10 @@ mod tests {
         let layer = |hash: &str, weight: f32| Layer { clip: "idle".into(), resource: format!("res://{hash}.glb"), hash: hash.into(), weight, ..Default::default() };
         let mut ticks: Vec<Tick> = (0..10).map(|_| Tick { layers: vec![layer("aaa", 1.0)], ..Default::default() }).collect();
         ticks[6] = Tick { requests: vec!["run".into(), "idle".into()], layers: vec![layer("bbb", 0.4)], ..Default::default() };
-        let record = Record { root: vec![], ticks, soles: vec![], model: None };
+        let record = Record { root: vec![], ticks, soles: vec![], model: None, prop: vec![] };
+        let clip = still(10);
         let mut issues = Vec::new();
-        let out = judge(&record, 10, &Profile::default(), &mut issues);
+        let out = judge(&record, &clip, &mut issues);
         assert_eq!(issues.iter().map(|i| i.code).collect::<Vec<_>>(), vec!["name_clash"]);
         let at = &out["at_issues"][0];
         assert_eq!(at["tick"], 0);
@@ -367,11 +553,73 @@ mod tests {
         // Tick 6 asked for `run` and drew only a blend of idle.
         let row = |i: usize| {
             let mut issues = vec![Issue { level: "warning", code: "limb_pop", t: i as f32 / FPS as f32, message: String::new() }];
-            judge(&record, 10, &Profile::default(), &mut issues)["at_issues"][0].clone()
+            judge(&record, &clip, &mut issues)["at_issues"][0].clone()
         };
         let six = row(6);
         assert_eq!(six["blending"], true);
         assert_eq!(six["not_shown"], json!(["run"]));
         assert_eq!(six["shown"], json!(["idle@0.000s x0.40"]));
+    }
+
+    #[test]
+    fn a_hand_that_lets_go_while_told_to_hold_is_found_and_one_told_to_let_go_is_not() {
+        use crate::skeleton::Bone;
+        let clip = still(40);
+        let f = &clip.frames[0];
+        // The prop through the left palm of the first pose, a metre long.
+        let palm = f.position[Bone::LHand as usize] + f.rotation[Bone::LHand as usize] * crate::solve::palm(&clip.skeleton, 0);
+        let on = |shift: Vec3| {
+            let (a, b) = (palm + shift + Vec3::new(0.0, -0.3, 0.0), palm + shift + Vec3::new(0.0, 0.7, 0.0));
+            [a.x, a.y, a.z, b.x, b.y, b.z]
+        };
+        let away = Vec3::new(0.0, 0.0, 0.2);
+        let run = |prop: Vec<[f32; 6]>, events: &[(usize, &str)]| {
+            let mut ticks: Vec<Tick> = (0..40).map(|_| Tick::default()).collect();
+            for (i, e) in events {
+                ticks[*i].events.push(e.to_string());
+            }
+            let record = Record { root: vec![], ticks, soles: vec![], model: None, prop };
+            let mut issues = Vec::new();
+            let out = judge(&record, &clip, &mut issues);
+            let mut codes: Vec<&str> = issues.iter().map(|i| i.code).filter(|c| ["hand_off_prop", "late_regrip", "open_grip"].contains(c)).collect();
+            codes.sort();
+            (codes, out)
+        };
+        // Held throughout: nothing; the left hand's one span is `hold`.
+        let (codes, out) = run((0..40).map(|_| on(Vec3::ZERO)).collect(), &[(0, "hold:left")]);
+        assert!(codes.iter().all(|c| *c == "open_grip"), "{codes:?}");
+        assert_eq!(out["hands"][0]["spans"][0]["state"], "hold");
+        // The prop drawn 20 cm away for ticks 20..26 while the hand should hold: off.
+        let slips: Vec<_> = (0..40).map(|i| on(if (20..26).contains(&i) { away } else { Vec3::ZERO })).collect();
+        assert!(run(slips.clone(), &[(0, "hold:left")]).0.contains(&"hand_off_prop"));
+        // The same, let go on purpose at 19 and told to hold again at 26: nothing.
+        let (codes, _) = run(slips, &[(0, "hold:left"), (19, "release:left"), (26, "hold:left")]);
+        assert!(!codes.contains(&"hand_off_prop") && !codes.contains(&"late_regrip"), "{codes:?}");
+        // Told to take hold at 10 within 0.08 s, but the prop arrives only at 30: late.
+        let late: Vec<_> = (0..40).map(|i| on(if i < 30 { away } else { Vec3::ZERO })).collect();
+        assert_eq!(run(late, &[(10, "hold:left:0.08")]).0, vec!["late_regrip"]);
+        // With no hold declared, distances are reported and nothing judged.
+        let (codes, out) = run((0..40).map(|_| on(away)).collect(), &[]);
+        assert!(codes.is_empty());
+        assert_eq!(out["hands"][0]["spans"][0]["state"], "free");
+    }
+
+    #[test]
+    fn the_support_timeline_says_which_feet_carry() {
+        // Left lifted 5 cm for ticks 10..20, both lifted 20..25.
+        let soles: Vec<[[f32; 4]; 2]> = (0..30)
+            .map(|i| {
+                let l = if (10..25).contains(&i) { 0.05 } else { 0.0 };
+                let r = if (20..25).contains(&i) { 0.05 } else { 0.0 };
+                [[0.1, l, 0.0, 1.0], [-0.1, r, 0.0, 2.0]]
+            })
+            .collect();
+        let record = Record { root: vec![], ticks: vec![], soles, model: None, prop: vec![] };
+        let out = judge(&record, &still(30), &mut Vec::new());
+        let spans: Vec<(String, u64, u64)> = out["support"].as_array().unwrap().iter()
+            .map(|s| (s["feet"].as_str().unwrap().to_string(), s["from"].as_u64().unwrap(), s["to"].as_u64().unwrap()))
+            .collect();
+        let want = [("both", 0, 9), ("right", 10, 19), ("none", 20, 24), ("both", 25, 29)];
+        assert_eq!(spans, want.map(|(f, a, b)| (f.to_string(), a, b)).to_vec());
     }
 }

@@ -42,11 +42,30 @@ struct External {
     stepped: bool,
     #[serde(default, rename = "loop")]
     looping: bool,
+    /// Older files have none of these four: a wind-up is assumed, on the floor, not under tsume.
+    windup: Option<bool>,
+    #[serde(default)]
+    floating: bool,
+    #[serde(default)]
+    tsume: f32,
+    #[serde(default)]
+    air: Vec<f32>,
     weapon: Option<Held>,
     kind: Option<String>,
     #[serde(default)]
     checks: toml::Table,
     profile: Option<crate::profile::Profile>,
+}
+
+/// What a clip.json leaves out that the judge then assumes: a wind-up before the hits, a body
+/// on the floor and not floating, no tsume. Files written before these were kept say nothing.
+pub fn assumed(text: &str) -> Vec<&'static str> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
+    [("windup", "a wind-up before the hits"), ("air", "every frame on the floor"), ("floating", "not floating"), ("tsume", "no tsume")]
+        .into_iter()
+        .filter(|(k, _)| v.get(*k).is_none())
+        .map(|(_, what)| what)
+        .collect()
 }
 
 /// The built-in reference clips: Quaternius' Universal Animation Library 2 (CC0 1.0), sampled at
@@ -154,7 +173,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         let free_hand = (!on_haft && weapon.kind != Kind::Dual).then_some([lw, left_palm]);
         let elbow = position[Bone::RLowerArm as usize];
         frames.push(Solved {
-            air: 0.0,
+            air: ext.air.get(i).copied().unwrap_or(0.0),
             rotation,
             position,
             grip,
@@ -203,7 +222,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         hits: ext.hits,
         releases: Vec::new(),
         looping: ext.looping,
-        windup: true,
+        windup: ext.windup.unwrap_or(true),
         key_times: Vec::new(),
         key_poses: Vec::new(),
         face: Vec::new(),
@@ -211,8 +230,8 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         fires: None,
         floats: None,
         weapon_mass: crate::physics::weapon_mass(&weapon),
-        tsume: 0.0,
-        floating: false,
+        tsume: ext.tsume,
+        floating: ext.floating,
         tuck_ok: Vec::new(),
         targets: Vec::new(),
         aims: Vec::new(),
@@ -628,4 +647,39 @@ pub fn compare(a: &Clip, reference: &Clip) -> serde_json::Value {
         .collect();
     rows.insert("swings".into(), serde_json::Value::Array(swings));
     serde_json::Value::Object(rows)
+}
+
+#[cfg(test)]
+mod round_trip {
+    use crate::skeleton::Skeleton;
+
+    /// The issue codes of a shipped motion as compiled, and of its clip.json read back.
+    fn both(motion: &str) -> (Vec<&'static str>, Vec<&'static str>, String) {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../motions/{motion}.toml"));
+        let skeleton = Skeleton::default();
+        let clip = crate::load(&path, &skeleton, &[]).unwrap().clip;
+        let text = crate::compile::export(&clip, &skeleton).to_string();
+        let back = super::import(&text, &skeleton, None).unwrap();
+        let codes = |c: &crate::compile::Clip| {
+            let mut v: Vec<_> = crate::check::check(c, None).issues.iter().filter(|i| i.level != "hint").map(|i| i.code).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        (codes(&clip), codes(&back), text)
+    }
+
+    #[test]
+    fn a_clip_read_back_keeps_its_wind_up_float_and_air() {
+        // The three the read-back used to add: a parry judged as if wound up, a float or a jump
+        // as if standing on the floor.
+        for motion in ["anime/study/parry", "anime/float/palm_blast", "anime/air/double_jump"] {
+            let (made, back, text) = both(motion);
+            for code in ["stiff_hit", "arms_only", "chain_reversed", "weak_impact", "foot_slide"] {
+                assert!(!back.contains(&code) || made.contains(&code), "{motion}: {code} only when read back ({made:?} vs {back:?})");
+            }
+            assert!(super::assumed(&text).is_empty(), "{motion}");
+        }
+        assert_eq!(super::assumed(r#"{"rotations": []}"#).len(), 4);
+    }
 }

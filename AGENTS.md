@@ -312,13 +312,22 @@ The sheet cannot show a face; check it on the character.
 | `name_clash` | (record) one clip name was played from two different files: a check of one says nothing of the other. Give each its own name, or rebuild what the game loads |
 | `sole_in_floor` | (record) the shoe, as the game skinned it, sinks into the floor for 2 ticks or more (15 mm; a single dip is a hint). `record.at_issues` names the clip on screen and how long after the one before: a blend between two stances is the usual cause. Raise that foot or the hips there, or shorten the blend |
 | `sole_slide` | (record) one point of the sole stays on the floor and moves along it: the game moved the node while the clip planted the foot, or a blend dragged it. Plant it, lift it, or move the node only while the foot is up |
+| `hand_off_prop` | (record) a hand the game said holds (`rec.hold`) is off the prop as drawn, for 3 ticks or more. `record.hands` gives each hand's state and distance tick by tick. If the clip lets go there on purpose, the game should say so (`rec.release`); otherwise keep the hand on the haft through that stretch of the clip, or the blend that pulls it off |
+| `late_regrip` | (record) a hand told to take hold again reaches the prop later than allowed (`rec.hold(hand, seconds)`). Bring the regrip earlier in the clip, or give it longer |
+| `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
 ## Judging what the game showed
 
 A clip that passes alone can still fail in play: cut in by input, cross-faded, layered, carried
 by the node, or imported at another rate. Record the game with `godot/tametsume_record.gd` and
 judge the record: `tametsume record.clip.json`. Each warning comes with what was on screen
-(`record.at_issues`); compare it with the same clip judged alone before blaming the clip. Godot
+(`record.at_issues`); compare it with the same clip judged alone before blaming the clip. Give the
+recorder the held prop and say when each hand holds and lets go (`rec.prop`, `rec.hold`,
+`rec.release`): the record then follows the hands on the prop as drawn, through blends and
+cancels, not as the clip meant them. `record.support` says which feet carry the body tick by tick (both, left,
+right, none, and whether the game called it air), and each entry of `record.at_issues` which
+carried at that moment: a normal change of support foot is not a fault, a warning in a tick
+where neither carries and the game did not say air usually is. Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
 
@@ -330,7 +339,10 @@ does not know which clip is yours compare it with the motion it replaces.
 
 `tametsume other.clip.json` runs the joint-limit check and the whole report on any clip in this
 format (`--length` and `--handle` say what it holds if the file does not), which is how to test a
-new check against motion made by professionals before believing it. `ual:sword_a`, `ual:sword_b`
+new check against motion made by professionals before believing it. A clip.json this tool wrote keeps
+whether the motion winds up, floats, and which frames are in the air, so a clip judged again is
+judged as it was compiled; for a file that does not say (older ones, other tools), the output's
+`assumed` lists what was taken instead (a wind-up, the floor, no float, no tsume). `ual:sword_a`, `ual:sword_b`
 and `ual:sword_c` name three built-in CC0 mocap sword cuts.
 
 `tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a
