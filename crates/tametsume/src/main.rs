@@ -223,7 +223,7 @@ fn run() -> Result<bool, String> {
             let Some(record) = record else {
                 let found = tametsume::judge(&text, &skeleton).map_err(|e| format!("{path}: {e}"))?;
                 let report = tametsume::check::check(&read(path)?, None);
-                println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report }));
+                println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report, "assumed": tametsume::measure::assumed(&text) }));
                 continue;
             };
             // A game's record: judged as the game showed it, its own facts beside the report.
@@ -236,7 +236,7 @@ fn run() -> Result<bool, String> {
             let found = tametsume::judge(&world, &body).map_err(|e| format!("{path}: {e}"))?;
             let mut report = tametsume::check::check(&clip, None);
             let played = tametsume::record::judge(&record, &clip, &mut report.issues);
-            println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report, "record": played }));
+            println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report, "record": played, "assumed": tametsume::measure::assumed(&text) }));
             continue;
         }
         let (good, clip) = build(path, &out, &skeleton, video, check, &set, &harness)?;

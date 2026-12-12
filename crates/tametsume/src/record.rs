@@ -140,6 +140,9 @@ pub fn in_world(text: &str, skeleton: &Skeleton) -> Result<String, String> {
 const SOLE_SUNK: f32 = 0.015;
 /// A sole point under this height, metres, is on the floor.
 const SOLE_TOUCH: f32 = 0.005;
+/// A sole this near the floor, metres, carries weight: the support timeline's line between a
+/// planted and a lifted foot. Wider than `SOLE_TOUCH`, which judges a slide along the floor.
+const SOLE_CARRIES: f32 = 0.012;
 
 /// A palm this near the prop's axis, metres, is on it: a fist round a haft holds it about this
 /// far from the point the tool takes for the palm (`hand_off_haft` uses the same).
@@ -372,6 +375,26 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
         }
     }
 
+    // Which feet carry the body, tick by tick, as spans; an issue says which carried then.
+    let support_at = |i: usize| -> &'static str {
+        let Some(s) = record.soles.get(i) else { return "" };
+        match (s[0][1] < SOLE_CARRIES, s[1][1] < SOLE_CARRIES) {
+            (true, true) => "both",
+            (true, false) => "left",
+            (false, true) => "right",
+            (false, false) => "none",
+        }
+    };
+    let mut support: Vec<Value> = Vec::new();
+    let mut start = 0;
+    for i in 1..=record.soles.len() {
+        if i == record.soles.len() || support_at(i) != support_at(start) {
+            let air = (start..i).any(|k| record.ticks.get(k).is_some_and(|t| t.events.iter().any(|e| e == "air")));
+            support.push(json!({ "feet": support_at(start), "from": start, "to": i - 1, "air_event": air }));
+            start = i;
+        }
+    }
+
     // What was on screen at each issue.
     let shown = |i: usize| -> Value {
         let Some(t) = record.ticks.get(i) else { return Value::Null };
@@ -396,7 +419,7 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
         let blending = t.layers.iter().filter(|l| l.weight > 0.005 && l.weight < 0.995).count() > 0;
         // Asked for something this tick that is not what was drawn.
         let hidden: Vec<&String> = t.requests.iter().filter(|r| !t.layers.iter().any(|l| &l.clip == *r)).collect();
-        json!({ "tick": i, "game_t": t.t, "shown": layers, "blending": blending, "requests": t.requests, "not_shown": hidden, "events": t.events })
+        json!({ "tick": i, "game_t": t.t, "shown": layers, "blending": blending, "requests": t.requests, "not_shown": hidden, "events": t.events, "support": support_at(i) })
     };
     let at_issues: Vec<Value> = issues
         .iter()
@@ -435,7 +458,7 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                     "files": files.iter().map(|(h, r)| json!({ "resource": r, "hash": h })).collect::<Vec<_>>() })
         })
         .collect();
-    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "hands": held, "at_issues": at_issues, "unchecked": unchecked })
+    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "at_issues": at_issues, "unchecked": unchecked })
 }
 
 #[cfg(test)]
@@ -579,5 +602,24 @@ mod tests {
         let (codes, out) = run((0..40).map(|_| on(away)).collect(), &[]);
         assert!(codes.is_empty());
         assert_eq!(out["hands"][0]["spans"][0]["state"], "free");
+    }
+
+    #[test]
+    fn the_support_timeline_says_which_feet_carry() {
+        // Left lifted 5 cm for ticks 10..20, both lifted 20..25.
+        let soles: Vec<[[f32; 4]; 2]> = (0..30)
+            .map(|i| {
+                let l = if (10..25).contains(&i) { 0.05 } else { 0.0 };
+                let r = if (20..25).contains(&i) { 0.05 } else { 0.0 };
+                [[0.1, l, 0.0, 1.0], [-0.1, r, 0.0, 2.0]]
+            })
+            .collect();
+        let record = Record { root: vec![], ticks: vec![], soles, model: None, prop: vec![] };
+        let out = judge(&record, &still(30), &mut Vec::new());
+        let spans: Vec<(String, u64, u64)> = out["support"].as_array().unwrap().iter()
+            .map(|s| (s["feet"].as_str().unwrap().to_string(), s["from"].as_u64().unwrap(), s["to"].as_u64().unwrap()))
+            .collect();
+        let want = [("both", 0, 9), ("right", 10, 19), ("none", 20, 24), ("both", 25, 29)];
+        assert_eq!(spans, want.map(|(f, a, b)| (f.to_string(), a, b)).to_vec());
     }
 }

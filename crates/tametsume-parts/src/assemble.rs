@@ -57,7 +57,7 @@ parts = [\"scarf.toml\"]    # optional part files; each is built on this body
 Writes <name>.glb, the native file: the model with helper bones beyond the humanoid ones (the
 deltoids, which keep a raised shoulder full; the shoulder blades, which slide with the arm; and
 roll bones along each arm, which spread a twist from shoulder to elbow and elbow to wrist instead
-of wringing the skin at one joint) and every
+of wringing the skin at one joint; and the hips, which keep the groin round under a raised knee) and every
 --clip baked as a glTF animation of every bone, helpers included, for a game to play back as it
 is. <name>.vrm is the same model for VRM tools, without the helpers (a .vrma can move only
 humanoid bones). Also <name>.report.json

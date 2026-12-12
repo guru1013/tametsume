@@ -324,7 +324,10 @@ judge the record: `tametsume record.clip.json`. Each warning comes with what was
 (`record.at_issues`); compare it with the same clip judged alone before blaming the clip. Give the
 recorder the held prop and say when each hand holds and lets go (`rec.prop`, `rec.hold`,
 `rec.release`): the record then follows the hands on the prop as drawn, through blends and
-cancels, not as the clip meant them. Godot
+cancels, not as the clip meant them. `record.support` says which feet carry the body tick by tick (both, left,
+right, none, and whether the game called it air), and each entry of `record.at_issues` which
+carried at that moment: a normal change of support foot is not a fault, a warning in a tick
+where neither carries and the game did not say air usually is. Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
 
@@ -336,7 +339,10 @@ does not know which clip is yours compare it with the motion it replaces.
 
 `tametsume other.clip.json` runs the joint-limit check and the whole report on any clip in this
 format (`--length` and `--handle` say what it holds if the file does not), which is how to test a
-new check against motion made by professionals before believing it. `ual:sword_a`, `ual:sword_b`
+new check against motion made by professionals before believing it. A clip.json this tool wrote keeps
+whether the motion winds up, floats, and which frames are in the air, so a clip judged again is
+judged as it was compiled; for a file that does not say (older ones, other tools), the output's
+`assumed` lists what was taken instead (a wind-up, the floor, no float, no tsume). `ual:sword_a`, `ual:sword_b`
 and `ual:sword_c` name three built-in CC0 mocap sword cuts.
 
 `tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a

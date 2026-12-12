@@ -1051,6 +1051,10 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         // Per hit: camera shake, flash and the throw of hair and cloth, for the game to layer on.
         "accents": accents(clip),
         "stepped": clip.stepped,
+        "windup": clip.windup,
+        "floating": clip.floating,
+        "tsume": clip.tsume,
+        "air": clip.frames.iter().map(|f| round(f.air)).collect::<Vec<_>>(),
         "loop": clip.looping,
         // What the right hand holds, so a reader of the file can put it back: grip to tip and
         // grip to butt, metres.
