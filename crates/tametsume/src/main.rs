@@ -235,7 +235,7 @@ fn run() -> Result<bool, String> {
             let world = tametsume::record::in_world(&text, &body).map_err(|e| format!("{path}: {e}"))?;
             let found = tametsume::judge(&world, &body).map_err(|e| format!("{path}: {e}"))?;
             let mut report = tametsume::check::check(&clip, None);
-            let played = tametsume::record::judge(&record, clip.frames.len(), &clip.profile, &mut report.issues);
+            let played = tametsume::record::judge(&record, &clip, &mut report.issues);
             println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report, "record": played }));
             continue;
         }

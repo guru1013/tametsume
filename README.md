@@ -349,14 +349,22 @@ the skeleton it was taken on and where the game moved it, and adds `name_clash` 
 played from two files), `sole_in_floor` and `sole_slide` (the shoe as the game skinned it), what
 was on screen at each warning (`record.at_issues`: clip and time, how long after the clip before
 it, what was asked that tick and not drawn) and what the record could not judge (`unchecked`).
-A record names no weapon unless the game sets `rec.weapon`.
+A record names no weapon unless the game sets `rec.weapon`. Given the held prop (`rec.prop(node)`, its axis measured from
+its own meshes) and what each hand is meant to do (`rec.hold("left", 0.08)`, `rec.release("left")`),
+it follows each hand against the prop as drawn, tick by tick (`record.hands`: free, approach,
+hold, off, touch, with the distance), and adds `hand_off_prop` (a hand meant to hold left the
+haft), `late_regrip` (it came back later than allowed) and the hint `open_grip` (on the haft
+with the fingers open). Without a `hold`, the distances are reported and nothing is judged.
 
 ```gdscript
 var rec := TametsumeRecord.new($Model/Skeleton3D, self)
 rec.watch($Model/AnimationPlayer)            # or rec.layer(...) for what an AnimationTree draws
+rec.prop($Model/Skeleton3D/RightHand/Sword)  # the prop the hands hold
 func _physics_process(delta):                # at 60 Hz, after the animation, IK and springs
     rec.request("combo_1")                   # every animation asked for, in order
     rec.event("hit")                         # hit, stop, air, land, release, ...
+    rec.hold("left", 0.08)                   # the left hand is to be on the haft within 0.08 s
+    rec.release("left")                      # and lets go on purpose
     rec.capture(game_time)
 rec.save("user://combo.record.clip.json")
 ```
