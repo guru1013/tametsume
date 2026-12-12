@@ -31,6 +31,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("dash", include_str!("../profiles/dash.toml")),
     ("carry", include_str!("../profiles/carry.toml")),
     ("hammer_smash", include_str!("../profiles/hammer_smash.toml")),
+    ("playback", include_str!("../profiles/playback.toml")),
 ];
 
 /// The resolved harness a motion is judged by.

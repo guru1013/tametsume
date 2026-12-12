@@ -18,6 +18,7 @@ pub mod volumes;
 pub mod pose;
 pub mod repair;
 pub mod preview;
+pub mod record;
 pub mod skeleton;
 pub mod solve;
 pub mod spec;

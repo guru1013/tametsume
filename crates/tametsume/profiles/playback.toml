@@ -1,0 +1,5 @@
+# A game's record of what it showed (`godot/tametsume_record.gd`): clips one after another, blended,
+# layered and cut by input, the character moved by the game. Every motion's check applies to the
+# pose on screen; the record adds its own (`name_clash`, `sole_in_floor`, `sole_slide`).
+[basis]
+about = "a record is the motions the game played, each fit for its own kind; what it adds is the joins between them and the game's own changes, which the general harness judges as it judges any motion"

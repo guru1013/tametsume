@@ -84,6 +84,8 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 - 손에 쥐지 않고 손 옆에 떠 있는 무기(마도서, 오브)는 `[weapon] floats`: 손은 자유롭게 펴고 손목을 꺾을 수 있고(`right_fingers`, `right_wrist`), clip.json `floats`가 프레임마다 무기 위치를 준다. 검수 시트는 손바닥에 어두운 점을 찍어 손바닥과 손등을 구분한다.
 - `[[contacts]]`: 몸이 그 위로 돌아가는 동안 손·발이 세상의 한 지점을 짚는다(`part`, `at`, `from`, `to`). `spin`·`flip`·`tumble`을 거꾸로 돌려 매 프레임 그 자리에 두므로 키는 몸만 잡으면 된다. 옆돌기는 키 13개와 접점 6개.
 - Godot 4와 VRoid(`J_Bip_*`) 골격: `godot/tametsume_clip.gd`로 직접 구동하거나 `godot/tametsume_bake.gd`로 Animation을 굽는다.
+- Godot은 glTF 애니메이션을 기본 30fps로 가져와 60fps로 구운 `.glb` 클립의 프레임을 하나 걸러 버린다(두 프레임에 지나가야 할 동작이 네 프레임에 번지고 디딘 발이 미끄러짐). Import 독에서 `animation/fps`를 60으로, 또는 `project.godot`의 `[importer_defaults]`에 `scene={"animation/fps": 60}`.
+- 게임이 실제로 보여 준 것 판정: `godot/tametsume_record.gd`가 매 틱 화면의 자세(블렌드·스프링·IK 이후), 요청한 클립과 그린 클립, 노드의 위치와 회전, 게임 이벤트, 스키닝된 신발 최저점을 `record`가 붙은 clip.json으로 기록한다. `tametsume record.clip.json`은 기록된 골격 위에서 게임이 옮긴 자리 그대로 모든 검사를 하고, `name_clash`(한 이름이 두 파일에서 재생됨), `sole_in_floor`·`sole_slide`(게임이 스키닝한 신발), 경고마다 그때 화면의 클립·시각·직전 클립과의 간격·요청했지만 그려지지 않은 것(`record.at_issues`), 판정하지 못한 것(`unchecked`)을 덧붙인다.
 
 필드 전체와 파일 형식은 [README.md](README.md)와 [spec.rs](crates/tametsume/src/spec.rs), 계획은 [ROADMAP.md](ROADMAP.md).
 

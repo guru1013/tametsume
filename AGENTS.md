@@ -173,6 +173,7 @@ not switch kinds to silence a warning.
 | `idle` | the loop the game returns to | `loop_length` hint outside 1.5 to 8 s |
 | `dance` | wide, high legs on purpose | hip to 180, spread to 80 |
 | `hammer_smash` | a heavy hammer | the general harness; the sword grip bands do not apply |
+| `playback` | a game's record of what it showed (`godot/tametsume_record.gd`) | the general harness, plus the record's own checks |
 
 `tametsume my.toml --kind parry` judges as another kind for a look, and `--profile file.toml`
 lays a profile file over the kind (its `base = "..."` names the kind it starts from). A motion
@@ -308,6 +309,18 @@ The sheet cannot show a face; check it on the character.
 | `late_hit` | (parry) the hit lands after the kind's `hit_by_s` (0.17 s, the latest game parry windows open): move the hit key earlier |
 | `loop_length` | (hint, idle) the loop is shorter than 1.5 s (reads as panting) or longer than 8 |
 | `swing_scoop` | (a warning in `katana_cut` and the kinds built on it, a hint elsewhere) the tip travels more than 45 degrees upward through the hit, so the cut reads as a scoop; mocap cuts cross between 31 down and 33 up. Bring the blade in level or from above, or write `plane = "diagonal_up"` on the hit key if a rising cut is meant |
+| `name_clash` | (record) one clip name was played from two different files: a check of one says nothing of the other. Give each its own name, or rebuild what the game loads |
+| `sole_in_floor` | (record) the shoe, as the game skinned it, sinks into the floor for 2 ticks or more (15 mm; a single dip is a hint). `record.at_issues` names the clip on screen and how long after the one before: a blend between two stances is the usual cause. Raise that foot or the hips there, or shorten the blend |
+| `sole_slide` | (record) one point of the sole stays on the floor and moves along it: the game moved the node while the clip planted the foot, or a blend dragged it. Plant it, lift it, or move the node only while the foot is up |
+
+## Judging what the game showed
+
+A clip that passes alone can still fail in play: cut in by input, cross-faded, layered, carried
+by the node, or imported at another rate. Record the game with `godot/tametsume_record.gd` and
+judge the record: `tametsume record.clip.json`. Each warning comes with what was on screen
+(`record.at_issues`); compare it with the same clip judged alone before blaming the clip. Godot
+imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
+which halves every burst; the recorder warns when it sees that.
 
 ## Finishing
 

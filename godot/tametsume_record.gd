@@ -1,0 +1,253 @@
+class_name TametsumeRecord
+extends RefCounted
+## Records what the game showed, tick by tick, as a tametsume clip.json with a `record` table:
+## the pose on screen after every blend, layer, spring and IK, where the game moved the character,
+## the clips it asked for and the ones it drew, its events, and the lowest point of each skinned
+## shoe. `tametsume record.clip.json` then judges the pose the player saw, with the record beside
+## each warning.
+##
+##     var rec := TametsumeRecord.new($Model/Skeleton3D, self)
+##     rec.watch($Model/AnimationPlayer)        # or call rec.layer(...) for what an AnimationTree draws
+##     # every 60 Hz tick, after the animation, the IK and the springs have run:
+##     rec.request("combo_1")                   # each animation the game asks for, in order
+##     rec.event("hit")                         # hit, stop, air, land, release, ...
+##     rec.capture(game_time)
+##     rec.save("user://combo.record.clip.json")
+
+const NAMES := ["J_Bip_C_Hips", "J_Bip_C_Spine", "J_Bip_C_Chest", "J_Bip_C_UpperChest", "J_Bip_C_Neck", "J_Bip_C_Head",
+	"J_Bip_L_Shoulder", "J_Bip_L_UpperArm", "J_Bip_L_LowerArm", "J_Bip_L_Hand", "J_Bip_R_Shoulder", "J_Bip_R_UpperArm",
+	"J_Bip_R_LowerArm", "J_Bip_R_Hand", "J_Bip_L_UpperLeg", "J_Bip_L_LowerLeg", "J_Bip_L_Foot", "J_Bip_L_ToeBase",
+	"J_Bip_R_UpperLeg", "J_Bip_R_LowerLeg", "J_Bip_R_Foot", "J_Bip_R_ToeBase",
+	"J_Bip_L_Thumb1", "J_Bip_L_Thumb2", "J_Bip_L_Thumb3", "J_Bip_L_Index1", "J_Bip_L_Index2", "J_Bip_L_Index3",
+	"J_Bip_L_Middle1", "J_Bip_L_Middle2", "J_Bip_L_Middle3", "J_Bip_L_Ring1", "J_Bip_L_Ring2", "J_Bip_L_Ring3",
+	"J_Bip_L_Little1", "J_Bip_L_Little2", "J_Bip_L_Little3",
+	"J_Bip_R_Thumb1", "J_Bip_R_Thumb2", "J_Bip_R_Thumb3", "J_Bip_R_Index1", "J_Bip_R_Index2", "J_Bip_R_Index3",
+	"J_Bip_R_Middle1", "J_Bip_R_Middle2", "J_Bip_R_Middle3", "J_Bip_R_Ring1", "J_Bip_R_Ring2", "J_Bip_R_Ring3",
+	"J_Bip_R_Little1", "J_Bip_R_Little2", "J_Bip_R_Little3"]
+
+## The name the record carries.
+var name := "record"
+## The kind it is judged as.
+var kind := "playback"
+## Height of the floor in the world.
+var floor_y := 0.0
+## What the character holds, as clip.json `weapon` writes it (`{"kind": "sword", "length": 0.8,
+## "handle": 0.25}`); empty: nothing, and no weapon check is made.
+var weapon: Dictionary = {}
+
+var _skel: Skeleton3D
+var _root: Node3D
+var _bones: Array[int] = []
+var _names: Array[String] = []
+var _turned := false
+var _rest_hips: Vector3
+var _player: AnimationPlayer
+var _playing := ""
+var _before := ""
+var _switched := 0
+var _requests: Array[String] = []
+var _events: Array[String] = []
+var _layers: Array = []
+var _hashes := {}
+## Per foot: [[skin, mesh instance, vertex, bones, weights], ...].
+var _soles := [[], []]
+var _rotations: Array = []
+var _hips: Array = []
+var _roots: Array = []
+var _ticks: Array = []
+var _sole_rows: Array = []
+
+
+## `root` is the node the game moves and turns: its place and yaw are recorded apart from the
+## pose. With no meshes found the soles are left out and the report says so.
+func _init(skel: Skeleton3D, root: Node3D = null) -> void:
+	_skel = skel
+	_root = root if root != null else skel
+	_turned = TametsumeClip.faces_back(skel)
+	for n: String in NAMES:
+		var b := TametsumeClip.find_bone(skel, n)
+		if b >= 0:
+			_bones.append(b)
+			_names.append(n)
+	_rest_hips = skel.get_bone_global_rest(_bones[0]).origin
+	_find_soles(skel.get_parent() if skel.get_parent() != null else skel)
+
+
+## Read the clip an AnimationPlayer draws on every capture. Its cross-fades cannot be read, so
+## each layer says instead which clip came before and how long ago the switch was.
+func watch(player: AnimationPlayer) -> void:
+	_player = player
+	# A .glb imported at Godot's default 30 fps has lost every other frame of a 60 Hz clip: hardly
+	# any two keys are then a 60th of a second apart (the last key of a clip may still be).
+	var gaps := 0
+	var fine := 0
+	for name in player.get_animation_list():
+		var a := player.get_animation(name)
+		for t in a.get_track_count():
+			for k in a.track_get_key_count(t) - 1:
+				gaps += 1
+				if a.track_get_key_time(t, k + 1) - a.track_get_key_time(t, k) < 1.5 / 60.0:
+					fine += 1
+	if gaps > 20 and fine < gaps * 0.1:
+		push_warning("hardly any keys a 60th of a second apart (%d of %d): the clips were imported below 60 fps and lost frames. Set the .glb's animation/fps to 60 (Import dock, or [importer_defaults] scene={\"animation/fps\": 60} in project.godot)" % [fine, gaps])
+
+
+## An animation the game asked for in this tick, whether or not it is drawn.
+func request(clip: String) -> void:
+	_requests.append(clip)
+
+
+## Something the game did in this tick: `hit`, `stop`, `air` (the feet are off the floor),
+## `land`, `release`, `cancel`, or any name of its own.
+func event(what: String) -> void:
+	_events.append(what)
+
+
+## A clip drawn in this tick, when the game blends or layers them itself: `time` in the clip,
+## seconds; `resource` the file it came from (its hash is taken once); `mask` the part it drives.
+func layer(clip: String, time: float, weight := 1.0, speed := 1.0, resource := "", mask := "full") -> void:
+	_layers.append({"clip": clip, "time": time, "weight": weight, "speed": speed, "mask": mask,
+		"resource": resource, "hash": _hash(resource)})
+
+
+## Take the pose on screen now, with what was asked, drawn and done since the last capture.
+## Call once per 60 Hz tick, after everything that moves the skeleton has run.
+func capture(game_time: float) -> void:
+	if _player != null and _player.current_animation != "":
+		var now := _player.current_animation
+		if now != _playing:
+			_before = _playing
+			_switched = _rotations.size()
+			_playing = now
+		var anim := _player.get_animation(now)
+		var source := anim.resource_path if anim != null else ""
+		layer(now, _player.current_animation_position, 1.0, _player.get_playing_speed(), source)
+		if _before != "":
+			_layers[-1]["after"] = _before
+			_layers[-1]["since"] = (_rotations.size() - _switched) / 60.0
+	var row := []
+	for b in _bones:
+		var q := _skel.get_bone_global_pose(b).basis.get_rotation_quaternion() * _skel.get_bone_global_rest(b).basis.get_rotation_quaternion().inverse()
+		if _turned: q = Quaternion(-q.x, q.y, -q.z, q.w)
+		row.append([q.x, q.y, q.z, q.w])
+	_rotations.append(row)
+	var off := (_skel.get_bone_global_pose(_bones[0]).origin - _rest_hips) / _rest_hips.y
+	if _turned: off = Vector3(-off.x, off.y, -off.z)
+	_hips.append([off.x, off.y, off.z])
+	# The model's place and turn in the world; a model facing +Z is the clip turned half round.
+	var frame := _frame()
+	var forward := -frame.basis.z if not _turned else frame.basis.z
+	var yaw := rad_to_deg(atan2(-forward.x, -forward.z))
+	_roots.append([frame.origin.x, frame.origin.y - floor_y, frame.origin.z, yaw])
+	_ticks.append({"t": game_time, "requests": _requests.duplicate(), "layers": _layers.duplicate(true), "events": _events.duplicate()})
+	if not _soles[0].is_empty() and not _soles[1].is_empty():
+		_sole_rows.append([_lowest(0), _lowest(1)])
+	_requests.clear()
+	_layers.clear()
+	_events.clear()
+
+
+## Write the record as a clip.json.
+func save(path: String) -> Error:
+	var skeleton := {}
+	for i in _bones.size():
+		var p := _skel.get_bone_global_rest(_bones[i]).origin
+		if _turned: p = Vector3(-p.x, p.y, -p.z)
+		skeleton[_names[i]] = [p.x, p.y, p.z]
+	var record := {"root": _roots, "ticks": _ticks}
+	if not _sole_rows.is_empty():
+		record["soles"] = _sole_rows
+	var data := {"format": "tametsume-clip-1", "name": name, "kind": kind, "fps": 60, "hits": [],
+		"bones": _names, "rotations": _rotations, "hips": _hips, "skeleton": skeleton, "record": record}
+	if not weapon.is_empty():
+		data["weapon"] = weapon
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_string(JSON.stringify(data))
+	return OK
+
+
+func _hash(resource: String) -> String:
+	var file := resource.get_slice("::", 0)
+	if file == "":
+		return ""
+	if not _hashes.has(file):
+		_hashes[file] = FileAccess.get_sha256(file) if FileAccess.file_exists(file) else ""
+	return _hashes[file]
+
+
+# The sole: skinned vertices carried mostly by a foot or its toes, within 3 cm of the lowest of
+# them at rest.
+func _find_soles(top: Node) -> void:
+	var feet := [[TametsumeClip.find_bone(_skel, "J_Bip_L_Foot"), TametsumeClip.find_bone(_skel, "J_Bip_L_ToeBase")],
+		[TametsumeClip.find_bone(_skel, "J_Bip_R_Foot"), TametsumeClip.find_bone(_skel, "J_Bip_R_ToeBase")]]
+	var found := [[], []]
+	var meshes := top.find_children("*", "MeshInstance3D", true, false)
+	for index in meshes.size():
+		var mi: Node = meshes[index]
+		var m := mi as MeshInstance3D
+		if m.skin == null or m.mesh == null or m.get_node_or_null(m.skeleton) != _skel:
+			continue
+		var binds := []
+		for i in m.skin.get_bind_count():
+			var bound := m.skin.get_bind_name(i)
+			binds.append(_skel.find_bone(bound) if bound != &"" else m.skin.get_bind_bone(i))
+		for s in m.mesh.get_surface_count():
+			var a := m.mesh.surface_get_arrays(s)
+			var verts: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var bones: PackedInt32Array = a[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
+			if verts.is_empty() or bones.is_empty():
+				continue
+			var per := bones.size() / verts.size()
+			for v in verts.size():
+				var best := 0
+				for k in per:
+					if weights[v * per + k] > weights[v * per + best]: best = k
+				var bone: int = binds[bones[v * per + best]]
+				for side in 2:
+					if bone in feet[side]:
+						var bw := []
+						var ww := []
+						for k in per:
+							if weights[v * per + k] > 0.0:
+								bw.append(bones[v * per + k])
+								ww.append(weights[v * per + k])
+						found[side].append([m, binds, verts[v], bw, ww, index * 10000000 + s * 1000000 + v])
+	for side in 2:
+		var rows: Array = found[side]
+		if rows.is_empty(): continue
+		var lowest := INF
+		for r in rows: lowest = minf(lowest, _rest_place(r).y)
+		for r in rows:
+			if _rest_place(r).y < lowest + 0.03:
+				_soles[side].append(r)
+
+
+func _rest_place(r: Array) -> Vector3:
+	var m: MeshInstance3D = r[0]
+	var p := Vector3.ZERO
+	for k in r[3].size():
+		p += (_skel.get_bone_global_rest(r[1][r[3][k]]) * m.skin.get_bind_pose(r[3][k]) * r[2]) * r[4][k]
+	return _frame() * p
+
+
+# The lowest skinned point of a sole now: [x, y above the floor, z, vertex].
+func _lowest(side: int) -> Array:
+	var best := [0.0, INF, 0.0, -1]
+	var frame := _frame()
+	for r in _soles[side]:
+		var m: MeshInstance3D = r[0]
+		var p := Vector3.ZERO
+		for k in r[3].size():
+			p += (_skel.get_bone_global_pose(r[1][r[3][k]]) * m.skin.get_bind_pose(r[3][k]) * r[2]) * r[4][k]
+		p = frame * p
+		if p.y - floor_y < best[1]:
+			best = [p.x, p.y - floor_y, p.z, r[5]]
+	return best
+
+
+# The skeleton's place in the world (its own transform while it is not yet in a tree).
+func _frame() -> Transform3D:
+	return _skel.global_transform if _skel.is_inside_tree() else _skel.transform
