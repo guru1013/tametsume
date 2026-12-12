@@ -320,6 +320,33 @@ pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: 
 
 /// Joint-limit report for a `*.clip.json`, whether this tool made it or an exporter did.
 /// A clip holds no body, so `body` says whose arms and trunk its rotations are tried on.
+/// A finished clip.json judged in full, as `tametsume <file>` prints it: joint limits, the
+/// report, for a game's record its own facts, and what the file left the judge to assume.
+/// A record is judged on the skeleton it was taken on unless `body` names another.
+pub fn judge_file(text: &str, body: Option<&skeleton::Skeleton>) -> Result<serde_json::Value, String> {
+    let assumed = measure::assumed(text);
+    let Some(record) = record::of(text)? else {
+        let skeleton = body.cloned().unwrap_or_default();
+        let found = judge(text, &skeleton)?;
+        let clip = measure::import(text, &skeleton, None)?;
+        let report = check::check(&clip, None);
+        return Ok(serde_json::json!({ "joint_limits": found, "report": report, "assumed": assumed }));
+    };
+    let skeleton = match (body, record::skeleton(text)?) {
+        (Some(b), _) => b.clone(),
+        (None, Some(s)) => s,
+        (None, None) => skeleton::Skeleton::default(),
+    };
+    let world = record::in_world(text, &skeleton)?;
+    let named = serde_json::from_str::<serde_json::Value>(&world).map_err(|e| e.to_string())?.get("weapon").is_some();
+    let held = (!named).then(|| spec::Weapon { kind: spec::Kind::Empty, ..Default::default() });
+    let clip = measure::import(&world, &skeleton, held)?;
+    let found = judge(&world, &skeleton)?;
+    let mut report = check::check(&clip, None);
+    let played = record::judge(&record, &clip, &mut report.issues);
+    Ok(serde_json::json!({ "joint_limits": found, "report": report, "record": played, "assumed": assumed }))
+}
+
 pub fn judge(text: &str, body: &skeleton::Skeleton) -> Result<Vec<limits::Violation>, String> {
     #[derive(serde::Deserialize)]
     struct External {
