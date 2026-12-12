@@ -1599,3 +1599,95 @@ fn helpers_look() {
         }
     }
 }
+
+/// A knee raised in front to `deg`, the shin hanging from it: the pose that folds the groin of
+/// a linear blend.
+fn raised_knee(l: &vrm::Loaded, deg: f32) -> Clip {
+    let thigh = Quat::from_rotation_x(deg.to_radians());
+    let shin = Quat::from_rotation_x((deg - 90.0).max(0.0).to_radians());
+    clip_of(l, &[&[], &[(body::L_UPPER_LEG, thigh), (body::L_LOWER_LEG, shin), (body::L_FOOT, shin), (body::L_TOE, shin)]])
+}
+
+/// How much of the skin round the left hip joint sinks toward it: the share of the vertices
+/// within 12 cm of it at rest that come to lie under 70% of their rest distance from it.
+fn hip_sunk(l: &vrm::Loaded, clip: &Clip) -> f32 {
+    let rest = l.rest().unwrap();
+    let pose = forward(&rest, clip, 1);
+    let body = l.mesh("body").unwrap();
+    let joint = rest[body::L_UPPER_LEG];
+    let (mut near, mut sunk) = (0, 0);
+    for i in 0..body.positions.len() {
+        let d = body.positions[i].distance(joint);
+        if !(0.03..0.12).contains(&d) {
+            continue;
+        }
+        near += 1;
+        let p = super::pose::skin_vertex(&rest, &pose, body.joints[i], body.weights[i], body.positions[i], body.normals[i]).0;
+        if p.distance(pose.position[body::L_UPPER_LEG]) < d * 0.7 {
+            sunk += 1;
+        }
+    }
+    sunk as f32 / near.max(1) as f32
+}
+
+#[test]
+fn the_native_file_keeps_the_groin_round_under_a_raised_knee() {
+    let rig = build_rig(&spec("standard")).unwrap();
+    let vrm_loaded = through_file(&rig, "hip_vrm");
+    for deg in [80.0, 110.0] {
+        let clip = raised_knee(&vrm_loaded, deg);
+        let path = scratch("hip").join(format!("model{deg}.glb"));
+        std::fs::write(&path, vrm::write_native(&rig, std::slice::from_ref(&clip)).unwrap()).unwrap();
+        let native = vrm::read(&path).unwrap();
+        let (before, after) = (hip_sunk(&vrm_loaded, &clip), hip_sunk(&native, &clip));
+        let left_hip = |p: &check::Posed, key: &str, field: &str| p.measures[key].as_array().unwrap().iter().find(|r| r["region"] == "left hip").unwrap()[field].as_f64().unwrap();
+        let (a, b) = (check::posed(&vrm_loaded, &clip), check::posed(&native, &clip));
+        let (crease, kept) = ((left_hip(&a, "crease_deg", "degrees"), left_hip(&b, "crease_deg", "degrees")), (left_hip(&a, "skin_kept_near_joint", "share"), left_hip(&b, "skin_kept_near_joint", "share")));
+        eprintln!("knee {deg}: sunk vrm {before:.3}, native {after:.3}; crease {crease:?}; kept {kept:?}");
+        // Past a right angle the plain file folds the groin flat; the native keeps it.
+        assert!(kept.1 >= kept.0 - 0.01 && after <= before, "knee {deg}: kept {kept:?}, sunk {before} -> {after}");
+        if deg > 90.0 {
+            assert!(crease.1 < crease.0 * 0.7 && after < before * 0.5, "knee {deg}: crease {crease:?}, sunk {before} -> {after}");
+        } else {
+            assert!(crease.1 < crease.0 + 10.0, "knee {deg}: crease {crease:?}");
+        }
+    }
+    // Nothing far from the hips follows a hip helper.
+    let path = scratch("hip").join("model80.glb");
+    let native = vrm::read(&path).unwrap();
+    let rest = native.rest().unwrap();
+    let body = native.mesh("body").unwrap();
+    let hip = |j: usize| j >= body::COUNT && j < body::COUNT + body::HELPERS.len() && body::HELPERS[j - body::COUNT].name.ends_with("_Hip");
+    let on: Vec<usize> = (0..body.positions.len()).filter(|&i| (0..4).any(|k| body.weights[i][k] > 0.05 && hip(body.joints[i][k]))).collect();
+    assert!(on.len() > 50, "{} vertices on the hip helpers", on.len());
+    let far = on
+        .iter()
+        .map(|&i| i)
+        .map(|i| body.positions[i].distance(rest[body::L_UPPER_LEG]).min(body.positions[i].distance(rest[body::R_UPPER_LEG])))
+        .fold(0.0f32, f32::max);
+    assert!(far <= body::HIP_REACH + 0.01, "skin {far} m from a hip joint follows a hip helper");
+}
+
+#[test]
+#[ignore = "writes pictures of the hip helpers, .vrm against .glb: ASSEMBLE_OUT=dir"]
+fn hip_look() {
+    let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let rig = build_rig(&spec("standard")).unwrap();
+    let vrm_loaded = through_file(&rig, "hiplook_vrm");
+    let rest = vrm_loaded.rest().unwrap();
+    for deg in [80.0, 110.0] {
+        let clip = raised_knee(&vrm_loaded, deg);
+        let path = out.join(format!("knee{deg}.glb"));
+        std::fs::write(&path, vrm::write_native(&rig, std::slice::from_ref(&clip)).unwrap()).unwrap();
+        let native = vrm::read(&path).unwrap();
+        let hip = rest[body::L_UPPER_LEG];
+        let focus = (hip - vec3(0.2, 0.25, 0.3), hip + vec3(0.2, 0.2, 0.25));
+        for yaw in [0.0, 60.0, 90.0] {
+            for (file, l) in [("vrm", &vrm_loaded), ("glb", &native)] {
+                let image = pose::detail(&rig, l, &clip, 1, focus, yaw, 460, 480).unwrap();
+                std::fs::write(out.join(format!("knee{deg}_{yaw:.0}_{file}.png")), image.png().unwrap()).unwrap();
+            }
+        }
+    }
+}

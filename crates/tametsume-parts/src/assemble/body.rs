@@ -510,8 +510,10 @@ const fn roll(name: &'static str, parent: usize, joint: usize, end: usize, phase
 /// them follows the collarbone and a quarter of the arm's swing, sliding round the ribs when the
 /// arm reaches forward and turning up when it rises. The arms' rolls: the upper arm's skin rolls
 /// from none at the shoulder to all of it at the elbow, the forearm's from none at the elbow to
-/// the hand's at the wrist.
-pub const HELPERS: [Helper; 18] = [
+/// the hand's at the wrist. The hips: the skin round each hip joint, where the pelvis and the
+/// thigh share it, swings half as far as the thigh, so a knee raised past a right angle keeps the
+/// groin and the crease of the hip round instead of flattening them to a straight fold.
+pub const HELPERS: [Helper; 20] = [
     follow("J_Adj_L_Deltoid", L_SHOULDER, L_UPPER_ARM, L_UPPER_ARM, 0.5),
     follow("J_Adj_R_Deltoid", R_SHOULDER, R_UPPER_ARM, R_UPPER_ARM, 0.5),
     follow("J_Adj_L_Scapula", L_SHOULDER, L_SHOULDER, L_UPPER_ARM, SCAPULA_SHARE),
@@ -530,12 +532,16 @@ pub const HELPERS: [Helper; 18] = [
     roll("J_Adj_R_ForeArmTwist1", R_UPPER_ARM, R_LOWER_ARM, R_HAND, 1.0 / 3.0),
     roll("J_Adj_R_ForeArmTwist2", R_UPPER_ARM, R_LOWER_ARM, R_HAND, 2.0 / 3.0),
     roll("J_Adj_R_ForeArmTwist3", R_UPPER_ARM, R_LOWER_ARM, R_HAND, 1.0),
+    follow("J_Adj_L_Hip", HIPS, L_UPPER_LEG, L_UPPER_LEG, 0.5),
+    follow("J_Adj_R_Hip", HIPS, R_UPPER_LEG, R_UPPER_LEG, 0.5),
 ];
 
 /// How much of the arm's swing the skin over the shoulder blade takes, past the collarbone's.
 const SCAPULA_SHARE: f32 = 0.25;
 /// How far from the shoulder joint, metres, the deltoid takes skin.
 const DELTOID_REACH: f32 = 0.13;
+/// How far from the hip joint, metres, the hip helper takes skin.
+pub const HIP_REACH: f32 = 0.2;
 
 /// The part of `q` that turns about `axis`, and the rest: `q = swing * twist`.
 fn swing_twist(q: Quat, axis: Vec3) -> (Quat, Quat) {
@@ -630,6 +636,34 @@ pub fn helper_weights(rest: &[Vec3; COUNT], p: Vec3, joints: [u8; 4], weights: [
             row.retain(|e| e.0 != bone);
             row.push((slots[k], w * (1.0 - f)));
             row.push((slots[k + 1], w * f));
+        }
+    }
+    // The hips: what the pelvis and each thigh hold in common goes to that side's helper, twice
+    // over as it turns half as far, so where both hold half the skin turns rigidly with it. In
+    // the crotch both thighs share the pelvis; it is split between them as they hold the thighs,
+    // so a vertex gains no bone it did not have.
+    let pelvis: f32 = row.iter().filter(|e| e.0 == HIPS).map(|e| e.1).sum();
+    fn held(row: &[(usize, f32)], b: usize) -> f32 {
+        row.iter().filter(|e| e.0 == b).map(|e| e.1).sum()
+    }
+    let legs = held(&row, L_UPPER_LEG) + held(&row, R_UPPER_LEG);
+    if pelvis > 1e-6 && legs > 1e-6 {
+        for (side, thigh) in [("L", L_UPPER_LEG), ("R", R_UPPER_LEG)] {
+            let leg = held(&row, thigh);
+            let near = smooth(HIP_REACH, HIP_REACH * 0.6, p.distance(rest[thigh]));
+            let now = held(&row, HIPS);
+            let common = (pelvis * leg / legs).min(leg).min(now) * near;
+            if common <= 1e-4 {
+                continue;
+            }
+            for e in &mut row {
+                if e.0 == HIPS {
+                    e.1 -= common * e.1 / now;
+                } else if e.0 == thigh {
+                    e.1 -= common * e.1 / leg;
+                }
+            }
+            row.push((index(&format!("J_Adj_{side}_Hip")), 2.0 * common));
         }
     }
     // The same bone may now appear twice.
