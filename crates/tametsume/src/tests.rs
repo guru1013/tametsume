@@ -2794,3 +2794,49 @@ pose = "b"
     let spec: crate::spec::MotionSpec = toml::from_str(&held).unwrap();
     assert!(crate::pose::resolve(&spec, "a").is_err());
 }
+
+/// The braced parry study, with `edit` made to its file first.
+fn braced(edit: impl Fn(&mut toml::Table)) -> crate::check::Report {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/study/parry_rebound.toml");
+    let mut table: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+    edit(&mut table);
+    let clip = crate::load_table(&path, table, &Skeleton::default(), &[]).unwrap().clip;
+    check(&clip, None)
+}
+
+fn warned(r: &crate::check::Report) -> Vec<String> {
+    r.issues.iter().filter(|i| i.level != "hint").map(|i| format!("{} {}", i.code, i.message)).collect()
+}
+
+#[test]
+fn a_parry_that_takes_the_blow_and_throws_it_back_is_judged_by_its_rebound() {
+    // As written: three stretches measured, the rebound driven by the trunk, nothing warned.
+    let good = braced(|_| {});
+    assert!(warned(&good).is_empty(), "{:?}", warned(&good));
+    let b = &good.brace[0];
+    let stretches: Vec<_> = b.stretches.iter().map(|s| (s.from, s.to)).collect();
+    assert_eq!(stretches, [("contact", "compress"), ("compress", "rebound"), ("rebound", "recover")]);
+    // Pressed down and back, then driven up and forward.
+    assert!(b.stretches[0].hips_cm[1] < -3.0 && b.stretches[0].hips_cm[2] < -3.0, "{:?}", b.stretches[0].hips_cm);
+    assert!(b.stretches[1].hips_cm[1] > 5.0 && b.stretches[1].hips_cm[2] > 5.0, "{:?}", b.stretches[1].hips_cm);
+    assert!(b.rebound_chain.as_ref().unwrap().trunk_share > 0.2);
+    // The same rebound thrown with the arms alone: the trunk kept as it was pressed.
+    let arms = braced(|t| {
+        let poses = t["poses"].as_table_mut().unwrap();
+        let compress = poses["compress"].as_table().unwrap().clone();
+        let rebound = poses["rebound"].as_table_mut().unwrap();
+        for k in ["hips", "hips_turn", "chest_turn", "head_turn"] {
+            rebound.insert(k.into(), compress[k].clone());
+        }
+    });
+    assert!(warned(&arms).iter().any(|w| w.starts_with("arms_only the rebound") || w.starts_with("trunk_against the rebound")), "{:?}", warned(&arms));
+    // Met and then held: the rebound never comes.
+    let held = braced(|t| {
+        for k in t["keys"].as_array_mut().unwrap() {
+            if k.get("pose").and_then(|p| p.as_str()) == Some("rebound") {
+                k.as_table_mut().unwrap().insert("pose".into(), "compress".into());
+            }
+        }
+    });
+    assert!(warned(&held).iter().any(|w| w.contains("the rebound")), "{:?}", warned(&held));
+}

@@ -95,6 +95,14 @@ it keeps creeping (`drift`).
   and `hand_jump` fires, ease with `out` or take a few frames more rather than `snap`.
 - A parry is a short strike that knocks the blow aside, not a held guard: set `windup = false`, put the
   hit within the first 0.1 s and check `early_travel_cm` (a parry that has not moved has met nothing).
+- A parry that takes the blow and throws it back says so on its keys: after the hit key (the
+  contact) mark where the body is pressed furthest `brace = "compress"`, where it drives out
+  `brace = "rebound"` and where it is back on guard `brace = "recover"`
+  (`motions/anime/study/parry_rebound.toml`). The contact may then give way and turn the trunk
+  against the blow; the rebound is judged as the blow instead (`arms_only`, `trunk_against`,
+  `chain_reversed` prefixed "the rebound", `no_rebound` when it never comes), and the report's
+  `brace` gives each stretch's pelvis, chest and hand travel and the trunk's share. A plain
+  parry or a quick beat needs none of this.
 - A pose a game frame must land on (an aim, a contact) gets `hold` on its key. A throw marks the
   frame the hands let go with `release = true`; clip.json's `events` then say where the hands are and
   how fast they move, for the game to launch from.
@@ -307,6 +315,7 @@ The sheet cannot show a face; check it on the character.
 | `grip_off` | in one phase of the cut (named first: `impact: the wrist bent 57 degrees ulnar, 2 past ...`) the blade leaves the fist at an angle to the forearm, or with a wrist bend, outside that phase's band, for 3 frames or at a hit. Turn `blade` more across the forearm or move `right_elbow`; a motion held another way on purpose says so in `[checks.grip.<phase>]` |
 | `blade_close` | the blade passes within 3 cm of the head, trunk or a leg without touching it: move `right_hand` away or turn `blade` off the body there. A cut that is meant to graze past the body (a sheathe) can keep it |
 | `late_hit` | (parry) the hit lands after the kind's `hit_by_s` (0.17 s, the latest game parry windows open): move the hit key earlier |
+| `no_rebound` | (a blow keyed with `brace`) the weapon hand barely moves from the compress to the rebound: the blow is met and never thrown back. Drive the hips and chest up and through into the `rebound` key, the hands after them |
 | `loop_length` | (hint, idle) the loop is shorter than 1.5 s (reads as panting) or longer than 8 |
 | `swing_scoop` | (a warning in `katana_cut` and the kinds built on it, a hint elsewhere) the tip travels more than 45 degrees upward through the hit, so the cut reads as a scoop; mocap cuts cross between 31 down and 33 up. Bring the blade in level or from above, or write `plane = "diagonal_up"` on the hit key if a rising cut is meant |
 | `name_clash` | (record) one clip name was played from two different files: a check of one says nothing of the other. Give each its own name, or rebuild what the game loads |

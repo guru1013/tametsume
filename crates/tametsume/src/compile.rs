@@ -59,6 +59,9 @@ pub struct Clip {
     pub tuck_ok: Vec<[f32; 2]>,
     /// The plane asked for each of `hits`, if any.
     pub planes: Vec<Option<crate::spec::Plane>>,
+    /// Per hit met and thrown back: its index in `hits` and the times of its compress, rebound
+    /// and recover keys, where written (`Key::brace`).
+    pub braces: Vec<(usize, [Option<f32>; 3])>,
     /// Where each of `hits` is meant to land (`at`), in model space, if written.
     pub targets: Vec<Option<Vec3>>,
     /// What landing each of `hits` on its `at` changed in its key, where it changed anything.
@@ -507,6 +510,7 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
             })
             .collect(),
         planes: spec.keys.iter().filter(|k| k.hit).map(|k| k.plane).collect(),
+        braces: braces(&spec.keys),
         targets: spec.keys.iter().filter(|k| k.hit).map(|k| landing_spot(spec, k).map(|a| aimed(a, skeleton, spec.authored_hips))).collect(),
         aims: Vec::new(),
         profile,
@@ -524,6 +528,34 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
 /// `{ at, facing, up }` per frame, in the space of `smears`. It follows the drawn hand and
 /// chest, trailing the hand by `lag` seconds as a thing pulled along does; a loop starts from
 /// where its end leaves it.
+/// Each hit's brace keys: from its key to the next hit, the first of each stage written.
+fn braces(keys: &[crate::spec::KeySpec]) -> Vec<(usize, [Option<f32>; 3])> {
+    use crate::spec::Brace;
+    let start = keys.first().map_or(0.0, |k| k.t);
+    let mut out = Vec::new();
+    let mut n = 0;
+    for (i, k) in keys.iter().enumerate() {
+        if !k.hit {
+            continue;
+        }
+        let mut stages = [None; 3];
+        for later in keys[i + 1..].iter().take_while(|l| !l.hit) {
+            let slot = match later.brace {
+                Some(Brace::Compress) => 0,
+                Some(Brace::Rebound) => 1,
+                Some(Brace::Recover) => 2,
+                None => continue,
+            };
+            stages[slot].get_or_insert(later.t - start);
+        }
+        if stages.iter().any(Option::is_some) {
+            out.push((n, stages));
+        }
+        n += 1;
+    }
+    out
+}
+
 pub fn floating(clip: &Clip) -> serde_json::Value {
     let frames = floated(clip);
     if frames.is_empty() {
@@ -720,6 +752,7 @@ pub fn join(clips: &[Clip]) -> Clip {
         floating: clips.iter().all(|c| c.floating),
         tuck_ok: Vec::new(),
         planes: Vec::new(),
+        braces: Vec::new(),
         targets: Vec::new(),
         aims: Vec::new(),
         profile: clips.first().map(|c| c.profile.clone()).unwrap_or_default(),
@@ -1055,6 +1088,7 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         "floating": clip.floating,
         "tsume": clip.tsume,
         "air": clip.frames.iter().map(|f| round(f.air)).collect::<Vec<_>>(),
+        "braces": clip.braces,
         "loop": clip.looping,
         // What the right hand holds, so a reader of the file can put it back: grip to tip and
         // grip to butt, metres.

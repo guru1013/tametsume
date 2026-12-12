@@ -307,6 +307,7 @@ fn held_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<KeySpec>, D::
             hold: 0.0,
             tuck_ok: k.tuck_ok,
             plane: None,
+            brace: None,
             via: None,
             arc: None,
             held: true,
@@ -362,6 +363,12 @@ pub struct KeySpec {
     /// At a hit: the plane the cut should travel in, checked by `swing_plane`.
     #[serde(default)]
     pub plane: Option<Plane>,
+    /// A blow met and thrown back (a parry that takes the hit, then drives it off): this key is
+    /// where the body is pressed furthest (`"compress"`), drives back out (`"rebound"`) or is
+    /// back on guard (`"recover"`), after the hit key that is the contact. The rebound is then
+    /// judged as the blow, and the report's `brace` measures each stretch apart.
+    #[serde(default)]
+    pub brace: Option<Brace>,
     /// A point the weapon hand passes through on its way into this key, `[right, up, forward]`
     /// measured as `right_hand` is: half way there in time. Swings it wider than the plain arc.
     #[serde(default)]
@@ -373,6 +380,15 @@ pub struct KeySpec {
     /// Made by `hold`, not written.
     #[serde(skip)]
     pub held: bool,
+}
+
+/// A stage of a blow met and thrown back, after its contact (`Key::brace`).
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Brace {
+    Compress,
+    Rebound,
+    Recover,
 }
 
 /// The plane a cut travels in, as a hit key may ask for it.
