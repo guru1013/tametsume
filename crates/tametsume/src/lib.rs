@@ -8,6 +8,7 @@ pub mod contact;
 pub mod coverage;
 pub mod dryrun;
 pub mod face;
+pub mod face_probe;
 pub mod hand;
 pub mod hold;
 pub mod limits;

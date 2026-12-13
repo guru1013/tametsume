@@ -15,6 +15,7 @@ const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [
        tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
        tametsume play <motion.toml | clip.json> [--range a:b] [--loop a:b] [--for seconds] [--rate r] [--in-place] [--out dir] [--skeleton ...]
        tametsume xray <probe.json> [--out dir]
+       tametsume face <probe.json> [--out dir]
        tametsume mcp";
 
 fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
@@ -86,7 +87,8 @@ fn run() -> Result<bool, String> {
     let dryrun = args.peek().is_some_and(|a| a == "dryrun");
     let playing = args.peek().is_some_and(|a| a == "play");
     let xray = args.peek().is_some_and(|a| a == "xray");
-    if compare || look || dryrun || playing || xray {
+    let faces = args.peek().is_some_and(|a| a == "face");
+    if compare || look || dryrun || playing || xray || faces {
         args.next();
     }
     let mut files = Vec::new();
@@ -222,20 +224,27 @@ fn run() -> Result<bool, String> {
         println!("{}", serde_json::json!({ "look": file.display().to_string(), "frames": picked, "labels": labels }));
         return Ok(true);
     }
-    if xray {
-        // The game's see-through pass, from its own pictures.
+    if xray || faces {
+        // The game's see-through pass, or its face, from its own pictures.
         let [path] = &files[..] else { return Err(USAGE.into()) };
-        let judged = tametsume::xray::judge(Path::new(path))?;
+        let (summary, issues, sheet, what) = if xray {
+            let j = tametsume::xray::judge(Path::new(path))?;
+            (j.summary, j.issues, j.sheet, "xray")
+        } else {
+            let j = tametsume::face_probe::judge(Path::new(path))?;
+            (j.summary, j.issues, j.sheet, "face")
+        };
+        let judged = Judged { summary, issues, sheet };
         let mut picture = None;
         if let Some(sheet) = &judged.sheet {
             std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
             let stem = Path::new(path).file_stem().map_or("probe".into(), |s| s.to_string_lossy().to_string());
-            let file = out.join(format!("{stem}.xray.png"));
+            let file = out.join(format!("{stem}.{what}.png"));
             sheet.save(&file)?;
             picture = Some(file.display().to_string());
         }
         let ok = judged.issues.iter().all(|i| i.level == "hint");
-        println!("{}", serde_json::json!({ "probe": path, "xray": judged.summary, "issues": judged.issues, "look": picture }));
+        println!("{}", serde_json::json!({ "probe": path, what: judged.summary, "issues": judged.issues, "look": picture }));
         return Ok(ok);
     }
     if playing {
@@ -319,6 +328,13 @@ fn run() -> Result<bool, String> {
         video_of(&join(&clips), &out)?;
     }
     Ok(ok)
+}
+
+/// What a probe of the game's own pictures found.
+struct Judged {
+    summary: serde_json::Value,
+    issues: Vec<tametsume::check::Issue>,
+    sheet: Option<tametsume::preview::Image>,
 }
 
 fn main() -> ExitCode {

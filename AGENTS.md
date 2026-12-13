@@ -334,6 +334,10 @@ The sheet cannot show a face; check it on the character.
 | `xray_excess` | (xray) behind the wall the pass draws past the silhouette by more than 2% of it: an outline or an effect's own mask spreads it |
 | `xray_probe_failed` | (xray, error) behind the wall the pass draws nothing: it is off or the wall is missing, and the shot judged nothing |
 | `effect_stale` | (record) an effect's age stands still for 3 ticks while the game runs: it is drawn frozen. Advance its clock each tick, or send `stop` where the freeze is meant |
+| `eye_open_when_closed` | (face) an expression meant to shut the eyes leaves a patch of white or iris between the lids: move the closing shape with the eye, or close it further |
+| `teeth_leak` | (face) teeth drawn more than 2 px from the mouth: through the lip or on the cheek at that angle |
+| `face_hole` | (face) the background shows through the face: a gap between the lips or lids opening onto nothing |
+| `brow_broken` | (face, hint) a brow drawn in pieces with skin between: too thin, it reads as a dotted line. Hair between the pieces is not counted |
 | `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
 ## Judging what the game showed
@@ -374,6 +378,16 @@ wall missing: the shot judged nothing). Parts left out on purpose are `excluded`
 are reported apart (`faint_px`); a shot whose bones and skin are of different ticks is held.
 Effects that age (`rec.age(name, seconds)` each tick) are listed in `record.effects`, and one
 whose age stands still while the game runs is `effect_stale`.
+
+The face as drawn (an eye that does not close, a brow in dashes, teeth through the lip) is
+not in the bones either. `godot/tametsume_face.gd` renders, per expression and per angle round
+the head bone (0, 28, -42, 72, 90, -90 ...), the frame as drawn and an ID picture of its parts by
+material name (skin, sclera, iris, brow, mouth, teeth, hair), with the hair shown and hidden.
+`tametsume face face.json` lays each part's edge over the frame (`<probe>.face.png`) and gives
+each part's pixels and brightest patch, the brow pieces, and from the side the profile's front
+edge with brow, glabella, nose tip, lips and chin; it warns `eye_open_when_closed`, `teeth_leak`,
+`face_hole` and hints `brow_broken`. A wink or a fringe over one eye is `covered`. The profile
+numbers are for comparing with the art, not limits.
 
 Every report has `coverage`: the checks switched off, by whom (the kind or the motion's own
 `[checks]`) and why (write the reason in `[checks.basis] off = "..."`), the checks that ran over

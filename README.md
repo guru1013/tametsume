@@ -360,6 +360,14 @@ pixels, not its colour: `xray_without_wall`, `xray_gap`, `xray_excess`, and `xra
 when a wall shot shows no pass at all, with `<probe>.xray.png` (green: drawn on a part, red: a
 part left undrawn behind the wall, magenta: drawn on nothing).
 
+### The face as the game draws it
+
+`godot/tametsume_face.gd` renders each expression from angles fixed to the head bone, with and
+without the hair, beside an ID picture of the face's parts by material; `tametsume face
+face.json` overlays the parts on the frame and warns `eye_open_when_closed`, `teeth_leak`,
+`face_hole` and hints `brow_broken`, with each part's brightest patch and, from the side, the
+profile's landmarks for comparing with the art.
+
 ### Judging what the game showed
 
 A single clip passing its checks says nothing of how the game plays it: cut in by input,

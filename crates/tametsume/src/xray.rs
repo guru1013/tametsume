@@ -53,13 +53,13 @@ pub struct Shot {
     pub skin_tick: Option<usize>,
 }
 
-struct Picture {
-    w: usize,
-    h: usize,
-    rgb: Vec<u8>,
+pub(crate) struct Picture {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) rgb: Vec<u8>,
 }
 
-fn load(path: &Path) -> Result<Picture, String> {
+pub(crate) fn load(path: &Path) -> Result<Picture, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -79,7 +79,7 @@ fn load(path: &Path) -> Result<Picture, String> {
 }
 
 /// The category of each pixel of an ID picture (an index into `names`), or none.
-fn categories(id: &Picture, colours: &[[u8; 3]]) -> Vec<Option<usize>> {
+pub(crate) fn categories(id: &Picture, colours: &[[u8; 3]]) -> Vec<Option<usize>> {
     id.rgb
         .chunks(3)
         .map(|p| {
@@ -95,7 +95,7 @@ fn categories(id: &Picture, colours: &[[u8; 3]]) -> Vec<Option<usize>> {
 }
 
 /// Every pixel within `r` of one that is set.
-fn grow(mask: &[bool], w: usize, h: usize, r: usize) -> Vec<bool> {
+pub(crate) fn grow(mask: &[bool], w: usize, h: usize, r: usize) -> Vec<bool> {
     let mut out = mask.to_vec();
     for y in 0..h {
         for x in 0..w {
