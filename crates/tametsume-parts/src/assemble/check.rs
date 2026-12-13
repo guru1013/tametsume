@@ -123,8 +123,10 @@ pub fn rest_pose(l: &Loaded) -> Vec<Issue> {
     if (r[body::L_HAND].x + r[body::R_HAND].x).abs() > 0.02 || (r[body::L_FOOT].x + r[body::R_FOOT].x).abs() > 0.02 {
         fail("the two sides are not mirrored about x = 0".into());
     }
-    let low = l.meshes.iter().filter(|m| m.name == "body").flat_map(|m| m.positions.iter().map(|p| p.y)).fold(f32::MAX, f32::min);
-    if !(-0.01..=0.02).contains(&low) {
+    // The body's skin: this tool's `body`, or another tool's skin by its name (VRoid's `Body_00_SKIN`).
+    let skin = |m: &&LoadedMesh| m.name == "body" || super::fit::role(&m.name, &super::fit::FitSpec::default()) == super::fit::Role::Skin;
+    let low = l.meshes.iter().filter(skin).flat_map(|m| m.positions.iter().map(|p| p.y)).fold(f32::MAX, f32::min);
+    if low < f32::MAX && !(-0.01..=0.02).contains(&low) {
         fail(format!("the body's lowest point is at y = {low:.3}; feet must stand on y = 0"));
     }
     issues

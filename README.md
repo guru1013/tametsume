@@ -287,6 +287,17 @@ report of what is wrong, and an MCP server (`mcp`) for agents.
   the helpers. `assemble ... --clip move.clip.json --video` also plays the
   clip on the dressed character as an mp4 (compile the clip with `--skeleton` set to the
   character's VRM first).
+- **How the clothes fit, frame by frame.** `assemble --check model.glb --clip a.clip.json
+  --out dir` poses any VRM 0.x model (a VRoid export included: each material of its merged
+  body is judged as its own mesh) by each clip and judges its garments: where the skin, or a
+  garment worn under another, shows through (`cloth_through`), and where a hand goes into a
+  garment, finger by finger (`hand_in_cloth`). Each comes with its frames, depth, the frames
+  before and after, and `dir/<model>.fit.png`, the frame from four sides with the place marked.
+  The report's `fit` also gives the least room between each layer and the one over it, at rest
+  and posed, and the garment's width and depth over the trunk. Garments are ranked from the
+  skin out by their names; `--fit fit.toml` gives the order (`layers = ["SKIN", "Tops",
+  "Bottoms"]` for a tucked shirt) and contacts that are meant (`[[allow]] part = "Bottoms"
+  with = "left_hand" frames = [100, 140] why = "hand in the pocket"`).
 
 ```
 cargo run --release -p tametsume-character -- crates/tametsume-character/characters/aoi.toml
