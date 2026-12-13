@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 pub struct Record {
     /// Per tick, the character node's place in the world and its turn about the vertical,
     /// degrees, for a model facing -Z: `[x, y, z, yaw]`. Absent: the clip is in the model's
@@ -51,6 +51,11 @@ pub struct Record {
     /// The game's camera, per tick.
     #[serde(default)]
     pub camera: Vec<crate::camera::Camera>,
+    /// The height of the ground under her, per tick (a kerb, a step, a slope), above the floor
+    /// the record is measured from. Absent: the floor everywhere. The game says where the ground
+    /// is; the body's own height in a jump is never taken for it.
+    #[serde(default)]
+    pub ground: Vec<f32>,
 }
 
 /// An effect whose age stands still this many ticks in a row while the game runs is frozen.
@@ -138,9 +143,11 @@ pub fn in_world(text: &str, skeleton: &Skeleton) -> Result<String, String> {
     if root.len() != frames {
         return Err(format!("record.root has {} ticks, the clip {frames} frames", root.len()));
     }
+    let ground: Vec<f32> = value.pointer("/record/ground").and_then(|g| serde_json::from_value(g.clone()).ok()).unwrap_or_default();
     for (i, r) in root.iter().enumerate() {
         let turn = Quat::from_rotation_y(r[3].to_radians());
-        let place = Vec3::new(r[0], r[1], r[2]);
+        // On a kerb or a step the body is judged against the ground under it, not the floor.
+        let place = Vec3::new(r[0], r[1] - ground.get(i).copied().unwrap_or(0.0), r[2]);
         if let Some(row) = value["rotations"][i].as_array_mut() {
             for q in row.iter_mut() {
                 let a: [f32; 4] = serde_json::from_value(q.clone()).map_err(|e| e.to_string())?;
@@ -172,6 +179,81 @@ const ON_PROP: f32 = 0.06;
 const OPEN_FINGERS: f32 = 70.0;
 /// How long a hand told to take hold may take to reach the prop when the game does not say.
 const REGRIP_S: f32 = 0.1;
+
+/// Each stretch a foot carries weight (its sole within `SOLE_CARRIES` of the ground under it):
+/// its ticks, how often the lowest point of the sole changed (rolling heel to ball is a change),
+/// how far the same point moved on the floor (every step, and only those over the slide step),
+/// how far the toe joint went, where the body went and turned, and whether the foot turned on a
+/// point that stayed put (a pivot) or dragged.
+fn spans(record: &Record, clip: &crate::compile::Clip, foot: usize, sole: &dyn Fn(usize, usize) -> [f32; 4], air: &dyn Fn(usize) -> bool) -> Vec<Value> {
+    let n = record.soles.len();
+    let carries: Vec<bool> = (0..n).map(|i| sole(i, foot)[1] < SOLE_CARRIES && !air(i)).collect();
+    let (toe, ankle) = if foot == 0 { (Bone::LToe, Bone::LFoot) } else { (Bone::RToe, Bone::RFoot) };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if !carries[i] {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        while i < n && carries[i] {
+            i += 1;
+        }
+        let to = i - 1;
+        let (mut changes, mut same, mut over_step, mut pivot_drift) = (0, 0.0f32, 0.0f32, 0.0f32);
+        let mut supports: Vec<(usize, &str)> = Vec::new();
+        let mut anchor: Option<(f32, Vec3)> = None;
+        for k in from..=to {
+            let s = sole(k, foot);
+            let here = Vec3::new(s[0], 0.0, s[2]);
+            // Heel or ball: which end of the foot the lowest point lies nearer.
+            if let Some(f) = clip.frames.get(k) {
+                let (a, t) = (f.position[ankle as usize], f.position[toe as usize]);
+                let along = (here - Vec3::new(a.x, 0.0, a.z)).dot((Vec3::new(t.x, 0.0, t.z) - Vec3::new(a.x, 0.0, a.z)).normalize_or_zero());
+                let end = if along > Vec3::new(t.x - a.x, 0.0, t.z - a.z).length() * 0.5 { "ball" } else { "heel" };
+                if supports.last().is_none_or(|l| l.1 != end) {
+                    supports.push((k, end));
+                }
+            }
+            match anchor {
+                Some((v, p)) if v == s[3] => {
+                    let step = here.distance(p);
+                    same += step;
+                    if step > clip.profile.foot_slide_step_cm / 100.0 {
+                        over_step += step;
+                    }
+                    pivot_drift = pivot_drift.max(step);
+                    anchor = Some((v, here));
+                }
+                _ => {
+                    if anchor.is_some() {
+                        changes += 1;
+                    }
+                    anchor = Some((s[3], here));
+                }
+            }
+        }
+        let at = |k: usize, b: Bone| clip.frames.get(k).map_or(Vec3::ZERO, |f| f.position[b as usize]);
+        let toe_travel: f32 = (from + 1..=to).map(|k| { let d = at(k, toe) - at(k - 1, toe); Vec3::new(d.x, 0.0, d.z).length() }).sum();
+        let root = |k: usize| record.root.get(k).copied().unwrap_or([0.0; 4]);
+        let (r0, r1) = (root(from), root(to));
+        let turned = ((r1[3] - r0[3] + 540.0).rem_euclid(360.0) - 180.0).abs();
+        out.push(json!({
+            "from": from, "to": to, "ticks": to - from + 1, "middle": (from + to) / 2,
+            "lowest_point_changes": changes,
+            "same_point_cm": (same * 1000.0).round() / 10.0,
+            "same_point_over_step_cm": (over_step * 1000.0).round() / 10.0,
+            "toe_travel_cm": (toe_travel * 1000.0).round() / 10.0,
+            "root_moved_cm": (Vec3::new(r1[0] - r0[0], 0.0, r1[2] - r0[2]).length() * 1000.0).round() / 10.0,
+            "root_turned_deg": turned.round(),
+            "support": supports.iter().map(|(k, e)| json!([k, e])).collect::<Vec<_>>(),
+            // The toe swept round while the point it stood on stayed: a pivot, not a slide.
+            "pivot": toe_travel > 0.03 && pivot_drift < clip.profile.foot_slide_step_cm / 100.0,
+        }));
+    }
+    out
+}
 
 /// What a hand was told to do, from the record's `hold:<hand>[:<seconds>]` and
 /// `release:<hand>` events.
@@ -334,15 +416,25 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
         }
     }
 
-    // The soles, as the game skinned them.
+    // The soles, as the game skinned them, above the ground under them.
+    let sole = |i: usize, foot: usize| -> [f32; 4] {
+        let mut s = record.soles[i][foot];
+        s[1] -= record.ground.get(i).copied().unwrap_or(0.0);
+        s
+    };
+    let air_at = |i: usize| record.ticks.get(i).is_some_and(|t| t.events.iter().any(|e| e == "air"));
     let mut soles = Vec::new();
+    let mut contacts = Vec::new();
     if !record.soles.is_empty() {
         for foot in 0..2 {
             let side = if foot == 0 { "left" } else { "right" };
             let (mut lowest, mut at, mut sunk_run, mut worst_run) = (f32::MAX, 0usize, 0usize, (0usize, 0usize));
-            let (mut slid, mut slide_at, mut in_contact) = (0.0f32, 0usize, 0.0f32);
-            for (i, s) in record.soles.iter().enumerate() {
-                let y = s[foot][1];
+            // Every stretch of one point of the sole dragged along the floor: (from, to, metres).
+            let mut stretches: Vec<(usize, usize, f32)> = Vec::new();
+            let mut run: Option<(usize, usize, f32)> = None;
+            for i in 0..record.soles.len() {
+                let s = sole(i, foot);
+                let y = s[1];
                 if y < lowest {
                     (lowest, at) = (y, i);
                 }
@@ -356,22 +448,21 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                 }
                 // The same point of the sole on the floor two ticks running: how far it moved.
                 if i > 0 {
-                    let p = record.soles[i - 1][foot];
-                    let touching = y < SOLE_TOUCH && p[1] < SOLE_TOUCH && s[foot][3] == p[3];
-                    let air = record.ticks.get(i).is_some_and(|t| t.events.iter().any(|e| e == "air"));
-                    if touching && !air {
-                        let step = Vec3::new(s[foot][0] - p[0], 0.0, s[foot][2] - p[2]).length();
-                        if step > profile.foot_slide_step_cm / 100.0 {
-                            in_contact += step;
-                            if in_contact > slid {
-                                (slid, slide_at) = (in_contact, i);
-                            }
-                        }
-                    } else {
-                        in_contact = 0.0;
+                    let p = sole(i - 1, foot);
+                    let touching = y < SOLE_TOUCH && p[1] < SOLE_TOUCH && s[3] == p[3];
+                    let step = Vec3::new(s[0] - p[0], 0.0, s[2] - p[2]).length();
+                    if touching && !air_at(i) && step > profile.foot_slide_step_cm / 100.0 {
+                        let r = run.get_or_insert((i - 1, i, 0.0));
+                        r.1 = i;
+                        r.2 += step;
+                    } else if let Some(r) = run.take() {
+                        stretches.push(r);
                     }
                 }
             }
+            stretches.extend(run.take());
+            let over: Vec<&(usize, usize, f32)> = stretches.iter().filter(|r| r.2 > profile.foot_slide_cm / 100.0).collect();
+            let slid = stretches.iter().map(|r| r.2).fold(0.0f32, f32::max);
             if worst_run.0 >= 2 {
                 new.push(Issue { level: "warning", code: "sole_in_floor", t: worst_run.1 as f32 * dt, message: format!(
                     "the {side} shoe sinks into the floor for {} ticks, {:.0} mm deep at its lowest (tick {at}), as the game skinned it; raise that foot or the hips there",
@@ -380,12 +471,15 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                 new.push(Issue { level: "hint", code: "sole_in_floor", t: at as f32 * dt, message: format!(
                     "the {side} shoe dips {:.0} mm into the floor at tick {at}", -lowest * 1000.0) });
             }
-            if slid > profile.foot_slide_cm / 100.0 {
-                new.push(Issue { level: "warning", code: "sole_slide", t: slide_at as f32 * dt, message: format!(
-                    "the {side} shoe slides {:.1} cm along the floor on one point of its sole, ending at tick {slide_at}; plant it, or lift it while it moves",
-                    slid * 100.0) });
+            // Each stretch its own warning, so a fix of one is not taken for a fix of all.
+            for r in over.iter().take(6) {
+                new.push(Issue { level: "warning", code: "sole_slide", t: r.0 as f32 * dt, message: format!(
+                    "the {side} shoe slides {:.1} cm along the floor on one point of its sole from tick {} to {}{}; plant it, or lift it while it moves",
+                    r.2 * 100.0, r.0, r.1, if over.len() > 1 { format!(" (one of {} such stretches)", over.len()) } else { String::new() }) });
             }
-            soles.push(json!({ "foot": side, "lowest_mm": (lowest * 1000.0).round(), "lowest_tick": at, "slide_cm": (slid * 1000.0).round() / 10.0 }));
+            soles.push(json!({ "foot": side, "lowest_mm": (lowest * 1000.0).round(), "lowest_tick": at, "slide_cm": (slid * 1000.0).round() / 10.0,
+                "slides": stretches.iter().filter(|r| r.2 > 0.005).map(|r| json!({ "from": r.0, "to": r.1, "cm": (r.2 * 1000.0).round() / 10.0, "warned": r.2 > profile.foot_slide_cm / 100.0 })).collect::<Vec<_>>() }));
+            contacts.push(json!({ "foot": side, "spans": spans(record, clip, foot, &sole, &air_at) }));
         }
     }
     let held = if record.prop.is_empty() { Value::Null } else { hands(record, clip, profile, &mut new) };
@@ -397,8 +491,10 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
 
     // Which feet carry the body, tick by tick, as spans; an issue says which carried then.
     let support_at = |i: usize| -> &'static str {
-        let Some(s) = record.soles.get(i) else { return "" };
-        match (s[0][1] < SOLE_CARRIES, s[1][1] < SOLE_CARRIES) {
+        if i >= record.soles.len() {
+            return "";
+        }
+        match (sole(i, 0)[1] < SOLE_CARRIES, sole(i, 1)[1] < SOLE_CARRIES) {
             (true, true) => "both",
             (true, false) => "left",
             (false, true) => "right",
@@ -588,7 +684,7 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                     "files": files.iter().map(|(h, r)| json!({ "resource": r, "hash": h })).collect::<Vec<_>>() })
         })
         .collect();
-    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "camera": view, "at_issues": at_issues, "unchecked": unchecked })
+    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "contacts": contacts, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "camera": view, "at_issues": at_issues, "unchecked": unchecked })
 }
 
 #[cfg(test)]
@@ -938,5 +1034,50 @@ mod tests {
         assert_eq!(view["offscreen_meant_ticks"], 5);
         assert!(view["cuts"].as_array().unwrap().iter().any(|c| c["tick"] == 10 && c["to"] == "field"), "{view}");
         assert_eq!(view["body_jumps"][0]["tick"], 50);
+    }
+
+    #[test]
+    fn soles_on_a_kerb_are_judged_on_the_kerb_and_every_slide_is_its_own_warning() {
+        // A run onto a 15 cm kerb from tick 0: the left shoe stands on it, drags 4 cm at ticks
+        // 10..14 and again at 82..86 on one point; the right rolls heel to ball, then lifts.
+        let n = 100;
+        let soles: Vec<[[f32; 4]; 2]> = (0..n)
+            .map(|i| {
+                let x = match i { 10..=14 => (i - 9) as f32 * 0.01, 15..=81 => 0.05, 82..=86 => 0.05 + (i - 81) as f32 * 0.01, _ if i > 86 => 0.10, _ => 0.0 };
+                let right_y = if (40..60).contains(&i) { 0.15 + 0.08 } else { 0.15 };
+                [[x, 0.15, 0.0, 3.0], [0.3, right_y, 0.0, if i < 20 { 7.0 } else { 8.0 }]]
+            })
+            .collect();
+        let record = Record { ticks: (0..n).map(|_| Tick::default()).collect(), soles, ground: vec![0.15; n], ..Default::default() };
+        let mut issues = Vec::new();
+        let out = judge(&record, &still(n), &mut issues);
+        let slides: Vec<&Issue> = issues.iter().filter(|i| i.code == "sole_slide").collect();
+        assert_eq!(slides.len(), 2, "{issues:?}");
+        assert!(slides[0].message.contains("from tick 9 to 14") && slides[1].message.contains("from tick 81 to 86"), "{slides:?}");
+        assert!(!issues.iter().any(|i| i.code == "sole_in_floor"), "{issues:?}");
+        // Without the kerb the shoes float 15 cm up and nothing is judged.
+        let floating = Record { ground: vec![], ..record.clone() };
+        let mut none = Vec::new();
+        judge(&floating, &still(n), &mut none);
+        assert!(!none.iter().any(|i| i.code == "sole_slide"));
+        let left = &out["contacts"][0]["spans"];
+        assert_eq!(left.as_array().unwrap().len(), 1, "{left}");
+        assert_eq!(left[0]["same_point_cm"], 10.0, "{left}");
+        let right = out["contacts"][1]["spans"].as_array().unwrap();
+        assert_eq!(right.len(), 2, "{right:?}");
+        assert_eq!(right[0]["lowest_point_changes"], 1, "{right:?}");
+        assert_eq!(out["support"][0]["feet"], "both");
+    }
+
+    #[test]
+    fn the_body_on_a_kerb_is_judged_against_the_ground_under_it() {
+        let text = serde_json::json!({
+            "rotations": [[], []], "hips": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+            "record": { "root": [[0.0, 0.15, 0.0, 0.0], [0.0, 0.15, 0.0, 0.0]], "ground": [0.0, 0.15] }
+        }).to_string();
+        let world: Value = serde_json::from_str(&in_world(&text, &Skeleton::default()).unwrap()).unwrap();
+        let (a, b) = (world["hips"][0][1].as_f64().unwrap(), world["hips"][1][1].as_f64().unwrap());
+        // On the floor at tick 0 the root's 15 cm lifts her; on the kerb at tick 1 it does not.
+        assert!(a > 0.1 && b.abs() < 1e-4, "{a} {b}");
     }
 }
