@@ -105,6 +105,16 @@ impl Image {
                 '-' => 0b000_000_111_000_000,
                 ':' => 0b000_010_000_010_000,
                 '/' => 0b001_001_010_100_100,
+                'J' => 0b001_001_001_101_010,
+                'Q' => 0b010_101_101_110_011,
+                'X' => 0b101_101_010_101_101,
+                'Z' => 0b111_001_010_100_111,
+                '_' => 0b000_000_000_000_111,
+                '@' => 0b010_101_111_100_011,
+                '(' => 0b001_010_010_010_001,
+                ')' => 0b100_010_010_010_100,
+                '>' => 0b100_010_001_010_100,
+                '+' => 0b000_010_111_010_000,
                 _ => 0,
             };
             for row in 0..5 {
@@ -864,6 +874,86 @@ pub fn pairs_sheet(columns: &[(String, Image, Image)]) -> Image {
         out.text(k * cw + 4, 4, &label.to_uppercase(), 1, [230, 230, 230]);
         out.blit(a, k * cw, 16);
         out.blit(b, k * cw, 16 + a.h / 2);
+    }
+    out
+}
+
+/// A stretch of ticks on one lane of a timeline, captioned.
+pub struct Mark {
+    pub from: usize,
+    pub to: usize,
+    pub label: String,
+}
+
+/// Lanes of marks above curves, on one clock: each lane a row, each curve scaled to its own peak
+/// with the peak marked and its value printed. Lanes named `HIT` or `STOP` also draw down through
+/// the curves, so a peak can be read against the blow.
+pub fn timeline(title: &str, ticks: usize, axis: &[(usize, String)], lanes: &[(String, Vec<Mark>)], curves: &[(String, Vec<f32>)]) -> Image {
+    let px = (1600 / ticks.max(1)).clamp(2, 10);
+    let (left, top, lane_h, curve_h) = (120usize, 40usize, 18usize, 56usize);
+    let w = left + px * ticks.max(1) + 40;
+    let h = top + lane_h * lanes.len() + curve_h * curves.len() + 10;
+    let mut out = Image::new(w, h);
+    out.text(4, 4, &title.to_uppercase(), 2, [235, 235, 235]);
+    let x_of = |t: usize| left + t * px;
+    for (t, label) in axis {
+        for y in top - 8..h {
+            out.put(x_of(*t), y, [60, 64, 80], if y < top { 1.0 } else { 0.5 });
+        }
+        out.text(x_of(*t) + 2, top - 14, &label.to_uppercase(), 1, [170, 170, 180]);
+    }
+    let colour = |k: usize| -> [u8; 3] {
+        let hue = k as f32 * 0.618;
+        [(150.0 + 100.0 * (6.283 * hue).cos()) as u8, (150.0 + 100.0 * (6.283 * (hue + 0.33)).cos()) as u8, (150.0 + 100.0 * (6.283 * (hue + 0.67)).cos()) as u8]
+    };
+    for (k, (name, marks)) in lanes.iter().enumerate() {
+        let y0 = top + k * lane_h;
+        let name = name.to_uppercase();
+        out.text(4, y0 + 5, &name, 1, [210, 210, 220]);
+        let c = match name.as_str() { "HIT" => [235, 70, 70], "STOP" => [240, 200, 60], "STILL IN STOP" => [120, 120, 130], "STILL" => [70, 200, 230], _ => colour(k) };
+        let through = matches!(name.as_str(), "HIT" | "STOP");
+        let mut free = 0usize;
+        for m in marks {
+            let (a, b) = (x_of(m.from.min(ticks)), x_of((m.to + 1).min(ticks)).max(x_of(m.from) + 2));
+            for y in y0 + 3..y0 + lane_h - 3 {
+                for x in a..b.min(w) {
+                    out.put(x, y, c, 0.85);
+                }
+            }
+            if through {
+                for y in top + lanes.len() * lane_h..h {
+                    for x in a..(a + 2).min(w) {
+                        out.put(x, y, c, 0.35);
+                    }
+                }
+            }
+            if !m.label.is_empty() && a >= free {
+                let wide = 4 * m.label.len();
+                // A label wider than its mark goes beside it, in the lane's colour.
+                let (x, ink) = if wide + 4 <= b - a { (a + 2, [20, 20, 24]) } else { (b + 3, c) };
+                out.text(x, y0 + 6, &m.label.to_uppercase(), 1, ink);
+                free = x + wide + 6;
+            }
+        }
+    }
+    for (k, (name, values)) in curves.iter().enumerate() {
+        let y0 = top + lanes.len() * lane_h + k * curve_h;
+        for x in left..w {
+            out.put(x, y0, [50, 54, 66], 1.0);
+        }
+        out.text(4, y0 + 6, &name.to_uppercase(), 1, [210, 210, 220]);
+        let peak = values.iter().copied().enumerate().fold((0usize, 0.0f32), |m, (i, v)| if v > m.1 { (i, v) } else { m });
+        let y_of = |v: f32| y0 as f32 + curve_h as f32 - 6.0 - v / peak.1.max(1e-6) * (curve_h as f32 - 16.0);
+        let c = colour(k + 3);
+        for (i, pair) in values.windows(2).enumerate() {
+            out.capsule(Vec2::new(x_of(i) as f32, y_of(pair[0])), Vec2::new(x_of(i + 1) as f32, y_of(pair[1])), 1.0, c);
+        }
+        if peak.1 > 0.0 {
+            let p = Vec2::new(x_of(peak.0) as f32, y_of(peak.1));
+            out.capsule(p, p, 3.0, [255, 255, 255]);
+            out.text((x_of(peak.0) + 5).min(w.saturating_sub(40)), y0 + 3, &format!("{:.1}", peak.1), 1, [255, 255, 255]);
+            out.text(4, y0 + 16, &format!("PEAK {}", peak.0), 1, [150, 150, 160]);
+        }
     }
     out
 }

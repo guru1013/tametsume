@@ -835,6 +835,119 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
     json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "contacts": contacts, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "camera": view, "teleports": record.teleports, "at_issues": at_issues, "unchecked": unchecked })
 }
 
+/// A pose whose every joint moves under this in one tick (m) is held still: the game's freeze,
+/// or a stop it did not mean.
+pub const STILL_M: f32 = 0.003;
+
+/// The record on one clock: what was asked for, which clip was drawn and where in it, every
+/// event the game sent, where the whole pose stood still, and how fast the pelvis, chest, head
+/// and hands went, each with its peak. A freeze the game meant shows under `STOP`; a still
+/// stretch with no stop over it is one it did not. Returns the picture and the same in numbers.
+pub fn timeline(record: &Record, clip: &crate::compile::Clip, title: &str) -> (crate::preview::Image, Value) {
+    use crate::preview::Mark;
+    let n = clip.frames.len();
+    let frame_of = |i: usize| record.ticks.get(i).map(|t| (t.t * FPS as f32).round() as i64);
+    // What the game asked for.
+    let mut inputs = Vec::new();
+    for (i, t) in record.ticks.iter().enumerate().take(n) {
+        for r in &t.requests {
+            inputs.push(Mark { from: i, to: i, label: r.clone() });
+        }
+    }
+    // The clip drawn on top, in stretches, each with where in its clip it began.
+    let mut clips: Vec<Mark> = Vec::new();
+    for (i, t) in record.ticks.iter().enumerate().take(n) {
+        let Some(top) = t.layers.iter().max_by(|a, b| a.weight.total_cmp(&b.weight)) else { continue };
+        match clips.last_mut() {
+            Some(m) if m.to + 1 == i && m.label.split('@').next() == Some(top.clip.as_str()) => m.to = i,
+            _ => clips.push(Mark { from: i, to: i, label: format!("{}@{:.2}", top.clip, top.time) }),
+        }
+    }
+    // Every event the game sent, by name, in stretches (an effect's age is its own table).
+    let mut events: BTreeMap<String, Vec<Mark>> = BTreeMap::new();
+    for (i, t) in record.ticks.iter().enumerate().take(n) {
+        for e in t.events.iter().filter(|e| !e.starts_with("age:")) {
+            let (name, rest) = e.split_once(':').unwrap_or((e.as_str(), ""));
+            let list = events.entry(name.to_uppercase()).or_default();
+            match list.last_mut() {
+                Some(m) if m.to + 1 == i && m.label == rest => m.to = i,
+                _ => list.push(Mark { from: i, to: i, label: rest.to_string() }),
+            }
+        }
+    }
+    // Where the whole pose stood still.
+    let step = |i: usize| -> f32 {
+        if i == 0 || i >= clip.frames.len() {
+            return f32::MAX;
+        }
+        let (a, b) = (&clip.frames[i - 1].position, &clip.frames[i].position);
+        a.iter().zip(b.iter()).map(|(p, q)| p.distance(*q)).fold(0.0, f32::max)
+    };
+    let mut still: Vec<Mark> = Vec::new();
+    for i in 1..n {
+        if step(i) < STILL_M {
+            match still.last_mut() {
+                Some(m) if m.to + 1 == i => m.to = i,
+                _ => still.push(Mark { from: i, to: i, label: String::new() }),
+            }
+        }
+    }
+    still.retain(|m| m.to > m.from);
+    for m in &mut still {
+        m.label = format!("{}", m.to - m.from + 1);
+    }
+    // How fast the parts that carry a blow went.
+    let parts = [("pelvis", Bone::Hips), ("chest", Bone::UpperChest), ("head", Bone::Head), ("left hand", Bone::LHand), ("right hand", Bone::RHand)];
+    let curves: Vec<(String, Vec<f32>)> = parts
+        .iter()
+        .map(|(name, bone)| {
+            let v = (0..n)
+                .map(|i| if i == 0 || i >= clip.frames.len() { 0.0 } else { clip.frames[i].position[*bone as usize].distance(clip.frames[i - 1].position[*bone as usize]) * FPS as f32 })
+                .collect();
+            (name.to_string(), v)
+        })
+        .collect();
+    let peaks: BTreeMap<&str, Value> = curves
+        .iter()
+        .map(|(name, v)| {
+            let (at, top) = v.iter().copied().enumerate().fold((0usize, 0.0f32), |m, (i, x)| if x > m.1 { (i, x) } else { m });
+            (name.as_str(), json!({ "tick": at, "m_s": (top * 100.0).round() / 100.0 }))
+        })
+        .collect();
+    let mut lanes: Vec<(String, Vec<Mark>)> = vec![("input".into(), inputs), ("clip".into(), clips)];
+    for first in ["HIT", "STOP"] {
+        if let Some(m) = events.remove(first) {
+            lanes.push((first.into(), m));
+        }
+    }
+    lanes.extend(events);
+    // A still stretch under the game's stop is the freeze it meant; one outside is not.
+    let stopped: Vec<bool> = (0..n).map(|i| lanes.iter().any(|(name, marks)| name == "STOP" && marks.iter().any(|m| m.from <= i && i <= m.to))).collect();
+    let (mut meant, mut unmeant): (Vec<Mark>, Vec<Mark>) = (Vec::new(), Vec::new());
+    for m in &still {
+        let mut from = m.from;
+        for i in m.from..=m.to {
+            if i == m.to || stopped[i + 1] != stopped[from] {
+                let part = Mark { from, to: i, label: format!("{}", i - from + 1) };
+                if stopped[from] { meant.push(part) } else { unmeant.push(part) }
+                from = i + 1;
+            }
+        }
+    }
+    lanes.push(("still in stop".into(), meant));
+    lanes.push(("still".into(), unmeant));
+    let every = if n <= 120 { 10 } else if n <= 360 { 30 } else { 60 };
+    let axis: Vec<(usize, String)> = (0..n).step_by(every).map(|i| (i, match frame_of(i) { Some(f) => format!("{i} F{f}"), None => format!("{i}") })).collect();
+    let summary = json!({
+        "ticks": n,
+        "first_game_frame": frame_of(0),
+        "peaks": peaks,
+        "lanes": lanes.iter().map(|(name, marks)| (name.to_lowercase(), marks.iter().map(|m| json!({ "from": m.from, "to": m.to, "label": m.label })).collect::<Vec<_>>())).collect::<BTreeMap<_, _>>(),
+    });
+    let names: Vec<(String, Vec<f32>)> = curves.into_iter().map(|(name, v)| (format!("{name} m/s"), v)).collect();
+    (crate::preview::timeline(title, n, &axis, &lanes, &names), summary)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1268,5 +1381,36 @@ mod tests {
         assert!(seen.iter().any(|i| i.code == "sole_slide"), "{seen:?}");
         let hint = seen.iter().find(|i| i.code == "teleport_unmarked").expect("hint");
         assert!(hint.level == "hint" && hint.message.contains("tick 15"), "{hint:?}");
+    }
+
+    #[test]
+    fn the_timeline_tells_a_freeze_the_game_meant_from_one_it_did_not() {
+        // A still body for 40 ticks; the right hand swings out at 20..24 and snaps back at 25 (the
+        // fastest tick); the game stops at 25..29.
+        let n = 40;
+        let mut clip = still(n);
+        for i in 20..25 {
+            let p = clip.frames[i].position[Bone::RHand as usize];
+            clip.frames[i].position[Bone::RHand as usize] = p + Vec3::new(0.05 * (i - 19) as f32, 0.0, 0.0);
+        }
+        let ticks = (0..n)
+            .map(|i| Tick {
+                t: (30 + i) as f32 / 60.0,
+                requests: if i == 18 { vec!["slash".into()] } else { vec![] },
+                layers: vec![Layer { clip: if i < 18 { "idle".into() } else { "slash".into() }, time: i as f32 / 60.0, speed: 1.0, weight: 1.0, ..Default::default() }],
+                events: if (25..30).contains(&i) { vec!["stop".into()] } else if i == 24 { vec!["hit".into()] } else { vec![] },
+            })
+            .collect();
+        let record = Record { ticks, ..Default::default() };
+        let (picture, out) = timeline(&record, &clip, "test");
+        assert!(picture.w > 400 && picture.h > 200);
+        assert_eq!(out["first_game_frame"], 30);
+        assert_eq!(out["peaks"]["right hand"]["tick"], 25, "{}", out["peaks"]);
+        assert_eq!(out["lanes"]["clip"].as_array().unwrap().len(), 2);
+        assert_eq!(out["lanes"]["input"][0]["from"], 18);
+        let meant = &out["lanes"]["still in stop"];
+        assert_eq!((meant[0]["from"].as_u64(), meant[0]["to"].as_u64()), (Some(26), Some(29)), "{meant}");
+        let unmeant: Vec<(u64, u64)> = out["lanes"]["still"].as_array().unwrap().iter().map(|m| (m["from"].as_u64().unwrap(), m["to"].as_u64().unwrap())).collect();
+        assert_eq!(unmeant, vec![(1, 19), (30, 39)], "{unmeant:?}");
     }
 }

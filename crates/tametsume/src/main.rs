@@ -317,6 +317,13 @@ fn run() -> Result<bool, String> {
                     played["strands_sheet"] = serde_json::json!({ "file": file.display().to_string(), "tick": worst.tick, "why": worst.why });
                 }
             }
+            // The record on one clock: inputs, clips, events, still stretches and speeds.
+            let (picture, mut lanes) = tametsume::record::timeline(&record, &clip, &clip.name);
+            std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+            let file = out.join(format!("{}.timeline.png", clip.name));
+            picture.save(&file)?;
+            lanes["sheet"] = serde_json::json!(file.display().to_string());
+            played["timeline"] = lanes;
             println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report, "record": played, "assumed": tametsume::measure::assumed(&text) }));
             continue;
         }
