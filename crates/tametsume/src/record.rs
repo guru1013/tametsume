@@ -48,6 +48,9 @@ pub struct Record {
     /// The tick the strands hang as modelled, before anything moves them (default the first).
     #[serde(default)]
     pub strand_rest: usize,
+    /// The game's camera, per tick.
+    #[serde(default)]
+    pub camera: Vec<crate::camera::Camera>,
 }
 
 /// An effect whose age stands still this many ticks in a row while the game runs is frozen.
@@ -537,6 +540,9 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
         }
         v
     };
+    // Whether the camera saw her, and whether the named things went where she was put.
+    let events_at = |t: usize| record.ticks.get(t).map_or(Vec::new(), |k| k.events.clone());
+    let view = (!record.camera.is_empty() || !record.nodes.is_empty()).then(|| crate::camera::judge(&record.camera, &clip.frames, &record.nodes, &events_at, issues));
     // Hair and other chains after the springs, judged before each issue is laid on the screen.
     let strands = (!record.strands.is_empty()).then(|| crate::strands::judge(&record.strands, record.strand_rest, issues).0);
     let at_issues: Vec<Value> = issues
@@ -552,6 +558,9 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
 
     // What this record cannot say.
     let mut unchecked = Vec::new();
+    if record.camera.is_empty() {
+        unchecked.push(json!({ "what": "off_camera", "why": "the record has no camera (`rec.camera`): whether she was in the picture is not known" }));
+    }
     if record.strands.is_empty() {
         unchecked.push(json!({ "what": "strand_fold, strand_stretch, strands_swap", "why": "the record has no hair strands after the springs (`rec.strand`)" }));
     }
@@ -579,7 +588,7 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                     "files": files.iter().map(|(h, r)| json!({ "resource": r, "hash": h })).collect::<Vec<_>>() })
         })
         .collect();
-    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "at_issues": at_issues, "unchecked": unchecked })
+    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "camera": view, "at_issues": at_issues, "unchecked": unchecked })
 }
 
 #[cfg(test)]
@@ -875,5 +884,59 @@ mod tests {
         assert!(stale[0].message.contains("`beam`") && stale[0].message.contains("0.120 s from tick 80"), "{}", stale[0].message);
         assert_eq!(out["effects"]["beam"]["first_tick"], 72);
         assert_eq!(out["effects"]["flash"]["last_aged_tick"], 10);
+    }
+
+    #[test]
+    fn a_camera_that_lost_her_and_a_prop_that_stayed_behind_are_told_apart_from_meant_ones() {
+        // A camera 3 m in front looking at her; from tick 20 to 29 it looks away (not updated
+        // after a move), ticks 40..44 she leaves on purpose; at tick 50 the body is put 140 m up
+        // and the book stays, the effect is detached on purpose.
+        let n = 60;
+        let mut clip = still(n);
+        for t in 50..n {
+            for p in clip.frames[t].position.iter_mut() {
+                p.y += 140.0;
+            }
+        }
+        let pelvis = clip.frames[0].position[Bone::Hips as usize];
+        let camera = |t: usize| {
+            let away = (20..30).contains(&t) || (40..45).contains(&t);
+            let look = if t >= 50 { pelvis + Vec3::Y * 140.0 } else { pelvis };
+            let at = look + Vec3::new(0.0, 0.0, -3.0);
+            let forward = if away { Vec3::X } else { (look - at).normalize() };
+            crate::camera::Camera { at: at.to_array(), forward: forward.to_array(), up: [0.0, 1.0, 0.0], fov: 50.0, size: 0.0, aspect: 16.0 / 9.0, name: if t < 10 { "lobby".into() } else { "field".into() } }
+        };
+        let at_pelvis = |t: usize, dx: f32| {
+            let p = clip.frames[if t >= 50 { 49 } else { t }].position[Bone::Hips as usize];
+            [p.x + dx, p.y, p.z, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0]
+        };
+        let book: Vec<[f32; 10]> = (0..n).map(|t| at_pelvis(t, 0.3)).collect();
+        let spark: Vec<[f32; 10]> = (0..n).map(|t| at_pelvis(t, -0.3)).collect();
+        let ticks: Vec<Tick> = (0..n)
+            .map(|t| {
+                let mut events = Vec::new();
+                if (40..45).contains(&t) {
+                    events.push("offscreen".to_string());
+                }
+                if t == 45 {
+                    events.push("detach:spark".to_string());
+                }
+                Tick { events, ..Default::default() }
+            })
+            .collect();
+        let record = Record { ticks, camera: (0..n).map(camera).collect(), nodes: [("book".to_string(), book), ("spark".to_string(), spark)].into(), ..Default::default() };
+        let mut issues = Vec::new();
+        let out = judge(&record, &clip, &mut issues);
+        let codes: Vec<&str> = issues.iter().map(|i| i.code).collect();
+        let lost: Vec<&Issue> = issues.iter().filter(|i| i.code == "off_camera").collect();
+        assert_eq!(lost.len(), 1, "{codes:?}");
+        assert!(lost[0].message.contains("from tick 20 to 29"), "{}", lost[0].message);
+        let behind: Vec<&Issue> = issues.iter().filter(|i| i.code == "prop_left_behind").collect();
+        assert_eq!(behind.len(), 1, "{codes:?}");
+        assert!(behind[0].message.contains("`book`") && !behind[0].message.contains("spark"), "{}", behind[0].message);
+        let view = &out["camera"];
+        assert_eq!(view["offscreen_meant_ticks"], 5);
+        assert!(view["cuts"].as_array().unwrap().iter().any(|c| c["tick"] == 10 && c["to"] == "field"), "{view}");
+        assert_eq!(view["body_jumps"][0]["tick"], 50);
     }
 }

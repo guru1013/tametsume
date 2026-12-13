@@ -338,6 +338,8 @@ The sheet cannot show a face; check it on the character.
 | `teeth_leak` | (face) teeth drawn more than 2 px from the mouth: through the lip or on the cheek at that angle |
 | `face_hole` | (face) the background shows through the face: a gap between the lips or lids opening onto nothing |
 | `brow_broken` | (face, hint) a brow drawn in pieces with skin between: too thin, it reads as a dotted line. Hair between the pieces is not counted |
+| `off_camera` | (record) the recorded camera sees under half her joints for three ticks: a picture of where she is not. Update the camera after moving her, or send `offscreen` where she leaves on purpose |
+| `prop_left_behind` | (record) the body is put somewhere in one tick and a named thing stays where it was: a top-level node the move skipped. Move it with her, or send `detach:<name>` |
 | `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
 ## Judging what the game showed
@@ -362,7 +364,12 @@ move and jolt in one tick, the most a segment stretched, the bends at rest, and 
 nearest neighbour with their closest approach; it names the strands checked and the bones
 missing. A tip curled from the start is its rest, not a fold. `out/<clip>.strands.png` draws the
 strands round the worst moment tick by tick, from behind and the side in the head's frame and
-from the side in the world. The distances are for comparing one fix with another, not limits. Godot
+from the side in the world. The distances are for comparing one fix with another, not limits. Give
+the recorder the player's camera (`rec.camera(cam)`): `record.camera` gives, tick by tick, the
+share of her joints in the picture, where the camera cut and where the body was put somewhere in
+one tick; `off_camera` warns when the camera loses her for three ticks (send `offscreen` where she
+leaves on purpose), and `prop_left_behind` when the body is put somewhere and a named thing
+(`rec.node`) stays where it was (send `detach:<name>` if it stays on purpose). Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
 

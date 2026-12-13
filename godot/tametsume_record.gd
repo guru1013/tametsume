@@ -70,6 +70,8 @@ var _nodes := {}
 var _node_rows := {}
 var _faces: Array[MeshInstance3D] = []
 var _face_rows := {}
+var _camera: Camera3D
+var _camera_rows: Array = []
 var _strands := {}
 var _strand_rows := {}
 var strand_rest := 0
@@ -159,6 +161,13 @@ func strand(label: String, bones: Array[String], side := "") -> void:
 		_strand_rows[label] = []
 
 
+## The camera the player sees through: recorded each tick, so the record says whether she was in
+## the picture (`off_camera`), where it cut, and where the body was put somewhere in one tick.
+## Send `offscreen` in a tick she leaves the view on purpose.
+func camera(what: Camera3D) -> void:
+	_camera = what
+
+
 ## An effect's age this tick, seconds since it began: `record.effects` gives each one's life, and
 ## an age that stands still while the game runs (no `stop` event) is `effect_stale`.
 func age(label: String, seconds: float) -> void:
@@ -235,6 +244,15 @@ func capture(game_time: float) -> void:
 			var u := g.basis.y.normalized()
 			at = [g.origin.x, g.origin.y - floor_y, g.origin.z, f.x, f.y, f.z, u.x, u.y, u.z, 1 if n.is_visible_in_tree() else 0]
 		_node_rows[label].append(at)
+	if _camera != null and is_instance_valid(_camera):
+		var c := _camera.global_transform
+		var f := -c.basis.z.normalized()
+		var u := c.basis.y.normalized()
+		var size := _camera.get_viewport().get_visible_rect().size
+		_camera_rows.append({"at": [c.origin.x, c.origin.y - floor_y, c.origin.z], "forward": [f.x, f.y, f.z], "up": [u.x, u.y, u.z],
+			"fov": _camera.fov if _camera.projection == Camera3D.PROJECTION_PERSPECTIVE else 0.0,
+			"size": _camera.size if _camera.projection == Camera3D.PROJECTION_ORTHOGONAL else 0.0,
+			"aspect": size.x / maxf(size.y, 1.0), "name": String(_camera.name)})
 	# Each strand after the springs: the frame it hangs from, then its points, in the world.
 	for label in _strands:
 		var chain: Array[int] = _strands[label]["bones"]
@@ -286,6 +304,8 @@ func save(path: String) -> Error:
 		record["nodes"] = _node_rows
 	if not _face_rows.is_empty():
 		record["face"] = _face_rows
+	if not _camera_rows.is_empty():
+		record["camera"] = _camera_rows
 	if not _strands.is_empty():
 		var strands := {}
 		for label in _strands:

@@ -2,6 +2,7 @@
 
 pub mod advise;
 pub mod anime;
+pub mod camera;
 pub mod check;
 pub mod compile;
 pub mod contact;
