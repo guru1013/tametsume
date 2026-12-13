@@ -216,6 +216,10 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
   `--skeleton model.vrm` reads a VRM 0.x or 1.0 file (or a VRoid `.glb`) directly, and
   `--weapon her.weapon.toml` (written by `assemble`) takes the length and handle of the weapon
   she really holds. `--check` writes only the report and the clip, for searching over variants.
+  `--brief` prints what an agent needs each round (errors and warnings in full, hints by code,
+  the files; the whole report goes to `<name>.report.json`), about a seventh of the full report
+  on a clean motion, and is what MCP `compile` returns by default. `--fix` writes each fix the
+  tool tested on a copy into the motion file, one line at a time, and compiles again (at most 4).
   Clips are written facing -Z, as VRM 0.x does; the Godot scripts turn them for a model that
   faces +Z.
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.

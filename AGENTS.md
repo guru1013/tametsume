@@ -8,6 +8,13 @@ about a second.
 cargo run --release -- my_move.toml --skeleton character.vrm
 ```
 
+Two options save rounds and reading. `--brief` prints errors and warnings in full, hints by
+code only, a few numbers and the files; the whole report is always written to
+`out/<name>.report.json` (over MCP, `compile` returns the brief by default and `full = true` the
+whole). `--fix` writes each fix the tool has tested on a copy (the `try` lines, `report.fixes`)
+into the motion file and compiles again, at most 4 times, changing only those lines; `applied`
+says what it wrote. Look at the sheet after: a fix clears a number, not necessarily the picture.
+
 `out/<name>.sheet.png` shows every key and the moments between, from four views, with the hit
 marked. Open it and look; the numbers do not tell you whether a pose reads well. In each view the
 yellow floor arrow is the way she faces; the orange `R` is her right side and the blue `L` her left.

@@ -191,6 +191,35 @@ pub struct Built {
     pub report: serde_json::Value,
     /// No issue is an error.
     pub ok: bool,
+    /// The tested fixes, as `report.fixes` lists them.
+    pub fixes: Vec<repair::Edit>,
+}
+
+/// Builds, and while the report offers a fix tested on a copy, writes the first into the motion
+/// file and builds again, at most `rounds` times: the agent reads one report instead of one per
+/// fix. Returns the last build and each fix written, in order. A fix whose table the file does
+/// not write under a header of its own is left in the report for the agent.
+/// How many fixes `--fix` writes before it hands the report back.
+pub const FIX_ROUNDS: usize = 4;
+
+pub fn fixing(path: &Path, rounds: usize, build: impl Fn() -> Result<Built, String>) -> Result<(Built, Vec<serde_json::Value>), String> {
+    let mut applied: Vec<serde_json::Value> = Vec::new();
+    loop {
+        let built = build()?;
+        if applied.len() >= rounds {
+            return Ok((built, applied));
+        }
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let Some((edit, changed)) = built.fixes.iter().find_map(|e| repair::apply(&text, e).filter(|t| *t != text).map(|t| (e.clone(), t))) else {
+            return Ok((built, applied));
+        };
+        std::fs::write(path, changed).map_err(|e| e.to_string())?;
+        applied.push(serde_json::json!({
+            "clears": edit.clears,
+            "in": edit.section,
+            "wrote": edit.set.iter().map(|(f, v)| format!("{f} = {v}")).collect::<Vec<_>>(),
+        }));
+    }
 }
 
 /// A motion's name goes into file names, so it cannot be a path.
@@ -275,6 +304,7 @@ pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: 
         i.level = clip.profile.level(i.level, i.code);
     }
     // A fix that works for the warnings one pose change can cure, tried on copies.
+    let mut fixes: Vec<repair::Edit> = Vec::new();
     if media {
         // The arc the motion as written settled on, for the quick builds.
         let settled: Vec<(String, f32)> = {
@@ -302,7 +332,10 @@ pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: 
         };
         let written = std::fs::read_to_string(path).ok().and_then(|t| t.parse::<toml::Table>().ok());
         let tried = written.map_or(Vec::new(), |w| repair::repair(&w, &report.issues, 4, judge));
-        report.issues.extend(tried);
+        for (issue, edit) in tried {
+            report.issues.push(issue);
+            fixes.push(edit);
+        }
     }
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let file = |suffix: &str| out.join(format!("{}{suffix}", clip.name));
@@ -318,10 +351,65 @@ pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: 
         report["vrma"] = file(".vrma").display().to_string().into();
         report["sheet"] = file(".sheet.png").display().to_string().into();
     }
+    report["fixes"] = serde_json::to_value(&fixes).map_err(|e| e.to_string())?;
     report["keys"] = compile::key_report(&clip);
     report["grip_deg"] = compile::grip_band(&clip).into();
     report["ms"] = (start.elapsed().as_millis() as u64).into();
-    Ok(Built { clip, report, ok })
+    Ok(Built { clip, report, ok, fixes })
+}
+
+/// The report as an agent reads it each round: every error and warning in full, each hint only
+/// as its code and how often, a few numbers that say what kind of blow it is, and where the full
+/// report, the sheet and the clip are. The full report is written beside the clip, so nothing is
+/// lost, only not read every time.
+pub fn brief(report: &serde_json::Value, full: &Path) -> serde_json::Value {
+    use serde_json::{Value, json};
+    let issues = report["issues"].as_array().cloned().unwrap_or_default();
+    let mut hints: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut shown = Vec::new();
+    for i in issues {
+        let level = i["level"].as_str().unwrap_or("");
+        let code = i["code"].as_str().unwrap_or("");
+        // A tested remedy is worth reading in full whatever its level.
+        if level == "error" || level == "warning" || code == "try" || code == "whole_body" {
+            let mut kept = json!({ "level": level, "code": code, "message": i["message"] });
+            if let Some(t) = i["t"].as_f64() {
+                kept["t"] = json!((t * 1000.0).round() / 1000.0);
+            }
+            shown.push(kept);
+        } else {
+            *hints.entry(code.to_string()).or_default() += 1;
+        }
+    }
+    let errors = shown.iter().filter(|i| i["level"] == "error").count();
+    let pick = |k: &str| report.get(k).cloned().unwrap_or(Value::Null);
+    let mut numbers = serde_json::Map::new();
+    for k in ["seconds", "hit_at", "swing_turn_deg", "silhouette_m2", "weight_on_left_at_hit", "peak_tip_speed_mps"] {
+        if !pick(k).is_null() {
+            numbers.insert(k.into(), pick(k));
+        }
+    }
+    if let Some(share) = report.pointer("/chain/trunk_share") {
+        numbers.insert("trunk_share".into(), share.clone());
+    }
+    json!({
+        "name": pick("name"),
+        "errors": errors,
+        "issues": shown,
+        "hints": hints,
+        "numbers": numbers,
+        "applied": pick("applied"),
+        "files": { "report": full.display().to_string(), "sheet": pick("sheet"), "clip": pick("clip") },
+        "more": "hints are listed by code only; the full report, with every message, the keys and the grip, is in files.report",
+    })
+}
+
+/// Writes the full report beside the clip and returns where.
+pub fn save_report(report: &serde_json::Value, out: &Path) -> Result<std::path::PathBuf, String> {
+    let name = report["name"].as_str().unwrap_or("motion");
+    let file = std::path::absolute(out.join(format!("{name}.report.json"))).map_err(|e| e.to_string())?;
+    std::fs::write(&file, serde_json::to_string_pretty(report).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(file)
 }
 
 /// Joint-limit report for a `*.clip.json`, whether this tool made it or an exporter did.

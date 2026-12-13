@@ -75,7 +75,7 @@ fn tools() -> Value {
         },
         {
             "name": "compile",
-            "description": "Compile a motion and judge it. Returns the report (issues with what to change) and a contact sheet; the clip is written to `out`.",
+            "description": "Compile a motion and judge it. Returns the report in brief (errors and warnings with what to change, hints by code) and a contact sheet; the clip and the whole report are written to `out`.",
             "inputSchema": { "type": "object", "properties": {
                 "toml": { "type": "string", "description": "The motion file's text. Saved as <out>/<name>.toml, where a later motion's `after` can find it." },
                 "path": { "type": "string", "description": "A motion file on disk, instead of `toml`." },
@@ -83,7 +83,9 @@ fn tools() -> Value {
                 "skeleton": { "type": "string", "description": "The character: its .vrm or .glb file, or joint positions as JSON." },
                 "set": { "type": "object", "additionalProperties": { "type": "number" }, "description": "Overrides of `[feel]` values." },
                 "moments": { "type": "array", "items": { "type": "number" }, "description": "Times in seconds to also show large, from two sides. Look at the hit." },
-                "sheet": { "type": "boolean", "description": "Return the contact sheet image, default true." }
+                "sheet": { "type": "boolean", "description": "Return the contact sheet image, default true." },
+                "fix": { "type": "boolean", "description": "Write each fix the tool tested on a copy into the motion file and compile again, up to 4 times; `applied` lists what was written. With `toml`, the file is <out>/<name>.toml." },
+                "full": { "type": "boolean", "description": "Return the whole report. Default false: errors and warnings in full, hints by code, a few numbers and the files; the whole report is always written to <out>/<name>.report.json." }
             } }
         },
         {
@@ -137,8 +139,17 @@ fn compile(args: &Value) -> Result<Vec<Value>, String> {
         (None, Some(path)) => Path::new(path).to_path_buf(),
         _ => return Err("give either `toml` or `path`".into()),
     };
-    let built = crate::build(&path, &out, &skeleton, &set)?;
-    let mut content = vec![text(built.report.to_string())];
+    let make = || crate::build(&path, &out, &skeleton, &set);
+    let built = if args["fix"].as_bool().unwrap_or(false) {
+        let (mut built, applied) = crate::fixing(&path, crate::FIX_ROUNDS, make)?;
+        built.report["applied"] = json!(applied);
+        built
+    } else {
+        make()?
+    };
+    let file = crate::save_report(&built.report, &out)?;
+    let report = if args["full"].as_bool().unwrap_or(false) { built.report.clone() } else { crate::brief(&built.report, &file) };
+    let mut content = vec![text(report.to_string())];
     if args["sheet"].as_bool().unwrap_or(true) {
         content.push(picture(&preview::sheet(&built.clip).half())?);
     }
