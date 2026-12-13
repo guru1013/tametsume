@@ -70,6 +70,9 @@ var _nodes := {}
 var _node_rows := {}
 var _faces: Array[MeshInstance3D] = []
 var _face_rows := {}
+var _ground_now := 0.0
+var _ground_rows: Array = []
+var _ground_given := false
 var _camera: Camera3D
 var _camera_rows: Array = []
 var _strands := {}
@@ -161,6 +164,14 @@ func strand(label: String, bones: Array[String], side := "") -> void:
 		_strand_rows[label] = []
 
 
+## The height of the ground under her this tick (a kerb, a step, a slope), above `floor_y`:
+## the soles and the feet are judged against it. Say it each tick it changes; it holds until then.
+## Never her own height in a jump: the ground is where she would stand.
+func ground(height: float) -> void:
+	_ground_now = height
+	_ground_given = true
+
+
 ## The camera the player sees through: recorded each tick, so the record says whether she was in
 ## the picture (`off_camera`), where it cut, and where the body was put somewhere in one tick.
 ## Send `offscreen` in a tick she leaves the view on purpose.
@@ -244,6 +255,7 @@ func capture(game_time: float) -> void:
 			var u := g.basis.y.normalized()
 			at = [g.origin.x, g.origin.y - floor_y, g.origin.z, f.x, f.y, f.z, u.x, u.y, u.z, 1 if n.is_visible_in_tree() else 0]
 		_node_rows[label].append(at)
+	_ground_rows.append(_ground_now)
 	if _camera != null and is_instance_valid(_camera):
 		var c := _camera.global_transform
 		var f := -c.basis.z.normalized()
@@ -306,6 +318,8 @@ func save(path: String) -> Error:
 		record["face"] = _face_rows
 	if not _camera_rows.is_empty():
 		record["camera"] = _camera_rows
+	if _ground_given:
+		record["ground"] = _ground_rows
 	if not _strands.is_empty():
 		var strands := {}
 		for label in _strands:

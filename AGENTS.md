@@ -364,7 +364,14 @@ move and jolt in one tick, the most a segment stretched, the bends at rest, and 
 nearest neighbour with their closest approach; it names the strands checked and the bones
 missing. A tip curled from the start is its rest, not a fold. `out/<clip>.strands.png` draws the
 strands round the worst moment tick by tick, from behind and the side in the head's frame and
-from the side in the world. The distances are for comparing one fix with another, not limits. Give
+from the side in the world. The distances are for comparing one fix with another, not limits. Where the ground is not the floor (a kerb, a step, a slope), tell the
+recorder its height under her each tick it changes (`rec.ground(0.15)`): the soles, the support
+feet and every check of the feet are then judged against it, never against her own height in a
+jump. `record.contacts` lists, per foot, every stretch it carries weight: its ticks, how often the
+lowest point of the sole changed (heel to ball), how far one point moved on the floor (all of it,
+and only the steps over the slide step), how far the toe went, where the body went and turned,
+heel or ball by tick, and `pivot` when the toe swept round a point that stayed put. Every
+stretch of `sole_slide` is its own warning, so a fix of one is not taken for a fix of all. Give
 the recorder the player's camera (`rec.camera(cam)`): `record.camera` gives, tick by tick, the
 share of her joints in the picture, where the camera cut and where the body was put somewhere in
 one tick; `off_camera` warns when the camera loses her for three ticks (send `offscreen` where she

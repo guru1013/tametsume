@@ -399,7 +399,10 @@ with the fingers open). Without a `hold`, the distances are reported and nothing
 else the player sees move, an effect, a shield, a spellbook (`rec.node("shield", node)`), and the
 face's blend shapes (`rec.face(mesh)`) are recorded too: `record.nodes` and `record.face` give
 each one's largest change in one tick, and each entry of `record.at_issues` where they were
-(from the pelvis) and which expression was on, so a warning can be read against the whole picture. With the player's camera (`rec.camera`), `record.camera` gives the share of
+(from the pelvis) and which expression was on, so a warning can be read against the whole picture. The ground under her per tick (`rec.ground`) puts a kerb or a step under the
+feet's checks; `record.contacts` gives each foot's every stretch of support (ticks, lowest-point
+changes heel to ball, how far one point slid, toe travel, body move and turn, pivot), and every
+`sole_slide` stretch is its own warning. With the player's camera (`rec.camera`), `record.camera` gives the share of
 her joints in the picture each tick, the camera's cuts and the body's jumps: `off_camera` when it
 loses her, `prop_left_behind` when she is put somewhere and a named thing is not. Hair strands named with `rec.strand` are recorded after the springs and followed in the
 head's frame against their own shape at rest: `strand_fold` (a tip bent over that was not at
