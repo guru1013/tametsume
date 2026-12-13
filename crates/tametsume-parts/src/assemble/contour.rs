@@ -15,10 +15,6 @@ const REACH: f32 = 0.02;
 pub const CORNER_DEGREES: f32 = 70.0;
 /// Legs closer than this at the thigh leave no gap to judge, metres.
 const MIN_GAP: f32 = 0.05;
-/// In a deep lunge the outline runs along a level thigh's underside and turns down the shin at
-/// the knee. A turn lower than the knee nearest it and more than this below the crotch is that
-/// knee's, metres; the crotch's own corners sit at its top.
-const UNDER_CROTCH: f32 = 0.04;
 
 pub struct Contour {
     /// Corners sharper than `CORNER_DEGREES`: a V or an arch has one at most, the top.
@@ -91,9 +87,8 @@ fn follow(m: &[bool], mut r: usize, mut run: (usize, usize), up: bool, stop: usi
     }
 }
 
-/// The gap between the thighs of the posed body, `crotch` being the height of the crotch and
-/// `knees` the knee joints seen from the front (x, y).
-pub fn inner_thigh(positions: &[Vec3], indices: &[u32], crotch: f32, knees: [Vec2; 2]) -> Option<Contour> {
+/// The gap between the thighs of the posed body, `crotch` being the rest height of the crotch.
+pub fn inner_thigh(positions: &[Vec3], indices: &[u32], crotch: f32) -> Option<Contour> {
     let m = mask(positions, indices);
     let start = ((crotch - 0.10) / CELL) as usize;
     let widest = gaps(&m, start).into_iter().max_by_key(|g| g.1 - g.0)?;
@@ -137,10 +132,6 @@ pub fn inner_thigh(positions: &[Vec3], indices: &[u32], crotch: f32, knees: [Vec
         let (a, b) = (even[i] - even[i - k], even[i + k] - even[i]);
         turns[i] = a.angle_to(b).to_degrees().abs();
     }
-    let at_knee = |p: Vec2| {
-        let knee = if knees[0].distance(p) < knees[1].distance(p) { knees[0] } else { knees[1] };
-        p.y < knee.y && p.y < crotch - UNDER_CROTCH
-    };
     let mut corners = 0;
     let (mut turn, mut at) = (0.0f32, Vec2::ZERO);
     let mut last: Option<usize> = None;
@@ -148,7 +139,7 @@ pub fn inner_thigh(positions: &[Vec3], indices: &[u32], crotch: f32, knees: [Vec
         if turns[i] > turn {
             (turn, at) = (turns[i], even[i]);
         }
-        if turns[i] > CORNER_DEGREES && turns[i] >= turns[i - 1] && turns[i] >= turns[i + 1] && last.is_none_or(|l| i - l > 2 * k) && !at_knee(even[i]) {
+        if turns[i] > CORNER_DEGREES && turns[i] >= turns[i - 1] && turns[i] >= turns[i + 1] && last.is_none_or(|l| i - l > 2 * k) {
             corners += 1;
             last = Some(i);
         }
