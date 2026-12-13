@@ -45,10 +45,12 @@ const FONT: &[(char, [u8; 7])] = &[
     ('Q', [14, 17, 17, 17, 21, 18, 13]),
     ('X', [17, 17, 10, 4, 10, 17, 17]),
     ('Z', [31, 1, 2, 4, 8, 16, 31]),
+    ('-', [0, 0, 0, 31, 0, 0, 0]),
+    ('.', [0, 0, 0, 0, 0, 12, 12]),
     (' ', [0; 7]),
 ];
 
-pub(crate) fn label(image: &mut Image, x: usize, y: usize, text: &str) {
+pub fn label(image: &mut Image, x: usize, y: usize, text: &str) {
     for (i, ch) in text.chars().enumerate() {
         let Some((_, rows)) = FONT.iter().find(|(c, _)| *c == ch) else { continue };
         for (row, bits) in rows.iter().enumerate() {

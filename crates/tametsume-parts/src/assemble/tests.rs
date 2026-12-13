@@ -1691,3 +1691,139 @@ fn hip_look() {
         }
     }
 }
+
+// ---- How garments fit, posed ------------------------------------------------------------------
+
+/// A shirt over the trunk: the body's own trunk skin pushed out along its normals by `room(p)`,
+/// with the same weights, so it moves as the skin does.
+fn shirt(l: &vrm::Loaded, room: impl Fn(Vec3) -> f32) -> vrm::LoadedMesh {
+    let body = l.mesh("body").unwrap();
+    let rest = l.rest().unwrap();
+    let (low, high) = (rest[body::HIPS].y + 0.02, rest[body::NECK].y - 0.06);
+    let trunk = [body::HIPS, body::SPINE, body::CHEST, body::UPPER_CHEST];
+    let keep: Vec<bool> = (0..body.positions.len())
+        .map(|i| {
+            let main = (0..4).max_by(|&a, &b| body.weights[i][a].total_cmp(&body.weights[i][b])).unwrap();
+            trunk.contains(&body.joints[i][main]) && (low..high).contains(&body.positions[i].y)
+        })
+        .collect();
+    let mut map = vec![u32::MAX; body.positions.len()];
+    let mut mesh = vrm::LoadedMesh { name: "clothing_test_shirt".into(), skinned: true, ..Default::default() };
+    for t in body.indices.chunks(3) {
+        if t.iter().all(|&v| keep[v as usize]) {
+            for &v in t {
+                let v = v as usize;
+                if map[v] == u32::MAX {
+                    map[v] = mesh.positions.len() as u32;
+                    let n = body.normals[v].normalize();
+                    mesh.positions.push(body.positions[v] + n * room(body.positions[v]));
+                    mesh.normals.push(n);
+                    mesh.uvs.push(glam::Vec2::ZERO);
+                    mesh.joints.push(body.joints[v]);
+                    mesh.weights.push(body.weights[v]);
+                }
+                mesh.indices.push(map[v]);
+            }
+        }
+    }
+    mesh
+}
+
+/// A flat panel of cloth hung from the hips: `size` square, centred on `at`, facing along x.
+fn panel(at: Vec3, size: f32) -> vrm::LoadedMesh {
+    let mut mesh = vrm::LoadedMesh { name: "clothing_test_tabard".into(), skinned: true, ..Default::default() };
+    let n = 12;
+    for a in 0..=n {
+        for b in 0..=n {
+            let (u, v) = (a as f32 / n as f32 - 0.5, b as f32 / n as f32 - 0.5);
+            mesh.positions.push(at + vec3(0.0, u * size, v * size));
+            mesh.normals.push(Vec3::NEG_X);
+            mesh.uvs.push(glam::Vec2::ZERO);
+            mesh.joints.push([body::HIPS, 0, 0, 0]);
+            mesh.weights.push([1.0, 0.0, 0.0, 0.0]);
+        }
+    }
+    for a in 0..n as u32 {
+        for b in 0..n as u32 {
+            let k = a * (n as u32 + 1) + b;
+            mesh.indices.extend([k, k + 1, k + n as u32 + 1, k + 1, k + n as u32 + 2, k + n as u32 + 1]);
+        }
+    }
+    mesh
+}
+
+#[test]
+fn a_shirt_that_leaves_room_fits_and_one_the_skin_shows_through_is_caught_where_it_does() {
+    let base = &fixture().loaded;
+    let rest = base.rest().unwrap();
+    // The trunk turned and bent, the arm lowered: a shirt that moves as the skin does keeps its room.
+    let mut turns = left_arm(Quat::from_rotation_z(1.4));
+    turns.push((body::SPINE, Quat::from_rotation_y(0.4)));
+    turns.push((body::CHEST, Quat::from_euler(glam::EulerRot::YXZ, 0.6, 0.3, 0.0)));
+    let clip = clip_of(base, &[&[], &turns[..]]);
+    let spec = fit::FitSpec::default();
+    let mut fine = base.clone();
+    fine.meshes.push(shirt(base, |_| 0.005));
+    let found = fit::judge(&fine, std::slice::from_ref(&clip), &spec);
+    assert!(found.issues.is_empty(), "{:?}", found.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    let layer = &found.measures["clips"][0]["layers"][0];
+    assert_eq!(layer["outer"], "clothing_test_shirt");
+    let room = layer["least_room_mm"].as_f64().unwrap();
+    assert!((3.0..6.0).contains(&room), "{layer}");
+    // The same shirt cut 4 mm under the skin over the front of the chest: the skin shows there.
+    let chest = rest[body::UPPER_CHEST];
+    let mut dented = base.clone();
+    dented.meshes.push(shirt(base, |p| if p.z < chest.z && (p.y - chest.y).abs() < 0.04 && p.x.abs() < 0.06 { -0.004 } else { 0.005 }));
+    let found = fit::judge(&dented, std::slice::from_ref(&clip), &spec);
+    let issue = found.issues.iter().find(|i| i.code == "cloth_through").unwrap_or_else(|| panic!("{}", found.measures));
+    assert!(issue.message.contains("`body` shows through `clothing_test_shirt`") && issue.message.contains("frames 0 to 1"), "{}", issue.message);
+    let layer = &found.measures["clips"][0]["layers"][0];
+    assert!(layer["rest_through_vertices"].as_u64().unwrap() >= 2, "{layer}");
+    let worst = &layer["through"][0];
+    assert!((3.0..5.0).contains(&worst["depth_mm"].as_f64().unwrap()), "{worst}");
+    assert_eq!(found.shots.len(), 1);
+    let picture = fit::sheet(&dented, std::slice::from_ref(&clip), &found.shots, &spec).unwrap();
+    assert!(picture.width > 900 && picture.height > 250);
+}
+
+#[test]
+fn a_hand_that_goes_into_a_garment_is_caught_finger_by_finger_unless_it_is_allowed() {
+    let base = &fixture().loaded;
+    let rest = base.rest().unwrap();
+    let down = left_arm(Quat::from_rotation_z(1.4));
+    let clip = clip_of(base, &[&[], &down[..], &down[..]]);
+    // A panel hung from the hips where the lowered hand comes to: through the fingers.
+    let fingers = forward(&rest, &clip, 1).position[body::finger(0, 2, 1)];
+    let mut l = base.clone();
+    l.meshes.push(panel(fingers, 0.14));
+    let spec = fit::FitSpec::default();
+    let found = fit::judge(&l, std::slice::from_ref(&clip), &spec);
+    let issue = found.issues.iter().find(|i| i.code == "hand_in_cloth").unwrap_or_else(|| panic!("{}", found.measures));
+    assert!(issue.message.contains("left hand") && issue.message.contains("frames 1 to 2") && issue.message.contains("clothing_test_tabard"), "{}", issue.message);
+    let hands = found.measures["clips"][0]["hands"].as_array().unwrap();
+    let left = hands.iter().find(|h| h["hand"] == "left_hand").unwrap();
+    assert!(left["nearest_signed"]["middle"]["mm"].as_f64().unwrap() < 0.0, "{left}");
+    // The right hand, still out in the T-pose, is nowhere near it.
+    assert!(hands.iter().all(|h| h["hand"] != "right_hand" || h["in_cloth"].as_array().unwrap().is_empty()));
+    // Said to be meant (a hand in a pocket): reported, not warned.
+    let spec = fit::FitSpec::parse("[[allow]]\npart = \"tabard\"\nwith = \"left_hand\"\nframes = [1, 2]\nwhy = \"hand in the pocket\"\n").unwrap();
+    let found = fit::judge(&l, std::slice::from_ref(&clip), &spec);
+    assert!(found.issues.iter().all(|i| i.code != "hand_in_cloth"), "{:?}", found.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    let left = found.measures["clips"][0]["hands"].as_array().unwrap().iter().find(|h| h["hand"] == "left_hand").unwrap().clone();
+    assert_eq!(left["in_cloth"][0]["allowed"], "hand in the pocket");
+}
+
+#[test]
+fn garments_are_ranked_by_name_and_by_a_fit_file() {
+    let none = fit::FitSpec::default();
+    assert_eq!(fit::role("Body/N00_000_00_Body_00_SKIN (Instance)", &none), fit::Role::Skin);
+    assert_eq!(fit::role("body", &none), fit::Role::Skin);
+    let rank = |n: &str, s: &fit::FitSpec| match fit::role(n, s) { fit::Role::Cloth(r) => r, other => panic!("{n}: {other:?}") };
+    assert!(rank("Body/N00_001_02_Bottoms_01_CLOTH (Instance)", &none) < rank("Body/N00_007_01_Tops_01_CLOTH (Instance)", &none));
+    assert!(rank("clothing_kit_shirt", &none) < rank("clothing_kit_hoodie", &none));
+    assert_eq!(fit::role("Body/N00_006_01_Shoes_01_CLOTH (Instance)", &none), fit::Role::Other);
+    assert_eq!(fit::role("Hair001 (merged).baked", &none), fit::Role::Other);
+    // A fit file says otherwise: the shirt tucked into the trousers.
+    let tucked = fit::FitSpec::parse("layers = [\"SKIN\", \"Tops\", \"Bottoms\"]\n").unwrap();
+    assert!(rank("Body/N00_001_02_Bottoms_01_CLOTH (Instance)", &tucked) > rank("Body/N00_007_01_Tops_01_CLOTH (Instance)", &tucked));
+}

@@ -16,6 +16,7 @@
 
 pub mod body;
 pub mod contour;
+pub mod fit;
 pub mod check;
 pub mod hand;
 pub mod pose;
@@ -52,7 +53,16 @@ head  = \"kaede.toml\"      # a generated head (not a [base] avatar); relative t
 body  = \"standard\"        # a body preset of tametsume-character
 parts = [\"scarf.toml\"]    # optional part files; each is built on this body
 
-`assemble --check model.vrm [--clip a.clip.json]...` judges a file already written.
+`assemble --check model.vrm [--clip a.clip.json]... [--fit fit.toml] [--out dir]` judges a file
+already written, any VRM 0.x (a VRoid export too: each material of a merged mesh is its own
+mesh), and with --out draws what the fit check found into dir/<model>.fit.png. A fit file:
+
+layers = [\"SKIN\", \"Tops\", \"Bottoms\"]   # skin first, then garments inside out (a tucked shirt)
+[[allow]]                               # a contact that is meant: reported, not warned
+part = \"Bottoms\"                       # a piece of the garment's name
+with = \"left_hand\"                     # left_hand, right_hand, hands, or a piece of the inner layer's name
+frames = [100, 140]                     # optional, and clip = \"name\"
+why = \"hand in the back pocket\"
 
 Writes <name>.glb, the native file: the model with helper bones beyond the humanoid ones (the
 deltoids, which keep a raised shoulder full; the shoulder blades, which slide with the arm; and
@@ -83,6 +93,11 @@ Issues (error unless noted):
   doubled_mesh    a piece is written twice, the copy wound the same way and overlapping it: a ghost beside it
   part_clash      (warning for hair) a part's vertices are inside the posed body deeper than 10 mm; a held
                   weapon's vertices within the closing hand are its grip, not a clash
+  cloth_through   (warning) the skin, or a garment worn under another, shows through the garment over it:
+                  an inner vertex the outer one covered at rest has it behind and nothing of it in front;
+                  a lining slipping under the skin or skin a hem rides up from is not this
+  hand_in_cloth   (warning) fingers under a garment's surface, finger edges through it, or most of the hand
+                  under it, where the hand was not at rest; a wrist in its cuff is not this
   crotch_height   (warning) the crotch is outside 0.48 to 0.55 of the height; the preset's legs set it
   fk_mismatch     posing the file does not put the right wrist where the clip says
   weapon_size     (warning) the clip was compiled for another weapon: its handle 5 cm or its blade 10 cm
@@ -887,6 +902,15 @@ pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], v
     }
     let sheet = pose::sheet(&rig, &native, &all_clips)?;
     write(&file(".sheet.png"), &sheet.png()?)?;
+    // Garments against the skin and each other, and the hands against them, frame by frame.
+    let fit_spec = fit::FitSpec::default();
+    let found = fit::judge(&native, &all_clips, &fit_spec);
+    issues.extend(found.issues);
+    let mut fit_sheet = None;
+    if let Some(picture) = fit::sheet(&native, &all_clips, &found.shots, &fit_spec) {
+        write(&file(".fit.png"), &picture.png()?)?;
+        fit_sheet = Some(file(".fit.png").display().to_string());
+    }
     let ok = issues.iter().all(|i| i.level != "error");
     let report = json!({
         "name": spec.name,
@@ -895,6 +919,8 @@ pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], v
         "build": rig.notes,
         "rest": check::rest_measures(&loaded),
         "posed": posed,
+        "fit": found.measures,
+        "fit_sheet": fit_sheet,
         "model": file(".vrm").display().to_string(),
         "native": file(".glb").display().to_string(),
         "sheet": file(".sheet.png").display().to_string(),
@@ -909,16 +935,34 @@ pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], v
 /// Judge a model already written, any VRM 0.x with the motion tool's bones: at rest, and posed
 /// by each clip. For a file from another tool, or one made before the weights changed.
 pub fn check_model(path: &Path, clips: &[PathBuf]) -> Result<Value, String> {
+    check_model_fit(path, clips, &fit::FitSpec::default(), None)
+}
+
+/// As `check_model`, the garments judged by `spec` (its layers and the contacts it allows), and
+/// with `out` the close-ups of what was found written there as `<model>.fit.png`.
+pub fn check_model_fit(path: &Path, clips: &[PathBuf], spec: &fit::FitSpec, out: Option<&Path>) -> Result<Value, String> {
     let loaded = vrm::read(path)?;
     let mut issues = check::at_rest(&loaded);
     let mut posed = Vec::new();
+    let mut all = Vec::new();
     for file in clips {
         let clip = pose::Clip::parse(&std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?)?;
         let found = check::posed(&loaded, &clip);
         posed.push(json!({ "clip": clip.name, "frames": clip.rotations.len(), "measures": found.measures }));
         issues.extend(found.issues);
+        all.push(clip);
     }
-    Ok(json!({ "model": path.display().to_string(), "ok": issues.iter().all(|i| i.level != "error"), "issues": issues, "rest": check::rest_measures(&loaded), "posed": posed }))
+    let found = fit::judge(&loaded, &all, spec);
+    issues.extend(found.issues);
+    let mut fit_sheet = None;
+    if let (Some(dir), Some(picture)) = (out, fit::sheet(&loaded, &all, &found.shots, spec)) {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
+        let file = dir.join(format!("{stem}.fit.png"));
+        std::fs::write(&file, picture.png()?).map_err(|e| format!("{}: {e}", file.display()))?;
+        fit_sheet = Some(file.display().to_string());
+    }
+    Ok(json!({ "model": path.display().to_string(), "ok": issues.iter().all(|i| i.level != "error"), "issues": issues, "rest": check::rest_measures(&loaded), "posed": posed, "fit": found.measures, "fit_sheet": fit_sheet }))
 }
 
 #[cfg(test)]

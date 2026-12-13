@@ -140,6 +140,16 @@ fn turned(v: Vec3) -> Vec3 {
     vec3(-v.x, v.y, -v.z) * SCALE
 }
 
+/// A point of the file in the space pictures are drawn in.
+pub(super) fn turned_point(v: Vec3) -> Vec3 {
+    turned(v)
+}
+
+/// Where a point of the file falls in a picture drawn with `view`.
+pub(super) fn screen_point(view: &View, p: Vec3) -> Vec2 {
+    on_screen(view, p)
+}
+
 fn render_model(rig: &Rig, loaded: &Loaded, posed: &[(Vec<Vec3>, Vec<Vec3>)], stick: Option<[Vec3; 3]>) -> Model {
     let mut model = Model {
         primitives: Vec::new(),
