@@ -829,3 +829,41 @@ pub fn lines_sheet(title: &str, rows: &[String], columns: &[String], lines: &[(u
     }
     out
 }
+
+impl Image {
+    pub fn blank(w: usize, h: usize) -> Image {
+        Image::new(w, h)
+    }
+
+    pub fn from_rgb(w: usize, h: usize, rgb: Vec<u8>) -> Image {
+        Image { w, h, rgb }
+    }
+
+    /// Scaled to `w` wide, nearest pixel.
+    fn fit(&self, w: usize) -> Image {
+        let h = (self.h * w / self.w.max(1)).max(1);
+        let mut out = Image::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * self.h / h) * self.w + x * self.w / w) * 3;
+                out.rgb[(y * w + x) * 3..][..3].copy_from_slice(&self.rgb[i..i + 3]);
+            }
+        }
+        out
+    }
+}
+
+/// Columns of two pictures each, the first above the second, captioned.
+pub fn pairs_sheet(columns: &[(String, Image, Image)]) -> Image {
+    let cw = 260;
+    // `blit` halves what it is given.
+    let fitted: Vec<(Image, Image)> = columns.iter().map(|(_, a, b)| (a.fit(cw * 2), b.fit(cw * 2))).collect();
+    let rows = fitted.iter().map(|(a, b)| (a.h + b.h) / 2).max().unwrap_or(0);
+    let mut out = Image::new(cw * columns.len().max(1), rows + 16);
+    for (k, ((label, _, _), (a, b))) in columns.iter().zip(&fitted).enumerate() {
+        out.text(k * cw + 4, 4, &label.to_uppercase(), 1, [230, 230, 230]);
+        out.blit(a, k * cw, 16);
+        out.blit(b, k * cw, 16 + a.h / 2);
+    }
+    out
+}

@@ -29,6 +29,7 @@ pub mod timeline;
 pub mod track;
 pub mod vrma;
 pub mod weight;
+pub mod xray;
 
 use compile::Clip;
 use std::path::Path;

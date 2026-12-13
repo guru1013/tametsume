@@ -329,6 +329,11 @@ The sheet cannot show a face; check it on the character.
 | `strand_fold` | (record) a hair strand bends over at a joint (past 120 degrees, 60 past its bend at rest) after the springs: a tip flipping like a fan when the body starts or stops. Spread the spring's weight over the strands beside it and lower its pull on the tip; the sheet `<clip>.strands.png` shows the ticks round it |
 | `strand_stretch` | (record) a segment of a strand longer than at rest by over 20% and 5 mm for two ticks: a spring or the skin pulls the strand apart |
 | `strands_swap` | (record, hint) two neighbouring strand tips lie the other way round from at rest for two ticks: they cross over. Overlap their springs' reach so neighbours move together |
+| `xray_without_wall` | (xray) with nothing in front, the see-through pass draws on the character: mask the pass by the parts that hide it, outlines and two-sided cloth included |
+| `xray_gap` | (xray) behind the wall the pass leaves a part undrawn: put its material in the pass, or list it `excluded` if that is meant |
+| `xray_excess` | (xray) behind the wall the pass draws past the silhouette by more than 2% of it: an outline or an effect's own mask spreads it |
+| `xray_probe_failed` | (xray, error) behind the wall the pass draws nothing: it is off or the wall is missing, and the shot judged nothing |
+| `effect_stale` | (record) an effect's age stands still for 3 ticks while the game runs: it is drawn frozen. Advance its clock each tick, or send `stop` where the freeze is meant |
 | `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
 ## Judging what the game showed
@@ -356,6 +361,19 @@ strands round the worst moment tick by tick, from behind and the side in the hea
 from the side in the world. The distances are for comparing one fix with another, not limits. Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
+
+A see-through pass (the silhouette a game draws of a character behind a wall) depends on the
+game's materials, outlines and draw order, which no sheet here has. `godot/tametsume_xray.gd`
+takes, at one tick from the game's camera, the frame with the pass on and off and an ID picture
+with each part (body, clothing, props, outlines) in a flat colour, without a wall and with walls at
+the distances asked for; `tametsume xray probe.json` judges them by the pass's own pixels (where
+on and off differ), never by its colour: `xray_without_wall` where it draws with nothing in front,
+`xray_gap` where a part behind the wall is not drawn, `xray_excess` where it spreads past the
+silhouette, `xray_probe_failed` when behind the wall it draws nothing at all (the pass off or the
+wall missing: the shot judged nothing). Parts left out on purpose are `excluded`; blended pixels
+are reported apart (`faint_px`); a shot whose bones and skin are of different ticks is held.
+Effects that age (`rec.age(name, seconds)` each tick) are listed in `record.effects`, and one
+whose age stands still while the game runs is `effect_stale`.
 
 Every report has `coverage`: the checks switched off, by whom (the kind or the motion's own
 `[checks]`) and why (write the reason in `[checks.basis] off = "..."`), the checks that ran over

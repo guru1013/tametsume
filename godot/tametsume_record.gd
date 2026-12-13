@@ -159,6 +159,12 @@ func strand(label: String, bones: Array[String], side := "") -> void:
 		_strand_rows[label] = []
 
 
+## An effect's age this tick, seconds since it began: `record.effects` gives each one's life, and
+## an age that stands still while the game runs (no `stop` event) is `effect_stale`.
+func age(label: String, seconds: float) -> void:
+	_events.append("age:%s:%.3f" % [label, seconds])
+
+
 ## A mesh whose blend shapes make the face: every shape's weight is recorded each tick.
 func face(mesh: MeshInstance3D) -> void:
 	_faces.append(mesh)

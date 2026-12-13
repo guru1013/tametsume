@@ -351,6 +351,15 @@ jump back that moves a part more than its own steps do, drawing the ticks either
 on one clock and traces the head, hands and feet round the pelvis (`trace`): `path_reversed`
 where one moves the opposite way, `path_off` where it leaves the path.
 
+### The game's see-through pass
+
+`godot/tametsume_xray.gd` takes, at one tick from the game's own camera, the frame with the
+see-through pass on and off and an ID picture of the character's parts in flat colours, without a
+wall and with walls at several distances. `tametsume xray probe.json` judges the pass by its own
+pixels, not its colour: `xray_without_wall`, `xray_gap`, `xray_excess`, and `xray_probe_failed`
+when a wall shot shows no pass at all, with `<probe>.xray.png` (green: drawn on a part, red: a
+part left undrawn behind the wall, magenta: drawn on nothing).
+
 ### Judging what the game showed
 
 A single clip passing its checks says nothing of how the game plays it: cut in by input,

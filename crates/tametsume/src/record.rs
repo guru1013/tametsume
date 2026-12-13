@@ -50,6 +50,9 @@ pub struct Record {
     pub strand_rest: usize,
 }
 
+/// An effect whose age stands still this many ticks in a row while the game runs is frozen.
+pub const STALE_TICKS: usize = 3;
+
 #[derive(Deserialize, Default, Clone)]
 pub struct Tick {
     /// The game's clock, seconds.
@@ -425,6 +428,57 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
             (k.clone(), json!({ "shown_ticks": shown, "largest_tick_move": jump.map(|(i, d)| json!({ "tick": i, "cm": (d * 1000.0).round() / 10.0 })) }))
         })
         .collect();
+    // Each effect the game said the age of (`age:<name>:<seconds>`): when it was alive, how old
+    // it got, the tick it last aged in. An effect whose age stands still while the game runs
+    // (no `stop` event: not a hit-stop) is drawn frozen, a flash left on screen after it ended.
+    let mut ages: BTreeMap<String, Vec<(usize, f32)>> = BTreeMap::new();
+    for (i, t) in record.ticks.iter().enumerate() {
+        for e in &t.events {
+            if let Some((name, age)) = e.strip_prefix("age:").and_then(|r| r.rsplit_once(':')) {
+                if let Ok(age) = age.parse::<f32>() {
+                    ages.entry(name.to_string()).or_default().push((i, age));
+                }
+            }
+        }
+    }
+    let stopped = |i: usize| record.ticks.get(i).is_some_and(|t| t.events.iter().any(|e| e == "stop" || e == "pause"));
+    let effects: serde_json::Map<String, Value> = ages
+        .iter()
+        .map(|(name, rows)| {
+            let mut stale: Vec<usize> = Vec::new();
+            let mut aged = rows[0].0;
+            for w in rows.windows(2) {
+                if w[1].0 == w[0].0 + 1 && (w[1].1 - w[0].1).abs() < 1e-5 && !stopped(w[1].0) {
+                    stale.push(w[1].0);
+                } else if (w[1].1 - w[0].1).abs() >= 1e-5 {
+                    aged = w[1].0;
+                }
+            }
+            let run = {
+                let mut best = (0usize, 0usize);
+                let mut cur = (0usize, 0usize);
+                for (k, &t) in stale.iter().enumerate() {
+                    cur = if k > 0 && stale[k - 1] + 1 == t { (cur.0, cur.1 + 1) } else { (t, 1) };
+                    if cur.1 > best.1 {
+                        best = cur;
+                    }
+                }
+                best
+            };
+            if run.1 >= STALE_TICKS {
+                issues.push(Issue {
+                    level: "warning",
+                    code: "effect_stale",
+                    t: run.0 as f32 / FPS as f32,
+                    message: format!(
+                        "the effect `{name}` stops ageing at {:.3} s from tick {} for {} ticks while the game runs (no `stop` event): it is drawn frozen, left on screen after it should have faded. Advance its clock every tick, or send `stop` where the freeze is meant",
+                        rows.iter().find(|r| r.0 + 1 == run.0).map_or(0.0, |r| r.1), run.0 - 1, run.1 + 1
+                    ),
+                });
+            }
+            (name.clone(), json!({ "first_tick": rows[0].0, "last_tick": rows[rows.len() - 1].0, "first_age": rows[0].1, "oldest": rows.iter().map(|r| r.1).fold(0.0f32, f32::max), "last_aged_tick": aged, "still_ticks": stale.len() }))
+        })
+        .collect();
     // Each face shape: its strongest weight and its largest change in one tick (a face that
     // snaps to an expression instead of reaching it).
     let face_summary: serde_json::Map<String, Value> = record
@@ -525,7 +579,7 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                     "files": files.iter().map(|(h, r)| json!({ "resource": r, "hash": h })).collect::<Vec<_>>() })
         })
         .collect();
-    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "strands": strands, "at_issues": at_issues, "unchecked": unchecked })
+    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "at_issues": at_issues, "unchecked": unchecked })
 }
 
 #[cfg(test)]
@@ -792,5 +846,34 @@ mod tests {
         // A record without strands says it could not judge them.
         let bare = Record { ticks: (0..5).map(|_| Tick::default()).collect(), ..Default::default() };
         assert!(judge(&bare, &still(5), &mut Vec::new())["unchecked"].to_string().contains("strand_fold"));
+    }
+
+    #[test]
+    fn an_effect_whose_age_stands_still_while_the_game_runs_is_frozen() {
+        // A beam aged each tick from 72; from 80 its age stays 0.12 (the field stopped calling
+        // its fades); a flash frozen 10..14 under a hit-stop is meant.
+        let ticks: Vec<Tick> = (0..100)
+            .map(|i| {
+                let mut events = Vec::new();
+                if i >= 72 {
+                    events.push(format!("age:beam:{:.3}", ((i - 72) as f32 / 60.0).min(0.12)));
+                }
+                if (5..20).contains(&i) {
+                    events.push(format!("age:flash:{:.3}", (i.clamp(5, 10) - 5) as f32 / 60.0));
+                }
+                if (11..20).contains(&i) {
+                    events.push("stop".into());
+                }
+                Tick { events, ..Default::default() }
+            })
+            .collect();
+        let record = Record { ticks, ..Default::default() };
+        let mut issues = Vec::new();
+        let out = judge(&record, &still(100), &mut issues);
+        let stale: Vec<&Issue> = issues.iter().filter(|i| i.code == "effect_stale").collect();
+        assert_eq!(stale.len(), 1, "{issues:?}");
+        assert!(stale[0].message.contains("`beam`") && stale[0].message.contains("0.120 s from tick 80"), "{}", stale[0].message);
+        assert_eq!(out["effects"]["beam"]["first_tick"], 72);
+        assert_eq!(out["effects"]["flash"]["last_aged_tick"], 10);
     }
 }
