@@ -496,3 +496,28 @@ fn print_last() {
         }
     }
 }
+
+#[test]
+fn straps_round_a_short_shaft_never_lie_over_each_other() {
+    // A knee boot cut short (shaft 0.2) asked for two straps once laid them 7 mm apart.
+    let wearer = Wearer::new("standard").unwrap();
+    for shaft in [0.15, 0.2, 0.3, 0.5, 0.9] {
+        for straps in 1..=4 {
+            let part = build(&spec("knee_boot", &format!("shaft = {shaft}\nstraps = {straps}")), &wearer).unwrap();
+            let Some(piece) = part.pieces.iter().find(|p| p.name == "left_straps") else { continue };
+            let mut ys: Vec<f32> = piece.positions.iter().map(|p| p.y).collect();
+            ys.sort_by(f32::total_cmp);
+            // Bands: runs of heights with no gap over 6.5 mm (a strap is four rows 5 mm apart, two
+            // straps 8 mm apart edge to edge). Each is one 16 mm strap at most.
+            let mut bands = vec![(ys[0], ys[0])];
+            for &y in &ys[1..] {
+                let last = bands.last_mut().unwrap();
+                if y - last.1 > 0.0065 { bands.push((y, y)) } else { last.1 = y }
+            }
+            for b in &bands {
+                assert!(b.1 - b.0 < 0.02, "shaft {shaft}, {straps} straps: a band {:.0} mm tall, two straps over each other: {bands:?}", (b.1 - b.0) * 1000.0);
+            }
+            assert!(bands.len() <= straps, "shaft {shaft}: {} bands for {straps} straps", bands.len());
+        }
+    }
+}

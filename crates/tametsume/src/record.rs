@@ -59,6 +59,29 @@ pub struct Record {
     /// Each tick the game put her somewhere else (`teleport` events), as `unwarp` laid it back.
     #[serde(default)]
     pub teleports: Vec<Value>,
+    /// Per tick, how `unwarp` moved the world, `[yaw, x, y, z]`; empty when nothing was.
+    #[serde(default)]
+    pub warp: Vec<[f32; 4]>,
+    /// Per afterimage (a copy playing the body's clips with a delay), per tick, what it showed.
+    /// Kept as the game drew it: never laid back by a teleport.
+    #[serde(default)]
+    pub ghosts: BTreeMap<String, Vec<Ghost>>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+pub struct Ghost {
+    #[serde(default)]
+    pub clip: String,
+    #[serde(default)]
+    pub time: f32,
+    #[serde(default)]
+    pub shown: bool,
+    /// Left and right hand in the world.
+    #[serde(default)]
+    pub hands: [[f32; 3]; 2],
+    /// The prop's two ends in the world, when it carries one.
+    #[serde(default)]
+    pub prop: Vec<f32>,
 }
 
 /// An effect whose age stands still this many ticks in a row while the game runs is frozen.
@@ -240,6 +263,7 @@ fn unwarp(value: &mut Value) -> Vec<Value> {
         }
     }
     record["teleports"] = json!(found);
+    record["warp"] = json!(fixes.iter().map(|f| [f.yaw, f.at.x, f.at.y, f.at.z]).collect::<Vec<_>>());
     found
 }
 
@@ -631,6 +655,7 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
         new.push(Issue { level: "hint", code: "teleport_unmarked", t: at as f32 * dt, message: format!(
             "the character was put {m:.1} m away in one tick at tick {at} ({} such ticks) and the game sent no `teleport`: the soles, the swing and every world path take the jump for motion. Send `teleport` in that tick if it was put there on purpose", jumps.len()) });
     }
+    let ghost_summary = if record.ghosts.is_empty() { Value::Null } else { ghosts(record, clip, &mut new) };
     for i in new {
         if profile.judges(i.code) {
             issues.push(Issue { level: profile.level(i.level, i.code), ..i });
@@ -832,7 +857,97 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                     "files": files.iter().map(|(h, r)| json!({ "resource": r, "hash": h })).collect::<Vec<_>>() })
         })
         .collect();
-    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "contacts": contacts, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "camera": view, "teleports": record.teleports, "at_issues": at_issues, "unchecked": unchecked })
+    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "contacts": contacts, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "camera": view, "teleports": record.teleports, "ghosts": ghost_summary, "at_issues": at_issues, "unchecked": unchecked })
+}
+
+/// An afterimage this far (m) from the body at the moment of the clip it shows, a hand or the
+/// prop, was not made from what the body showed (`ghost_off`, a hint).
+pub const GHOST_OFF_M: f32 = 0.05;
+
+/// Each afterimage laid against the body: every stretch it is shown, the clip and time it shows
+/// as it appears, the body's tick that showed the same moment of the same clip, the delay
+/// between them, and how far its hands and prop were then from where the body's were, and at
+/// most over the stretch. Positions are compared as the game drew them, before any teleport was
+/// laid back.
+pub fn ghosts(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issue>) -> Value {
+    let dt = 1.0 / FPS as f32;
+    let raw = |tick: usize, p: Vec3| -> Vec3 {
+        match record.warp.get(tick) {
+            Some(w) => {
+                let back = Rigid { yaw: w[0], at: Vec3::new(w[1], w[2], w[3]) }.inverse();
+                back.turn() * p + back.at
+            }
+            None => p,
+        }
+    };
+    // The body's tick that showed `clip` at `time`, the nearest within two ticks of clip time.
+    let shown_by_body = |name: &str, time: f32, before: usize| -> Option<usize> {
+        record.ticks.iter().enumerate().take(before + 1)
+            .filter_map(|(i, t)| t.layers.iter().max_by(|a, b| a.weight.total_cmp(&b.weight)).filter(|l| l.clip == name).map(|l| (i, (l.time - time).abs())))
+            .filter(|(_, d)| *d <= 2.0 * dt)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    };
+    let hands_at = |i: usize| -> Option<[Vec3; 2]> {
+        let f = clip.frames.get(i)?;
+        Some([raw(i, f.position[Bone::LHand as usize]), raw(i, f.position[Bone::RHand as usize])])
+    };
+    let prop_at = |i: usize| -> Option<[Vec3; 2]> {
+        let p = record.prop.get(i)?;
+        Some([raw(i, Vec3::new(p[0], p[1], p[2])), raw(i, Vec3::new(p[3], p[4], p[5]))])
+    };
+    let mut out = BTreeMap::new();
+    for (label, rows) in &record.ghosts {
+        let mut stretches = Vec::new();
+        let mut i = 0;
+        while i < rows.len() {
+            if !rows[i].shown {
+                i += 1;
+                continue;
+            }
+            let from = i;
+            while i < rows.len() && rows[i].shown {
+                i += 1;
+            }
+            let to = i - 1;
+            let (mut worst_hand, mut worst_prop) = (0.0f32, 0.0f32);
+            let mut first: Option<(usize, f32, Option<f32>)> = None;
+            let mut unmatched = 0;
+            for g in from..=to {
+                let row = &rows[g];
+                let Some(b) = shown_by_body(&row.clip, row.time, g) else {
+                    unmatched += 1;
+                    continue;
+                };
+                let hand = hands_at(b).map_or(0.0, |h| h[0].distance(Vec3::from(row.hands[0])).max(h[1].distance(Vec3::from(row.hands[1]))));
+                let prop = (row.prop.len() == 6).then(|| prop_at(b)).flatten().map(|p| p[0].distance(Vec3::new(row.prop[0], row.prop[1], row.prop[2])).max(p[1].distance(Vec3::new(row.prop[3], row.prop[4], row.prop[5]))));
+                worst_hand = worst_hand.max(hand);
+                worst_prop = worst_prop.max(prop.unwrap_or(0.0));
+                if first.is_none() {
+                    first = Some((b, hand, prop));
+                }
+            }
+            let cm = |m: f32| (m * 1000.0).round() / 10.0;
+            let row = &rows[from];
+            let mut entry = json!({ "from": from, "to": to, "clip": row.clip, "time": row.time, "unmatched_ticks": unmatched,
+                "most_hands_cm": cm(worst_hand), "most_prop_cm": cm(worst_prop) });
+            if let Some((b, hand, prop)) = first {
+                entry["body_tick"] = json!(b);
+                entry["delay_ticks"] = json!(from as i64 - b as i64);
+                entry["spawn_hands_cm"] = json!(cm(hand));
+                entry["spawn_prop_cm"] = json!(prop.map(cm));
+                let off = hand.max(prop.unwrap_or(0.0));
+                if off > GHOST_OFF_M {
+                    issues.push(Issue { level: "hint", code: "ghost_off", t: from as f32 * dt, message: format!(
+                        "the afterimage `{label}` appears at tick {from} showing `{}` at {:.3} s, which the body showed at tick {b}, but its {} is {:.1} cm from where the body's was then: it was not made from what the body showed, or not placed where the body was",
+                        row.clip, row.time, if prop.unwrap_or(0.0) > hand { "prop" } else { "hand" }, off * 100.0) });
+                }
+            }
+            stretches.push(entry);
+        }
+        out.insert(label.clone(), stretches);
+    }
+    json!(out)
 }
 
 /// A pose whose every joint moves under this in one tick (m) is held still: the game's freeze,
@@ -921,6 +1036,18 @@ pub fn timeline(record: &Record, clip: &crate::compile::Clip, title: &str) -> (c
         }
     }
     lanes.extend(events);
+    // Each afterimage where it is shown: the clip moment it shows and its delay behind the body.
+    let mut scratch = Vec::new();
+    if let Value::Object(each) = ghosts(record, clip, &mut scratch) {
+        for (label, list) in each {
+            let marks = list.as_array().into_iter().flatten().map(|g| Mark {
+                from: g["from"].as_u64().unwrap_or(0) as usize,
+                to: g["to"].as_u64().unwrap_or(0) as usize,
+                label: match g["delay_ticks"].as_i64() { Some(d) => format!("{}@{:.2} +{d}", g["clip"].as_str().unwrap_or(""), g["time"].as_f64().unwrap_or(0.0)), None => "NO MATCH".into() },
+            }).collect();
+            lanes.push((format!("ghost {label}"), marks));
+        }
+    }
     // A still stretch under the game's stop is the freeze it meant; one outside is not.
     let stopped: Vec<bool> = (0..n).map(|i| lanes.iter().any(|(name, marks)| name == "STOP" && marks.iter().any(|m| m.from <= i && i <= m.to))).collect();
     let (mut meant, mut unmeant): (Vec<Mark>, Vec<Mark>) = (Vec::new(), Vec::new());
@@ -1412,5 +1539,41 @@ mod tests {
         assert_eq!((meant[0]["from"].as_u64(), meant[0]["to"].as_u64()), (Some(26), Some(29)), "{meant}");
         let unmeant: Vec<(u64, u64)> = out["lanes"]["still"].as_array().unwrap().iter().map(|m| (m["from"].as_u64().unwrap(), m["to"].as_u64().unwrap())).collect();
         assert_eq!(unmeant, vec![(1, 19), (30, 39)], "{unmeant:?}");
+    }
+
+    #[test]
+    fn each_afterimage_is_laid_against_the_body_at_the_moment_it_shows() {
+        // The right hand sweeps 1 cm a tick through a 40-tick slash. One afterimage follows 6
+        // ticks behind exactly; the other shows the same moments with its hands 10 cm off.
+        let n = 40;
+        let mut clip = still(n);
+        for i in 0..n {
+            clip.frames[i].position[Bone::RHand as usize] += Vec3::new(0.01 * i as f32, 0.0, 0.0);
+        }
+        let hands = |i: usize, off: f32| {
+            let f = &clip.frames[i];
+            let (l, r) = (f.position[Bone::LHand as usize], f.position[Bone::RHand as usize]);
+            [[l.x + off, l.y, l.z], [r.x + off, r.y, r.z]]
+        };
+        let ticks = (0..n).map(|i| Tick { t: i as f32 / 60.0, layers: vec![Layer { clip: "slash".into(), time: i as f32 / 60.0, speed: 1.0, weight: 1.0, ..Default::default() }], ..Default::default() }).collect();
+        let ghost = |off: f32| -> Vec<Ghost> {
+            (0..n).map(|i| if (20..30).contains(&i) {
+                Ghost { clip: "slash".into(), time: (i - 6) as f32 / 60.0, shown: true, hands: hands(i - 6, off), prop: vec![] }
+            } else { Ghost::default() }).collect()
+        };
+        let mut record = Record { ticks, ..Default::default() };
+        record.ghosts.insert("true".into(), ghost(0.0));
+        record.ghosts.insert("off".into(), ghost(0.1));
+        let mut issues = Vec::new();
+        let out = judge(&record, &clip, &mut issues);
+        let fine = &out["ghosts"]["true"][0];
+        assert_eq!((fine["from"].as_u64(), fine["to"].as_u64(), fine["body_tick"].as_u64(), fine["delay_ticks"].as_i64()), (Some(20), Some(29), Some(14), Some(6)), "{fine}");
+        assert_eq!(fine["most_hands_cm"], 0.0);
+        let off = &out["ghosts"]["off"][0];
+        assert!((off["spawn_hands_cm"].as_f64().unwrap() - 10.0).abs() < 0.2, "{off}");
+        let hints: Vec<&Issue> = issues.iter().filter(|i| i.code == "ghost_off").collect();
+        assert!(hints.len() == 1 && hints[0].message.contains("`off`") && hints[0].level == "hint", "{issues:?}");
+        let (_, lanes) = timeline(&record, &clip, "ghosts");
+        assert_eq!(lanes["lanes"]["ghost true"][0]["label"], "slash@0.23 +6", "{}", lanes["lanes"]);
     }
 }
