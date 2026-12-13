@@ -1082,6 +1082,10 @@ pub struct MeshField {
     column: f32,
     columns: [usize; 2],
     stacks: Vec<Vec<u32>>,
+    /// Per cell: the distance from its middle to the middle of the nearest cell holding a
+    /// triangle, in metres (a Euclidean distance transform): within half a cell's diagonal
+    /// of the true distance, however far out.
+    edt: Vec<f32>,
 }
 
 /// Past this many empty rings a cell says only "this many or more".
@@ -1205,7 +1209,47 @@ impl MeshField {
             }
         }
         let empty = empty_rings(&cells, dims);
-        MeshField { tris, low, cell, dims, cells, empty, column, columns, stacks }
+        let edt = euclidean(&cells, dims).into_iter().map(|d| d.sqrt() * cell).collect();
+        MeshField { tris, low, cell, dims, cells, empty, column, columns, stacks, edt }
+    }
+
+    fn cell_of(&self, p: Vec3) -> Option<usize> {
+        let c = ((p - self.low) / self.cell).floor();
+        if c.x < 0.0 || c.y < 0.0 || c.z < 0.0 {
+            return None;
+        }
+        let (x, y, z) = (c.x as usize, c.y as usize, c.z as usize);
+        (x < self.dims[0] && y < self.dims[1] && z < self.dims[2]).then(|| (z * self.dims[1] + y) * self.dims[0] + x)
+    }
+
+    /// A lower bound of the distance to the mesh, in steps of a cell (0 near it).
+    pub fn lower_bound(&self, p: Vec3) -> f32 {
+        let outside = (self.low - p).max(p - (self.low + Vec3::new(self.dims[0] as f32, self.dims[1] as f32, self.dims[2] as f32) * self.cell)).max(Vec3::ZERO).length();
+        match self.cell_of(p) {
+            Some(i) => (self.empty[i] as f32 - 1.0).max(0.0) * self.cell,
+            None => outside,
+        }
+    }
+
+    /// A smooth estimate of the distance to the mesh far from it (within about a cell and a
+    /// half), unsigned: the empty-cell radius blended between cell centres.
+    pub fn far(&self, p: Vec3) -> f32 {
+        // Blended between the middles of the eight cells round `p`; outside the grid, the
+        // nearest cell's value and the way out to it.
+        let g = (p - self.low) / self.cell - Vec3::splat(0.5);
+        let top = Vec3::new(self.dims[0] as f32 - 1.0, self.dims[1] as f32 - 1.0, self.dims[2] as f32 - 1.0);
+        let inside = g.clamp(Vec3::ZERO, top);
+        let out = (g - inside).length() * self.cell;
+        let base = inside.floor().min(top - Vec3::ONE).max(Vec3::ZERO);
+        let t = inside - base;
+        let mut sum = 0.0;
+        for k in 0..8 {
+            let o = [(k & 1) as usize, ((k >> 1) & 1) as usize, ((k >> 2) & 1) as usize];
+            let w = (if o[0] > 0 { t.x } else { 1.0 - t.x }) * (if o[1] > 0 { t.y } else { 1.0 - t.y }) * (if o[2] > 0 { t.z } else { 1.0 - t.z });
+            let (x, y, z) = ((base.x as usize + o[0]).min(self.dims[0] - 1), (base.y as usize + o[1]).min(self.dims[1] - 1), (base.z as usize + o[2]).min(self.dims[2] - 1));
+            sum += w * self.edt[(z * self.dims[1] + y) * self.dims[0] + x];
+        }
+        sum + out
     }
 
     /// Inside: an odd number of crossings straight up.
@@ -1274,7 +1318,19 @@ impl MeshField {
                         if x < 0 || y < 0 || z < 0 || x as usize >= self.dims[0] || y as usize >= self.dims[1] || z as usize >= self.dims[2] {
                             continue;
                         }
-                        for &i in &self.cells[(z as usize * self.dims[1] + y as usize) * self.dims[0] + x as usize] {
+                        let list = &self.cells[(z as usize * self.dims[1] + y as usize) * self.dims[0] + x as usize];
+                        if list.is_empty() {
+                            continue;
+                        }
+                        // A cell whose box is further than the nearest found holds nothing nearer.
+                        if best < f32::MAX {
+                            let corner = self.low + Vec3::new(x as f32, y as f32, z as f32) * self.cell;
+                            let gap = (corner - p).max(p - corner - Vec3::splat(self.cell)).max(Vec3::ZERO);
+                            if gap.length_squared() >= best {
+                                continue;
+                            }
+                        }
+                        for &i in list {
                             let d = closest(p, self.tris[i as usize]).distance_squared(p);
                             if d < best {
                                 best = d;
@@ -1290,6 +1346,11 @@ impl MeshField {
             }
         }
         None
+    }
+
+    /// The point of the mesh nearest `p`, if any is within `reach`, and how far it is.
+    pub fn closest_point(&self, p: Vec3, reach: f32) -> Option<(Vec3, f32)> {
+        self.nearest(p, reach).map(|(t, d)| (closest(p, self.tris[t]), d))
     }
 
     pub fn triangles(&self) -> &[[Vec3; 3]] {
@@ -1316,6 +1377,91 @@ impl MeshField {
         let d = if best == f32::MAX { self.cell * 1.5 } else { best.sqrt().min(self.cell * 1.5) };
         if self.inside(p) { -d.max(1e-7) } else { d.max(1e-7) }
     }
+}
+
+
+/// Squared distances, in cells, from each cell to the nearest cell holding a triangle
+/// (Felzenszwalb and Huttenlocher's transform, one axis at a time).
+fn euclidean(cells: &[Vec<u32>], dims: [usize; 3]) -> Vec<f32> {
+    const FAR: f32 = 1e12;
+    let [nx, ny, nz] = dims;
+    let mut d: Vec<f32> = cells.iter().map(|c| if c.is_empty() { FAR } else { 0.0 }).collect();
+    let line = |f: &[f32], out: &mut [f32], v: &mut Vec<usize>, z: &mut Vec<f32>| {
+        let n = f.len();
+        v.clear();
+        z.clear();
+        for q in 0..n {
+            if f[q] >= FAR {
+                continue;
+            }
+            loop {
+                let Some(&p) = v.last() else { break };
+                let s = ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * (q as f32 - p as f32));
+                if s <= *z.last().unwrap() {
+                    v.pop();
+                    z.pop();
+                } else {
+                    z.push(s);
+                    break;
+                }
+            }
+            if v.is_empty() {
+                z.push(f32::MIN);
+            }
+            v.push(q);
+        }
+        if v.is_empty() {
+            out.fill(FAR);
+            return;
+        }
+        // z[i] is where parabola v[i] starts to be the lowest.
+        let mut k = 0;
+        for q in 0..n {
+            while k + 1 < v.len() && z[k + 1] < q as f32 {
+                k += 1;
+            }
+            let p = v[k];
+            out[q] = f[p] + ((q as f32 - p as f32) * (q as f32 - p as f32));
+        }
+    };
+    let (mut v, mut zs) = (Vec::new(), Vec::new());
+    let longest = nx.max(ny).max(nz);
+    let (mut f, mut out) = (vec![0.0; longest], vec![0.0; longest]);
+    let at = |x: usize, y: usize, z: usize| (z * ny + y) * nx + x;
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                f[x] = d[at(x, y, z)];
+            }
+            line(&f[..nx], &mut out[..nx], &mut v, &mut zs);
+            for x in 0..nx {
+                d[at(x, y, z)] = out[x];
+            }
+        }
+    }
+    for z in 0..nz {
+        for x in 0..nx {
+            for y in 0..ny {
+                f[y] = d[at(x, y, z)];
+            }
+            line(&f[..ny], &mut out[..ny], &mut v, &mut zs);
+            for y in 0..ny {
+                d[at(x, y, z)] = out[y];
+            }
+        }
+    }
+    for y in 0..ny {
+        for x in 0..nx {
+            for z in 0..nz {
+                f[z] = d[at(x, y, z)];
+            }
+            line(&f[..nz], &mut out[..nz], &mut v, &mut zs);
+            for z in 0..nz {
+                d[at(x, y, z)] = out[z];
+            }
+        }
+    }
+    d
 }
 
 // ---- The figure's checks, on any field --------------------------------------------------------
@@ -2311,10 +2457,16 @@ pub struct Skin {
     bare: MeshField,
     /// Per triangle of `full`: the share of it the left and the right arm carry.
     arm: Vec<[f32; 2]>,
+    /// The triangles of `full` the left arm and hand carry more than half of.
+    left_arm: MeshField,
+    /// The triangles of `full` neither arm carries most of that stand off the armless body.
+    shoulders: MeshField,
     /// The left leg and foot with its toes, as faces: what a shoe is made over.
     pub left_leg: Vec<Face>,
     /// The whole surface as drawn.
     pub drawn: Vec<Face>,
+    /// Both hands, pieces of their own over the ends of the forearms.
+    hands: MeshField,
     pub height: f32,
 }
 
@@ -2324,18 +2476,33 @@ impl Skin {
         let full = MeshField::new(made.full.triangles().iter().map(|t| t.0).collect());
         let w = &made.full.mesh.weights;
         let share = |t: &[u32; 3], first: usize| t.iter().map(|&v| w[v as usize][first] + w[v as usize][first + 1] + w[v as usize][first + 2]).sum::<f32>() / 3.0;
-        let arm = corners.iter().map(|t| [share(t, UPPER_ARM), share(t, UPPER_ARM + 6)]).collect();
+        let arm: Vec<[f32; 2]> = corners.iter().map(|t| [share(t, UPPER_ARM), share(t, UPPER_ARM + 6)]).collect();
+        let bare_field = MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect());
+        // The left arm with its hand: a piece of its own set on the wrist, the first of the two.
+        let hand_faces = made.hand.triangles.len();
+        let left_hand = &made.drawn[corners.len()..corners.len() + hand_faces];
+        let left_arm = MeshField::new(
+            made.full.triangles().iter().zip(&arm).filter(|(_, a)| a[0] > 0.5).map(|(f, _)| f.0).chain(left_hand.iter().map(|f| f.0)).collect(),
+        );
+        // The skin neither arm carries most of where it stands off the armless body: under the
+        // arms and at the front and back of the shoulders.
+        let middle = |t: &[Vec3; 3]| (t[0] + t[1] + t[2]) / 3.0;
+        let shoulders = MeshField::new(made.full.triangles().iter().zip(&arm).filter(|(f, a)| a[0] < 0.5 && a[1] < 0.5 && bare_field.distance(middle(&f.0)) > 3e-4).map(|(f, _)| f.0).collect());
         let height = made.body.spec.height;
-        let toes = &made.drawn[corners.len()..];
+        // After the cage come both hands, then the toes.
+        let toes = &made.drawn[corners.len() + made.hand.triangles.len() * 2..];
         let mut left_leg: Vec<Face> = corners.iter().zip(made.full.triangles()).filter(|(t, _)| share(t, UPPER_LEG) > 0.5).map(|(_, f)| f).collect();
         left_leg.extend(toes.iter().filter(|f| f.0[0].x < 0.0 && f.0[0].y < 0.3 * height).cloned());
         Skin {
             toes: MeshField::new(toes.iter().map(|f| f.0).collect()),
-            bare: MeshField::new(made.bare.triangles().iter().map(|t| t.0).collect()),
+            bare: bare_field,
             full,
             arm,
+            left_arm,
+            shoulders,
             left_leg,
             drawn: made.drawn.clone(),
+            hands: MeshField::new(made.drawn[corners.len()..corners.len() + hand_faces * 2].iter().map(|f| f.0).collect()),
             height,
         }
     }
@@ -2354,6 +2521,11 @@ impl Skin {
     }
 
     /// Whether `p` is inside the body.
+    /// Inside a hand: the forearm's skin there is hidden by it.
+    pub fn in_hand(&self, p: Vec3) -> bool {
+        self.hands.inside(p)
+    }
+
     pub fn inside(&self, p: Vec3) -> bool {
         self.full.inside(p) || self.toes.inside(p)
     }
@@ -2364,6 +2536,68 @@ impl Skin {
         let d = Self::union(self.bare.distance_within(p, reach), self.toes.distance_within(p, reach))
             .unwrap_or_else(|| if self.bare.inside(p) || self.toes.inside(p) { -reach } else { reach });
         d.max(p.x)
+    }
+
+    /// The left arm and hand alone, signed: inside where the skin nearest is the arm's.
+    /// Past `reach` of the arm, a rough positive distance.
+    pub fn left_arm_distance(&self, p: Vec3, reach: f32) -> f32 {
+        match self.left_arm.nearest(p, reach) {
+            None => self.left_arm.far(p).max(reach),
+            // Inside where the skin nearest is the arm's, and anywhere inside the skin but
+            // outside the trunk's: under the arm, where the skin nearest may be the trunk's,
+            // the sign would otherwise flip a few millimetres under the fold and raise a false
+            // surface there. The sign changes only on the trunk's skin, which its cloth covers.
+            Some((_, d)) => {
+                let own = self.full.inside(p)
+                    && (self.full.nearest(p, d + 1e-4).is_some_and(|(t, _)| self.arm[t][0] > 0.5) || self.trunk_skin_distance(p, reach) > 0.0);
+                if own { -d } else { d }
+            }
+        }
+    }
+
+    /// A lower bound of the distance to the left arm's skin, in steps of a few millimetres.
+    pub fn left_arm_lower_bound(&self, p: Vec3) -> f32 {
+        self.left_arm.lower_bound(p)
+    }
+
+    /// A lower bound of the distance to the skin without the arms (toes included).
+    pub fn bare_toes_lower_bound(&self, p: Vec3) -> f32 {
+        self.bare.lower_bound(p).min(self.toes.lower_bound(p))
+    }
+
+    /// The body without the arms as what is worn over it sees it: the armless body with the
+    /// toes, and the skin itself wherever neither arm carries most of it (the armpit and the
+    /// front and back of the shoulder, which the armless body cuts through). Signed; past
+    /// `reach` a rough distance.
+    pub fn trunk_skin_distance(&self, p: Vec3, reach: f32) -> f32 {
+        let bare = self.bare_toes_distance(p, reach);
+        match self.shoulders.nearest(p, reach) {
+            Some((_, d)) => {
+                let inside = self.full.inside(p) && self.full.nearest(p, d + 1e-4).is_some_and(|(t, _)| self.arm[t][0] < 0.5 && self.arm[t][1] < 0.5);
+                bare.min(if inside { -d } else { d })
+            }
+            None => bare,
+        }
+    }
+
+    /// The point of the left arm's skin nearest `p` (on the left), within `reach`.
+    pub fn closest_on_left_arm(&self, p: Vec3, reach: f32) -> Option<Vec3> {
+        self.left_arm.closest_point(p, reach).map(|c| c.0)
+    }
+
+    /// The point nearest `p` of the skin `trunk_skin_distance` measures, within `reach`.
+    pub fn closest_on_trunk_skin(&self, p: Vec3, reach: f32) -> Option<Vec3> {
+        let found = [self.bare.closest_point(p, reach), self.toes.closest_point(p, reach), self.shoulders.closest_point(p, reach)];
+        found.into_iter().flatten().min_by(|a, b| a.1.total_cmp(&b.1)).map(|c| c.0)
+    }
+
+    /// The body without the arms (trunk, legs, head and toes), signed; past `reach` a rough
+    /// distance from the cells the skin is in.
+    pub fn bare_toes_distance(&self, p: Vec3, reach: f32) -> f32 {
+        Self::union(self.bare.distance_within(p, reach), self.toes.distance_within(p, reach)).unwrap_or_else(|| {
+            let d = self.bare.far(p).min(self.toes.far(p)).max(reach);
+            if self.bare.inside(p) || self.toes.inside(p) { -d } else { d }
+        })
     }
 
     /// The same without the arms and hands: trunk, legs and head.
