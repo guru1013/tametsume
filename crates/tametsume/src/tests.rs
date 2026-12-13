@@ -2917,3 +2917,46 @@ fn two_versions_of_a_clip_traced_on_one_clock_show_a_limb_going_back() {
     let moved = traced.parts.iter().map(|p| p.most_cm).fold(0.0f32, f32::max);
     assert!(moved > 5.0, "{traced:?}");
 }
+
+#[test]
+fn a_limb_that_flips_is_sent_to_its_own_hints_and_a_knee_is_tried_at_the_leg() {
+    use crate::check::pop_remedy;
+    let knee = pop_remedy("right knee", false);
+    assert!(knee.contains("`right_knee`") && knee.contains("`right_foot`") && !knee.contains("turn `right_elbow`"), "{knee}");
+    let arm = pop_remedy("left elbow", false);
+    assert!(arm.contains("`left_elbow`") && arm.contains("`left_hand`") && !arm.contains("knee"), "{arm}");
+    assert!(pop_remedy("right hip", true).contains("`right_knee` there"));
+    assert!(pop_remedy("right shoulder", true).contains("`right_elbow` there"));
+    // A knee warning: the tries go to the knee, foot and hips of that leg, never an elbow; the
+    // one that clears it on the copy is the hint.
+    let text = std::fs::read_to_string(path("slash_a")).unwrap();
+    let table: toml::Table = text.parse().unwrap();
+    let spec: crate::spec::MotionSpec = table.clone().try_into().unwrap();
+    let middle = &spec.keys[spec.keys.len() / 2];
+    let issue = crate::check::Issue { level: "warning", code: "limb_pop", t: middle.t, message: format!("the right knee jumps 22 degrees in one frame while moving 2 around it (3 such frames); the limb flipped to another solution: {knee}") };
+    let tried = std::cell::RefCell::new(Vec::<String>::new());
+    let base = table.clone();
+    let judge = |copy: toml::Table, _: bool| -> Option<crate::repair::Judged> {
+        let poses = |t: &toml::Table| t.get("poses").cloned();
+        let mut changed: Vec<String> = Vec::new();
+        if let (Some(toml::Value::Table(a)), Some(toml::Value::Table(b))) = (poses(&copy), poses(&base)) {
+            for (name, p) in &a {
+                for (k, v) in p.as_table().into_iter().flatten() {
+                    if b.get(name).and_then(|q| q.get(k.as_str())) != Some(v) {
+                        changed.push(k.clone());
+                    }
+                }
+            }
+        }
+        tried.borrow_mut().extend(changed.iter().cloned());
+        // Only aiming the right knee cures it.
+        let cured = changed.iter().any(|c| c == "right_knee");
+        Some([("limb_pop", if cured { 0 } else { 1 })].into())
+    };
+    let hints = crate::repair::repair(&table, &[issue], 4, judge);
+    let tried = tried.into_inner();
+    assert!(!tried.iter().any(|f| f.contains("elbow")), "{tried:?}");
+    assert!(tried.iter().any(|f| f == "right_knee"), "{tried:?}");
+    let hint = hints.iter().find(|h| h.code == "try").unwrap_or_else(|| panic!("{tried:?}"));
+    assert!(hint.message.contains("clears `limb_pop`") && hint.message.contains("`right_knee = "), "{}", hint.message);
+}
