@@ -196,7 +196,8 @@ func request(clip: String) -> void:
 
 
 ## Something the game did in this tick: `hit`, `stop`, `air` (the feet are off the floor),
-## `land`, `release`, `cancel`, or any name of its own.
+## `land`, `release`, `cancel`, `teleport` (she was put somewhere else on purpose: the world
+## paths after it are laid onto those before), or any name of its own.
 func event(what: String) -> void:
 	_events.append(what)
 
@@ -273,11 +274,11 @@ func capture(game_time: float) -> void:
 		var parent := _skel.get_bone_parent(chain[0])
 		var hang := _skel.global_transform * (_skel.get_bone_global_pose(parent) if parent >= 0 else Transform3D())
 		var b := hang.basis.orthonormalized()
-		var row := [hang.origin.x, hang.origin.y - floor_y, hang.origin.z, b.x.x, b.x.y, b.x.z, b.y.x, b.y.y, b.y.z, b.z.x, b.z.y, b.z.z]
+		var strand_row := [hang.origin.x, hang.origin.y - floor_y, hang.origin.z, b.x.x, b.x.y, b.x.z, b.y.x, b.y.y, b.y.z, b.z.x, b.z.y, b.z.z]
 		for i in chain:
 			var p: Vector3 = _skel.global_transform * _skel.get_bone_global_pose(i).origin
-			row.append_array([p.x, p.y - floor_y, p.z])
-		_strand_rows[label].append(row)
+			strand_row.append_array([p.x, p.y - floor_y, p.z])
+		_strand_rows[label].append(strand_row)
 	# The face: each shape's weight this tick, the strongest where meshes share a name.
 	var tick := _rotations.size() - 1
 	var now := {}
