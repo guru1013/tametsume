@@ -377,7 +377,13 @@ the recorder the player's camera (`rec.camera(cam)`): `record.camera` gives, tic
 share of her joints in the picture, where the camera cut and where the body was put somewhere in
 one tick; `off_camera` warns when the camera loses her for three ticks (send `offscreen` where she
 leaves on purpose), and `prop_left_behind` when the body is put somewhere and a named thing
-(`rec.node`) stays where it was (send `detach:<name>` if it stays on purpose). A blink or a cut that puts her beside the next foe is `event("teleport")` in that tick:
+(`rec.node`) stays where it was (send `detach:<name>` if it stays on purpose). Every judged record also draws `out/<clip>.timeline.png`, the record on one clock: what the
+game asked for, which clip was drawn and where in it, each event by name (`HIT` and `STOP` drawn
+down through the curves), where the whole pose stood still (under 3 mm a tick) inside a stop and
+outside one, and the speed of the pelvis, chest, head and each hand with its peak.
+`record.timeline` gives the same in numbers. A still stretch with no stop over it is a freeze the
+game did not mean; a peak after the stop began is a pose still moving in the freeze.
+A blink or a cut that puts her beside the next foe is `event("teleport")` in that tick:
 the record lays everything after it (root, soles, prop, named things, strands, camera) back onto
 the stretch before it, so the jump is not taken for a slide or a swing while the body's own pose
 is judged as drawn; `record.teleports` lists each with how far and how much she turned, and a
