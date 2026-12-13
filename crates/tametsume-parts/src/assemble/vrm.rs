@@ -557,8 +557,6 @@ pub fn read(path: &Path) -> Result<Loaded, String> {
         .collect();
     let bone_node: Vec<Option<usize>> = NAMES.iter().map(|n| nodes.iter().position(|node| node.name == *n)).collect();
 
-    // The skin's joints, in the order vertices index them.
-    let skin_joints: Vec<usize> = glb.json["skins"][0]["joints"].as_array().into_iter().flatten().filter_map(|j| j.as_u64().map(|j| j as usize)).collect();
     // Bones as `NAMES` indices, and the native file's helper bones after them.
     let bone_of = |n: usize| {
         let name = &nodes.get(n)?.name;
@@ -596,44 +594,95 @@ pub fn read(path: &Path) -> Result<Loaded, String> {
             swing_node.push(n);
         }
     }
-    // A swinging bone's vertices ride its parent when a pose does not swing them.
-    let to_bone: Vec<usize> = skin_joints
-        .iter()
-        .map(|&n| bone_of(n).or_else(|| swing_node.iter().position(|&s| s == n).map(|k| swinging[k].parent)).unwrap_or(usize::MAX))
-        .collect();
-    let to_swing: Vec<Option<usize>> = skin_joints.iter().map(|&n| swing_node.iter().position(|&s| s == n)).collect();
+    // A swinging bone's vertices ride its parent when a pose does not swing them; a joint that is
+    // none of the motion tool's bones (a VRoid bust or hair bone, say) rides the nearest one above.
+    let carried = |n: usize| {
+        let mut at = Some(n);
+        let mut guard = 0;
+        while let Some(k) = at {
+            if let Some(b) = bone_of(k) {
+                return b;
+            }
+            if let Some(s) = swing_node.iter().position(|&s| s == k) {
+                return swinging[s].parent;
+            }
+            at = nodes.get(k).and_then(|node| node.parent);
+            guard += 1;
+            if guard > nodes.len() {
+                break;
+            }
+        }
+        usize::MAX
+    };
+    let skins = list("skins");
     let meshes_json = list("meshes");
     let mut meshes = Vec::new();
     for node in &raw {
         let Some(m) = node["mesh"].as_u64() else { continue };
         let mesh = &meshes_json[m as usize];
-        let primitive = &mesh["primitives"][0];
-        let attribute = |name: &str| primitive["attributes"][name].as_u64().map(|a| glb.numbers(a as usize));
-        let positions: Vec<Vec3> = attribute("POSITION").ok_or("a mesh has no positions")?.chunks(3).map(|c| Vec3::new(c[0], c[1], c[2])).collect();
-        let normals: Vec<Vec3> = attribute("NORMAL").map_or_else(|| vec![Vec3::Y; positions.len()], |v| v.chunks(3).map(|c| Vec3::new(c[0], c[1], c[2])).collect());
-        let uvs: Vec<Vec2> = attribute("TEXCOORD_0").map_or_else(|| vec![Vec2::ZERO; positions.len()], |v| v.chunks(2).map(|c| Vec2::new(c[0], c[1])).collect());
-        let skinned = node["skin"].as_u64().is_some() && attribute("JOINTS_0").is_some() && attribute("WEIGHTS_0").is_some();
-        let joints: Vec<[usize; 4]> = attribute("JOINTS_0")
-            .map(|v| v.chunks(4).map(|c| std::array::from_fn(|k| to_bone.get(c[k] as usize).copied().unwrap_or(usize::MAX))).collect())
-            .unwrap_or_default();
-        let weights: Vec<[f32; 4]> = attribute("WEIGHTS_0").map(|v| v.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()).unwrap_or_default();
-        let firsts: Vec<Option<usize>> = attribute("JOINTS_0")
-            .map(|v| v.chunks(4).zip(&weights).map(|(c, w)| if w[0] > 0.999 { to_swing.get(c[0] as usize).copied().flatten() } else { None }).collect())
-            .unwrap_or_default();
-        let swing = firsts.first().copied().flatten().filter(|k| skinned && firsts.iter().all(|f| *f == Some(*k)));
-        let indices: Vec<u32> = primitive["indices"].as_u64().map(|a| glb.numbers(a as usize).into_iter().map(|v| v as u32).collect()).unwrap_or_default();
-        meshes.push(LoadedMesh {
-            name: node["name"].as_str().unwrap_or("").to_string(),
-            positions,
-            normals,
-            uvs,
-            indices,
-            joints,
-            weights,
-            material: primitive["material"].as_u64().unwrap_or(0) as usize,
-            skinned,
-            swing,
-        });
+        // The skin's joints, in the order this node's vertices index them.
+        let skin = node["skin"].as_u64().and_then(|k| skins.get(k as usize));
+        let skin_joints: Vec<usize> = skin.and_then(|s| s["joints"].as_array()).into_iter().flatten().filter_map(|j| j.as_u64().map(|j| j as usize)).collect();
+        let to_bone: Vec<usize> = skin_joints.iter().map(|&n| carried(n)).collect();
+        let to_swing: Vec<Option<usize>> = skin_joints.iter().map(|&n| swing_node.iter().position(|&s| s == n)).collect();
+        let primitives = mesh["primitives"].as_array().cloned().unwrap_or_default();
+        let node_name = node["name"].as_str().unwrap_or("").to_string();
+        for primitive in &primitives {
+            let attribute = |name: &str| primitive["attributes"][name].as_u64().map(|a| glb.numbers(a as usize));
+            let positions: Vec<Vec3> = attribute("POSITION").ok_or("a mesh has no positions")?.chunks(3).map(|c| Vec3::new(c[0], c[1], c[2])).collect();
+            let normals: Vec<Vec3> = attribute("NORMAL").map_or_else(|| vec![Vec3::Y; positions.len()], |v| v.chunks(3).map(|c| Vec3::new(c[0], c[1], c[2])).collect());
+            let uvs: Vec<Vec2> = attribute("TEXCOORD_0").map_or_else(|| vec![Vec2::ZERO; positions.len()], |v| v.chunks(2).map(|c| Vec2::new(c[0], c[1])).collect());
+            let skinned = skin.is_some() && attribute("JOINTS_0").is_some() && attribute("WEIGHTS_0").is_some();
+            let joints: Vec<[usize; 4]> = attribute("JOINTS_0")
+                .map(|v| v.chunks(4).map(|c| std::array::from_fn(|k| to_bone.get(c[k] as usize).copied().unwrap_or(usize::MAX))).collect())
+                .unwrap_or_default();
+            let weights: Vec<[f32; 4]> = attribute("WEIGHTS_0").map(|v| v.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()).unwrap_or_default();
+            let firsts: Vec<Option<usize>> = attribute("JOINTS_0")
+                .map(|v| v.chunks(4).zip(&weights).map(|(c, w)| if w[0] > 0.999 { to_swing.get(c[0] as usize).copied().flatten() } else { None }).collect())
+                .unwrap_or_default();
+            let indices: Vec<u32> = primitive["indices"].as_u64().map(|a| glb.numbers(a as usize).into_iter().map(|v| v as u32).collect()).unwrap_or_else(|| (0..positions.len() as u32).collect());
+            let material = primitive["material"].as_u64().unwrap_or(0) as usize;
+            let mut loaded = LoadedMesh { name: node_name.clone(), positions, normals, uvs, indices, joints, weights, material, skinned, swing: None };
+            let mut firsts = firsts;
+            if primitives.len() > 1 {
+                // Primitives of one mesh share its vertex list (VRoid's merged body: skin, tops,
+                // bottoms, shoes): each becomes a mesh of its own, keeping only its vertices, and is
+                // named after its material.
+                let material_name = glb.json["materials"][material]["name"].as_str().unwrap_or("").to_string();
+                loaded.name = format!("{node_name}/{material_name}");
+                firsts = compact(&mut loaded, &firsts);
+            }
+            loaded.swing = firsts.first().copied().flatten().filter(|k| skinned && firsts.iter().all(|f| *f == Some(*k)));
+            meshes.push(loaded);
+        }
     }
     Ok(Loaded { nodes, humanoid, bone_node, meshes, is_vrm0: vrm["specVersion"].is_string() && glb.json["extensions"]["VRMC_vrm"].is_null(), swinging })
+}
+
+/// Keep only the vertices `mesh.indices` uses, numbered anew; `firsts` follows them.
+fn compact(mesh: &mut LoadedMesh, firsts: &[Option<usize>]) -> Vec<Option<usize>> {
+    let mut map = vec![u32::MAX; mesh.positions.len()];
+    let mut order = Vec::new();
+    for i in mesh.indices.iter_mut() {
+        let k = *i as usize;
+        if k >= map.len() {
+            continue;
+        }
+        if map[k] == u32::MAX {
+            map[k] = order.len() as u32;
+            order.push(k);
+        }
+        *i = map[k];
+    }
+    fn pick<T: Copy>(v: &[T], order: &[usize]) -> Vec<T> {
+        order.iter().filter_map(|&k| v.get(k).copied()).collect()
+    }
+    mesh.positions = pick(&mesh.positions, &order);
+    mesh.normals = pick(&mesh.normals, &order);
+    mesh.uvs = pick(&mesh.uvs, &order);
+    if !mesh.joints.is_empty() {
+        mesh.joints = pick(&mesh.joints, &order);
+        mesh.weights = pick(&mesh.weights, &order);
+    }
+    if firsts.is_empty() { Vec::new() } else { order.iter().map(|&k| firsts.get(k).copied().flatten()).collect() }
 }

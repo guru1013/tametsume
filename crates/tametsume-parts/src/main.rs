@@ -3,18 +3,24 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       tametsume-parts assemble <character.toml>... [--out dir] [--clip file.clip.json]... [--video]\n       tametsume-parts assemble --check model.vrm [--clip file.clip.json]...\n       tametsume-parts mcp | guide";
+const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       tametsume-parts assemble <character.toml>... [--out dir] [--clip file.clip.json]... [--video]\n       tametsume-parts assemble --check model.vrm [--clip file.clip.json]... [--fit fit.toml] [--out dir]\n       tametsume-parts mcp | guide";
 
 /// Head, body and parts into one VRM, and posed by any clips given.
 fn assemble(args: &[String]) -> Result<bool, String> {
     let (mut out, mut files, mut clips) = (PathBuf::from("out"), Vec::new(), Vec::new());
     let mut checking = None;
     let mut video = false;
+    let mut fit_file = None;
+    let mut out_given = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--check" => checking = Some(rest.next().ok_or(USAGE)?.clone()),
-            "--out" => out = rest.next().ok_or(USAGE)?.into(),
+            "--out" => {
+                out = rest.next().ok_or(USAGE)?.into();
+                out_given = true;
+            }
+            "--fit" => fit_file = Some(rest.next().ok_or(USAGE)?.clone()),
             "--clip" => clips.push(PathBuf::from(rest.next().ok_or(USAGE)?)),
             "--video" => video = true,
             _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
@@ -22,7 +28,11 @@ fn assemble(args: &[String]) -> Result<bool, String> {
         }
     }
     if let Some(model) = checking {
-        let report = tametsume_parts::assemble::check_model(std::path::Path::new(&model), &clips)?;
+        let spec = match &fit_file {
+            Some(f) => tametsume_parts::assemble::fit::FitSpec::parse(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?)?,
+            None => Default::default(),
+        };
+        let report = tametsume_parts::assemble::check_model_fit(std::path::Path::new(&model), &clips, &spec, out_given.then_some(out.as_path()))?;
         println!("{report}");
         return Ok(report["ok"] == true);
     }
