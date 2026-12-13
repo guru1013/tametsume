@@ -143,7 +143,20 @@ pub fn parse_spec(text: &str, base: &Path) -> Result<Spec, String> {
             .map(|p| p.as_str().map(|s| base.join(s)).ok_or("`parts` is a list of part file names"))
             .collect::<Result<_, _>>()?,
     };
-    Ok(Spec { name, head: base.join(string("head")?), body: string("body")?.to_string(), parts })
+    // `body` names a preset, or says what the body is on top of one: `{ base = "standard", legs = 0.54 }`.
+    let body = match file.get("body") {
+        Some(toml::Value::String(s)) => s.clone(),
+        Some(toml::Value::Table(t)) => {
+            if let Some(key) = t.keys().find(|k| !["base", "legs"].contains(&k.as_str())) {
+                return Err(format!("`body.{key}`: a body says `base` (a preset) and `legs` (the crotch's height as a part of the whole)"));
+            }
+            let base = t.get("base").and_then(|v| v.as_str()).unwrap_or("standard");
+            let num = |k: &str| t.get(k).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).map(|v| v as f32);
+            tametsume_character::cage::derive(base, tametsume_character::cage::Intent { legs: num("legs") })?
+        }
+        _ => return Err("give `body`: a preset name, or { base = \"standard\", legs = 0.54 }".into()),
+    };
+    Ok(Spec { name, head: base.join(string("head")?), body, parts })
 }
 
 /// One mesh of the model with its skin.

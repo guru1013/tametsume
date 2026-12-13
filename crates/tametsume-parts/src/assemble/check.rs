@@ -42,16 +42,34 @@ fn list(names: &[String]) -> String {
     format!("{}{}", shown.join(", "), if names.len() > 6 { format!(" and {} more", names.len() - 6) } else { String::new() })
 }
 
-/// Height of the crotch: the lowest skin on the midline below the hips.
+/// Height of the crotch: the lowest skin on the midline below the hips, where the gap between
+/// the thighs closes.
 pub fn crotch_height(body: &LoadedMesh) -> f32 {
     body.positions.iter().filter(|p| p.x.abs() < 0.015 && p.y > 0.3 && p.y < 1.0).map(|p| p.y).fold(f32::MAX, f32::min)
+}
+
+/// Where the legs begin, for the figure's proportions: the lowest midline skin the trunk
+/// carries. Inner thighs that touch put skin on the midline lower down, which is where the
+/// thighs part, not how long the legs read; skin carried almost wholly by the leg bones is not
+/// counted. A mesh without weights falls back to [`crotch_height`].
+pub fn legs_begin(body: &LoadedMesh) -> f32 {
+    let leg = |i: usize| {
+        let (Some(j), Some(w)) = (body.joints.get(i), body.weights.get(i)) else { return false };
+        let on: f32 = (0..4).filter(|&k| super::body::NAMES.get(j[k]).is_some_and(|n| n.contains("Leg") || n.contains("Foot"))).map(|k| w[k]).sum();
+        on > 0.85
+    };
+    let midline = |trunk: bool| {
+        body.positions.iter().enumerate().filter(|(i, p)| p.x.abs() < 0.015 && p.y > 0.3 && p.y < 1.0 && (!trunk || !leg(*i))).map(|(_, p)| p.y).fold(f32::MAX, f32::min)
+    };
+    let carried = midline(true);
+    if carried < f32::MAX { carried } else { crotch_height(body) }
 }
 
 /// Proportions of the file at rest: the standing height and where the crotch is.
 pub fn rest_measures(l: &Loaded) -> Value {
     let Some(body) = l.mesh("body") else { return json!(null) };
     let height = l.meshes.iter().flat_map(|m| m.positions.iter().map(|p| p.y)).fold(f32::MIN, f32::max);
-    let crotch = crotch_height(body);
+    let crotch = legs_begin(body);
     json!({ "height_m": height, "crotch_m": crotch, "crotch_over_height": crotch / height, "crotch_range": [CROTCH_RANGE.0, CROTCH_RANGE.1] })
 }
 

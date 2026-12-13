@@ -1466,3 +1466,24 @@ fn clip_pops_finds_a_single_frame_jump() {
     let popped = [0, 10, 12, 200, 11, 9, 0];
     assert_eq!(check::clip_pops(&popped), vec![4]);
 }
+
+#[test]
+fn a_body_said_to_have_longer_legs_gets_them_and_keeps_its_neck_and_head() {
+    use crate::cage::{derive, spec, Intent};
+    let name = derive("standard", Intent { legs: Some(0.54) }).unwrap();
+    let (from, to) = (spec("standard").unwrap(), spec(&name).unwrap());
+    assert!((to.crotch.y - 0.54).abs() < 1e-4, "{}", to.crotch.y);
+    assert_eq!(to.trunk["neck"].y, from.trunk["neck"].y);
+    assert_eq!((to.height, to.heads), (from.height, from.heads));
+    let ys: Vec<f32> = crate::cage::TRUNK.iter().map(|n| to.trunk[*n].y).collect();
+    assert!(ys.windows(2).all(|w| w[1] > w[0]) && to.crotch.y < ys[0], "{ys:?}");
+    // The figure (the skeleton) is found by the same name, its crotch where the body says.
+    let f = crate::figure::preset(&name).unwrap();
+    let crotch = crate::figure::Mannequin::new(f, crate::figure::points()).crotch_ratio();
+    assert!((crotch - 0.54).abs() < 0.01, "{crotch}");
+    assert!(f.hip_joint > crate::figure::preset("standard").unwrap().hip_joint);
+    // Said twice, it is the same body; outside what a figure is drawn with, it is refused.
+    assert_eq!(derive("standard", Intent { legs: Some(0.54) }).unwrap(), name);
+    assert!(derive("standard", Intent { legs: Some(0.7) }).unwrap_err().contains("0.42 to 0.6"));
+    assert_eq!(derive("standard", Intent::default()).unwrap(), "standard");
+}
