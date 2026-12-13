@@ -340,6 +340,7 @@ The sheet cannot show a face; check it on the character.
 | `brow_broken` | (face, hint) a brow drawn in pieces with skin between: too thin, it reads as a dotted line. Hair between the pieces is not counted |
 | `off_camera` | (record) the recorded camera sees under half her joints for three ticks: a picture of where she is not. Update the camera after moving her, or send `offscreen` where she leaves on purpose |
 | `prop_left_behind` | (record) the body is put somewhere in one tick and a named thing stays where it was: a top-level node the move skipped. Move it with her, or send `detach:<name>` |
+| `ghost_off` | (record, hint) an afterimage appears with a hand or the prop over 5 cm from where the body's was when the body showed the same moment of the clip: it was not made from what the body showed, or not placed where the body was. `record.ghosts` gives each one's delay and distances |
 | `teleport_unmarked` | (record, hint) the character was put over a metre away in one tick and the game sent no `teleport`: the soles, the swing and every world path take the jump for motion. Send `event("teleport")` in that tick if it was on purpose |
 | `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
@@ -383,6 +384,12 @@ down through the curves), where the whole pose stood still (under 3 mm a tick) i
 outside one, and the speed of the pelvis, chest, head and each hand with its peak.
 `record.timeline` gives the same in numbers. A still stretch with no stop over it is a freeze the
 game did not mean; a peak after the stop began is a pose still moving in the freeze.
+Afterimages, or any copy playing her clips with a delay, are named with
+`rec.ghost("echo1", player, skeleton, prop)`: `record.ghosts` lays each shown stretch against the
+body tick that showed the same moment of the same clip (the delay in ticks, how far the hands and
+prop were at the start and at most), the timeline draws each as its own lane, and a copy that
+does not match the body is the hint `ghost_off`. They are compared as drawn, before any teleport
+is laid back.
 A blink or a cut that puts her beside the next foe is `event("teleport")` in that tick:
 the record lays everything after it (root, soles, prop, named things, strands, camera) back onto
 the stretch before it, so the jump is not taken for a slide or a swing while the body's own pose
