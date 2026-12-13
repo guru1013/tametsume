@@ -323,6 +323,9 @@ The sheet cannot show a face; check it on the character.
 | `sole_slide` | (record) one point of the sole stays on the floor and moves along it: the game moved the node while the clip planted the foot, or a blend dragged it. Plant it, lift it, or move the node only while the foot is up |
 | `hand_off_prop` | (record) a hand the game said holds (`rec.hold`) is off the prop as drawn, for 3 ticks or more. `record.hands` gives each hand's state and distance tick by tick. If the clip lets go there on purpose, the game should say so (`rec.release`); otherwise keep the hand on the haft through that stretch of the clip, or the blend that pulls it off |
 | `late_regrip` | (record) a hand told to take hold again reaches the prop later than allowed (`rec.hold(hand, seconds)`). Bring the regrip earlier in the clip, or give it longer |
+| `play_seam` | (play) where the game jumps back in a loop, a part moves more than 3 cm and twice its own largest step, or a joint turns more than 10 degrees and twice its own. Loop where the two ends already meet, or make the frame jumped back to the pose the loop ends on |
+| `path_reversed` | (compare) the head, a hand or a foot moves the opposite way in the second clip for two frames: a key lost or reordered in export or import. Compare that bone's keys there |
+| `path_off` | (compare) the second clip leaves the first one's path by more than 5 cm for three frames: what was played is not what was written |
 | `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
 ## Judging what the game showed
@@ -342,6 +345,19 @@ and which expression was on, and a shield or a face that jumps in one tick shows
 `record.nodes` and `record.face`. Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
+
+Every report has `coverage`: the checks switched off, by whom (the kind or the motion's own
+`[checks]`) and why (write the reason in `[checks.basis] off = "..."`), the checks that ran over
+only part of the clip (frames in the air, a float, a loop), and what no check of one clip sees.
+A report with no issues has judged only what `coverage` does not list. Before the game exists,
+play the clip as it will: `tametsume play idle.toml --loop 0.3:0.75 --for 2.4 [--range a:b]
+[--rate r] [--in-place]` plays the part of the take the game has, loops the part it loops, for as
+long as the state lasts, tick by tick, and warns `play_seam` where a jump back moves a part more
+than 3 cm and twice its own largest step; `out/<name>.play.png` draws the ticks either side of the
+worst. With the game's record, `tametsume compare source.clip.json record.clip.json [--offset s]`
+puts the two on one clock and traces the head, hands and feet round the pelvis: `path_reversed`
+where one goes the opposite way (a key lost in export or import), `path_off` where it leaves the
+source's path by over 5 cm for three frames. Fewer keys on the same path is not a warning.
 
 ## Finishing
 

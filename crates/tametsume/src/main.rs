@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--weapon weapon.toml] [--kind name] [--profile file.toml] [--check]
-       tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--skeleton ...] [--length m] [--handle m]
+       tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--offset s] [--skeleton ...] [--length m] [--handle m]
        tametsume look <motion.toml | clip.json> <frame>... [--edge] [--out dir] [--skeleton ...]
        tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
+       tametsume play <motion.toml | clip.json> [--range a:b] [--loop a:b] [--for seconds] [--rate r] [--in-place] [--out dir] [--skeleton ...]
        tametsume mcp";
 
 fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
@@ -82,7 +83,8 @@ fn run() -> Result<bool, String> {
     let compare = args.peek().is_some_and(|a| a == "compare");
     let look = args.peek().is_some_and(|a| a == "look");
     let dryrun = args.peek().is_some_and(|a| a == "dryrun");
-    if compare || look || dryrun {
+    let playing = args.peek().is_some_and(|a| a == "play");
+    if compare || look || dryrun || playing {
         args.next();
     }
     let mut files = Vec::new();
@@ -97,8 +99,18 @@ fn run() -> Result<bool, String> {
     let mut check = false;
     let mut edge = false;
     let mut defects = Vec::new();
+    let mut play = tametsume::play::Play::new();
+    let mut offset = 0.0f32;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            // `play`: how the game plays the clip.
+            "--range" => play.range = Some(tametsume::play::Play::span(&args.next().ok_or(USAGE)?)?),
+            "--loop" => play.looped = Some(tametsume::play::Play::span(&args.next().ok_or(USAGE)?)?),
+            "--for" => play.seconds = Some(args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--for: {e}"))?),
+            "--in-place" => play.in_place = true,
+            // `compare`: seconds the second clip is shifted by against the first.
+            "--offset" => offset = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--offset: {e}"))?,
+            "--rate" => play.rate = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--rate: {e}"))?,
             "--out" => out = args.next().ok_or(USAGE)?.into(),
             "--skeleton" => {
                 let path = args.next().ok_or(USAGE)?;
@@ -208,9 +220,41 @@ fn run() -> Result<bool, String> {
         println!("{}", serde_json::json!({ "look": file.display().to_string(), "frames": picked, "labels": labels }));
         return Ok(true);
     }
+    if playing {
+        // A motion or a finished clip, played as the game plays it.
+        let [path] = &files[..] else { return Err(USAGE.into()) };
+        let clip = if path.ends_with(".toml") {
+            let mut clip = tametsume::load(Path::new(path), &skeleton, &set)?.clip;
+            harness.apply(&mut clip)?;
+            clip
+        } else {
+            read(path)?
+        };
+        let (played, issues) = tametsume::play::judge(&clip, &play)?;
+        let mut picture = None;
+        if let [a, b] = played.look[..] {
+            let frames = [played.frames[a], played.frames[b]];
+            let labels = [format!("TICK {a} F {}", frames[0]), format!("TICK {b} F {}", frames[1])];
+            std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+            let file = out.join(format!("{}.play.png", clip.name));
+            tametsume::preview::closeups(&clip, &frames, &labels).save(&file)?;
+            picture = Some(file.display().to_string());
+        }
+        let ok = issues.is_empty();
+        println!("{}", serde_json::json!({ "clip": path, "play": played, "issues": issues, "look": picture }));
+        return Ok(ok);
+    }
     if compare {
         let [a, reference] = &files[..] else { return Err(USAGE.into()) };
-        println!("{}", tametsume::measure::compare(&read(a)?, &read(reference)?));
+        let (first, second) = (read(a)?, read(reference)?);
+        let mut rows = tametsume::measure::compare(&first, &second);
+        // The two on one clock: where the head, hands and feet go apart or move opposite ways.
+        let (trace, issues) = tametsume::play::trace(&first, &second, offset);
+        if let Some(o) = rows.as_object_mut() {
+            o.insert("trace".into(), serde_json::to_value(&trace).map_err(|e| e.to_string())?);
+            o.insert("issues".into(), serde_json::to_value(&issues).map_err(|e| e.to_string())?);
+        }
+        println!("{rows}");
         return Ok(true);
     }
     let mut ok = true;

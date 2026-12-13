@@ -8,7 +8,7 @@ use crate::spec::Kind;
 use glam::{Quat, Vec2, Vec3};
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct Issue {
     pub level: &'static str,
     pub code: &'static str,
@@ -88,6 +88,9 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edge: Option<EdgeReport>,
     pub issues: Vec<Issue>,
+    /// What this report did not judge: checks switched off and why, checks run over part of
+    /// the clip, and what no check of one clip can see.
+    pub coverage: crate::coverage::Coverage,
 }
 
 #[derive(Serialize)]
@@ -1679,6 +1682,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         issue.code = "aim_strain";
     }
     Report {
+        coverage: crate::coverage::of(clip),
         edge,
         grip,
         swings,

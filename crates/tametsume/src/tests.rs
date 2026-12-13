@@ -2840,3 +2840,80 @@ fn a_parry_that_takes_the_blow_and_throws_it_back_is_judged_by_its_rebound() {
     });
     assert!(warned(&held).iter().any(|w| w.contains("the rebound")), "{:?}", warned(&held));
 }
+
+// ---- What a report covers, and the clip played as the game plays it ------------------------------
+
+fn anime_motion(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../motions/anime/{name}.toml"))
+}
+
+#[test]
+fn a_report_says_what_it_switched_off_and_why_and_what_one_clip_cannot_show() {
+    let skeleton = Skeleton::default();
+    let parry = load(&anime_motion("study/parry"), &skeleton, &[]).unwrap().clip;
+    let coverage = check(&parry, None).coverage;
+    assert_eq!(coverage.kind, "parry");
+    let flat = coverage.off.iter().find(|o| o.code == "flat_cut").unwrap_or_else(|| panic!("{coverage:?}"));
+    assert_eq!(flat.by, "kind `parry`");
+    assert!(flat.why.as_deref().is_some_and(|w| w.contains("parry")), "{flat:?}");
+    assert!(coverage.unchecked.iter().any(|u| u.contains("tametsume play")));
+    // The motion's own [checks] switch one more off, with its reason written beside it.
+    let text = std::fs::read_to_string(anime_motion("study/parry")).unwrap() + "\n[checks]\noff = [\"foot_slide\"]\n[checks.basis]\noff = \"the guard steps back on purpose\"\n";
+    // Beside a copy of the idle it names in `then`.
+    let dir = std::env::temp_dir().join("tametsume-coverage-test");
+    std::fs::create_dir_all(dir.join("study")).unwrap();
+    std::fs::create_dir_all(dir.join("attack")).unwrap();
+    std::fs::copy(anime_motion("attack/idle"), dir.join("attack/idle.toml")).unwrap();
+    let file = dir.join("study/parry_off.toml");
+    std::fs::write(&file, text).unwrap();
+    let clip = load(&file, &skeleton, &[]).unwrap().clip;
+    let coverage = check(&clip, None).coverage;
+    let slide = coverage.off.iter().find(|o| o.code == "foot_slide").unwrap_or_else(|| panic!("{coverage:?}"));
+    assert_eq!(slide.by, "the motion's [checks]");
+    assert_eq!(slide.why.as_deref(), Some("the guard steps back on purpose"));
+    // A loop says its ends are compared as the whole clip, not a part of it.
+    let idle = load(&anime_motion("attack/idle"), &skeleton, &[]).unwrap().clip;
+    assert!(check(&idle, None).coverage.partly.iter().any(|p| p.contains("loop")));
+}
+
+#[test]
+fn a_loop_played_over_part_of_it_jumps_back_and_the_whole_loop_does_not() {
+    let idle = load(&anime_motion("attack/idle"), &Skeleton::default(), &[]).unwrap().clip;
+    let mut play = crate::play::Play::new();
+    let (whole, issues) = crate::play::judge(&idle, &play).unwrap();
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(whole.wraps.len(), 2, "round twice after the first pass");
+    // The game loops only 0.3 to 0.75 s of it, for 2.4 s: each jump back is a seam.
+    play.looped = Some([0.3, 0.75]);
+    play.seconds = Some(2.4);
+    let (part, issues) = crate::play::judge(&idle, &play).unwrap();
+    assert_eq!(part.ticks, 145);
+    assert!(part.wraps.len() >= 4, "{:?}", part.wraps);
+    assert!(part.wraps.iter().all(|w| w.from_frame >= 44 && w.to_frame <= 19), "{:?}", part.wraps);
+    let seam = issues.iter().find(|i| i.code == "play_seam").unwrap_or_else(|| panic!("{issues:?}"));
+    assert!(seam.message.contains("pelvis"), "{}", seam.message);
+    assert_eq!(part.look.len(), 2);
+    // A loop outside the clip is refused.
+    play.looped = Some([0.3, 9.0]);
+    assert!(crate::play::judge(&idle, &play).is_err());
+}
+
+#[test]
+fn two_versions_of_a_clip_traced_on_one_clock_show_a_limb_going_back() {
+    let fresh = || load(&path("slash_a"), &Skeleton::default(), &[]).unwrap().clip;
+    let clip = fresh();
+    let (same, issues) = crate::play::trace(&clip, &clip, 0.0);
+    assert!(issues.is_empty() && same.parts.iter().all(|p| p.most_cm == 0.0), "{same:?}");
+    // A stretch of frames played backwards, as a key lost on the way can make it.
+    let mut lost = fresh();
+    let n = lost.frames.len();
+    let (a, b) = (n / 3, n / 3 + 12);
+    lost.frames[a..b].reverse();
+    lost.drawn.clear();
+    let mut first = fresh();
+    first.drawn.clear();
+    let (traced, issues) = crate::play::trace(&first, &lost, 0.0);
+    assert!(issues.iter().any(|i| i.code == "path_reversed" || i.code == "path_off"), "{issues:?} {traced:?}");
+    let moved = traced.parts.iter().map(|p| p.most_cm).fold(0.0f32, f32::max);
+    assert!(moved > 5.0, "{traced:?}");
+}

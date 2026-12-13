@@ -338,6 +338,19 @@ scene={
 }
 ```
 
+### What a report did not judge, and the clip played as the game plays it
+
+Every report has `coverage`: the checks switched off, by the kind or the motion's own `[checks]`,
+with the reason written in `[checks.basis]`; the checks run over only part of the clip; and what
+judging one clip never sees (transitions, a loop over part of it, export and import, the skinned
+surfaces). `tametsume play idle.toml --loop 0.3:0.75 --for 2.4` plays a clip as the game will: the
+part of the take it has (`--range`), the part it loops, for as long as the state lasts, at its
+rate (`--rate`), with or without the pelvis's travel (`--in-place`), and warns `play_seam` at a
+jump back that moves a part more than its own steps do, drawing the ticks either side.
+`tametsume compare source.clip.json record.clip.json` puts the source and what the game played
+on one clock and traces the head, hands and feet round the pelvis (`trace`): `path_reversed`
+where one moves the opposite way, `path_off` where it leaves the path.
+
 ### Judging what the game showed
 
 A single clip passing its checks says nothing of how the game plays it: cut in by input,
