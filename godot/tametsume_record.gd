@@ -70,6 +70,9 @@ var _nodes := {}
 var _node_rows := {}
 var _faces: Array[MeshInstance3D] = []
 var _face_rows := {}
+var _strands := {}
+var _strand_rows := {}
+var strand_rest := 0
 
 
 ## `root` is the node the game moves and turns: its place and yaw are recorded apart from the
@@ -137,6 +140,23 @@ func node(label: String, what: Node3D) -> void:
 		for i in _rotations.size():
 			empty.append([0, 0, 0, 0, 0, -1, 0, 1, 0, 0])
 		_node_rows[label] = empty
+
+
+## A hair strand (or any chain the springs move): the bones from root to tip, recorded each
+## tick after the springs have run, with the frame of the bone it hangs from. `side` is the
+## game's own word for where it hangs (left, right, back). Bones not found are reported missing.
+func strand(label: String, bones: Array[String], side := "") -> void:
+	var found: Array[int] = []
+	var missing: Array[String] = []
+	for b in bones:
+		var i := _skel.find_bone(b)
+		if i < 0:
+			missing.append(b)
+		else:
+			found.append(i)
+	_strands[label] = {"bones": found, "side": side, "missing": missing}
+	if not _strand_rows.has(label):
+		_strand_rows[label] = []
 
 
 ## A mesh whose blend shapes make the face: every shape's weight is recorded each tick.
@@ -209,6 +229,19 @@ func capture(game_time: float) -> void:
 			var u := g.basis.y.normalized()
 			at = [g.origin.x, g.origin.y - floor_y, g.origin.z, f.x, f.y, f.z, u.x, u.y, u.z, 1 if n.is_visible_in_tree() else 0]
 		_node_rows[label].append(at)
+	# Each strand after the springs: the frame it hangs from, then its points, in the world.
+	for label in _strands:
+		var chain: Array[int] = _strands[label]["bones"]
+		if chain.size() < 2:
+			continue
+		var parent := _skel.get_bone_parent(chain[0])
+		var hang := _skel.global_transform * (_skel.get_bone_global_pose(parent) if parent >= 0 else Transform3D())
+		var b := hang.basis.orthonormalized()
+		var row := [hang.origin.x, hang.origin.y - floor_y, hang.origin.z, b.x.x, b.x.y, b.x.z, b.y.x, b.y.y, b.y.z, b.z.x, b.z.y, b.z.z]
+		for i in chain:
+			var p: Vector3 = _skel.global_transform * _skel.get_bone_global_pose(i).origin
+			row.append_array([p.x, p.y - floor_y, p.z])
+		_strand_rows[label].append(row)
 	# The face: each shape's weight this tick, the strongest where meshes share a name.
 	var tick := _rotations.size() - 1
 	var now := {}
@@ -247,6 +280,12 @@ func save(path: String) -> Error:
 		record["nodes"] = _node_rows
 	if not _face_rows.is_empty():
 		record["face"] = _face_rows
+	if not _strands.is_empty():
+		var strands := {}
+		for label in _strands:
+			strands[label] = {"side": _strands[label]["side"], "missing": _strands[label]["missing"], "rows": _strand_rows[label]}
+		record["strands"] = strands
+		record["strand_rest"] = strand_rest
 	var data := {"format": "tametsume-clip-1", "name": name, "kind": kind, "fps": 60, "hits": [],
 		"bones": _names, "rotations": _rotations, "hips": _hips, "skeleton": skeleton, "record": record}
 	if not weapon.is_empty():

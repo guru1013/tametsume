@@ -24,6 +24,7 @@ pub mod record;
 pub mod skeleton;
 pub mod solve;
 pub mod spec;
+pub mod strands;
 pub mod timeline;
 pub mod track;
 pub mod vrma;

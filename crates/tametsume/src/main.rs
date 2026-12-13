@@ -279,7 +279,17 @@ fn run() -> Result<bool, String> {
             let world = tametsume::record::in_world(&text, &body).map_err(|e| format!("{path}: {e}"))?;
             let found = tametsume::judge(&world, &body).map_err(|e| format!("{path}: {e}"))?;
             let mut report = tametsume::check::check(&clip, None);
-            let played = tametsume::record::judge(&record, &clip, &mut report.issues);
+            let mut played = tametsume::record::judge(&record, &clip, &mut report.issues);
+            // The strands round their worst moment, tick by tick, from behind and the side.
+            let mut scratch = Vec::new();
+            if let (_, Some(worst)) = tametsume::strands::judge(&record.strands, record.strand_rest, &mut scratch) {
+                if let Some(picture) = tametsume::strands::sheet(&record.strands, worst.tick, &worst.why) {
+                    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+                    let file = out.join(format!("{}.strands.png", clip.name));
+                    picture.save(&file)?;
+                    played["strands_sheet"] = serde_json::json!({ "file": file.display().to_string(), "tick": worst.tick, "why": worst.why });
+                }
+            }
             println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report, "record": played, "assumed": tametsume::measure::assumed(&text) }));
             continue;
         }

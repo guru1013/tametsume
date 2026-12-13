@@ -326,6 +326,9 @@ The sheet cannot show a face; check it on the character.
 | `play_seam` | (play) where the game jumps back in a loop, a part moves more than 3 cm and twice its own largest step, or a joint turns more than 10 degrees and twice its own. Loop where the two ends already meet, or make the frame jumped back to the pose the loop ends on |
 | `path_reversed` | (compare) the head, a hand or a foot moves the opposite way in the second clip for two frames: a key lost or reordered in export or import. Compare that bone's keys there |
 | `path_off` | (compare) the second clip leaves the first one's path by more than 5 cm for three frames: what was played is not what was written |
+| `strand_fold` | (record) a hair strand bends over at a joint (past 120 degrees, 60 past its bend at rest) after the springs: a tip flipping like a fan when the body starts or stops. Spread the spring's weight over the strands beside it and lower its pull on the tip; the sheet `<clip>.strands.png` shows the ticks round it |
+| `strand_stretch` | (record) a segment of a strand longer than at rest by over 20% and 5 mm for two ticks: a spring or the skin pulls the strand apart |
+| `strands_swap` | (record, hint) two neighbouring strand tips lie the other way round from at rest for two ticks: they cross over. Overlap their springs' reach so neighbours move together |
 | `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
 ## Judging what the game showed
@@ -342,7 +345,15 @@ carried at that moment: a normal change of support foot is not a fault, a warnin
 where neither carries and the game did not say air usually is. Name the effects and other
 things that move (`rec.node`) and the face (`rec.face`): each warning then says where they were
 and which expression was on, and a shield or a face that jumps in one tick shows in
-`record.nodes` and `record.face`. Godot
+`record.nodes` and `record.face`. Name the hair strands too (`rec.strand("side_l", ["Hair1_01",
+...], "left")`, before the first capture): each is recorded after the springs with the bone it
+hangs from, and `record.strands` gives, in the head's frame against the strand's own shape at
+rest (`rec.strand_rest`, the first tick by default), the tip's distance from rest, its largest
+move and jolt in one tick, the most a segment stretched, the bends at rest, and each strand's
+nearest neighbour with their closest approach; it names the strands checked and the bones
+missing. A tip curled from the start is its rest, not a fold. `out/<clip>.strands.png` draws the
+strands round the worst moment tick by tick, from behind and the side in the head's frame and
+from the side in the world. The distances are for comparing one fix with another, not limits. Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
 

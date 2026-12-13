@@ -371,7 +371,10 @@ with the fingers open). Without a `hold`, the distances are reported and nothing
 else the player sees move, an effect, a shield, a spellbook (`rec.node("shield", node)`), and the
 face's blend shapes (`rec.face(mesh)`) are recorded too: `record.nodes` and `record.face` give
 each one's largest change in one tick, and each entry of `record.at_issues` where they were
-(from the pelvis) and which expression was on, so a warning can be read against the whole picture.
+(from the pelvis) and which expression was on, so a warning can be read against the whole picture. Hair strands named with `rec.strand` are recorded after the springs and followed in the
+head's frame against their own shape at rest: `strand_fold` (a tip bent over that was not at
+rest), `strand_stretch`, the hint `strands_swap` (neighbours crossed over), the strands checked
+and the bones missing, and `<clip>.strands.png`, the strands tick by tick round the worst moment.
 
 ```gdscript
 var rec := TametsumeRecord.new($Model/Skeleton3D, self)
