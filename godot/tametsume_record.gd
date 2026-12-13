@@ -77,6 +77,8 @@ var _camera: Camera3D
 var _camera_rows: Array = []
 var _strands := {}
 var _strand_rows := {}
+var _ghosts := {}
+var _ghost_rows := {}
 var strand_rest := 0
 
 
@@ -145,6 +147,19 @@ func node(label: String, what: Node3D) -> void:
 		for i in _rotations.size():
 			empty.append([0, 0, 0, 0, 0, -1, 0, 1, 0, 0])
 		_node_rows[label] = empty
+
+
+## An afterimage, or any copy that plays the body's clips with a delay: its player, its skeleton
+## and the prop it carries, if any. Recorded each tick: the clip and time it shows, whether it is
+## shown, both hands and the prop's ends in the world, so the record lays each copy against the
+## body at the moment of the clip it shows (`record.ghosts`) and draws it on the timeline.
+func ghost(label: String, player: AnimationPlayer, skel: Skeleton3D, held: Node3D = null) -> void:
+	_ghosts[label] = {"player": player, "skel": skel, "prop": held}
+	if not _ghost_rows.has(label):
+		var empty := []
+		for i in _rotations.size():
+			empty.append({"clip": "", "time": 0.0, "shown": false, "hands": [[0, 0, 0], [0, 0, 0]], "prop": []})
+		_ghost_rows[label] = empty
 
 
 ## A hair strand (or any chain the springs move): the bones from root to tip, recorded each
@@ -279,6 +294,29 @@ func capture(game_time: float) -> void:
 			var p: Vector3 = _skel.global_transform * _skel.get_bone_global_pose(i).origin
 			strand_row.append_array([p.x, p.y - floor_y, p.z])
 		_strand_rows[label].append(strand_row)
+	# Each afterimage: what it shows, where its hands and prop are.
+	for label in _ghosts:
+		var g: Dictionary = _ghosts[label]
+		var ghost_row := {"clip": "", "time": 0.0, "shown": false, "hands": [[0, 0, 0], [0, 0, 0]], "prop": []}
+		var gs: Skeleton3D = g["skel"]
+		var gp: AnimationPlayer = g["player"]
+		if is_instance_valid(gs) and gs.is_inside_tree():
+			ghost_row["shown"] = gs.is_visible_in_tree()
+			if is_instance_valid(gp):
+				ghost_row["clip"] = String(gp.current_animation)
+				ghost_row["time"] = gp.current_animation_position
+			var hands := []
+			for hand_name in ["J_Bip_L_Hand", "J_Bip_R_Hand"]:
+				var k := gs.find_bone(hand_name)
+				var at: Vector3 = gs.global_transform * gs.get_bone_global_pose(k).origin if k >= 0 else Vector3.ZERO
+				hands.append([at.x, at.y - floor_y, at.z])
+			ghost_row["hands"] = hands
+			var held: Node3D = g["prop"]
+			if held != null and is_instance_valid(held) and not _prop_ends.is_empty():
+				var a: Vector3 = held.global_transform * _prop_ends[0]
+				var e: Vector3 = held.global_transform * _prop_ends[1]
+				ghost_row["prop"] = [a.x, a.y - floor_y, a.z, e.x, e.y - floor_y, e.z]
+		_ghost_rows[label].append(ghost_row)
 	# The face: each shape's weight this tick, the strongest where meshes share a name.
 	var tick := _rotations.size() - 1
 	var now := {}
@@ -321,6 +359,8 @@ func save(path: String) -> Error:
 		record["camera"] = _camera_rows
 	if _ground_given:
 		record["ground"] = _ground_rows
+	if not _ghost_rows.is_empty():
+		record["ghosts"] = _ghost_rows
 	if not _strands.is_empty():
 		var strands := {}
 		for label in _strands:

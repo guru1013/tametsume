@@ -216,6 +216,10 @@ fall short of, and the report says by how much (`load`, `too_heavy`).
   `--skeleton model.vrm` reads a VRM 0.x or 1.0 file (or a VRoid `.glb`) directly, and
   `--weapon her.weapon.toml` (written by `assemble`) takes the length and handle of the weapon
   she really holds. `--check` writes only the report and the clip, for searching over variants.
+  `--brief` prints what an agent needs each round (errors and warnings in full, hints by code,
+  the files; the whole report goes to `<name>.report.json`), about a seventh of the full report
+  on a clean motion, and is what MCP `compile` returns by default. `--fix` writes each fix the
+  tool tested on a copy into the motion file, one line at a time, and compiles again (at most 4).
   Clips are written facing -Z, as VRM 0.x does; the Godot scripts turn them for a model that
   faces +Z.
 - `after = "slash_a.toml"` starts from that attack's pose at its `cancel` time.
@@ -402,7 +406,7 @@ each one's largest change in one tick, and each entry of `record.at_issues` wher
 (from the pelvis) and which expression was on, so a warning can be read against the whole picture. The ground under her per tick (`rec.ground`) puts a kerb or a step under the
 feet's checks; `record.contacts` gives each foot's every stretch of support (ticks, lowest-point
 changes heel to ball, how far one point slid, toe travel, body move and turn, pivot), and every
-`sole_slide` stretch is its own warning. `out/<clip>.timeline.png` lays the record on one clock: inputs, drawn clips, every event, still stretches inside and outside a stop, and pelvis, chest, head and hand speeds with their peaks (`record.timeline`). A blink or a dash through a foe is `event("teleport")` in its tick: everything recorded after it is laid back onto the stretch before it, so the jump is not taken for a slide or a swing, and `record.teleports` lists each (an unmarked jump over a metre is the hint `teleport_unmarked`). With the player's camera (`rec.camera`), `record.camera` gives the share of
+`sole_slide` stretch is its own warning. `out/<clip>.timeline.png` lays the record on one clock: inputs, drawn clips, every event, still stretches inside and outside a stop, and pelvis, chest, head and hand speeds with their peaks (`record.timeline`). Afterimages named with `rec.ghost` are laid against the body at the clip moment each shows (`record.ghosts`: delay, hand and prop distance; hint `ghost_off`). A blink or a dash through a foe is `event("teleport")` in its tick: everything recorded after it is laid back onto the stretch before it, so the jump is not taken for a slide or a swing, and `record.teleports` lists each (an unmarked jump over a metre is the hint `teleport_unmarked`). With the player's camera (`rec.camera`), `record.camera` gives the share of
 her joints in the picture each tick, the camera's cuts and the body's jumps: `off_camera` when it
 loses her, `prop_left_behind` when she is put somewhere and a named thing is not. Hair strands named with `rec.strand` are recorded after the springs and followed in the
 head's frame against their own shape at rest: `strand_fold` (a tip bent over that was not at

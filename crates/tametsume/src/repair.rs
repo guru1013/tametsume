@@ -21,6 +21,15 @@ fn remedies(code: &str) -> Option<(bool, bool, bool)> {
     })
 }
 
+/// A tested fix as data: which table of the file (`poses.<name>` or `weapon`), what to write
+/// there, and the warning it clears. `--fix` writes it into the file.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Edit {
+    pub section: String,
+    pub set: Vec<(String, toml::Value)>,
+    pub clears: &'static str,
+}
+
 /// Warnings by code, as the motion's kind judges them.
 pub type Judged = BTreeMap<&'static str, usize>;
 
@@ -105,7 +114,7 @@ const MIN_STEPS: usize = 10;
 /// would (with its `after`, `then` and settled arc) when asked to, otherwise quickly, in one pass
 /// at the arc the motion as written settled on. `limit` caps how many warnings are worked on,
 /// and past the smallest few the tries stop after 3 s.
-pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl Fn(toml::Table, bool) -> Option<Judged>) -> Vec<Issue> {
+pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl Fn(toml::Table, bool) -> Option<Judged>) -> Vec<(Issue, Edit)> {
     // Every try is a build: about 0.05 s on an ordinary motion, four times that with `[feel] arc`.
     // The loop of writing and compiling should stay quick, so the tries stop after 3 s.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -121,9 +130,9 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
         if out.len() >= limit {
             break;
         }
-        if let Some(hint) = slant(table, &spec, issue, &now, &judge) {
+        if let Some((hint, lean)) = slant(table, &spec, issue, &now, &judge) {
             done.push(issue.code);
-            out.push(hint);
+            out.push((hint, Edit { section: "weapon".into(), set: vec![("lean".into(), lean.into())], clears: issue.code }));
             continue;
         }
         let stepping = issue.code == "missed_target";
@@ -255,7 +264,12 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
             }
         }
         if let Some((c, left)) = fixed {
-            out.push(Issue {
+            let mut set = vec![(c.field.to_string(), value(c.to))];
+            if let Some((field, _, to)) = &c.also {
+                set.push((field.clone(), to.clone()));
+            }
+            let edit = Edit { section: format!("poses.{}", c.pose), set, clears: issue.code };
+            out.push((Issue {
                 level: "hint",
                 code: "try",
                 t: issue.t,
@@ -271,7 +285,7 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
                     show(&value(c.from)),
                     c.also.as_ref().map(|(_, from, _)| format!(", {}", show(from))).unwrap_or_default(),
                 ),
-            });
+            }, edit));
         }
     }
     out
@@ -287,7 +301,7 @@ fn slant(
     issue: &Issue,
     now: &Judged,
     judge: &impl Fn(toml::Table, bool) -> Option<Judged>,
-) -> Option<Issue> {
+) -> Option<(Issue, i64)> {
     use crate::spec::Kind;
     if !["blade_adjusted", "left_hand_adjusted", "hand_off_haft"].contains(&issue.code)
         || !matches!(spec.weapon.kind, Kind::Hammer | Kind::Staff)
@@ -304,7 +318,7 @@ fn slant(
         let cleared = then.get(issue.code).copied().unwrap_or(0) < now.get(issue.code).copied().unwrap_or(0);
         let new = then.iter().any(|(code, n)| *n > now.get(code).copied().unwrap_or(0));
         if cleared && !new {
-            return Some(Issue {
+            return Some((Issue {
                 level: "hint",
                 code: "try",
                 t: issue.t,
@@ -315,7 +329,7 @@ fn slant(
                     total(now),
                     spec.weapon.lean,
                 ),
-            });
+            }, lean));
         }
     }
     None
@@ -377,3 +391,52 @@ fn step_in(table: &toml::Table, spec: &MotionSpec, pose: &str, way: glam::Vec2) 
     }
     out
 }
+
+/// Writes `edit` into the motion file's text and keeps everything else as written: each field's
+/// line in its table replaced, or added under the table's header. `None` when the table is not
+/// written under a header of its own (`[poses.impact]`, `[weapon]`), which the text cannot be
+/// changed in without rewriting the file.
+pub fn apply(text: &str, edit: &Edit) -> Option<String> {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let header = |l: &str| l.split('#').next().unwrap_or("").trim().to_string();
+    let head = lines.iter().position(|l| header(l) == format!("[{}]", edit.section))?;
+    for (field, value) in &edit.set {
+        let end = (head + 1..lines.len()).find(|&i| lines[i].trim_start().starts_with('[')).unwrap_or(lines.len());
+        let written = format!("{field} = {value}");
+        let at = (head + 1..end).find(|&i| {
+            let l = lines[i].trim_start();
+            l.strip_prefix(field.as_str()).is_some_and(|rest| rest.trim_start().starts_with('='))
+        });
+        match at {
+            Some(i) => {
+                let indent: String = lines[i].chars().take_while(|c| c.is_whitespace()).collect();
+                lines[i] = format!("{indent}{written}");
+            }
+            None => lines.insert(head + 1, written),
+        }
+    }
+    let mut out = lines.join(newline);
+    if text.ends_with('\n') {
+        out.push_str(newline);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod apply_tests {
+    use super::*;
+
+    #[test]
+    fn a_fix_is_written_into_the_file_keeping_the_rest() {
+        let text = "name = \"cut\"\n# the hit\n[poses.impact]\nright_hand = [0.2, 1.0, 0.5]   # far out\nblade = [0.0, 0.5, 0.8]\n\n[poses.follow]\nblade = [1, 0, 0]\n";
+        let edit = Edit { section: "poses.impact".into(), set: vec![("blade".into(), toml::Value::Array(vec![(-0.2).into(), 0.7.into(), 0.69.into()])), ("right_elbow".into(), "out_down".into())], clears: "blade_adjusted" };
+        let out = apply(text, &edit).unwrap();
+        assert!(out.contains("blade = [-0.2, 0.7, 0.69]\n\n[poses.follow]\nblade = [1, 0, 0]"), "{out}");
+        assert!(out.contains("[poses.impact]\nright_elbow = \"out_down\"\nright_hand = [0.2, 1.0, 0.5]   # far out"), "{out}");
+        assert!(out.starts_with("name = \"cut\"\n# the hit\n"));
+        let inline = "name = \"cut\"\n[poses]\nimpact = { blade = [0, 1, 0] }\n";
+        assert!(apply(inline, &edit).is_none());
+    }
+}
+

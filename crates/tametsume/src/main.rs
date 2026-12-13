@@ -9,7 +9,7 @@ use tametsume::skeleton::Skeleton;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--weapon weapon.toml] [--kind name] [--profile file.toml] [--check]
+const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--weapon weapon.toml] [--kind name] [--profile file.toml] [--check] [--brief] [--fix]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--offset s] [--skeleton ...] [--length m] [--handle m]
        tametsume look <motion.toml | clip.json> <frame>... [--edge] [--out dir] [--skeleton ...]
        tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
@@ -33,12 +33,21 @@ fn video_of(clip: &Clip, out: &Path) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err("ffmpeg failed".into()) }
 }
 
-fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, check: bool, set: &[(String, f32)], harness: &Harness) -> Result<(bool, Clip), String> {
-    let built = tametsume::build_media(Path::new(path), out, skeleton, set, harness, !check)?;
+fn build(path: &str, out: &Path, skeleton: &Skeleton, video: bool, check: bool, brief: bool, fix: bool, set: &[(String, f32)], harness: &Harness) -> Result<(bool, Clip), String> {
+    let make = || tametsume::build_media(Path::new(path), out, skeleton, set, harness, !check);
+    let (mut built, applied) = if fix { tametsume::fixing(Path::new(path), tametsume::FIX_ROUNDS, make)? } else { (make()?, Vec::new()) };
+    if fix {
+        built.report["applied"] = serde_json::json!(applied);
+    }
     if video {
         video_of(&built.clip, out)?;
     }
-    println!("{}", built.report);
+    let file = tametsume::save_report(&built.report, out)?;
+    if brief {
+        println!("{}", tametsume::brief(&built.report, &file));
+    } else {
+        println!("{}", built.report);
+    }
     Ok((built.ok, built.clip))
 }
 
@@ -101,6 +110,8 @@ fn run() -> Result<bool, String> {
     let mut combo = false;
     let (mut kind, mut profile) = (None, None::<PathBuf>);
     let mut check = false;
+    let mut brief = false;
+    let mut fix = false;
     let mut edge = false;
     let mut defects = Vec::new();
     let mut play = tametsume::play::Play::new();
@@ -152,6 +163,8 @@ fn run() -> Result<bool, String> {
             "--combo" => combo = true,
             // Only the report and the clip: no sheet, no VRMA. For searches over many variants.
             "--check" => check = true,
+            "--brief" => brief = true,
+            "--fix" => fix = true,
             // `look`: the edge and the way the tip travels drawn on each frame, not the grip.
             "--edge" => edge = true,
             // `--weight 0.5` is short for `--set weight=0.5`.
@@ -327,7 +340,7 @@ fn run() -> Result<bool, String> {
             println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report, "record": played, "assumed": tametsume::measure::assumed(&text) }));
             continue;
         }
-        let (good, clip) = build(path, &out, &skeleton, video, check, &set, &harness)?;
+        let (good, clip) = build(path, &out, &skeleton, video, check, brief, fix, &set, &harness)?;
         ok &= good;
         clips.push(clip);
     }

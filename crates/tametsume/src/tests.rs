@@ -2953,10 +2953,38 @@ fn a_limb_that_flips_is_sent_to_its_own_hints_and_a_knee_is_tried_at_the_leg() {
         let cured = changed.iter().any(|c| c == "right_knee");
         Some([("limb_pop", if cured { 0 } else { 1 })].into())
     };
-    let hints = crate::repair::repair(&table, &[issue], 4, judge);
+    let found = crate::repair::repair(&table, &[issue], 4, judge);
+    assert!(found.iter().any(|(_, e)| e.section.starts_with("poses.") && e.set.iter().any(|(f, _)| f == "right_knee") && e.clears == "limb_pop"), "{found:?}");
+    let hints: Vec<crate::check::Issue> = found.into_iter().map(|(i, _)| i).collect();
     let tried = tried.into_inner();
     assert!(!tried.iter().any(|f| f.contains("elbow")), "{tried:?}");
     assert!(tried.iter().any(|f| f == "right_knee"), "{tried:?}");
     let hint = hints.iter().find(|h| h.code == "try").unwrap_or_else(|| panic!("{tried:?}"));
     assert!(hint.message.contains("clears `limb_pop`") && hint.message.contains("`right_knee = "), "{}", hint.message);
+}
+
+#[test]
+fn fix_writes_the_tested_fix_into_the_file_and_the_warning_goes() {
+    // slash_b holds its blade where no arm can at the hit; the tool's tested fix turns it.
+    let dir = std::env::temp_dir().join(format!("tametsume_fix_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let motions = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../motions/katana");
+    for f in ["slash_a.toml", "slash_b.toml"] {
+        std::fs::copy(motions.join(f), dir.join(f)).unwrap();
+    }
+    let path = dir.join("slash_b.toml");
+    let before = std::fs::read_to_string(&path).unwrap();
+    let skeleton = Skeleton::default();
+    let warnings = |r: &serde_json::Value| r["issues"].as_array().unwrap().iter().filter(|i| i["level"] == "warning").count();
+    let first = crate::build(&path, &dir, &skeleton, &[]).unwrap();
+    let (last, applied) = crate::fixing(&path, crate::FIX_ROUNDS, || crate::build(&path, &dir, &skeleton, &[])).unwrap();
+    assert!(!applied.is_empty(), "nothing applied: {}", first.report["fixes"]);
+    assert!(warnings(&last.report) < warnings(&first.report), "{} -> {}", warnings(&first.report), warnings(&last.report));
+    let after = std::fs::read_to_string(&path).unwrap();
+    // Only the lines of the fixes changed.
+    let changed = before.lines().zip(after.lines()).filter(|(a, b)| a != b).count() + before.lines().count().abs_diff(after.lines().count());
+    assert!(changed <= applied.len() * 2, "{changed} lines changed for {applied:?}");
+    let brief = crate::brief(&last.report, &dir.join("slash_b.report.json"));
+    assert!(brief.to_string().len() * 2 < last.report.to_string().len());
+    let _ = std::fs::remove_dir_all(&dir);
 }
