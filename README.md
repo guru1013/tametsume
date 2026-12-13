@@ -354,12 +354,18 @@ its own meshes) and what each hand is meant to do (`rec.hold("left", 0.08)`, `re
 it follows each hand against the prop as drawn, tick by tick (`record.hands`: free, approach,
 hold, off, touch, with the distance), and adds `hand_off_prop` (a hand meant to hold left the
 haft), `late_regrip` (it came back later than allowed) and the hint `open_grip` (on the haft
-with the fingers open). Without a `hold`, the distances are reported and nothing is judged.
+with the fingers open). Without a `hold`, the distances are reported and nothing is judged. Anything
+else the player sees move, an effect, a shield, a spellbook (`rec.node("shield", node)`), and the
+face's blend shapes (`rec.face(mesh)`) are recorded too: `record.nodes` and `record.face` give
+each one's largest change in one tick, and each entry of `record.at_issues` where they were
+(from the pelvis) and which expression was on, so a warning can be read against the whole picture.
 
 ```gdscript
 var rec := TametsumeRecord.new($Model/Skeleton3D, self)
 rec.watch($Model/AnimationPlayer)            # or rec.layer(...) for what an AnimationTree draws
 rec.prop($Model/Skeleton3D/RightHand/Sword)  # the prop the hands hold
+rec.node("shield", $IceShield)               # effects and other things that move
+rec.face($Model/Face)                        # the face's blend shapes
 func _physics_process(delta):                # at 60 Hz, after the animation, IK and springs
     rec.request("combo_1")                   # every animation asked for, in order
     rec.event("hit")                         # hit, stop, air, land, release, ...
