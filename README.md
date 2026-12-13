@@ -291,6 +291,12 @@ report of what is wrong, and an MCP server (`mcp`) for agents.
   the helpers. `assemble ... --clip move.clip.json --video` also plays the
   clip on the dressed character as an mp4 (compile the clip with `--skeleton` set to the
   character's VRM first).
+  `body` names a preset, or says what the body is on top of one:
+  `body = { base = "standard", legs = 0.54 }` puts the crotch at that share of the height
+  (0.42 to 0.6) and the tool works out the rest (the trunk's loops, the hip and knee joints
+  of the skeleton), keeping the neck, head and height. The report's `rest.crotch_over_height`
+  measures where the legs begin as the trunk carries the skin, not where touching thighs
+  part.
 - **How the clothes fit, frame by frame.** `assemble --check model.glb --clip a.clip.json
   --out dir` poses any VRM 0.x model (a VRoid export included: each material of its merged
   body is judged as its own mesh) by each clip and judges its garments: where the skin, or a

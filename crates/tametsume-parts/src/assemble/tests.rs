@@ -921,7 +921,9 @@ fn the_crotch_height_is_reported_and_judged_against_the_style() {
     let height = m["height_m"].as_f64().unwrap() as f32;
     let target = 0.515 * height - m["crotch_m"].as_f64().unwrap() as f32;
     assert!(check::proportions(&moved(target)).is_empty());
-    let low = check::proportions(l);
+    // The standard body reads 0.53: touching inner thighs lower down are not where its legs begin.
+    assert!(check::proportions(l).is_empty(), "{m}");
+    let low = check::proportions(&moved(target - 0.1));
     assert_eq!(codes(&low), ["crotch_height"]);
     assert_eq!(low[0].level, "warning");
     assert!(low[0].message.contains("low"));

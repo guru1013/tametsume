@@ -216,8 +216,72 @@ pub fn specs() -> &'static [Spec] {
     &ALL
 }
 
+static MADE: std::sync::Mutex<Vec<&'static Spec>> = std::sync::Mutex::new(Vec::new());
+
 pub fn spec(name: &str) -> Option<&'static Spec> {
-    specs().iter().find(|s| s.name == name)
+    specs().iter().find(|s| s.name == name).or_else(|| MADE.lock().ok()?.iter().find(|s| s.name == name).copied())
+}
+
+/// What a body says it is, on top of a preset: `legs`, the crotch's height as a part of the
+/// whole (anime women are drawn about 0.47 to 0.55; fashion art to 0.57).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Intent {
+    pub legs: Option<f32>,
+}
+
+pub const LEGS: (f32, f32) = (0.42, 0.6);
+
+/// A body made from preset `base` to what `intent` says, kept for the rest of the run under the
+/// name returned, which every lookup by name (`spec`, `figure::preset`) then finds. The legs
+/// change length below the crotch and the trunk takes up the difference between the crotch and
+/// the neck: the neck, the head and the height stay where the preset puts them.
+pub fn derive(base: &str, intent: Intent) -> Result<String, String> {
+    let from = spec(base).ok_or_else(|| format!("no body preset `{base}`"))?;
+    let figure = figure::preset(base).ok_or_else(|| format!("no figure preset `{base}`"))?;
+    let Some(legs) = intent.legs else { return Ok(base.to_string()) };
+    if !(LEGS.0..=LEGS.1).contains(&legs) {
+        return Err(format!("`legs = {legs}`: the crotch's height as a part of the whole, {} to {}", LEGS.0, LEGS.1));
+    }
+    let name = format!("{base}_legs{:03}", (legs * 1000.0).round() as i32);
+    if spec(&name).is_some() {
+        return Ok(name);
+    }
+    let c0 = from.crotch.y;
+    let top = from.trunk["neck"].y;
+    let map = |y: f32| if y <= c0 { y * legs / c0 } else if y < top { legs + (y - c0) * (top - legs) / (top - c0) } else { y };
+    let mut s = from.clone();
+    s.name = name.clone();
+    s.base = Some(base.to_string());
+    s.crotch.y = map(c0);
+    for r in s.trunk.values_mut() {
+        r.y = map(r.y);
+    }
+    s.hip_joint = map(from.hip_joint);
+    s.knee_joint = map(from.knee_joint);
+    // The figure's legs are set by its hip joint; the height its crotch lands at is found by
+    // building it, so the joint is searched until the crotch is where `legs` says.
+    let mut f = figure.clone();
+    let knee_share = figure.knee_joint / figure.hip_joint;
+    let crotch = |hip: f32| {
+        let mut g = figure.clone();
+        g.hip_joint = hip;
+        g.knee_joint = hip * knee_share;
+        figure::Mannequin::new(&g, figure::points()).crotch_ratio()
+    };
+    let (mut lo, mut hi) = (0.40f32, 0.75f32);
+    for _ in 0..18 {
+        let mid = 0.5 * (lo + hi);
+        if crotch(mid) < legs { lo = mid } else { hi = mid }
+    }
+    f.hip_joint = 0.5 * (lo + hi);
+    f.knee_joint = f.hip_joint * knee_share;
+    let got = crotch(f.hip_joint);
+    if (got - legs).abs() > 0.01 {
+        return Err(format!("`legs = {legs}`: the {base} figure's crotch reaches only {got:.3} at its limits"));
+    }
+    figure::register(&name, f);
+    MADE.lock().unwrap_or_else(|e| e.into_inner()).push(Box::leak(Box::new(s)));
+    Ok(name)
 }
 
 impl Spec {
