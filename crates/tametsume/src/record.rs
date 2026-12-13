@@ -56,6 +56,9 @@ pub struct Record {
     /// is; the body's own height in a jump is never taken for it.
     #[serde(default)]
     pub ground: Vec<f32>,
+    /// Each tick the game put her somewhere else (`teleport` events), as `unwarp` laid it back.
+    #[serde(default)]
+    pub teleports: Vec<Value>,
 }
 
 /// An effect whose age stands still this many ticks in a row while the game runs is frozen.
@@ -107,9 +110,144 @@ fn one() -> f32 {
     1.0
 }
 
-/// The record in a clip.json, if it has one.
+/// The event a game sends in the tick it puts the character somewhere else on purpose (a blink,
+/// a dash through a foe, a cut that lands beside the next one).
+pub const TELEPORT: &str = "teleport";
+/// A root that moves this far in one tick (m) with no `teleport` event was put somewhere, which
+/// the record's own world paths then take for motion (`camera::JUMP_M`, the same line).
+pub const TELEPORT_M: f32 = crate::camera::JUMP_M;
+
+/// A turn about the vertical (degrees) and a move: how a stretch of the record after a teleport
+/// is laid back onto the stretch before it.
+#[derive(Clone, Copy)]
+struct Rigid {
+    yaw: f32,
+    at: Vec3,
+}
+
+impl Rigid {
+    const NONE: Rigid = Rigid { yaw: 0.0, at: Vec3::ZERO };
+    fn root(r: &[f32; 4]) -> Rigid {
+        Rigid { yaw: r[3], at: Vec3::new(r[0], r[1], r[2]) }
+    }
+    fn turn(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw.to_radians())
+    }
+    fn then(&self, b: &Rigid) -> Rigid {
+        Rigid { yaw: self.yaw + b.yaw, at: self.turn() * b.at + self.at }
+    }
+    fn inverse(&self) -> Rigid {
+        let back = Quat::from_rotation_y(-self.yaw.to_radians());
+        Rigid { yaw: -self.yaw, at: -(back * self.at) }
+    }
+    fn point(&self, p: &mut [f32]) {
+        let q = self.turn() * Vec3::new(p[0], p[1], p[2]) + self.at;
+        p[..3].copy_from_slice(&q.to_array());
+    }
+    fn way(&self, d: &mut [f32]) {
+        let q = self.turn() * Vec3::new(d[0], d[1], d[2]);
+        d[..3].copy_from_slice(&q.to_array());
+    }
+}
+
+/// Lays every stretch of the record after a `teleport` event back onto the stretch before it, so
+/// the world paths run on as if the body had stayed (the one tick of the jump is taken as still):
+/// the root, the soles, the prop, the named things, the strands and the camera all move together,
+/// and nothing in the body's own pose changes. What stayed behind (a thing the game did not move
+/// with her) is then seen as left behind. Returns each teleport: its tick, how far and how much
+/// the body was turned.
+fn unwarp(value: &mut Value) -> Vec<Value> {
+    let Some(record) = value.get_mut("record") else { return vec![] };
+    let root: Vec<[f32; 4]> = record.get("root").and_then(|r| serde_json::from_value(r.clone()).ok()).unwrap_or_default();
+    let marked: Vec<bool> = (0..root.len())
+        .map(|i| record.pointer(&format!("/ticks/{i}/events")).and_then(Value::as_array).is_some_and(|e| e.iter().any(|x| x == TELEPORT)))
+        .collect();
+    let mut fix = Rigid::NONE;
+    let mut fixes = Vec::with_capacity(root.len());
+    let mut found = Vec::new();
+    for i in 0..root.len() {
+        if i > 0 && marked[i] {
+            let (a, b) = (Rigid::root(&root[i - 1]), Rigid::root(&root[i]));
+            found.push(json!({ "tick": i, "moved_m": a.at.distance(b.at), "turned_deg": ((b.yaw - a.yaw + 540.0).rem_euclid(360.0) - 180.0).abs() }));
+            fix = fix.then(&a).then(&b.inverse());
+        }
+        fixes.push(fix);
+    }
+    if found.is_empty() {
+        return found;
+    }
+    let each = |list: Option<&mut Value>, f: &dyn Fn(&Rigid, &mut Vec<f32>)| {
+        let Some(Value::Array(rows)) = list else { return };
+        for (i, row) in rows.iter_mut().enumerate() {
+            let Some(fix) = fixes.get(i) else { break };
+            if let Ok(mut v) = serde_json::from_value::<Vec<f32>>(row.clone()) {
+                f(fix, &mut v);
+                *row = json!(v);
+            }
+        }
+    };
+    each(record.get_mut("root"), &|fix, r| {
+        fix.point(r);
+        r[3] += fix.yaw;
+    });
+    each(record.get_mut("prop"), &|fix, p| {
+        fix.point(&mut p[0..3]);
+        fix.point(&mut p[3..6]);
+    });
+    if let Some(Value::Array(rows)) = record.get_mut("soles") {
+        for (i, row) in rows.iter_mut().enumerate() {
+            for foot in 0..2 {
+                if let (Some(fix), Ok(mut v)) = (fixes.get(i), serde_json::from_value::<Vec<f32>>(row[foot].clone())) {
+                    fix.point(&mut v);
+                    row[foot] = json!(v);
+                }
+            }
+        }
+    }
+    if let Some(Value::Object(nodes)) = record.get_mut("nodes") {
+        for (_, list) in nodes.iter_mut() {
+            each(Some(list), &|fix, n| {
+                fix.point(&mut n[0..3]);
+                fix.way(&mut n[3..6]);
+                fix.way(&mut n[6..9]);
+            });
+        }
+    }
+    if let Some(Value::Object(strands)) = record.get_mut("strands") {
+        for (_, s) in strands.iter_mut() {
+            each(s.get_mut("rows"), &|fix, r| {
+                fix.point(&mut r[0..3]);
+                for k in 0..3 {
+                    fix.way(&mut r[3 + 3 * k..6 + 3 * k]);
+                }
+                let mut k = 12;
+                while k + 3 <= r.len() {
+                    fix.point(&mut r[k..k + 3]);
+                    k += 3;
+                }
+            });
+        }
+    }
+    if let Some(Value::Array(cams)) = record.get_mut("camera") {
+        for (i, c) in cams.iter_mut().enumerate() {
+            let Some(fix) = fixes.get(i) else { break };
+            for (key, place) in [("at", true), ("forward", false), ("up", false)] {
+                if let Ok(mut v) = serde_json::from_value::<Vec<f32>>(c[key].clone()) {
+                    if place { fix.point(&mut v) } else { fix.way(&mut v) }
+                    c[key] = json!(v);
+                }
+            }
+        }
+    }
+    record["teleports"] = json!(found);
+    found
+}
+
+/// The record in a clip.json, if it has one, with each stretch after a teleport laid back onto
+/// the one before it (`unwarp`).
 pub fn of(text: &str) -> Result<Option<Record>, String> {
-    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let mut value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    unwarp(&mut value);
     match value.get("record") {
         None | Some(Value::Null) => Ok(None),
         Some(r) => serde_json::from_value(r.clone()).map(Some).map_err(|e| format!("record: {e}")),
@@ -130,6 +268,7 @@ pub fn skeleton(text: &str) -> Result<Option<Skeleton>, String> {
 /// game put it: every bone turned by the node's yaw, the hips moved with the node.
 pub fn in_world(text: &str, skeleton: &Skeleton) -> Result<String, String> {
     let mut value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    unwarp(&mut value);
     let root: Vec<[f32; 4]> = match value.pointer("/record/root") {
         Some(r) => serde_json::from_value(r.clone()).map_err(|e| format!("record.root: {e}"))?,
         None => return Ok(text.to_string()),
@@ -483,6 +622,15 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
         }
     }
     let held = if record.prop.is_empty() { Value::Null } else { hands(record, clip, profile, &mut new) };
+    // A root put somewhere in one tick that the game did not call a teleport: every world path
+    // after it (the soles, the swing, a trace) takes the jump for motion.
+    let jumps: Vec<(usize, f32)> = record.root.windows(2).enumerate()
+        .map(|(i, w)| (i + 1, Vec3::new(w[0][0], w[0][1], w[0][2]).distance(Vec3::new(w[1][0], w[1][1], w[1][2]))))
+        .filter(|j| j.1 > TELEPORT_M).collect();
+    if let Some(&(at, m)) = jumps.first() {
+        new.push(Issue { level: "hint", code: "teleport_unmarked", t: at as f32 * dt, message: format!(
+            "the character was put {m:.1} m away in one tick at tick {at} ({} such ticks) and the game sent no `teleport`: the soles, the swing and every world path take the jump for motion. Send `teleport` in that tick if it was put there on purpose", jumps.len()) });
+    }
     for i in new {
         if profile.judges(i.code) {
             issues.push(Issue { level: profile.level(i.level, i.code), ..i });
@@ -684,7 +832,7 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                     "files": files.iter().map(|(h, r)| json!({ "resource": r, "hash": h })).collect::<Vec<_>>() })
         })
         .collect();
-    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "contacts": contacts, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "camera": view, "at_issues": at_issues, "unchecked": unchecked })
+    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "contacts": contacts, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "camera": view, "teleports": record.teleports, "at_issues": at_issues, "unchecked": unchecked })
 }
 
 #[cfg(test)]
@@ -1079,5 +1227,46 @@ mod tests {
         let (a, b) = (world["hips"][0][1].as_f64().unwrap(), world["hips"][1][1].as_f64().unwrap());
         // On the floor at tick 0 the root's 15 cm lifts her; on the kerb at tick 1 it does not.
         assert!(a > 0.1 && b.abs() < 1e-4, "{a} {b}");
+    }
+
+    #[test]
+    fn a_teleport_lays_the_world_paths_after_it_onto_those_before() {
+        // Planted feet; at tick 15 the game puts her 5.8 m away and turned 164 degrees.
+        let n = 30;
+        let root = |i: usize| if i < 15 { [0.0f32, 0.0, 0.0, 0.0] } else { [5.0, 0.0, 3.0, 164.0] };
+        let foot = |i: usize, x: f32| -> Vec<f32> {
+            let r = root(i);
+            let p = Quat::from_rotation_y(r[3].to_radians()) * Vec3::new(x, 0.0, 0.0) + Vec3::new(r[0], r[1], r[2]);
+            vec![p.x, 0.0, p.z, 3.0]
+        };
+        let text = |mark: bool| serde_json::json!({
+            "rotations": vec![Vec::<[f32; 4]>::new(); n], "hips": vec![[0.0f32; 3]; n],
+            "record": {
+                "root": (0..n).map(root).collect::<Vec<_>>(),
+                "ticks": (0..n).map(|i| json!({ "t": i as f32 / 60.0, "events": if mark && i == 15 { vec!["teleport"] } else { vec![] } })).collect::<Vec<_>>(),
+                "soles": (0..n).map(|i| vec![foot(i, -0.1), foot(i, 0.1)]).collect::<Vec<_>>(),
+                "camera": (0..n).map(|i| json!({ "at": foot(i, 0.0)[..3].to_vec(), "forward": [0.0, 0.0, -1.0], "up": [0.0, 1.0, 0.0], "fov": 50.0 })).collect::<Vec<_>>(),
+            }
+        }).to_string();
+        let marked = of(&text(true)).unwrap().unwrap();
+        let mut issues = Vec::new();
+        let out = judge(&marked, &still(n), &mut issues);
+        assert!(!issues.iter().any(|i| i.code == "sole_slide" || i.code == "teleport_unmarked"), "{issues:?}");
+        let t = &out["teleports"][0];
+        assert_eq!(t["tick"], 15);
+        assert!((t["moved_m"].as_f64().unwrap() - 34f64.sqrt()).abs() < 1e-3 && (t["turned_deg"].as_f64().unwrap() - 164.0).abs() < 1e-3, "{t}");
+        // The root and the camera run on where they were; the body's own pose is unchanged.
+        let r = marked.root[20];
+        assert!(r[0].abs() < 1e-4 && r[2].abs() < 1e-4 && (r[3].rem_euclid(360.0)).abs() < 1e-3, "{r:?}");
+        assert!(marked.camera[20].at[0].abs() < 1e-4, "{:?}", marked.camera[20].at);
+        let world: Value = serde_json::from_str(&in_world(&text(true), &Skeleton::default()).unwrap()).unwrap();
+        assert_eq!(world["hips"][14], world["hips"][15]);
+        // Unmarked, the same jump drags both feet across the floor and is named for what it is.
+        let plain = of(&text(false)).unwrap().unwrap();
+        let mut seen = Vec::new();
+        judge(&plain, &still(n), &mut seen);
+        assert!(seen.iter().any(|i| i.code == "sole_slide"), "{seen:?}");
+        let hint = seen.iter().find(|i| i.code == "teleport_unmarked").expect("hint");
+        assert!(hint.level == "hint" && hint.message.contains("tick 15"), "{hint:?}");
     }
 }

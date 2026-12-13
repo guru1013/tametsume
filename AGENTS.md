@@ -340,6 +340,7 @@ The sheet cannot show a face; check it on the character.
 | `brow_broken` | (face, hint) a brow drawn in pieces with skin between: too thin, it reads as a dotted line. Hair between the pieces is not counted |
 | `off_camera` | (record) the recorded camera sees under half her joints for three ticks: a picture of where she is not. Update the camera after moving her, or send `offscreen` where she leaves on purpose |
 | `prop_left_behind` | (record) the body is put somewhere in one tick and a named thing stays where it was: a top-level node the move skipped. Move it with her, or send `detach:<name>` |
+| `teleport_unmarked` | (record, hint) the character was put over a metre away in one tick and the game sent no `teleport`: the soles, the swing and every world path take the jump for motion. Send `event("teleport")` in that tick if it was on purpose |
 | `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
 ## Judging what the game showed
@@ -376,7 +377,11 @@ the recorder the player's camera (`rec.camera(cam)`): `record.camera` gives, tic
 share of her joints in the picture, where the camera cut and where the body was put somewhere in
 one tick; `off_camera` warns when the camera loses her for three ticks (send `offscreen` where she
 leaves on purpose), and `prop_left_behind` when the body is put somewhere and a named thing
-(`rec.node`) stays where it was (send `detach:<name>` if it stays on purpose). Godot
+(`rec.node`) stays where it was (send `detach:<name>` if it stays on purpose). A blink or a cut that puts her beside the next foe is `event("teleport")` in that tick:
+the record lays everything after it (root, soles, prop, named things, strands, camera) back onto
+the stretch before it, so the jump is not taken for a slide or a swing while the body's own pose
+is judged as drawn; `record.teleports` lists each with how far and how much she turned, and a
+named thing the game did not move with her is then left behind. Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
 
