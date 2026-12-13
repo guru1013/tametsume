@@ -296,6 +296,10 @@ fn buckle(centre: Vec3, normal: Vec3, along: Vec3, across: Vec3, half: (f32, f32
     m
 }
 
+/// Centre to centre, the least room between two straps round a shaft, mm on a 1.6 m figure:
+/// the 16 mm band and a gap.
+pub const STRAP_PITCH_MM: f32 = 24.0;
+
 /// Laces, straps, buckles and plates on a closed shoe.
 fn decorations(last: &Last, d: &Design) -> Vec<(&'static str, [u8; 3], Mesh)> {
     let (k, rig) = (last.rig.scale, last.rig);
@@ -318,8 +322,12 @@ fn decorations(last: &Last, d: &Design) -> Vec<(&'static str, [u8; 3], Mesh)> {
     };
     if d.shaft > 0.0 {
         let (y0, y1) = (rig.ankle.y + mm(62.0), last.top - mm(30.0));
-        for i in 0..d.straps {
-            let y = lerp(y0, y1, if d.straps == 1 { 0.5 } else { i as f32 / (d.straps - 1) as f32 });
+        // As many straps as the shaft has room for, a band and a gap apart: a short shaft asked
+        // for two would lay them over each other.
+        let room = if y1 > y0 { ((y1 - y0) / mm(STRAP_PITCH_MM)).floor() as usize + 1 } else { 1 };
+        let count = d.straps.min(room);
+        for i in 0..count {
+            let y = if y1 <= y0 { (y0 + y1) / 2.0 } else { lerp(y0, y1, if count == 1 { 0.5 } else { i as f32 / (count - 1) as f32 }) };
             straps.append(&ring_band(last, y, mm(8.0), (0.0, 360.0), mm(2.5)));
             if d.buckles {
                 let (p, n) = last.ring_at(y, 178.0);
