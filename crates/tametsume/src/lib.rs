@@ -2,17 +2,21 @@
 
 pub mod advise;
 pub mod anime;
+pub mod camera;
 pub mod check;
 pub mod compile;
 pub mod contact;
+pub mod coverage;
 pub mod dryrun;
 pub mod face;
+pub mod face_probe;
 pub mod hand;
 pub mod hold;
 pub mod limits;
 pub mod mcp;
 pub mod measure;
 pub mod physics;
+pub mod play;
 pub mod profile;
 pub mod volumes;
 pub mod pose;
@@ -22,10 +26,12 @@ pub mod record;
 pub mod skeleton;
 pub mod solve;
 pub mod spec;
+pub mod strands;
 pub mod timeline;
 pub mod track;
 pub mod vrma;
 pub mod weight;
+pub mod xray;
 
 use compile::Clip;
 use std::path::Path;

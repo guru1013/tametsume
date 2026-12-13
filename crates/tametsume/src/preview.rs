@@ -784,3 +784,86 @@ pub fn edge_closeups(clip: &Clip, frames: &[usize], labels: &[String]) -> Image 
     }
     out
 }
+
+/// Polylines laid out in a grid of cells, one row per view and one column per moment, each
+/// cell framed to fit everything drawn in its row: `(row, column, colour index, points)`.
+pub fn lines_sheet(title: &str, rows: &[String], columns: &[String], lines: &[(usize, usize, usize, Vec<(f32, f32)>)], colours: usize) -> Image {
+    let (cw, ch, top, left) = (150usize, 170usize, 24usize, 0usize);
+    let mut out = Image::new(left + cw * columns.len().max(1), top + ch * rows.len().max(1));
+    out.text(4, 4, &title.to_uppercase(), 2, [235, 235, 235]);
+    for (row, label) in rows.iter().enumerate() {
+        let all: Vec<(f32, f32)> = lines.iter().filter(|l| l.0 == row).flat_map(|l| l.3.iter().copied()).collect();
+        if all.is_empty() {
+            continue;
+        }
+        let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+        for p in &all {
+            lo = (lo.0.min(p.0), lo.1.min(p.1));
+            hi = (hi.0.max(p.0), hi.1.max(p.1));
+        }
+        let span = (hi.0 - lo.0).max(hi.1 - lo.1).max(1e-3);
+        let scale = (cw.min(ch) as f32 - 30.0) / span;
+        let mid = ((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0);
+        for (col, name) in columns.iter().enumerate() {
+            let (x0, y0) = (left + col * cw, top + row * ch);
+            for y in y0..y0 + ch {
+                out.put(x0, y, [60, 64, 80], 1.0);
+            }
+            out.text(x0 + 4, y0 + 4, &format!("{} {}", label.to_uppercase(), name.to_uppercase()), 1, [200, 200, 210]);
+            let at = |p: (f32, f32)| Vec2::new(x0 as f32 + cw as f32 / 2.0 + (p.0 - mid.0) * scale, y0 as f32 + ch as f32 / 2.0 + 8.0 - (p.1 - mid.1) * scale);
+            for l in lines.iter().filter(|l| l.0 == row && l.1 == col) {
+                let hue = l.2 as f32 / colours.max(1) as f32;
+                let c = [
+                    (128.0 + 127.0 * (6.283 * hue).cos()) as u8,
+                    (128.0 + 127.0 * (6.283 * (hue + 0.33)).cos()) as u8,
+                    (128.0 + 127.0 * (6.283 * (hue + 0.67)).cos()) as u8,
+                ];
+                for w in l.3.windows(2) {
+                    out.capsule(at(w[0]), at(w[1]), 1.5, c);
+                }
+                if let Some(tip) = l.3.last() {
+                    out.capsule(at(*tip), at(*tip), 3.0, c);
+                }
+            }
+        }
+    }
+    out
+}
+
+impl Image {
+    pub fn blank(w: usize, h: usize) -> Image {
+        Image::new(w, h)
+    }
+
+    pub fn from_rgb(w: usize, h: usize, rgb: Vec<u8>) -> Image {
+        Image { w, h, rgb }
+    }
+
+    /// Scaled to `w` wide, nearest pixel.
+    fn fit(&self, w: usize) -> Image {
+        let h = (self.h * w / self.w.max(1)).max(1);
+        let mut out = Image::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * self.h / h) * self.w + x * self.w / w) * 3;
+                out.rgb[(y * w + x) * 3..][..3].copy_from_slice(&self.rgb[i..i + 3]);
+            }
+        }
+        out
+    }
+}
+
+/// Columns of two pictures each, the first above the second, captioned.
+pub fn pairs_sheet(columns: &[(String, Image, Image)]) -> Image {
+    let cw = 260;
+    // `blit` halves what it is given.
+    let fitted: Vec<(Image, Image)> = columns.iter().map(|(_, a, b)| (a.fit(cw * 2), b.fit(cw * 2))).collect();
+    let rows = fitted.iter().map(|(a, b)| (a.h + b.h) / 2).max().unwrap_or(0);
+    let mut out = Image::new(cw * columns.len().max(1), rows + 16);
+    for (k, ((label, _, _), (a, b))) in columns.iter().zip(&fitted).enumerate() {
+        out.text(k * cw + 4, 4, &label.to_uppercase(), 1, [230, 230, 230]);
+        out.blit(a, k * cw, 16);
+        out.blit(b, k * cw, 16 + a.h / 2);
+    }
+    out
+}

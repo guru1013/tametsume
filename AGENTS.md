@@ -273,7 +273,7 @@ The sheet cannot show a face; check it on the character.
 | `out_of_reach` | add the printed vector to that hand or foot, or move the hips |
 | `blade_off` | the blade is held a few degrees off what you wrote. Matters when the point must touch something; otherwise leave it |
 | `loop_seam` | the ends of a loop differ. Key the same pose at both ends |
-| `limb_pop` | one joint jumps for a single frame among still ones, or flips out for one frame and straight back: the limb found another solution. Turn that elbow hint about 20 degrees or move the hand or foot. In the first frames after `after`, the cause is where the previous motion left the arm: move its `cancel` or turn its elbow hint. Very visible in a slow or held pose |
+| `limb_pop` | one joint jumps for a single frame among still ones, or flips out for one frame and straight back: the limb found another solution. The message names the joint's own levers: for an arm, turn that elbow hint about 20 degrees or move the hand; for a knee or hip, aim that knee hint, move the foot or the hips (an elbow hint does nothing for a leg), and the `try` beside it was tested on a copy. In the first frames after `after`, the cause is where the previous motion left the limb: move its `cancel` or turn its hint. Very visible in a slow or held pose |
 | `weapon_in_floor` | the weapon goes under the ground. Raise the hand or turn `blade` up; weapons keep their size on a small body |
 | `too_heavy` | only with `[physics]`: the body cannot carry the weapon through the motion. Give the blow more time and a wider wind-up, lighten the load, or raise `strength`. If the heaviness is the point, keep it and check the hit frame still reads |
 | `blade_adjusted` | no arm can hold that `blade` there, so it was turned. Look at the direction printed: author it, or move the hand and elbow. A blade pointing below a level forearm is the usual cause |
@@ -323,6 +323,23 @@ The sheet cannot show a face; check it on the character.
 | `sole_slide` | (record) one point of the sole stays on the floor and moves along it: the game moved the node while the clip planted the foot, or a blend dragged it. Plant it, lift it, or move the node only while the foot is up |
 | `hand_off_prop` | (record) a hand the game said holds (`rec.hold`) is off the prop as drawn, for 3 ticks or more. `record.hands` gives each hand's state and distance tick by tick. If the clip lets go there on purpose, the game should say so (`rec.release`); otherwise keep the hand on the haft through that stretch of the clip, or the blend that pulls it off |
 | `late_regrip` | (record) a hand told to take hold again reaches the prop later than allowed (`rec.hold(hand, seconds)`). Bring the regrip earlier in the clip, or give it longer |
+| `play_seam` | (play) where the game jumps back in a loop, a part moves more than 3 cm and twice its own largest step, or a joint turns more than 10 degrees and twice its own. Loop where the two ends already meet, or make the frame jumped back to the pose the loop ends on |
+| `path_reversed` | (compare) the head, a hand or a foot moves the opposite way in the second clip for two frames: a key lost or reordered in export or import. Compare that bone's keys there |
+| `path_off` | (compare) the second clip leaves the first one's path by more than 5 cm for three frames: what was played is not what was written |
+| `strand_fold` | (record) a hair strand bends over at a joint (past 120 degrees, 60 past its bend at rest) after the springs: a tip flipping like a fan when the body starts or stops. Spread the spring's weight over the strands beside it and lower its pull on the tip; the sheet `<clip>.strands.png` shows the ticks round it |
+| `strand_stretch` | (record) a segment of a strand longer than at rest by over 20% and 5 mm for two ticks: a spring or the skin pulls the strand apart |
+| `strands_swap` | (record, hint) two neighbouring strand tips lie the other way round from at rest for two ticks: they cross over. Overlap their springs' reach so neighbours move together |
+| `xray_without_wall` | (xray) with nothing in front, the see-through pass draws on the character: mask the pass by the parts that hide it, outlines and two-sided cloth included |
+| `xray_gap` | (xray) behind the wall the pass leaves a part undrawn: put its material in the pass, or list it `excluded` if that is meant |
+| `xray_excess` | (xray) behind the wall the pass draws past the silhouette by more than 2% of it: an outline or an effect's own mask spreads it |
+| `xray_probe_failed` | (xray, error) behind the wall the pass draws nothing: it is off or the wall is missing, and the shot judged nothing |
+| `effect_stale` | (record) an effect's age stands still for 3 ticks while the game runs: it is drawn frozen. Advance its clock each tick, or send `stop` where the freeze is meant |
+| `eye_open_when_closed` | (face) an expression meant to shut the eyes leaves a patch of white or iris between the lids: move the closing shape with the eye, or close it further |
+| `teeth_leak` | (face) teeth drawn more than 2 px from the mouth: through the lip or on the cheek at that angle |
+| `face_hole` | (face) the background shows through the face: a gap between the lips or lids opening onto nothing |
+| `brow_broken` | (face, hint) a brow drawn in pieces with skin between: too thin, it reads as a dotted line. Hair between the pieces is not counted |
+| `off_camera` | (record) the recorded camera sees under half her joints for three ticks: a picture of where she is not. Update the camera after moving her, or send `offscreen` where she leaves on purpose |
+| `prop_left_behind` | (record) the body is put somewhere in one tick and a named thing stays where it was: a top-level node the move skipped. Move it with her, or send `detach:<name>` |
 | `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
 ## Judging what the game showed
@@ -339,9 +356,58 @@ carried at that moment: a normal change of support foot is not a fault, a warnin
 where neither carries and the game did not say air usually is. Name the effects and other
 things that move (`rec.node`) and the face (`rec.face`): each warning then says where they were
 and which expression was on, and a shield or a face that jumps in one tick shows in
-`record.nodes` and `record.face`. Godot
+`record.nodes` and `record.face`. Name the hair strands too (`rec.strand("side_l", ["Hair1_01",
+...], "left")`, before the first capture): each is recorded after the springs with the bone it
+hangs from, and `record.strands` gives, in the head's frame against the strand's own shape at
+rest (`rec.strand_rest`, the first tick by default), the tip's distance from rest, its largest
+move and jolt in one tick, the most a segment stretched, the bends at rest, and each strand's
+nearest neighbour with their closest approach; it names the strands checked and the bones
+missing. A tip curled from the start is its rest, not a fold. `out/<clip>.strands.png` draws the
+strands round the worst moment tick by tick, from behind and the side in the head's frame and
+from the side in the world. The distances are for comparing one fix with another, not limits. Give
+the recorder the player's camera (`rec.camera(cam)`): `record.camera` gives, tick by tick, the
+share of her joints in the picture, where the camera cut and where the body was put somewhere in
+one tick; `off_camera` warns when the camera loses her for three ticks (send `offscreen` where she
+leaves on purpose), and `prop_left_behind` when the body is put somewhere and a named thing
+(`rec.node`) stays where it was (send `detach:<name>` if it stays on purpose). Godot
 imports a `.glb`'s animations at 30 fps unless told 60 (`[importer_defaults] scene={"animation/fps": 60}`),
 which halves every burst; the recorder warns when it sees that.
+
+A see-through pass (the silhouette a game draws of a character behind a wall) depends on the
+game's materials, outlines and draw order, which no sheet here has. `godot/tametsume_xray.gd`
+takes, at one tick from the game's camera, the frame with the pass on and off and an ID picture
+with each part (body, clothing, props, outlines) in a flat colour, without a wall and with walls at
+the distances asked for; `tametsume xray probe.json` judges them by the pass's own pixels (where
+on and off differ), never by its colour: `xray_without_wall` where it draws with nothing in front,
+`xray_gap` where a part behind the wall is not drawn, `xray_excess` where it spreads past the
+silhouette, `xray_probe_failed` when behind the wall it draws nothing at all (the pass off or the
+wall missing: the shot judged nothing). Parts left out on purpose are `excluded`; blended pixels
+are reported apart (`faint_px`); a shot whose bones and skin are of different ticks is held.
+Effects that age (`rec.age(name, seconds)` each tick) are listed in `record.effects`, and one
+whose age stands still while the game runs is `effect_stale`.
+
+The face as drawn (an eye that does not close, a brow in dashes, teeth through the lip) is
+not in the bones either. `godot/tametsume_face.gd` renders, per expression and per angle round
+the head bone (0, 28, -42, 72, 90, -90 ...), the frame as drawn and an ID picture of its parts by
+material name (skin, sclera, iris, brow, mouth, teeth, hair), with the hair shown and hidden.
+`tametsume face face.json` lays each part's edge over the frame (`<probe>.face.png`) and gives
+each part's pixels and brightest patch, the brow pieces, and from the side the profile's front
+edge with brow, glabella, nose tip, lips and chin; it warns `eye_open_when_closed`, `teeth_leak`,
+`face_hole` and hints `brow_broken`. A wink or a fringe over one eye is `covered`. The profile
+numbers are for comparing with the art, not limits.
+
+Every report has `coverage`: the checks switched off, by whom (the kind or the motion's own
+`[checks]`) and why (write the reason in `[checks.basis] off = "..."`), the checks that ran over
+only part of the clip (frames in the air, a float, a loop), and what no check of one clip sees.
+A report with no issues has judged only what `coverage` does not list. Before the game exists,
+play the clip as it will: `tametsume play idle.toml --loop 0.3:0.75 --for 2.4 [--range a:b]
+[--rate r] [--in-place]` plays the part of the take the game has, loops the part it loops, for as
+long as the state lasts, tick by tick, and warns `play_seam` where a jump back moves a part more
+than 3 cm and twice its own largest step; `out/<name>.play.png` draws the ticks either side of the
+worst. With the game's record, `tametsume compare source.clip.json record.clip.json [--offset s]`
+puts the two on one clock and traces the head, hands and feet round the pelvis: `path_reversed`
+where one goes the opposite way (a key lost in export or import), `path_off` where it leaves the
+source's path by over 5 cm for three frames. Fewer keys on the same path is not a warning.
 
 ## Finishing
 

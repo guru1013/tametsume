@@ -349,6 +349,36 @@ scene={
 }
 ```
 
+### What a report did not judge, and the clip played as the game plays it
+
+Every report has `coverage`: the checks switched off, by the kind or the motion's own `[checks]`,
+with the reason written in `[checks.basis]`; the checks run over only part of the clip; and what
+judging one clip never sees (transitions, a loop over part of it, export and import, the skinned
+surfaces). `tametsume play idle.toml --loop 0.3:0.75 --for 2.4` plays a clip as the game will: the
+part of the take it has (`--range`), the part it loops, for as long as the state lasts, at its
+rate (`--rate`), with or without the pelvis's travel (`--in-place`), and warns `play_seam` at a
+jump back that moves a part more than its own steps do, drawing the ticks either side.
+`tametsume compare source.clip.json record.clip.json` puts the source and what the game played
+on one clock and traces the head, hands and feet round the pelvis (`trace`): `path_reversed`
+where one moves the opposite way, `path_off` where it leaves the path.
+
+### The game's see-through pass
+
+`godot/tametsume_xray.gd` takes, at one tick from the game's own camera, the frame with the
+see-through pass on and off and an ID picture of the character's parts in flat colours, without a
+wall and with walls at several distances. `tametsume xray probe.json` judges the pass by its own
+pixels, not its colour: `xray_without_wall`, `xray_gap`, `xray_excess`, and `xray_probe_failed`
+when a wall shot shows no pass at all, with `<probe>.xray.png` (green: drawn on a part, red: a
+part left undrawn behind the wall, magenta: drawn on nothing).
+
+### The face as the game draws it
+
+`godot/tametsume_face.gd` renders each expression from angles fixed to the head bone, with and
+without the hair, beside an ID picture of the face's parts by material; `tametsume face
+face.json` overlays the parts on the frame and warns `eye_open_when_closed`, `teeth_leak`,
+`face_hole` and hints `brow_broken`, with each part's brightest patch and, from the side, the
+profile's landmarks for comparing with the art.
+
 ### Judging what the game showed
 
 A single clip passing its checks says nothing of how the game plays it: cut in by input,
@@ -369,7 +399,12 @@ with the fingers open). Without a `hold`, the distances are reported and nothing
 else the player sees move, an effect, a shield, a spellbook (`rec.node("shield", node)`), and the
 face's blend shapes (`rec.face(mesh)`) are recorded too: `record.nodes` and `record.face` give
 each one's largest change in one tick, and each entry of `record.at_issues` where they were
-(from the pelvis) and which expression was on, so a warning can be read against the whole picture.
+(from the pelvis) and which expression was on, so a warning can be read against the whole picture. With the player's camera (`rec.camera`), `record.camera` gives the share of
+her joints in the picture each tick, the camera's cuts and the body's jumps: `off_camera` when it
+loses her, `prop_left_behind` when she is put somewhere and a named thing is not. Hair strands named with `rec.strand` are recorded after the springs and followed in the
+head's frame against their own shape at rest: `strand_fold` (a tip bent over that was not at
+rest), `strand_stretch`, the hint `strands_swap` (neighbours crossed over), the strands checked
+and the bones missing, and `<clip>.strands.png`, the strands tick by tick round the worst moment.
 
 ```gdscript
 var rec := TametsumeRecord.new($Model/Skeleton3D, self)

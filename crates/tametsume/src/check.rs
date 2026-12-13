@@ -8,7 +8,7 @@ use crate::spec::Kind;
 use glam::{Quat, Vec2, Vec3};
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct Issue {
     pub level: &'static str,
     pub code: &'static str,
@@ -88,6 +88,9 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edge: Option<EdgeReport>,
     pub issues: Vec<Issue>,
+    /// What this report did not judge: checks switched off and why, checks run over part of
+    /// the clip, and what no check of one clip can see.
+    pub coverage: crate::coverage::Coverage,
 }
 
 #[derive(Serialize)]
@@ -856,6 +859,24 @@ fn place(clip: &Clip, t: f32) -> Option<String> {
     Some(format!("between poses `{from}` and `{to}`"))
 }
 
+/// What to change for a limb that flipped to another solution, by the joint that flipped: an
+/// arm's elbow hint, hand and keys for an arm; a leg's knee hint, foot, hips and keys for a leg.
+/// An elbow hint does nothing for a knee. `inherited`: in the first frames after `after`, where
+/// the previous motion left the limb.
+pub fn pop_remedy(joint: &str, inherited: bool) -> String {
+    let side = if joint.starts_with("left") { "left" } else { "right" };
+    let leg = joint.ends_with("knee") || joint.ends_with("hip");
+    if inherited {
+        let hint = if leg { format!("`{side}_knee`") } else { format!("`{side}_elbow`") };
+        return format!("it is leaving the way the previous motion left it: move that motion's `cancel` a few frames, or turn its {hint} there; a hint in this file will not help");
+    }
+    if leg {
+        format!("aim `{side}_knee` (the knee hint) another way, move `{side}_foot` or `hips` a few cm, or give the keys either side more time; the elbow hints do not move a leg")
+    } else {
+        format!("turn `{side}_elbow` about 20 degrees, move `{side}_hand`, or move less between these keys")
+    }
+}
+
 pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
     use Bone::*;
     let dt = 1.0 / FPS as f32;
@@ -1143,11 +1164,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         for v in crate::limits::pops(frames.iter().map(|f| &f.rotation[..])).iter().take(3) {
             // Just after cancelling out of another motion the limb is still where that one left
             // it, and nothing authored here changes where it starts.
-            let remedy = if previous.is_some() && v.frame <= 12 {
-                "it is leaving the way the previous motion left it: move `cancel` there a few frames, or turn that elbow hint there; a hint in this file will not help"
-            } else {
-                "turn that elbow hint about 20 degrees, move the hand or foot, or move less between these keys"
-            };
+            let remedy = pop_remedy(&v.joint, previous.is_some() && v.frame <= 12);
             issue("warning", "limb_pop", v.frame as f32 * dt, format!(
                 "the {} jumps {:.0} degrees in one frame while moving {:.0} around it ({} such frames); the limb flipped to another solution: {remedy}",
                 v.joint, v.angle, v.limit, v.frames));
@@ -1679,6 +1696,7 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         issue.code = "aim_strain";
     }
     Report {
+        coverage: crate::coverage::of(clip),
         edge,
         grip,
         swings,

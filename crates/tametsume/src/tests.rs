@@ -2840,3 +2840,123 @@ fn a_parry_that_takes_the_blow_and_throws_it_back_is_judged_by_its_rebound() {
     });
     assert!(warned(&held).iter().any(|w| w.contains("the rebound")), "{:?}", warned(&held));
 }
+
+// ---- What a report covers, and the clip played as the game plays it ------------------------------
+
+fn anime_motion(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../motions/anime/{name}.toml"))
+}
+
+#[test]
+fn a_report_says_what_it_switched_off_and_why_and_what_one_clip_cannot_show() {
+    let skeleton = Skeleton::default();
+    let parry = load(&anime_motion("study/parry"), &skeleton, &[]).unwrap().clip;
+    let coverage = check(&parry, None).coverage;
+    assert_eq!(coverage.kind, "parry");
+    let flat = coverage.off.iter().find(|o| o.code == "flat_cut").unwrap_or_else(|| panic!("{coverage:?}"));
+    assert_eq!(flat.by, "kind `parry`");
+    assert!(flat.why.as_deref().is_some_and(|w| w.contains("parry")), "{flat:?}");
+    assert!(coverage.unchecked.iter().any(|u| u.contains("tametsume play")));
+    // The motion's own [checks] switch one more off, with its reason written beside it.
+    let text = std::fs::read_to_string(anime_motion("study/parry")).unwrap() + "\n[checks]\noff = [\"foot_slide\"]\n[checks.basis]\noff = \"the guard steps back on purpose\"\n";
+    // Beside a copy of the idle it names in `then`.
+    let dir = std::env::temp_dir().join("tametsume-coverage-test");
+    std::fs::create_dir_all(dir.join("study")).unwrap();
+    std::fs::create_dir_all(dir.join("attack")).unwrap();
+    std::fs::copy(anime_motion("attack/idle"), dir.join("attack/idle.toml")).unwrap();
+    let file = dir.join("study/parry_off.toml");
+    std::fs::write(&file, text).unwrap();
+    let clip = load(&file, &skeleton, &[]).unwrap().clip;
+    let coverage = check(&clip, None).coverage;
+    let slide = coverage.off.iter().find(|o| o.code == "foot_slide").unwrap_or_else(|| panic!("{coverage:?}"));
+    assert_eq!(slide.by, "the motion's [checks]");
+    assert_eq!(slide.why.as_deref(), Some("the guard steps back on purpose"));
+    // A loop says its ends are compared as the whole clip, not a part of it.
+    let idle = load(&anime_motion("attack/idle"), &skeleton, &[]).unwrap().clip;
+    assert!(check(&idle, None).coverage.partly.iter().any(|p| p.contains("loop")));
+}
+
+#[test]
+fn a_loop_played_over_part_of_it_jumps_back_and_the_whole_loop_does_not() {
+    let idle = load(&anime_motion("attack/idle"), &Skeleton::default(), &[]).unwrap().clip;
+    let mut play = crate::play::Play::new();
+    let (whole, issues) = crate::play::judge(&idle, &play).unwrap();
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(whole.wraps.len(), 2, "round twice after the first pass");
+    // The game loops only 0.3 to 0.75 s of it, for 2.4 s: each jump back is a seam.
+    play.looped = Some([0.3, 0.75]);
+    play.seconds = Some(2.4);
+    let (part, issues) = crate::play::judge(&idle, &play).unwrap();
+    assert_eq!(part.ticks, 145);
+    assert!(part.wraps.len() >= 4, "{:?}", part.wraps);
+    assert!(part.wraps.iter().all(|w| w.from_frame >= 44 && w.to_frame <= 19), "{:?}", part.wraps);
+    let seam = issues.iter().find(|i| i.code == "play_seam").unwrap_or_else(|| panic!("{issues:?}"));
+    assert!(seam.message.contains("pelvis"), "{}", seam.message);
+    assert_eq!(part.look.len(), 2);
+    // A loop outside the clip is refused.
+    play.looped = Some([0.3, 9.0]);
+    assert!(crate::play::judge(&idle, &play).is_err());
+}
+
+#[test]
+fn two_versions_of_a_clip_traced_on_one_clock_show_a_limb_going_back() {
+    let fresh = || load(&path("slash_a"), &Skeleton::default(), &[]).unwrap().clip;
+    let clip = fresh();
+    let (same, issues) = crate::play::trace(&clip, &clip, 0.0);
+    assert!(issues.is_empty() && same.parts.iter().all(|p| p.most_cm == 0.0), "{same:?}");
+    // A stretch of frames played backwards, as a key lost on the way can make it.
+    let mut lost = fresh();
+    let n = lost.frames.len();
+    let (a, b) = (n / 3, n / 3 + 12);
+    lost.frames[a..b].reverse();
+    lost.drawn.clear();
+    let mut first = fresh();
+    first.drawn.clear();
+    let (traced, issues) = crate::play::trace(&first, &lost, 0.0);
+    assert!(issues.iter().any(|i| i.code == "path_reversed" || i.code == "path_off"), "{issues:?} {traced:?}");
+    let moved = traced.parts.iter().map(|p| p.most_cm).fold(0.0f32, f32::max);
+    assert!(moved > 5.0, "{traced:?}");
+}
+
+#[test]
+fn a_limb_that_flips_is_sent_to_its_own_hints_and_a_knee_is_tried_at_the_leg() {
+    use crate::check::pop_remedy;
+    let knee = pop_remedy("right knee", false);
+    assert!(knee.contains("`right_knee`") && knee.contains("`right_foot`") && !knee.contains("turn `right_elbow`"), "{knee}");
+    let arm = pop_remedy("left elbow", false);
+    assert!(arm.contains("`left_elbow`") && arm.contains("`left_hand`") && !arm.contains("knee"), "{arm}");
+    assert!(pop_remedy("right hip", true).contains("`right_knee` there"));
+    assert!(pop_remedy("right shoulder", true).contains("`right_elbow` there"));
+    // A knee warning: the tries go to the knee, foot and hips of that leg, never an elbow; the
+    // one that clears it on the copy is the hint.
+    let text = std::fs::read_to_string(path("slash_a")).unwrap();
+    let table: toml::Table = text.parse().unwrap();
+    let spec: crate::spec::MotionSpec = table.clone().try_into().unwrap();
+    let middle = &spec.keys[spec.keys.len() / 2];
+    let issue = crate::check::Issue { level: "warning", code: "limb_pop", t: middle.t, message: format!("the right knee jumps 22 degrees in one frame while moving 2 around it (3 such frames); the limb flipped to another solution: {knee}") };
+    let tried = std::cell::RefCell::new(Vec::<String>::new());
+    let base = table.clone();
+    let judge = |copy: toml::Table, _: bool| -> Option<crate::repair::Judged> {
+        let poses = |t: &toml::Table| t.get("poses").cloned();
+        let mut changed: Vec<String> = Vec::new();
+        if let (Some(toml::Value::Table(a)), Some(toml::Value::Table(b))) = (poses(&copy), poses(&base)) {
+            for (name, p) in &a {
+                for (k, v) in p.as_table().into_iter().flatten() {
+                    if b.get(name).and_then(|q| q.get(k.as_str())) != Some(v) {
+                        changed.push(k.clone());
+                    }
+                }
+            }
+        }
+        tried.borrow_mut().extend(changed.iter().cloned());
+        // Only aiming the right knee cures it.
+        let cured = changed.iter().any(|c| c == "right_knee");
+        Some([("limb_pop", if cured { 0 } else { 1 })].into())
+    };
+    let hints = crate::repair::repair(&table, &[issue], 4, judge);
+    let tried = tried.into_inner();
+    assert!(!tried.iter().any(|f| f.contains("elbow")), "{tried:?}");
+    assert!(tried.iter().any(|f| f == "right_knee"), "{tried:?}");
+    let hint = hints.iter().find(|h| h.code == "try").unwrap_or_else(|| panic!("{tried:?}"));
+    assert!(hint.message.contains("clears `limb_pop`") && hint.message.contains("`right_knee = "), "{}", hint.message);
+}

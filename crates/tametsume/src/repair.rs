@@ -66,6 +66,8 @@ fn written(table: &toml::Table, spec: &MotionSpec, pose: &str, field: &str) -> O
         "hips" => p.hips,
         "left_foot" => p.feet[0],
         "right_foot" => p.feet[1],
+        "left_knee" => p.knees[0],
+        "right_knee" => p.knees[1],
         _ => return None,
     };
     Some(Vec3::new(v.x, v.y, -v.z))
@@ -147,8 +149,39 @@ pub fn repair(table: &toml::Table, issues: &[Issue], limit: usize, judge: impl F
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.dedup_by(|a, b| a.1 == b.1);
+        // A leg that flipped is cured at the leg: its knee hint, its foot, the hips. An elbow
+        // hint does nothing for a knee.
+        let leg = issue.code == "limb_pop" && (m.contains("knee jumps") || m.contains("hip jumps"));
+        let elbow = elbow && !leg;
         let mut tries: Vec<Change> = Vec::new();
         for (_, pose) in near.iter().take(2) {
+            for side in sides.iter().filter(|_| leg) {
+                let knee: &'static str = if *side == "left" { "left_knee" } else { "right_knee" };
+                let out_side = if *side == "left" { -1.0 } else { 1.0 };
+                match written(table, &spec, pose, knee).filter(|v| v.length() > 1e-3) {
+                    // Aimed already: turned round as an elbow hint is.
+                    Some(v) => {
+                        for (yaw, pitch) in [(20.0f32, 0.0f32), (-20.0, 0.0), (0.0, 20.0), (0.0, -20.0), (40.0, 0.0), (-40.0, 0.0)] {
+                            let q = Quat::from_rotation_y(yaw.to_radians()) * Quat::from_rotation_x(pitch.to_radians());
+                            tries.push(Change { pose: pose.clone(), field: knee, from: v, to: q * v, also: None, size: yaw.abs() + pitch.abs() });
+                        }
+                    }
+                    // Written by name: kept, as for the other hints.
+                    None if table.get("poses").and_then(|p| p.get(pose.as_str())).and_then(|p| p.get(knee)).is_some_and(|v| !v.is_array()) => {}
+                    // Left to the solver: aimed forward, out or down, each a firm choice.
+                    None => {
+                        for (k, d) in [Vec3::new(0.0, 0.0, 1.0), Vec3::new(out_side * 0.4, 0.0, 1.0), Vec3::new(0.0, -0.5, 1.0), Vec3::new(-out_side * 0.3, -0.3, 1.0)].into_iter().enumerate() {
+                            tries.push(Change { pose: pose.clone(), field: knee, from: Vec3::ZERO, to: d.normalize(), also: None, size: 15.0 + k as f32 * 10.0 });
+                        }
+                    }
+                }
+                let foot: &'static str = if *side == "left" { "left_foot" } else { "right_foot" };
+                for (field, d) in [(foot, Vec3::Z * 0.03), (foot, Vec3::Z * -0.03), (foot, Vec3::X * out_side * 0.03), ("hips", Vec3::Y * -0.03), (foot, Vec3::Z * 0.06), ("hips", Vec3::Y * -0.06)] {
+                    if let Some(v) = written(table, &spec, pose, field) {
+                        tries.push(Change { pose: pose.clone(), field, from: v, to: v + d, also: None, size: d.length() * 100.0 });
+                    }
+                }
+            }
             for side in sides {
                 let mut turned = |field: &'static str, steps: &[(f32, f32)]| {
                     if let Some(v) = written(table, &spec, pose, field) {

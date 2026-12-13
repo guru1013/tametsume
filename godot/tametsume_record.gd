@@ -70,6 +70,11 @@ var _nodes := {}
 var _node_rows := {}
 var _faces: Array[MeshInstance3D] = []
 var _face_rows := {}
+var _camera: Camera3D
+var _camera_rows: Array = []
+var _strands := {}
+var _strand_rows := {}
+var strand_rest := 0
 
 
 ## `root` is the node the game moves and turns: its place and yaw are recorded apart from the
@@ -137,6 +142,36 @@ func node(label: String, what: Node3D) -> void:
 		for i in _rotations.size():
 			empty.append([0, 0, 0, 0, 0, -1, 0, 1, 0, 0])
 		_node_rows[label] = empty
+
+
+## A hair strand (or any chain the springs move): the bones from root to tip, recorded each
+## tick after the springs have run, with the frame of the bone it hangs from. `side` is the
+## game's own word for where it hangs (left, right, back). Bones not found are reported missing.
+func strand(label: String, bones: Array[String], side := "") -> void:
+	var found: Array[int] = []
+	var missing: Array[String] = []
+	for b in bones:
+		var i := _skel.find_bone(b)
+		if i < 0:
+			missing.append(b)
+		else:
+			found.append(i)
+	_strands[label] = {"bones": found, "side": side, "missing": missing}
+	if not _strand_rows.has(label):
+		_strand_rows[label] = []
+
+
+## The camera the player sees through: recorded each tick, so the record says whether she was in
+## the picture (`off_camera`), where it cut, and where the body was put somewhere in one tick.
+## Send `offscreen` in a tick she leaves the view on purpose.
+func camera(what: Camera3D) -> void:
+	_camera = what
+
+
+## An effect's age this tick, seconds since it began: `record.effects` gives each one's life, and
+## an age that stands still while the game runs (no `stop` event) is `effect_stale`.
+func age(label: String, seconds: float) -> void:
+	_events.append("age:%s:%.3f" % [label, seconds])
 
 
 ## A mesh whose blend shapes make the face: every shape's weight is recorded each tick.
@@ -209,6 +244,28 @@ func capture(game_time: float) -> void:
 			var u := g.basis.y.normalized()
 			at = [g.origin.x, g.origin.y - floor_y, g.origin.z, f.x, f.y, f.z, u.x, u.y, u.z, 1 if n.is_visible_in_tree() else 0]
 		_node_rows[label].append(at)
+	if _camera != null and is_instance_valid(_camera):
+		var c := _camera.global_transform
+		var f := -c.basis.z.normalized()
+		var u := c.basis.y.normalized()
+		var size := _camera.get_viewport().get_visible_rect().size
+		_camera_rows.append({"at": [c.origin.x, c.origin.y - floor_y, c.origin.z], "forward": [f.x, f.y, f.z], "up": [u.x, u.y, u.z],
+			"fov": _camera.fov if _camera.projection == Camera3D.PROJECTION_PERSPECTIVE else 0.0,
+			"size": _camera.size if _camera.projection == Camera3D.PROJECTION_ORTHOGONAL else 0.0,
+			"aspect": size.x / maxf(size.y, 1.0), "name": String(_camera.name)})
+	# Each strand after the springs: the frame it hangs from, then its points, in the world.
+	for label in _strands:
+		var chain: Array[int] = _strands[label]["bones"]
+		if chain.size() < 2:
+			continue
+		var parent := _skel.get_bone_parent(chain[0])
+		var hang := _skel.global_transform * (_skel.get_bone_global_pose(parent) if parent >= 0 else Transform3D())
+		var b := hang.basis.orthonormalized()
+		var row := [hang.origin.x, hang.origin.y - floor_y, hang.origin.z, b.x.x, b.x.y, b.x.z, b.y.x, b.y.y, b.y.z, b.z.x, b.z.y, b.z.z]
+		for i in chain:
+			var p: Vector3 = _skel.global_transform * _skel.get_bone_global_pose(i).origin
+			row.append_array([p.x, p.y - floor_y, p.z])
+		_strand_rows[label].append(row)
 	# The face: each shape's weight this tick, the strongest where meshes share a name.
 	var tick := _rotations.size() - 1
 	var now := {}
@@ -247,6 +304,14 @@ func save(path: String) -> Error:
 		record["nodes"] = _node_rows
 	if not _face_rows.is_empty():
 		record["face"] = _face_rows
+	if not _camera_rows.is_empty():
+		record["camera"] = _camera_rows
+	if not _strands.is_empty():
+		var strands := {}
+		for label in _strands:
+			strands[label] = {"side": _strands[label]["side"], "missing": _strands[label]["missing"], "rows": _strand_rows[label]}
+		record["strands"] = strands
+		record["strand_rest"] = strand_rest
 	var data := {"format": "tametsume-clip-1", "name": name, "kind": kind, "fps": 60, "hits": [],
 		"bones": _names, "rotations": _rotations, "hips": _hips, "skeleton": skeleton, "record": record}
 	if not weapon.is_empty():

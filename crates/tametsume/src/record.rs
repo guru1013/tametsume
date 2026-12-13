@@ -41,7 +41,20 @@ pub struct Record {
     /// Per blend shape of the face, its weight per tick.
     #[serde(default)]
     pub face: std::collections::BTreeMap<String, Vec<f32>>,
+    /// Per hair strand (or any chain the game's springs move), the chain after the springs,
+    /// per tick, with the frame it hangs from.
+    #[serde(default)]
+    pub strands: std::collections::BTreeMap<String, crate::strands::Strand>,
+    /// The tick the strands hang as modelled, before anything moves them (default the first).
+    #[serde(default)]
+    pub strand_rest: usize,
+    /// The game's camera, per tick.
+    #[serde(default)]
+    pub camera: Vec<crate::camera::Camera>,
 }
+
+/// An effect whose age stands still this many ticks in a row while the game runs is frozen.
+pub const STALE_TICKS: usize = 3;
 
 #[derive(Deserialize, Default, Clone)]
 pub struct Tick {
@@ -418,6 +431,57 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
             (k.clone(), json!({ "shown_ticks": shown, "largest_tick_move": jump.map(|(i, d)| json!({ "tick": i, "cm": (d * 1000.0).round() / 10.0 })) }))
         })
         .collect();
+    // Each effect the game said the age of (`age:<name>:<seconds>`): when it was alive, how old
+    // it got, the tick it last aged in. An effect whose age stands still while the game runs
+    // (no `stop` event: not a hit-stop) is drawn frozen, a flash left on screen after it ended.
+    let mut ages: BTreeMap<String, Vec<(usize, f32)>> = BTreeMap::new();
+    for (i, t) in record.ticks.iter().enumerate() {
+        for e in &t.events {
+            if let Some((name, age)) = e.strip_prefix("age:").and_then(|r| r.rsplit_once(':')) {
+                if let Ok(age) = age.parse::<f32>() {
+                    ages.entry(name.to_string()).or_default().push((i, age));
+                }
+            }
+        }
+    }
+    let stopped = |i: usize| record.ticks.get(i).is_some_and(|t| t.events.iter().any(|e| e == "stop" || e == "pause"));
+    let effects: serde_json::Map<String, Value> = ages
+        .iter()
+        .map(|(name, rows)| {
+            let mut stale: Vec<usize> = Vec::new();
+            let mut aged = rows[0].0;
+            for w in rows.windows(2) {
+                if w[1].0 == w[0].0 + 1 && (w[1].1 - w[0].1).abs() < 1e-5 && !stopped(w[1].0) {
+                    stale.push(w[1].0);
+                } else if (w[1].1 - w[0].1).abs() >= 1e-5 {
+                    aged = w[1].0;
+                }
+            }
+            let run = {
+                let mut best = (0usize, 0usize);
+                let mut cur = (0usize, 0usize);
+                for (k, &t) in stale.iter().enumerate() {
+                    cur = if k > 0 && stale[k - 1] + 1 == t { (cur.0, cur.1 + 1) } else { (t, 1) };
+                    if cur.1 > best.1 {
+                        best = cur;
+                    }
+                }
+                best
+            };
+            if run.1 >= STALE_TICKS {
+                issues.push(Issue {
+                    level: "warning",
+                    code: "effect_stale",
+                    t: run.0 as f32 / FPS as f32,
+                    message: format!(
+                        "the effect `{name}` stops ageing at {:.3} s from tick {} for {} ticks while the game runs (no `stop` event): it is drawn frozen, left on screen after it should have faded. Advance its clock every tick, or send `stop` where the freeze is meant",
+                        rows.iter().find(|r| r.0 + 1 == run.0).map_or(0.0, |r| r.1), run.0 - 1, run.1 + 1
+                    ),
+                });
+            }
+            (name.clone(), json!({ "first_tick": rows[0].0, "last_tick": rows[rows.len() - 1].0, "first_age": rows[0].1, "oldest": rows.iter().map(|r| r.1).fold(0.0f32, f32::max), "last_aged_tick": aged, "still_ticks": stale.len() }))
+        })
+        .collect();
     // Each face shape: its strongest weight and its largest change in one tick (a face that
     // snaps to an expression instead of reaching it).
     let face_summary: serde_json::Map<String, Value> = record
@@ -476,6 +540,11 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
         }
         v
     };
+    // Whether the camera saw her, and whether the named things went where she was put.
+    let events_at = |t: usize| record.ticks.get(t).map_or(Vec::new(), |k| k.events.clone());
+    let view = (!record.camera.is_empty() || !record.nodes.is_empty()).then(|| crate::camera::judge(&record.camera, &clip.frames, &record.nodes, &events_at, issues));
+    // Hair and other chains after the springs, judged before each issue is laid on the screen.
+    let strands = (!record.strands.is_empty()).then(|| crate::strands::judge(&record.strands, record.strand_rest, issues).0);
     let at_issues: Vec<Value> = issues
         .iter()
         .map(|i| {
@@ -489,6 +558,12 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
 
     // What this record cannot say.
     let mut unchecked = Vec::new();
+    if record.camera.is_empty() {
+        unchecked.push(json!({ "what": "off_camera", "why": "the record has no camera (`rec.camera`): whether she was in the picture is not known" }));
+    }
+    if record.strands.is_empty() {
+        unchecked.push(json!({ "what": "strand_fold, strand_stretch, strands_swap", "why": "the record has no hair strands after the springs (`rec.strand`)" }));
+    }
     if record.soles.is_empty() {
         unchecked.push(json!({ "what": "sole_in_floor, sole_slide", "why": "the record has no skinned soles; the feet are judged by their joints only" }));
     }
@@ -513,7 +588,7 @@ pub fn judge(record: &Record, clip: &crate::compile::Clip, issues: &mut Vec<Issu
                     "files": files.iter().map(|(h, r)| json!({ "resource": r, "hash": h })).collect::<Vec<_>>() })
         })
         .collect();
-    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "at_issues": at_issues, "unchecked": unchecked })
+    json!({ "ticks": frames, "model": record.model, "played": played, "soles": soles, "support": support, "hands": held, "nodes": node_summary, "face": face_summary, "effects": effects, "strands": strands, "camera": view, "at_issues": at_issues, "unchecked": unchecked })
 }
 
 #[cfg(test)]
@@ -702,5 +777,166 @@ mod tests {
         let at = &out["at_issues"][0];
         assert_eq!(at["face"]["happy"], 1.0);
         assert!(at["nodes_from_pelvis_cm"]["spark"].is_array());
+    }
+
+    /// A strand hanging from a head that turns and travels: `local(t)` gives its points in the
+    /// head's frame, written out in the world as the recorder does.
+    fn strand(ticks: usize, side: &str, local: impl Fn(usize) -> Vec<Vec3>) -> crate::strands::Strand {
+        let rows = (0..ticks)
+            .map(|t| {
+                let turn = glam::Quat::from_rotation_y(t as f32 * 0.05);
+                let o = Vec3::new(t as f32 * 0.02, 1.5, 0.0);
+                let (x, y, z) = (turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z);
+                let mut row = vec![o.x, o.y, o.z, x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z];
+                for p in local(t) {
+                    let w = o + turn * p;
+                    row.extend([w.x, w.y, w.z]);
+                }
+                row
+            })
+            .collect();
+        crate::strands::Strand { side: side.into(), missing: vec![], rows }
+    }
+
+    #[test]
+    fn a_strand_that_folds_over_is_told_from_one_bent_from_the_start() {
+        let hang = |x: f32| move |_| vec![Vec3::new(x, 0.0, -0.05), Vec3::new(x, -0.05, -0.06), Vec3::new(x, -0.1, -0.07), Vec3::new(x, -0.15, -0.08)];
+        // Curled at rest: its tip turns back up 135 degrees, and stays so.
+        let curled = |_| vec![Vec3::new(-0.06, 0.0, -0.05), Vec3::new(-0.06, -0.05, -0.05), Vec3::new(-0.06, -0.1, -0.05), Vec3::new(-0.06, -0.065, -0.085)];
+        // Straight at rest; ticks 20..25 its tip folds back up; ticks 30..34 its last segment
+        // stretches 15 mm.
+        let folding = |t: usize| {
+            let mut p = vec![Vec3::new(0.06, 0.0, -0.05), Vec3::new(0.06, -0.05, -0.05), Vec3::new(0.06, -0.1, -0.05), Vec3::new(0.06, -0.15, -0.05)];
+            if (20..25).contains(&t) {
+                p[3] = Vec3::new(0.06, -0.06, -0.045);
+            }
+            if (30..34).contains(&t) {
+                p[3] = Vec3::new(0.06, -0.165, -0.05);
+            }
+            p
+        };
+        // Beside it on the right; ticks 40..44 its tip swings to the other side of the folding one.
+        let swapping = |t: usize| {
+            let x = if (40..44).contains(&t) { 0.03 } else { 0.09 };
+            vec![Vec3::new(0.09, 0.0, -0.05), Vec3::new(0.09, -0.05, -0.05), Vec3::new(0.09, -0.1, -0.05), Vec3::new(x, -0.15, -0.05)]
+        };
+        let mut strands: std::collections::BTreeMap<String, crate::strands::Strand> = [
+            ("back".to_string(), strand(60, "back", hang(0.0))),
+            ("curl_l".to_string(), strand(60, "left", curled)),
+            ("side_r".to_string(), strand(60, "right", folding)),
+            ("side_rr".to_string(), strand(60, "right", swapping)),
+        ]
+        .into();
+        strands.insert("tail".into(), crate::strands::Strand { side: "back".into(), missing: vec!["Hair_Tail_1".into()], rows: vec![] });
+        let record = Record { ticks: (0..60).map(|_| Tick::default()).collect(), strands: strands.clone(), ..Default::default() };
+        let mut issues = Vec::new();
+        let out = judge(&record, &still(60), &mut issues);
+        let s = &out["strands"];
+        assert_eq!(s["checked"], 4);
+        assert_eq!(s["missing"][0]["strand"], "tail");
+        assert_eq!(s["missing"][0]["drawn"], false);
+        // The head's own turn and travel move nothing.
+        assert_eq!(s["strands"]["back"]["tip_from_rest_mm"][0], 0.0, "{s}");
+        assert_eq!(s["strands"]["curl_l"]["fold_ticks"], 0, "{s}");
+        assert_eq!(s["strands"]["side_r"]["fold_ticks"], 5, "{s}");
+        let codes: Vec<&str> = issues.iter().map(|i| i.code).collect();
+        let fold = issues.iter().find(|i| i.code == "strand_fold").unwrap_or_else(|| panic!("{codes:?}"));
+        assert!(fold.message.contains("side_r") && fold.message.contains("tick 20"), "{}", fold.message);
+        assert!(!issues.iter().any(|i| i.message.contains("curl_l")), "{codes:?}");
+        let stretch = issues.iter().find(|i| i.code == "strand_stretch").unwrap_or_else(|| panic!("{codes:?}"));
+        assert!(stretch.message.contains("15.0 mm"), "{}", stretch.message);
+        let swap = issues.iter().find(|i| i.code == "strands_swap").unwrap_or_else(|| panic!("{codes:?}"));
+        assert!(swap.message.contains("from tick 40 to 43"), "{}", swap.message);
+        // The picture is drawn round the fold.
+        let (_, worst) = crate::strands::judge(&strands, 0, &mut Vec::new());
+        let worst = worst.unwrap();
+        assert!((20..25).contains(&worst.tick), "{}", worst.tick);
+        assert!(crate::strands::sheet(&strands, worst.tick, &worst.why).is_some());
+        // A record without strands says it could not judge them.
+        let bare = Record { ticks: (0..5).map(|_| Tick::default()).collect(), ..Default::default() };
+        assert!(judge(&bare, &still(5), &mut Vec::new())["unchecked"].to_string().contains("strand_fold"));
+    }
+
+    #[test]
+    fn an_effect_whose_age_stands_still_while_the_game_runs_is_frozen() {
+        // A beam aged each tick from 72; from 80 its age stays 0.12 (the field stopped calling
+        // its fades); a flash frozen 10..14 under a hit-stop is meant.
+        let ticks: Vec<Tick> = (0..100)
+            .map(|i| {
+                let mut events = Vec::new();
+                if i >= 72 {
+                    events.push(format!("age:beam:{:.3}", ((i - 72) as f32 / 60.0).min(0.12)));
+                }
+                if (5..20).contains(&i) {
+                    events.push(format!("age:flash:{:.3}", (i.clamp(5, 10) - 5) as f32 / 60.0));
+                }
+                if (11..20).contains(&i) {
+                    events.push("stop".into());
+                }
+                Tick { events, ..Default::default() }
+            })
+            .collect();
+        let record = Record { ticks, ..Default::default() };
+        let mut issues = Vec::new();
+        let out = judge(&record, &still(100), &mut issues);
+        let stale: Vec<&Issue> = issues.iter().filter(|i| i.code == "effect_stale").collect();
+        assert_eq!(stale.len(), 1, "{issues:?}");
+        assert!(stale[0].message.contains("`beam`") && stale[0].message.contains("0.120 s from tick 80"), "{}", stale[0].message);
+        assert_eq!(out["effects"]["beam"]["first_tick"], 72);
+        assert_eq!(out["effects"]["flash"]["last_aged_tick"], 10);
+    }
+
+    #[test]
+    fn a_camera_that_lost_her_and_a_prop_that_stayed_behind_are_told_apart_from_meant_ones() {
+        // A camera 3 m in front looking at her; from tick 20 to 29 it looks away (not updated
+        // after a move), ticks 40..44 she leaves on purpose; at tick 50 the body is put 140 m up
+        // and the book stays, the effect is detached on purpose.
+        let n = 60;
+        let mut clip = still(n);
+        for t in 50..n {
+            for p in clip.frames[t].position.iter_mut() {
+                p.y += 140.0;
+            }
+        }
+        let pelvis = clip.frames[0].position[Bone::Hips as usize];
+        let camera = |t: usize| {
+            let away = (20..30).contains(&t) || (40..45).contains(&t);
+            let look = if t >= 50 { pelvis + Vec3::Y * 140.0 } else { pelvis };
+            let at = look + Vec3::new(0.0, 0.0, -3.0);
+            let forward = if away { Vec3::X } else { (look - at).normalize() };
+            crate::camera::Camera { at: at.to_array(), forward: forward.to_array(), up: [0.0, 1.0, 0.0], fov: 50.0, size: 0.0, aspect: 16.0 / 9.0, name: if t < 10 { "lobby".into() } else { "field".into() } }
+        };
+        let at_pelvis = |t: usize, dx: f32| {
+            let p = clip.frames[if t >= 50 { 49 } else { t }].position[Bone::Hips as usize];
+            [p.x + dx, p.y, p.z, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0]
+        };
+        let book: Vec<[f32; 10]> = (0..n).map(|t| at_pelvis(t, 0.3)).collect();
+        let spark: Vec<[f32; 10]> = (0..n).map(|t| at_pelvis(t, -0.3)).collect();
+        let ticks: Vec<Tick> = (0..n)
+            .map(|t| {
+                let mut events = Vec::new();
+                if (40..45).contains(&t) {
+                    events.push("offscreen".to_string());
+                }
+                if t == 45 {
+                    events.push("detach:spark".to_string());
+                }
+                Tick { events, ..Default::default() }
+            })
+            .collect();
+        let record = Record { ticks, camera: (0..n).map(camera).collect(), nodes: [("book".to_string(), book), ("spark".to_string(), spark)].into(), ..Default::default() };
+        let mut issues = Vec::new();
+        let out = judge(&record, &clip, &mut issues);
+        let codes: Vec<&str> = issues.iter().map(|i| i.code).collect();
+        let lost: Vec<&Issue> = issues.iter().filter(|i| i.code == "off_camera").collect();
+        assert_eq!(lost.len(), 1, "{codes:?}");
+        assert!(lost[0].message.contains("from tick 20 to 29"), "{}", lost[0].message);
+        let behind: Vec<&Issue> = issues.iter().filter(|i| i.code == "prop_left_behind").collect();
+        assert_eq!(behind.len(), 1, "{codes:?}");
+        assert!(behind[0].message.contains("`book`") && !behind[0].message.contains("spark"), "{}", behind[0].message);
+        let view = &out["camera"];
+        assert_eq!(view["offscreen_meant_ticks"], 5);
+        assert!(view["cuts"].as_array().unwrap().iter().any(|c| c["tick"] == 10 && c["to"] == "field"), "{view}");
+        assert_eq!(view["body_jumps"][0]["tick"], 50);
     }
 }
