@@ -64,6 +64,7 @@ pub const PARAMS: &[Param] = &[
     num("eyes.aspect", 0.68, (0.36, 0.85), (0.32, 1.15), "Open height over eye width. Low is narrow and sharp."),
     num("eyes.spacing", 1.12, (0.9, 1.5), (0.55, 1.8), "Gap between inner corners over eye width."),
     num("eyes.tilt_deg", 4.0, (-10.0, 15.0), (-18.0, 22.0), "Outer corner raised, degrees."),
+    num("eyes.over_hair", 0.0, (0.0, 0.08), (0.0, 0.12), "Metres: the eyes and brows are drawn over a fringe that lies at most this far in front of them, as anime games draw them, so bangs may come down over the eyes; 0 off."),
     shape("eyes.upper_curve", "Flat to round upper lid. Flat also sharpens the outer corner."),
     shape("eyes.lower_curve", "Flat to round lower lid."),
     color("eyes.iris.top_color", "#1f2f6b", "Iris colour under the upper lid."),

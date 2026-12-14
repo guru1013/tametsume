@@ -38,6 +38,7 @@ pub const DEFS: &[Def] = &[
     d("bangs.length", Number(0.15, 1.2), "0.47", "Tips, head heights below the crown. 0.46 is the brow, 0.52 the top of the eye."),
     d("bangs.cover", Number(0.1, 1.0), "0.5", "How much of the forehead the fringe covers down to bangs.length: a swept fringe 0.2, a full one 0.9."),
     d("bangs.volume", Number(0.0, 1.0), "0.5", "Thickness of the fringe."),
+    d("bangs.over_eyes", Switch, "false", "The head draws its eyes and brows over the fringe (`[eyes] over_hair` in the head file), as anime games do, so the bangs may come down over the eyes: `eyes_covered` then only warns past 60%."),
     d("bangs.clumps", Whole(3, 10), "7", "Tapered locks, each with its own point; 5 to 9 reads as anime."),
     d("bangs.curl", Number(-1.0, 1.0), "0.2", "Tips bent in (+) or flicked out (-)."),
     d("bangs.tip", Choice(TIPS), "pointed", "Shape of each lock's end."),

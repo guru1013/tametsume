@@ -291,6 +291,10 @@ report of what is wrong, and an MCP server (`mcp`) for agents.
   the helpers. `assemble ... --clip move.clip.json --video` also plays the
   clip on the dressed character as an mp4 (compile the clip with `--skeleton` set to the
   character's VRM first).
+  Bangs may come down over the eyes as anime games draw them: `[eyes] over_hair = 0.05` in the
+  head file adds the eyes and brows again as a surface drawn over hair up to 5 cm in front of
+  them (the material's `extras.over_hair` and `render_queue` tell a game to do the same), and
+  `bangs.over_eyes = true` in the hair file lets `eyes_covered` warn only past 60%.
   `tametsume-parts hair.toml --settle` treats the file as what the hair should be: the values
   its warnings name are moved inside their ranges, as little as clears them (a step past, then
   back toward what was written), and the report's `settled` lists each value moved, the codes

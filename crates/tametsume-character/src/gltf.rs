@@ -209,8 +209,15 @@ pub fn export(model: &Model, name: &str) -> Result<Vec<u8>, String> {
             if let Some(mask) = m.outline_mask {
                 mtoon["outlineWidthMultiplyTexture"] = json!({ "index": mask });
             }
+            let mut extras = json!({});
+            if m.surface.over_hair > 0.0 {
+                // Metres: a game draws this surface over hair at most this far in front of it
+                // (a render queue after the hair, and a depth test that lets it through).
+                extras = json!({ "over_hair": m.surface.over_hair, "render_queue": m.surface.queue });
+            }
             json!({
                 "name": m.name,
+                "extras": extras,
                 "pbrMetallicRoughness": {
                     "baseColorTexture": { "index": m.lit },
                     "metallicFactor": 0.0,
