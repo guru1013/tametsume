@@ -1664,3 +1664,19 @@ fn hair_inner_contrast_fires_on_one_flat_fill() {
         assert!(!part.issues.iter().any(|i| i.code == "hair_inner_contrast"), "{name}: {}", part.metrics["hair_inner_contrast"]);
     }
 }
+
+#[test]
+fn a_tail_with_little_taper_stays_wide_down_to_its_end() {
+    // Across the tail's lowest quarter, side to side and front to back.
+    let width = |taper: f32| {
+        let part = built(&format!("preset = \"ponytail\"\n[tails]\nlength = 3.0\ntaper = {taper}\n"), "standard");
+        let tail: Vec<Vec3> = part.pieces.iter().filter(|p| p.name.contains("tail")).flat_map(|p| p.positions.iter().copied()).collect();
+        assert!(!tail.is_empty(), "{:?}", part.pieces.iter().map(|p| &p.name).collect::<Vec<_>>());
+        let (low, high) = tail.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
+        let band: Vec<&Vec3> = tail.iter().filter(|p| p.y < low + 0.25 * (high - low)).collect();
+        let span = |f: fn(&Vec3) -> f32| band.iter().map(|p| f(p)).fold(f32::MIN, f32::max) - band.iter().map(|p| f(p)).fold(f32::MAX, f32::min);
+        span(|p| p.x) + span(|p| p.z)
+    };
+    let (pointed, brush) = (width(0.65), width(0.1));
+    assert!(brush > pointed * 1.25, "{brush} against {pointed}");
+}

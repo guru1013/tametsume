@@ -86,6 +86,7 @@ pub const DEFS: &[Def] = &[
     d("tails.angle", Number(0.0, 120.0), "0.0", "Degrees round from the back toward the sides. A pair needs 40 or more."),
     d("tails.length", Number(0.3, 3.5), "1.6", "Tie to tip, head heights."),
     d("tails.volume", Number(0.0, 1.0), "0.5", "Thickness of each tail."),
+    d("tails.taper", Number(0.0, 1.0), "0.65", "How the tail narrows to its tip: 1 to a point, 0 a full brush that stays wide to the end, as a long anime ponytail is drawn."),
     d("tails.clumps", Whole(3, 9), "5", "Locks a tail is made of."),
     d("tails.curl", Number(-1.0, 1.0), "0.2", "Ends twisted in (+) or flicked out (-)."),
     d("tails.tip", Choice(TIPS), "pointed", "Shape of each lock's end."),

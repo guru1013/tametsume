@@ -120,6 +120,9 @@ fn examples() -> Vec<PathBuf> {
 
 fn scratch(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("tametsume-character-test-{}-{name}", std::process::id()));
+    // Windows hands out process ids again: a folder left by an earlier run with this id would
+    // look like this run's own last run.
+    let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).unwrap();
     path
 }
