@@ -729,11 +729,16 @@ impl Hair<'_> {
         let thick = if braid { 0.065 + 0.06 * volume } else { 0.085 + 0.11 * volume };
         let mut tails = Section { name: "tails", free: true, ..Default::default() };
         let mut bands = Section { name: "tie", free: true, ..Default::default() };
+        // The default taper (0.65) ends at a third of the width; less fills the far half out
+        // toward a brush, more draws it to a point.
+        let taper = self.spec.num("tails.taper");
+        let full = ((0.65 - taper) / 0.65).clamp(0.0, 1.0);
+        let tip = if taper >= 0.65 { (1.0 - taper).max(0.08) } else { 0.35 + 0.5 * full };
         let radius = move |s: f32| {
             if braid {
                 thick
             } else {
-                thick * spline(&[(0.0, 0.42), (0.12, 0.85), (0.35, 1.1), (0.7, 0.9), (1.0, 0.35)], s)
+                thick * spline(&[(0.0, 0.42), (0.12, 0.85), (0.35, 1.1 + 0.1 * full), (0.7, 0.9 + 0.3 * full), (1.0, tip)], s)
             }
         };
         for (number, &side) in ties.iter().enumerate() {

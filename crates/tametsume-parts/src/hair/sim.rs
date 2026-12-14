@@ -929,7 +929,9 @@ pub fn sway_checks(part: &mut Part, wearer: &Wearer) {
     }
     shown.insert("chains".into(), rig.chains.len().into());
     part.metrics["sway"] = Value::Object(shown);
-    part.issues.extend(issues(&worst));
+    // Eyes drawn over the fringe (`bangs.over_eyes`) read through a lock that swings across them.
+    let over_eyes = part.meta["over_eyes"].as_bool().unwrap_or(false);
+    part.issues.extend(issues(&worst).into_iter().filter(|i| !(over_eyes && i.code == "bangs_cover_eyes")));
 }
 
 /// Where each vertex of each piece is bound: `[chain, at, weight]` rows per vertex.
