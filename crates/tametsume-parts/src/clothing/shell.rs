@@ -150,9 +150,46 @@ pub fn nodes_with(low: f32, high: f32, step: f32, windows: &[(f32, f32, f32)]) -
     out
 }
 
+/// Edges of the mesh's own indices shared by more than two triangles.
+pub fn pinched_edges(mesh: &Mesh) -> usize {
+    let mut count: HashMap<(u32, u32), u8> = HashMap::new();
+    for t in mesh.indices.chunks(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *count.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    count.values().filter(|&&n| n > 2).count()
+}
+
 /// The surface of `f` inside the box, on a grid with these nodes.
+///
+/// A grid cell the surface passes through twice (two sheets of cloth a cell apart, under an
+/// arm) gets one corner for both, and the two sheets share an edge of four triangles there. Such
+/// a grid is moved by a fraction of a step and the surface taken again, keeping the cleanest.
 pub fn net(f: &Field, axes: [Vec<f32>; 3]) -> Mesh {
-    let [ax, ay, az] = &axes;
+    let mut best = net_once(f, &axes);
+    let mut pinched = pinched_edges(&best);
+    for shift in [0.37f32, 0.71, 0.19] {
+        if pinched == 0 {
+            break;
+        }
+        let moved: [Vec<f32>; 3] = std::array::from_fn(|k| {
+            let a = &axes[k];
+            let step = if a.len() > 1 { a[1] - a[0] } else { 0.0 };
+            a.iter().map(|x| x - step * shift).chain(std::iter::once(a[a.len() - 1] + step * (1.0 - shift))).collect()
+        });
+        let mesh = net_once(f, &moved);
+        let n = pinched_edges(&mesh);
+        if n < pinched {
+            (best, pinched) = (mesh, n);
+        }
+    }
+    best
+}
+
+fn net_once(f: &Field, axes: &[Vec<f32>; 3]) -> Mesh {
+    let [ax, ay, az] = axes;
     let (nx, ny, nz) = (ax.len(), ay.len(), az.len());
     let at = |x: usize, y: usize, z: usize| vec3(ax[x], ay[y], az[z]);
     let mut field = vec![0.0f32; nx * ny * nz];
