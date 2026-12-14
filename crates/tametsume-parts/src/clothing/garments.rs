@@ -271,6 +271,10 @@ impl Tailor<'_> {
             Skin::Body => {
                 // A loose hem hangs from the waist: it does not ride the thigh as the skin does.
                 let fit = self.form.fit_weights(p, false);
+                // At a sleeveless armhole the skin beneath is the arm's as much as the trunk's: the body's
+                // cloth there follows the arm's skin too, or a raised arm lifts the skin through it.
+                let reach = self.form.arm(p);
+                let fit = if self.spec.sleeve <= 0.0 && reach < ARMHOLE_REACH { self.form.blend(&fit, &self.form.fit_weights(p, true), 0.5 * smooth(ARMHOLE_REACH, 0.0, reach)) } else { fit };
                 let hip = self.form.leg_line[0].y;
                 let k = smooth(0.012, 0.04, self.form.body(p)) * smooth(hip + 0.06, hip - 0.02, p.y);
                 if k > 0.0 && matches!(self.spec.kind, Kind::Shirt | Kind::Jacket | Kind::Coat) { self.form.blend(&fit, &self.form.drape_weights(p, 0.8), k) } else { fit }
@@ -866,6 +870,17 @@ impl Tailor<'_> {
             mesh = clip(&mesh, &**f);
         }
 
+        if self.form.on_cage() {
+            // The cut's own new corners lie between two kept ones and can fall a few millimetres
+            // into the trunk where the armhole meets it: each is lifted just clear of the skin.
+            let form = self.form.clone();
+            for p in mesh.positions.iter_mut() {
+                let d = form.body(*p);
+                if d < -0.001 && d > -0.015 {
+                    *p += gradient(&|v| form.body(v), *p).normalize_or(Vec3::ZERO) * (0.0015 - d);
+                }
+            }
+        }
         let mut trim = Mesh::default();
         match waist {
             Some(_) => {
@@ -1347,6 +1362,9 @@ pub fn weld_pieces(sheets: &[Sheet], pieces: &[usize]) -> (Vec<Vec3>, Vec<u32>, 
 /// folds of the same garment follow the cloth they lie on.
 /// Compliance (m/N) of the hold that pressed pleats keep to their cut shape: a few millimetres under their own weight.
 pub const PLEAT_MEMORY: f32 = 3.0;
+
+/// How near the arm's skin, metres, the body's cloth starts to follow the arm.
+const ARMHOLE_REACH: f32 = 0.02;
 
 fn drape_on_body(form: &Arc<Form>, under: &[Layer], sheets: &mut [Sheet], garment: usize, spec: &Garment) -> Option<Field> {
     let fabric = spec.cloth()?;
