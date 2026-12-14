@@ -291,6 +291,10 @@ report of what is wrong, and an MCP server (`mcp`) for agents.
   the helpers. `assemble ... --clip move.clip.json --video` also plays the
   clip on the dressed character as an mp4 (compile the clip with `--skeleton` set to the
   character's VRM first).
+  `tametsume-parts hair.toml --settle` treats the file as what the hair should be: the values
+  its warnings name are moved inside their ranges, as little as clears them (a step past, then
+  back toward what was written), and the report's `settled` lists each value moved, the codes
+  before and after, and the table to `write` back (hair so far).
   `body` names a preset, or says what the body is on top of one:
   `body = { base = "standard", legs = 0.54 }` puts the crotch at that share of the height
   (0.42 to 0.6) and the tool works out the rest (the trunk's loops, the hip and knee joints

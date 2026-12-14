@@ -9,7 +9,7 @@ mod mass;
 mod ring;
 pub mod sim;
 mod spring;
-mod spec;
+pub(crate) mod spec;
 mod styles;
 #[cfg(test)]
 mod tests;
