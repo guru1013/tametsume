@@ -534,6 +534,11 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
             continue;
         }
         let limb = area.contains("Arm") || area.contains("Hand");
+        // Skin that faces back into its own limb (a finger's side toward the next, the end of
+        // the forearm inside the wrist) is never seen, whatever covers the hand.
+        if limb && (1..=10).any(|k| outfit.form.arm(s.p + s.n * 0.003 * k as f32) < -0.001) {
+            continue;
+        }
         if let Some(l) = outfit.layers.iter().find(|l| !l.hangs && l.arm == limb && (l.field)(s.p) < -0.0008 && (l.cover)(s.p) > 0.004) {
             bare.entry(l.garment).or_insert((0, area, s.p)).0 += 1;
         }
@@ -950,7 +955,14 @@ pub fn layer_pokes(outfit: &Outfit) -> Vec<(usize, usize, usize, f32, Vec3)> {
                         let n = n.normalize_or(Vec3::Y);
                         let r = probe(against, p, n, 0.03, 0.15);
                         // Outside the outer cloth, or under it by less than a millimetre and a half.
+                        // Out past the outer cloth means nothing of the body between the two:
+                        // a glove on the back of a hand is not outside the trousers beside it.
+                        let through = |d: f32| (1..4).any(|k| {
+                            let q = p - n * d * k as f32 / 4.0;
+                            outfit.form.body(q).min(outfit.form.arm(q)) < 0.0
+                        });
                         let gap = match (r.above, r.below) {
+                            (None, Some((d, _))) if through(d) => continue,
                             (None, Some((d, _))) => -d,
                             (Some((d, _)), _) => d,
                             _ => continue,
