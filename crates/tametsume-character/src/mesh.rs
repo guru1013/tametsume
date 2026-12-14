@@ -173,11 +173,14 @@ pub struct Surface {
     pub toon: Option<(f32, f32)>,
     /// A texture and linear factor added on top.
     pub glow: Option<(usize, Vec3)>,
+    /// Drawn over hair that lies at most this many metres in front of it (eyes and brows seen
+    /// through a fringe, as anime games draw them); 0 for none.
+    pub over_hair: f32,
 }
 
 impl Default for Surface {
     fn default() -> Self {
-        Surface { tint: Vec3::ONE, shade_tint: Vec3::ONE, alpha: Alpha::Opaque, queue: 2000, toon: None, glow: None }
+        Surface { tint: Vec3::ONE, shade_tint: Vec3::ONE, alpha: Alpha::Opaque, queue: 2000, toon: None, glow: None, over_hair: 0.0 }
     }
 }
 
