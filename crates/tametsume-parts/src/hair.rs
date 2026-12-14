@@ -342,6 +342,9 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
         meta["bangs_cover"] = json!(spec.num("bangs.cover"));
     }
     let mut part = Part { pieces, meta, ..Part::default() };
+    if spec.switch("bangs.over_eyes") {
+        part.meta["over_eyes"] = true.into();
+    }
     check::run(&mut part, wearer, spec.whole("triangle_budget"));
     sim::sway_checks(&mut part, wearer);
     if let Some(c) = look::inner_contrast(&part, wearer) {

@@ -84,6 +84,45 @@ pub fn build(c: &Character) -> Model {
     let mouth = materials.len() - 1;
     primitives.push(primitive(Part::Face, "mouth", expressions::mouth_mesh(c, &head), mouth));
 
+    let mut materials = materials;
+    let over = c.num("eyes.over_hair");
+    if over > 0.0 {
+        // The eyes and brows again, a hair's breadth in front of the face, in a material drawn
+        // over a fringe close in front: anime games draw them through the bangs.
+        let eyes = [paint::Eye::new(c, &layout, 1.0), paint::Eye::new(c, &layout, -1.0)];
+        let inside = |p: glam::Vec3| {
+            p.z > 0.0 && eyes.iter().any(|e| {
+                let d = glam::Vec2::new(p.x, p.y) - e.centre;
+                d.x.abs() < 1.15 * e.width && d.y > -0.7 * e.height && d.y < 1.7 * e.height
+            })
+        };
+        let face = &primitives[0].mesh;
+        let mut mesh = Mesh::default();
+        let mut remap = std::collections::HashMap::new();
+        for t in face.indices.chunks(3) {
+            if t.iter().all(|&i| inside(face.positions[i as usize])) {
+                for &i in t {
+                    let v = *remap.entry(i).or_insert_with(|| {
+                        let k = i as usize;
+                        let v = mesh.push(face.positions[k] + face.normals[k] * 0.0005, face.uvs[k], 0.0);
+                        mesh.normals[v as usize] = face.normals[k];
+                        v
+                    });
+                    mesh.indices.push(v);
+                }
+            }
+        }
+        if !mesh.indices.is_empty() {
+            let mut m = materials[0];
+            m.name = "eyes_over_hair";
+            m.outline_width = 0.0;
+            m.outline_mask = None;
+            m.surface.queue = 2600;
+            m.surface.over_hair = over;
+            materials.push(m);
+            primitives.push(Primitive { part: Part::Face, group: "eyes_over_hair", mesh, material: materials.len() - 1 });
+        }
+    }
     Model {
         primitives,
         expressions: Vec::new(),

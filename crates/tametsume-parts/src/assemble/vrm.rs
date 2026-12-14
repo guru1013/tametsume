@@ -334,7 +334,7 @@ fn encode(rig: &Rig, native: Option<&[super::pose::Clip]>) -> Result<Vec<u8>, St
         let shade = |c: usize| srgb_byte(k[c]) as f32 / 255.0;
         materials.push(json!({
             "name": name,
-            "extras": { "role": role },
+            "extras": if m.surface.over_hair > 0.0 { json!({ "role": role, "over_hair": m.surface.over_hair, "render_queue": m.surface.queue }) } else { json!({ "role": role }) },
             "pbrMetallicRoughness": { "baseColorTexture": { "index": m.lit }, "metallicFactor": 0.0, "roughnessFactor": 1.0 },
             "doubleSided": m.double_sided,
             "extensions": { "KHR_materials_unlit": {} },
@@ -343,7 +343,7 @@ fn encode(rig: &Rig, native: Option<&[super::pose::Clip]>) -> Result<Vec<u8>, St
         let colour = linear(m.outline_color);
         properties.push(json!({
             "name": name,
-            "renderQueue": 2000,
+            "renderQueue": m.surface.queue,
             "shader": "VRM/MToon",
             "floatProperties": {
                 "_Cutoff": 0.5, "_BumpScale": 1.0, "_ReceiveShadowRate": 1.0, "_ShadeShift": rig.shift,

@@ -206,7 +206,7 @@ impl<'a> Renderer<'a> {
                 if front || material.double_sided {
                     raster(&corners, width, height, |i, b, w| {
                         // Hair a little in front does not hide a surface drawn over it.
-                        let through = surface.over_hair > 0.0 && pixels[i].part == Some(Part::Hair) && 1.0 / w - 1.0 / depth[i] < surface.over_hair;
+                        let through = surface.over_hair > 0.0 && pixels[i].part == Some(Part::Hair) && (1.0 / w - 1.0 / depth[i]) * model.scale < surface.over_hair;
                         if w <= depth[i] && !through {
                             return;
                         }
