@@ -854,6 +854,14 @@ impl Tailor<'_> {
         let top = waist.unwrap_or(form.neck.y + 0.03);
         let (low, high) = self.bounds_body(hem - 0.03, top + 0.03);
         let mut mesh = net(&field, self.axes(low, high, if suit { 0.0165 } else { 0.0170 }, None, true, true));
+        if self.form.on_cage() {
+            // As for sleeves: under the arm the cage's trunk field steps inside the skin, and a
+            // grid cell over the step leaves corners in the body. Each is walked out onto the cloth.
+            let form = self.form.clone();
+            for p in mesh.positions.iter_mut().filter(|p| form.body(**p) < -0.001) {
+                *p = project(&*field, *p, 0.0);
+            }
+        }
         for f in &cuts {
             mesh = clip(&mesh, &**f);
         }
