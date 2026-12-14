@@ -808,7 +808,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
                 "error",
                 "open_seam",
                 format!(
-                    "{} has {open} open edges outside its hems, necks and fronts{}, {loose} edges shared by three triangles and {stray} collapsed triangles; a hole or open seam",
+                    "{} has {open} open edges outside its hems, necks and fronts, {loose} edges shared by three triangles and {stray} collapsed triangles{}; a hole or open seam",
                     label(outfit, g as u32),
                     first.map_or(String::new(), |p| format!(" (first at x {:.2} y {:.2} z {:.2})", p.x, p.y, p.z))
                 ),
@@ -1275,6 +1275,7 @@ pub fn open_edges(outfit: &Outfit, g: usize) -> (usize, usize, usize, Option<Vec
     for list in edges.values() {
         if list.len() > 2 {
             loose += 1;
+            first.get_or_insert(list[0].1);
         }
         if list.len() != 1 {
             continue;

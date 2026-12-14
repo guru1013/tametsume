@@ -2612,8 +2612,11 @@ impl Skin {
             // the sign would otherwise flip a few millimetres under the fold and raise a false
             // surface there. The sign changes only on the trunk's skin, which its cloth covers.
             Some((_, d)) => {
-                let own = self.full.inside(p)
-                    && (self.full.nearest(p, d + 1e-4).is_some_and(|(t, _)| self.arm[t][0] > 0.5) || self.trunk_skin_distance(p, reach) > 0.0);
+                // Inside the hand counts too: the hand is a piece of its own, not in `full`, and
+                // read as outside it raised a second glove inside the first.
+                let own = (self.hands.inside(p) && self.trunk_skin_distance(p, reach) > 0.0)
+                    || (self.full.inside(p)
+                        && (self.full.nearest(p, d + 1e-4).is_some_and(|(t, _)| self.arm[t][0] > 0.5) || self.trunk_skin_distance(p, reach) > 0.0));
                 if own { -d } else { d }
             }
         }
