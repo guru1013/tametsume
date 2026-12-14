@@ -14,8 +14,10 @@ pub const STRETCH_MAX: f32 = 4.0;
 pub const SQUEEZE_MIN: f32 = 0.02;
 /// The skin round a limb may not fall below this share of its rest distance from the limb's
 /// bone, for all but the worst twentieth of the vertices near the joint. Two bones turned 180
-/// degrees apart leave nothing (0); the cut that tests the shoulders reaches about 0.25.
-pub const COLLAPSE_MIN: f32 = 0.20;
+/// degrees apart leave nothing (0); the cut that tests the shoulders reaches about 0.25. On the
+/// cage body with the girdle's weights a shoulder wrung a hair under half a turn keeps 0.22, an
+/// arm raised past level 0.67: the line sits between, nearer the wrung one.
+pub const COLLAPSE_MIN: f32 = 0.25;
 /// The skin round a limb is also judged ring by ring along its bone, this long, metres; a ring
 /// counts with this many vertices, and its middle vertex is what it keeps.
 pub const RING: f32 = 0.015;

@@ -330,22 +330,27 @@ fn body_surface(
     // The probe stands past the neck itself, measured front to back where no trapezius reaches: a
     // fixed probe stood inside a thick neck and carried the cut up into the jaw the mannequin
     // blends onto its neck, whose swelling was then left under the skull as a ledge.
+    // On a cage the probe stands where it always did: the cage's neck runs into its trapezius
+    // without the mannequin's jaw blend, and a probe past its depth carried the cut up under the
+    // skull, where a head tipped back folded the skin over.
+    let skin_at = |p: Vec3| if cage.is_some() { wearer.distance(p) } else { m.distance(p) };
     let half_depth = |y: f32| {
         let mut d = 0.0;
-        while d < 0.2 && m.distance(vec3(0.0, y, j[body::NECK].z + d)) < 0.0 {
+        while d < 0.2 && skin_at(vec3(0.0, y, j[body::NECK].z + d)) < 0.0 {
             d += 0.002;
         }
         d
     };
-    let probe = |y: f32| (0.09 * placement.scale).max(half_depth(y) * 1.35);
-    while m.distance(vec3(probe(y_cut), y_cut, 0.0)) < 0.0 && y_cut < j[body::HEAD].y {
+    let probe = |y: f32| if cage.is_some() { 0.09 * placement.scale } else { (0.09 * placement.scale).max(half_depth(y) * 1.35) };
+    while skin_at(vec3(probe(y_cut), y_cut, 0.0)) < 0.0 && y_cut < j[body::HEAD].y {
         y_cut += 0.004;
     }
     // A cut through the trapezius leaves a loop round each shoulder besides the neck's: raise it
-    // until the neck's is the only opening.
+    // until the neck's is the only opening. A cage is open at its wrists and ankles, where the
+    // hands and toes are pieces of their own: it is not counted that way.
     let (soup, rim) = loop {
         let (cut, rim) = body::cut_above(&soup, y_cut);
-        if body::soup_open_edges(&cut) <= rim.len() || y_cut >= j[body::HEAD].y {
+        if cage.is_some() || body::soup_open_edges(&cut) <= rim.len() || y_cut >= j[body::HEAD].y {
             break (cut, rim);
         }
         y_cut += 0.004;
@@ -469,9 +474,6 @@ fn body_surface(
         s.normals[v] = sums[v].normalize_or(Vec3::Y);
     }
 
-    if cage.is_some() {
-        return Ok(s);
-    }
     // The hands, wrists and fingers.
     let hands = hand::hands(j, &m.lofts[1]);
     let base = s.positions.len() as u32;
@@ -501,26 +503,9 @@ fn cage_faces(made: &tametsume_character::cage::Made, wearer: &crate::Wearer, jo
         bone: 0,
         shade: None,
     };
-    // The hands, pieces of their own set on the wrists (`cage::hand_of`): the forearm's share to
-    // the forearm, the rest to the hand, as the cage's own model weighs them.
+    // The cage's hands are left out: welded and thinned with the body they lose their fingers.
+    // The body gets the finer hands every body has (`hand::hands`), set on the same wrists.
     let hand_count = made.hand.triangles.len() * 2;
-    let hands = &made.drawn[mesh.faces.len() * 2..mesh.faces.len() * 2 + hand_count];
-    let per_hand = made.hand.faces().len();
-    for (n, (corners, normals)) in hands.iter().enumerate() {
-        let side = if n < per_hand { "left" } else { "right" };
-        let bone = |name: &str| BONES.iter().position(|b| b.0 == format!("{side}{name}")).unwrap() as u8;
-        let (fore, hand) = (bone("LowerArm"), bone("Hand"));
-        for k in 0..3 {
-            let p = corners[k];
-            let q = if n < per_hand { p } else { Vec3::new(-p.x, p.y, p.z) };
-            let i = made.hand.positions.iter().enumerate().min_by(|a, b| a.1.distance_squared(q).total_cmp(&b.1.distance_squared(q))).map_or(0, |(i, _)| i);
-            let share = made.hand.weights[i][tametsume_character::hand::FOREARM];
-            piece.indices.push(piece.positions.len() as u32);
-            piece.positions.push(p);
-            piece.normals.push(normals[k]);
-            piece.weights.push([(fore, share), (hand, 1.0 - share), (0, 0.0), (0, 0.0)]);
-        }
-    }
     // The toes, closed pieces of their own on the ball of each foot.
     let toes = &made.drawn[mesh.faces.len() * 2 + hand_count..];
     let toe_bone = |x: f32| BONES.iter().position(|b| b.0 == if x < 0.0 { "leftToes" } else { "rightToes" }).unwrap() as u8;
