@@ -352,6 +352,12 @@ fn pokes(outfit: &Outfit, body: &Body, covered: &[bool], m: Option<&[Mat4]>, cre
         let r = probe(&cloth, p, n, 0.03, 0.15);
         if r.above.is_none() {
             if let Some((depth, owner)) = r.below {
+                // At rest, cloth found past the far side of a thin part (through a hand to the
+                // jacket it hangs beside) is not under this skin: the probe left the body first.
+                let hit = p - n * depth;
+                if m.is_none() && outfit.form.body(hit).min(outfit.form.arm(hit)) > 0.002 {
+                    continue;
+                }
                 // A hanging hem that an arm rests in is `arm_in_cloth`, not skin through cloth.
                 if owner >> 16 != 0 && s.area.is_some_and(|a| a.0.contains("Arm") || a.0.contains("Hand")) {
                     continue;
@@ -543,7 +549,9 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
     // body is never seen, which `hidden` reports.
     for (&g, &(n, depth)) in &rest {
         if n > 1 && depth > 0.003 {
-            let first = rest_at.iter().position(|x| x.is_some_and(|x| x.0 == g as usize)).and_then(|i| body.samples[i].area).map_or("?", |a| a.0);
+            let at = rest_at.iter().position(|x| x.is_some_and(|x| x.0 == g as usize));
+            let first = at.and_then(|i| body.samples[i].area).map_or("?", |a| a.0);
+            let place = at.map_or(String::new(), |i| { let p = body.samples[i].p; format!(" (x {:.3} y {:.3} z {:.3})", p.x, p.y, p.z) });
             // A hand or arm the garment does not dress, met by it at rest: the garment stands out
             // to the arm hanging beside it, and looser would only reach further.
             let dresses_arms = outfit.layers.iter().any(|l| l.garment == g as usize && l.arm);
@@ -555,7 +563,7 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
             issues.push(issue(
                 "error",
                 "skin_through",
-                format!("skin comes through {} at rest in {n} places, up to {:.1} mm, first at the {first}; {advice}", label(outfit, g), depth * 1000.0),
+                format!("skin comes through {} at rest in {n} places, up to {:.1} mm, first at the {first}{place}; {advice}", label(outfit, g), depth * 1000.0),
             ));
         }
     }
