@@ -239,9 +239,14 @@ pub fn simulate_with(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize,
                     Some((p, n.normalize_or_zero(), l.off))
                 })
                 .collect();
+            // Pressed pleats keep their shape near the waist; down the skirt they open round a
+            // stepping leg, as a pleated skirt's hem does: the hold softens toward the hem.
+            let (waist, low) = rest.iter().fold((f32::MIN, f32::MAX), |(t, b), p| (t.max(p.y), b.min(p.y)));
             for (i, &h) in held.iter().enumerate() {
                 if pleated && !h {
-                    cloth.anchor[i] = Some((skin(&m, &weights[i], rest[i], Vec3::Y).0, super::garments::PLEAT_MEMORY));
+                    let down = ((waist - rest[i].y) / (waist - low).max(1e-4)).clamp(0.0, 1.0);
+                    let give = super::garments::PLEAT_MEMORY / (1.0 - down).max(PLEAT_HEM_HOLD);
+                    cloth.anchor[i] = Some((skin(&m, &weights[i], rest[i], Vec3::Y).0, give));
                 }
                 if h {
                     let mut to = skin(&m, &weights[i], rest[i], Vec3::Y).0;
@@ -290,3 +295,6 @@ pub fn simulate_with(outfit: &Outfit, wearer: &Wearer, pose: &Pose, ramp: usize,
     }
     out
 }
+
+/// The pressed pleats' hold at the hem, as a share of the hold at the waist.
+const PLEAT_HEM_HOLD: f32 = 0.05;
