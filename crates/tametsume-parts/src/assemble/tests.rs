@@ -13,7 +13,7 @@ fn head_file() -> PathBuf {
 }
 
 fn spec(body: &str) -> Spec {
-    Spec { name: format!("test_{body}"), head: head_file(), body: body.into(), parts: Vec::new() }
+    Spec { name: format!("test_{body}"), head: head_file(), body: body.into(), parts: Vec::new(), height: None }
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -93,7 +93,8 @@ fn the_written_file_passes_every_check_at_rest() {
 #[test]
 fn the_head_is_the_size_of_the_preset_and_sits_on_the_neck() {
     let f = fixture();
-    let preset = figure::preset("standard").unwrap();
+    // The body written is the one parts are fitted on: on a cage, the cage's own preset.
+    let preset = crate::Wearer::new("standard").unwrap().preset;
     let head = f.loaded.mesh("head").unwrap();
     let (low, high) = head.positions.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
     let head_m = preset.height / preset.heads;
@@ -458,7 +459,7 @@ fn a_shoulder_twisted_far_beyond_what_its_weights_allow_collapses() {
     // bones to spread it, wrings the skin shut.
     let wrung = left_arm(Quat::from_rotation_x(3.0));
     let found = check::posed(l, &clip_of(l, &[&[], &wrung[..]]));
-    let issue = found.issues.iter().find(|i| i.code == "collapse").expect("collapse");
+    let issue = found.issues.iter().find(|i| i.code == "collapse").unwrap_or_else(|| panic!("no collapse: {} {:?}", found.measures["skin_kept_near_joint"], found.measures["crease_deg"]));
     assert!(issue.message.contains("left shoulder"), "{}", issue.message);
 }
 
@@ -881,7 +882,83 @@ fn a_crotch_held_by_the_hips_makes_a_shelf_in_the_outline() {
     // off over 16 cm. The thighs swing from under it and the gap between them gets a flat top
     // with a wall each side: three corners where a clean arch has one.
     let l = &fixture().loaded;
-    let rest = l.rest().unwrap();
+    let broken = crotch_shelf(l);
+    let clip = cut_clip();
+    let fine = check::posed(l, &clip);
+    assert!(fine.issues.iter().all(|i| i.code != "crotch_contour"), "{}", fine.measures["thigh_gap"]);
+    let found = check::posed(&broken, &clip);
+    let issue = found.issues.iter().find(|i| i.code == "crotch_contour").unwrap_or_else(|| panic!("{}", found.measures["thigh_gap"]));
+    assert!(issue.message.contains("corners") && issue.level == "error", "{}", issue.message);
+}
+
+/// Two frames of a deep lunge from a sword combo (its frames 5 and 15): one thigh near level,
+/// the hips dropped. The hips' offset in units of their rest height, then the body's bones.
+const LUNGE: [(usize, [f32; 3], [[f32; 4]; 22]); 2] = [
+    (5, [0.1323, -0.3530, 0.1983], [
+        [0.0793, -0.4571, -0.0572, 0.8840],
+        [0.1219, -0.4975, -0.0935, 0.8537],
+        [0.1897, -0.5557, -0.1487, 0.7957],
+        [0.2830, -0.6215, -0.2166, 0.6977],
+        [0.1751, -0.3574, -0.1249, 0.9089],
+        [0.0437, -0.0452, -0.0164, 0.9979],
+        [0.3458, -0.6087, -0.3180, 0.6393],
+        [0.7622, -0.4696, -0.2783, 0.3478],
+        [-0.1110, 0.8337, 0.4764, 0.2563],
+        [-0.0103, 0.9952, 0.0792, 0.0571],
+        [0.1943, -0.5896, -0.0910, 0.7787],
+        [0.8052, 0.2172, 0.0939, 0.5437],
+        [0.6539, 0.6946, 0.2989, 0.0254],
+        [0.5862, 0.7915, -0.1450, -0.0943],
+        [0.5554, -0.2044, -0.1988, 0.7812],
+        [0.1047, -0.0887, -0.2741, 0.9518],
+        [0.1284, 0.0692, -0.0090, 0.9893],
+        [0.1284, 0.0692, -0.0090, 0.9893],
+        [0.5336, -0.2972, 0.1935, 0.7678],
+        [-0.3484, -0.3160, -0.1372, 0.8718],
+        [-0.0820, -0.2996, -0.0258, 0.9502],
+        [0.0000, -0.3007, 0.0000, 0.9537],
+    ]),
+    (15, [0.1237, -0.3804, 0.1481], [
+        [0.0538, -0.4245, -0.0666, 0.9013],
+        [0.0895, -0.4657, -0.1052, 0.8741],
+        [0.1449, -0.5258, -0.1650, 0.8218],
+        [0.2217, -0.5967, -0.2408, 0.7327],
+        [0.1779, -0.3568, -0.1442, 0.9057],
+        [0.1164, -0.0816, -0.0333, 0.9893],
+        [0.2879, -0.5857, -0.3478, 0.6732],
+        [0.7752, -0.3673, -0.3553, 0.3715],
+        [-0.1378, 0.8210, 0.5361, 0.1403],
+        [-0.0776, 0.9866, 0.1307, 0.0597],
+        [0.1213, -0.5700, -0.1004, 0.8064],
+        [0.7652, 0.1462, 0.1616, 0.6057],
+        [0.6163, 0.6981, 0.3376, 0.1373],
+        [0.6167, 0.7778, -0.0005, -0.1216],
+        [0.6012, -0.2113, -0.1878, 0.7474],
+        [0.0603, -0.0722, -0.2775, 0.9561],
+        [0.1250, 0.0706, -0.0089, 0.9896],
+        [0.1250, 0.0706, -0.0089, 0.9896],
+        [0.5177, -0.2668, 0.2187, 0.7829],
+        [-0.4068, -0.3153, -0.1119, 0.8500],
+        [-0.0914, -0.2977, -0.0286, 0.9498],
+        [0.0000, -0.2990, 0.0000, 0.9542],
+    ]),
+];
+
+fn lunge_clip() -> Clip {
+    let mut clip = Clip { name: "lunge".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO], rotations: vec![[Quat::IDENTITY; COUNT]], check: vec![], grip: None, edge: vec![], held: None };
+    for (_, hips, q) in LUNGE {
+        let mut row = [Quat::IDENTITY; COUNT];
+        for (k, r) in q.iter().enumerate() {
+            row[k] = Quat::from_xyzw(r[0], r[1], r[2], r[3]).normalize();
+        }
+        clip.rotations.push(row);
+        clip.hips.push(Vec3::from(hips));
+    }
+    clip
+}
+
+/// The weights of `a_crotch_held_by_the_hips_makes_a_shelf_in_the_outline`.
+fn crotch_shelf(l: &vrm::Loaded) -> vrm::Loaded {
     let crotch = check::crotch_height(l.mesh("body").unwrap());
     let mut broken = l.clone();
     let mesh = body_mesh(&mut broken);
@@ -894,13 +971,17 @@ fn a_crotch_held_by_the_hips_makes_a_shelf_in_the_outline() {
             bind(mesh, v, &to);
         }
     }
-    let _ = rest;
-    let clip = cut_clip();
-    let fine = check::posed(l, &clip);
+    broken
+}
+
+#[test]
+fn a_deep_lunge_keeps_one_clean_crotch() {
+    // Seen from the front, a level thigh's underside runs into the knee, which turns the gap's
+    // outline down the shin: that corner is the knee's, not the crotch's. (The crotch held by
+    // the hips, which does make corners, is `a_crotch_held_by_the_hips_makes_a_shelf_in_the_outline`.)
+    let l = &fixture().loaded;
+    let fine = check::posed(l, &lunge_clip());
     assert!(fine.issues.iter().all(|i| i.code != "crotch_contour"), "{}", fine.measures["thigh_gap"]);
-    let found = check::posed(&broken, &clip);
-    let issue = found.issues.iter().find(|i| i.code == "crotch_contour").unwrap_or_else(|| panic!("{}", found.measures["thigh_gap"]));
-    assert!(issue.message.contains("corners") && issue.level == "error", "{}", issue.message);
 }
 
 #[test]
@@ -966,6 +1047,50 @@ fn a_part_that_goes_through_the_body_is_named_and_one_beside_it_is_not() {
     assert!(fine.issues.iter().all(|i| i.code != "part_clash" || i.message.contains("`hair_")), "{}", fine.measures["part_clash"]);
 }
 
+/// A band of the wearer's own skin round the chest, `off` out along its normals, on the chest
+/// bone and weighted as clothing is: a close top, or with `off` negative, one fitted to a
+/// smaller body than this.
+fn chest_band(wearer: &crate::Wearer, off: f32) -> Part {
+    let chest = wearer.joint("chest").unwrap();
+    let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for (corners, ns) in wearer.faces() {
+        if corners.iter().any(|c| (c.y - chest.y).abs() > 0.05 || c.x.abs() > 0.07) {
+            continue;
+        }
+        for k in 0..3 {
+            indices.push(positions.len() as u32);
+            positions.push(corners[k] + ns[k] * off);
+            normals.push(ns[k]);
+        }
+    }
+    let bone = BONES.iter().position(|b| b.0 == "chest").unwrap();
+    let weigh = crate::clothing::skin_weigher(wearer).unwrap();
+    let weights = positions.iter().map(|&p| weigh(p)).collect();
+    Part { pieces: vec![Piece { name: "band".into(), color: [90, 90, 200], positions, normals, indices, weights, bone, shade: None }], ..Part::default() }
+}
+
+#[test]
+fn skin_out_through_clothing_is_found_and_a_close_top_is_not() {
+    let wearer = crate::Wearer::new("standard").unwrap();
+    let rest = |off: f32, name: &str| {
+        let rig = build_rig_with(&spec("standard"), vec![("clothing".into(), "top".into(), chest_band(&wearer, off))], 0.012).unwrap();
+        let tuck = rig.notes["skin_under_clothing"].clone();
+        (check::at_rest(&through_file(&rig, name)), tuck)
+    };
+    // Lying 4 mm over the skin it was fitted to, as clothing does: nothing.
+    let (issues, tuck) = rest(0.004, "skin_close");
+    assert!(issues.iter().all(|i| i.code != "skin_showing"), "{:?} {tuck}", errors(&issues));
+    // Fitted 12 mm inside: the skin comes out, further than the tuck draws it in.
+    let (issues, tuck) = rest(-0.012, "skin_out");
+    let found = issues.iter().find(|i| i.code == "skin_showing").unwrap_or_else(|| panic!("{:?} {tuck}", errors(&issues)));
+    assert_eq!(found.level, "error");
+    assert!(tuck["too_far_to_tuck"].as_u64().unwrap() > 0, "{tuck}");
+    // 2 mm inside, a seam: drawn under, and nothing shows.
+    let (issues, tuck) = rest(-0.002, "skin_tucked");
+    assert!(issues.iter().all(|i| i.code != "skin_showing"), "{:?} {tuck}", errors(&issues));
+    assert!(tuck["vertices"].as_u64().unwrap() > 0 && tuck["most_mm"].as_f64().unwrap() <= 6.0, "{tuck}");
+}
+
 // ---- The sheet --------------------------------------------------------------------------------
 
 #[test]
@@ -1027,6 +1152,48 @@ fn details() {
                 std::fs::write(out.join(format!("{body}_f{f}_{name}_{yaw:.0}.png")), image.png().unwrap()).unwrap();
             }
         }
+    }
+}
+
+/// Skin through clothing in a written model at rest, or in frame `PART_FRAME` of the clip
+/// `PART_CLIP`, printed by where the skin is at rest.
+#[test]
+#[ignore = "prints what to look at"]
+fn skin_out_debug() {
+    let l = vrm::read(Path::new(&std::env::var("PART_VRM").unwrap())).unwrap();
+    let rest = l.rest().unwrap();
+    let pose = match std::env::var("PART_CLIP") {
+        Ok(clip) => forward(&rest, &Clip::parse(&std::fs::read_to_string(clip).unwrap()).unwrap(), std::env::var("PART_FRAME").unwrap().parse().unwrap()),
+        Err(_) => crate::assemble::pose::Pose { position: rest, rotation: [Quat::IDENTITY; COUNT] },
+    };
+    let body = l.mesh("body").unwrap();
+    let out: Vec<(usize, Vec3, f32)> = check::skin_out(&l, &rest, &pose).into_iter().map(|(i, _, d)| (i, body.positions[i], d)).collect();
+    let mut by: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
+    for &(_, p, d) in &out {
+        let (i, _) = (0..COUNT).map(|i| (i, rest[i].distance(p))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let e = by.entry(NAMES[i].to_string()).or_default();
+        e.0 += 1;
+        e.1 = e.1.max(d * 1000.0);
+    }
+    eprintln!("total {}", out.len());
+    for (k, v) in by {
+        eprintln!("  {k} {} up to {:.1} mm", v.0, v.1);
+    }
+    // Which part lies under each, and how far.
+    let (placed, normals) = skin_mesh(&rest, &pose, body);
+    let grids: Vec<(String, check::ClothGrid)> = l
+        .meshes
+        .iter()
+        .filter(|m| check::COVER_KINDS.iter().any(|k| m.name.starts_with(k)))
+        .map(|m| {
+            let (at, _) = skin_mesh(&rest, &pose, m);
+            (m.name.clone(), check::ClothGrid::new(m.indices.chunks(3).map(|t| [at[t[0] as usize], at[t[1] as usize], at[t[2] as usize]]).collect()))
+        })
+        .collect();
+    for &(i, p, d) in out.iter().filter(|o| o.2 > 0.004).take(40) {
+        let n = normals[i].normalize_or(Vec3::ZERO);
+        let under: Vec<String> = grids.iter().filter_map(|(name, g)| g.hits(placed[i], n, -check::SHOW_REACH.0, 0.0).first().map(|t| format!("{name} {:.0}", t * 1000.0))).collect();
+        eprintln!("   {:.3} {:.3} {:.3} {:.1} n {:.2} {:.2} {:.2} under {under:?}", p.x, p.y, p.z, d * 1000.0, n.x, n.y, n.z);
     }
 }
 
@@ -1367,6 +1534,149 @@ fn the_saya_mouth_stays_out_of_the_fold_of_a_raised_thigh_and_inside_the_hanging
         let refs: Vec<&[(usize, Quat)]> = tuck.iter().map(|f| &f[..]).collect();
         let (issues, table) = check::clash(&loaded, &loaded.rest().unwrap(), &clip_of(&loaded, &refs));
         assert!(!issues.iter().any(|i| i.message.contains("_worn")), "{table}");
+    }
+}
+
+#[test]
+fn skin_out_of_cloth_that_does_not_bend_with_it_is_found_in_motion() {
+    // A close top bends with the skin under it: nothing, still or turning. The same top held by
+    // the hips alone stays behind as the chest turns, and the chest comes out through it.
+    let wearer = crate::Wearer::new("standard").unwrap();
+    let rig = build_rig_with(&spec("standard"), vec![("clothing".into(), "top".into(), chest_band(&wearer, 0.004))], 0.012).unwrap();
+    let good = through_file(&rig, "skin_posed");
+    let turn = [(body::SPINE, Quat::from_rotation_y(0.35)), (body::CHEST, Quat::from_rotation_y(0.35)), (body::UPPER_CHEST, Quat::from_rotation_y(0.2))];
+    let clip = clip_of(&good, &[&[], &turn[..]]);
+    let fine = check::posed(&good, &clip);
+    assert!(fine.issues.iter().all(|i| i.code != "skin_showing"), "{}", fine.measures["skin_showing_posed"]);
+    let mut stiff = good.clone();
+    let band = stiff.meshes.iter_mut().find(|m| m.name.starts_with("clothing_")).unwrap();
+    for v in 0..band.positions.len() {
+        band.joints[v] = [body::HIPS, 0, 0, 0];
+        band.weights[v] = [1.0, 0.0, 0.0, 0.0];
+    }
+    let found = check::posed(&stiff, &clip);
+    let issue = found.issues.iter().find(|i| i.code == "skin_showing").unwrap_or_else(|| panic!("{}", found.measures["skin_showing_posed"]));
+    assert!(issue.level == "error" && issue.message.contains("frame 1"), "{}", issue.message);
+}
+
+#[test]
+fn height_scales_the_figure_and_is_read_from_the_file() {
+    let rig = build_rig(&Spec { height: Some(1.5), ..spec("standard") }).unwrap();
+    let top = rig.surfaces.iter().filter(|s| s.name == "body" || s.name == "head").flat_map(|s| s.positions.iter().map(|p| p.y)).fold(f32::MIN, f32::max);
+    assert!((top - 1.5).abs() < 0.03, "top of the head at {top}");
+    assert!(check::at_rest(&through_file(&rig, "height")).iter().all(|i| i.level != "error"));
+    let read = parse_spec("name = \"a\"\nhead = \"h.toml\"\nbody = \"standard\"\nheight = 1.62", Path::new(".")).unwrap();
+    assert_eq!(read.height, Some(1.62));
+    assert!(parse_spec("name = \"a\"\nhead = \"h.toml\"\nbody = \"standard\"\nheight = 3", Path::new(".")).is_err());
+}
+
+/// The left shoulder twisted about the upper arm by several amounts, drawn close, with what
+/// `collapse` measures there.
+#[test]
+#[ignore = "writes pictures to look at: ASSEMBLE_OUT=dir"]
+fn twist_pictures() {
+    let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let rig = build_rig(&spec("standard")).unwrap();
+    let l = through_file(&rig, "twist");
+    let rest = l.rest().unwrap();
+    for angle in [1.5f32, 2.5, 3.0, 3.14] {
+        let twist = left_arm(Quat::from_rotation_x(angle));
+        let clip = clip_of(&l, &[&[], &twist[..]]);
+        let found = check::posed(&l, &clip);
+        eprintln!("twist {angle}: kept {} crease {} issues {:?}", found.measures["skin_kept_near_joint"][0], found.measures["crease_deg"][0], errors(&found.issues));
+        let pose = forward(&rest, &clip, 1);
+        let c = pose.position[body::L_UPPER_ARM];
+        for yaw in [0.0, 60.0] {
+            let image = pose::detail(&rig, &l, &clip, 1, (c - Vec3::splat(0.17), c + Vec3::splat(0.17)), yaw, 460, 480).unwrap();
+            std::fs::write(out.join(format!("twist_{angle:.2}_{yaw:.0}.png")), image.png().unwrap()).unwrap();
+        }
+    }
+}
+
+/// The shoulder handed from trunk to arm at one line, beside the body as built, in the cut's
+/// frames: `ASSEMBLE_OUT=<dir>`.
+#[test]
+#[ignore]
+fn fold_pictures() {
+    let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let rig = build_rig(&spec("standard")).unwrap();
+    let good = through_file(&rig, "fold_good");
+    let rest = good.rest().unwrap();
+    let mut broken = good.clone();
+    let mesh = body_mesh(&mut broken);
+    for v in 0..mesh.positions.len() {
+        let p = mesh.positions[v];
+        let sh = rest[body::L_UPPER_ARM].x.abs();
+        if p.x.abs() > sh - 0.2 && p.x.abs() < sh + 0.2 && p.y > rest[body::CHEST].y - 0.05 && p.y < rest[body::L_UPPER_ARM].y + 0.12 && mesh.joints[v][0] < body::BODY && mesh.weights[v][0] > 0.0 {
+            let ramp = tametsume_character::curve::smooth(sh - 0.004, sh + 0.004, p.x.abs());
+            let arm = if p.x < 0.0 { body::L_UPPER_ARM } else { body::R_UPPER_ARM };
+            let mut to: Vec<(usize, f32)> = trunk_part(mesh, v).into_iter().map(|b| (b.0, b.1 * (1.0 - ramp))).collect();
+            to.push((arm, ramp));
+            bind(mesh, v, &to);
+        }
+    }
+    let clip = cut_clip();
+    for (name, l) in [("good", &good), ("broken", &broken)] {
+        let found = check::posed(l, &clip);
+        eprintln!("{name}: crease {}", found.measures["crease_deg"][0]);
+        for frame in 0..clip.rotations.len() {
+            let pose = forward(&rest, &clip, frame);
+            let c = pose.position[body::L_UPPER_ARM];
+            for yaw in [0.0, 90.0] {
+                let image = pose::detail(&rig, l, &clip, frame, (c - Vec3::splat(0.17), c + Vec3::splat(0.17)), yaw, 360, 380).unwrap();
+                std::fs::write(out.join(format!("fold_{name}_{frame}_{yaw:.0}.png")), image.png().unwrap()).unwrap();
+            }
+        }
+    }
+}
+
+/// A close look at one frame of a clip on a character file, round one joint, from four sides:
+/// `PART_TOML`, `PART_CLIP`, `PART_FRAME`, `PART_JOINT` (an index into the skeleton) and
+/// `ASSEMBLE_OUT`.
+#[test]
+#[ignore = "draws what to look at"]
+fn posed_detail() {
+    let var = |k: &str| std::env::var(k).unwrap();
+    let path = PathBuf::from(var("PART_TOML"));
+    let spec = parse_spec(&std::fs::read_to_string(&path).unwrap(), path.parent().unwrap()).unwrap();
+    let rig = build_rig(&spec).unwrap();
+    let l = through_file(&rig, "posed_detail");
+    let clip = Clip::parse(&std::fs::read_to_string(var("PART_CLIP")).unwrap()).unwrap();
+    let frame: usize = var("PART_FRAME").parse().unwrap();
+    let joint: usize = var("PART_JOINT").parse().unwrap();
+    let rest = l.rest().unwrap();
+    let pose = forward(&rest, &clip, frame);
+    let c = pose.position[joint];
+    let out = PathBuf::from(var("ASSEMBLE_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    for yaw in [0.0f32, 90.0, 180.0, 270.0] {
+        let image = pose::detail(&rig, &l, &clip, frame, (c - Vec3::splat(0.2), c + Vec3::splat(0.2)), yaw, 400, 400).unwrap();
+        std::fs::write(out.join(format!("detail_{frame}_{joint}_{yaw:.0}.png")), image.png().unwrap()).unwrap();
+    }
+}
+
+/// The gap between the thighs from the front, the body as built and with the crotch held by the
+/// hips, in the cut and the lunge: `ASSEMBLE_OUT=<dir>`.
+#[test]
+#[ignore = "draws what to look at"]
+fn crotch_pictures() {
+    let out = PathBuf::from(std::env::var("ASSEMBLE_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let rig = build_rig(&spec("standard")).unwrap();
+    let good = through_file(&rig, "crotch_good");
+    let rest = good.rest().unwrap();
+    let shelf = crotch_shelf(&good);
+    for (clip_name, clip) in [("cut", cut_clip()), ("lunge", lunge_clip())] {
+        for (name, l) in [("good", &good), ("shelf", &shelf)] {
+            for frame in 0..clip.rotations.len() {
+                let pose = forward(&rest, &clip, frame);
+                let c = pose.position[body::HIPS] - Vec3::Y * 0.25;
+                let image = pose::detail(&rig, l, &clip, frame, (c - Vec3::splat(0.4), c + Vec3::splat(0.4)), 0.0, 360, 360).unwrap();
+                std::fs::write(out.join(format!("{clip_name}_{name}_{frame}.png")), image.png().unwrap()).unwrap();
+            }
+        }
     }
 }
 

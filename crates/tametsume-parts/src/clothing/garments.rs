@@ -1496,6 +1496,7 @@ pub fn make(form: Form, garments: Vec<Garment>, detail: f32) -> Outfit {
         }
         springs.push(chains);
         (layers, sheets) = (tailor.layers, tailor.sheets);
+        fold_weights(&mut sheets, garment);
         if let Some(delta) = drape_on_body(&form, &layers[..under], &mut sheets, garment, spec) {
             for l in layers[under..].iter_mut().filter(|l| l.garment == garment && l.hangs) {
                 let (old, delta) = (l.field.clone(), delta.clone());
@@ -1508,4 +1509,28 @@ pub fn make(form: Form, garments: Vec<Garment>, detail: f32) -> Outfit {
     }
     let _ = mirrored_bone;
     Outfit { detail, form, sheets, garments, springs, layers }
+}
+
+/// A fold or trim line drawn on a garment moves as the cloth under it: each of its points takes
+/// the weights of the nearest point of that garment's own cloth, which were smoothed where the
+/// skin's would jump across an armpit or crotch; weighed apart, a line on the side of the chest
+/// can ride the arm and stretch out from the body as it rises.
+fn fold_weights(sheets: &mut [Sheet], garment: usize) {
+    // A line on the body follows the body's cloth, one on a sleeve the sleeve's.
+    let cloth = |arm: bool| -> Vec<(Vec3, Weights)> {
+        sheets
+            .iter()
+            .filter(|s| s.garment == garment && s.role == Role::Cloth && s.arm == arm)
+            .flat_map(|s| s.mesh.positions.iter().copied().zip(s.weights.iter().copied()))
+            .collect()
+    };
+    let (body, arm) = (cloth(false), cloth(true));
+    for s in sheets.iter_mut().filter(|s| s.garment == garment && s.role == Role::Fold) {
+        let cloth = if s.arm { &arm } else { &body };
+        for (p, w) in s.mesh.positions.iter().zip(s.weights.iter_mut()) {
+            if let Some(near) = cloth.iter().min_by(|a, b| a.0.distance_squared(*p).total_cmp(&b.0.distance_squared(*p))) {
+                *w = near.1;
+            }
+        }
+    }
 }
