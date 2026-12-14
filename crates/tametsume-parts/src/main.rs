@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir]\n       tametsume-parts assemble <character.toml>... [--out dir] [--clip file.clip.json]... [--video]\n       tametsume-parts assemble --check model.vrm [--clip file.clip.json]... [--fit fit.toml] [--out dir]\n       tametsume-parts mcp | guide";
+const USAGE: &str = "usage: tametsume-parts <part.toml>... [--out dir] [--settle]\n       tametsume-parts assemble <character.toml>... [--out dir] [--clip file.clip.json]... [--video]\n       tametsume-parts assemble --check model.vrm [--clip file.clip.json]... [--fit fit.toml] [--out dir]\n       tametsume-parts mcp | guide";
 
 /// Head, body and parts into one VRM, and posed by any clips given.
 fn assemble(args: &[String]) -> Result<bool, String> {
@@ -63,10 +63,12 @@ fn run() -> Result<bool, String> {
         _ => {}
     }
     let (mut out, mut files) = (PathBuf::from("out"), Vec::new());
+    let mut settle = false;
     let mut rest = args.into_iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--out" => out = rest.next().ok_or(USAGE)?.into(),
+            "--settle" => settle = true,
             _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
             _ => files.push(arg),
         }
@@ -74,7 +76,7 @@ fn run() -> Result<bool, String> {
     let mut ok = !files.is_empty();
     for file in &files {
         let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-        let built = tametsume_parts::build_text(&text, &out).map_err(|e| format!("{file}: {e}"))?;
+        let built = tametsume_parts::build_settled(&text, &out, settle).map_err(|e| format!("{file}: {e}"))?;
         ok &= built.ok;
         println!("{}", built.report);
     }

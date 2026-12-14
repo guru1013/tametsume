@@ -120,6 +120,9 @@ fn examples() -> Vec<PathBuf> {
 
 fn scratch(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("tametsume-character-test-{}-{name}", std::process::id()));
+    // Windows hands out process ids again: a folder left by an earlier run with this id would
+    // look like this run's own last run.
+    let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).unwrap();
     path
 }
@@ -1465,4 +1468,47 @@ fn clip_pops_finds_a_single_frame_jump() {
     assert!(check::clip_pops(&eased).is_empty());
     let popped = [0, 10, 12, 200, 11, 9, 0];
     assert_eq!(check::clip_pops(&popped), vec![4]);
+}
+
+#[test]
+fn a_body_said_to_have_longer_legs_gets_them_and_keeps_its_neck_and_head() {
+    use crate::cage::{derive, spec, Intent};
+    let name = derive("standard", Intent { legs: Some(0.54) }).unwrap();
+    let (from, to) = (spec("standard").unwrap(), spec(&name).unwrap());
+    assert!((to.crotch.y - 0.54).abs() < 1e-4, "{}", to.crotch.y);
+    assert_eq!(to.trunk["neck"].y, from.trunk["neck"].y);
+    assert_eq!((to.height, to.heads), (from.height, from.heads));
+    let ys: Vec<f32> = crate::cage::TRUNK.iter().map(|n| to.trunk[*n].y).collect();
+    assert!(ys.windows(2).all(|w| w[1] > w[0]) && to.crotch.y < ys[0], "{ys:?}");
+    // The figure (the skeleton) is found by the same name, its crotch where the body says.
+    let f = crate::figure::preset(&name).unwrap();
+    let crotch = crate::figure::Mannequin::new(f, crate::figure::points()).crotch_ratio();
+    assert!((crotch - 0.54).abs() < 0.01, "{crotch}");
+    assert!(f.hip_joint > crate::figure::preset("standard").unwrap().hip_joint);
+    // Said twice, it is the same body; outside what a figure is drawn with, it is refused.
+    assert_eq!(derive("standard", Intent { legs: Some(0.54) }).unwrap(), name);
+    assert!(derive("standard", Intent { legs: Some(0.7) }).unwrap_err().contains("0.42 to 0.6"));
+    assert_eq!(derive("standard", Intent::default()).unwrap(), "standard");
+}
+
+#[test]
+fn eyes_over_hair_are_a_second_surface_in_front_of_the_eyes_marked_for_the_game() {
+    let plain = crate::model::build(&Character::parse("name = \"a\"").unwrap());
+    assert!(plain.primitives.iter().all(|p| p.group != "eyes_over_hair"));
+    let c = Character::parse("name = \"a\"\n[eyes]\nover_hair = 0.05\n").unwrap();
+    let model = crate::model::build(&c);
+    let decal = model.primitives.iter().find(|p| p.group == "eyes_over_hair").expect("the eyes again");
+    let m = &model.materials[decal.material];
+    assert_eq!((m.surface.over_hair, m.surface.queue), (0.05, 2600));
+    // Only the eyes and brows: a band across the face (the mesh is densest round the eyes, so
+    // the share of triangles says little), on both sides.
+    let span = |m: &crate::mesh::Mesh| m.positions.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+    let (face, eyes) = (span(&model.primitives[0].mesh), span(&decal.mesh));
+    assert!((eyes.1 - eyes.0) < 0.3 * (face.1 - face.0), "eyes {eyes:?} of face {face:?}");
+    let xs: Vec<f32> = decal.mesh.positions.iter().map(|p| p.x).collect();
+    assert!(xs.iter().any(|&x| x > 0.05) && xs.iter().any(|&x| x < -0.05));
+    // The file says so, for the game to draw them over the fringe.
+    let glb = crate::gltf::export(&model, "a").unwrap();
+    let text = String::from_utf8_lossy(&glb);
+    assert!(text.contains("\"over_hair\":0.05"), "no over_hair in the file");
 }

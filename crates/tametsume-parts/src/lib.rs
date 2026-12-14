@@ -9,6 +9,7 @@ pub mod clothing;
 pub mod hair;
 pub mod mcp;
 pub mod output;
+pub mod settle;
 pub mod shoes;
 pub mod weapon;
 
@@ -230,6 +231,9 @@ pub fn make_part(text: &str, wearer: &str) -> Result<(String, String, Part), Str
     Ok((kind.to_string(), name.to_string(), part))
 }
 
+/// Rounds of the settler: each builds every move of every value the warnings name, in parallel.
+pub const SETTLE_ROUNDS: usize = 6;
+
 pub struct Built {
     pub report: Value,
     pub sheet: PathBuf,
@@ -237,6 +241,38 @@ pub struct Built {
 }
 
 pub fn build_text(text: &str, out: &Path) -> Result<Built, String> {
+    build_settled(text, out, false)
+}
+
+/// The values of a kind the settler may move, and how to read one the file leaves to its preset.
+fn knobs(kind: &str) -> Option<(Vec<settle::Knob>, fn(&toml::Table, &str) -> Option<f64>)> {
+    match kind {
+        "hair" => Some((
+            hair::spec::DEFS
+                .iter()
+                .filter_map(|d| match d.kind {
+                    hair::spec::Kind::Number(lo, hi) => Some(settle::Knob { key: d.key, lo, hi, whole: false }),
+                    hair::spec::Kind::Whole(lo, hi) => Some(settle::Knob { key: d.key, lo: lo as f32, hi: hi as f32, whole: true }),
+                    _ => None,
+                })
+                .collect(),
+            |t, key| {
+                let s = hair::spec::Spec::parse(t).ok()?;
+                let def = hair::spec::DEFS.iter().find(|d| d.key == key)?;
+                Some(match def.kind {
+                    hair::spec::Kind::Whole(..) => s.whole(key) as f64,
+                    _ => s.num(key) as f64,
+                })
+            },
+        )),
+        _ => None,
+    }
+}
+
+/// Builds a part file; with `settle`, the values its checks object to are first moved, as
+/// little as will do, inside their ranges (`settle.rs`), and the report's `settled` says what
+/// moved and what was left.
+pub fn build_settled(text: &str, out: &Path, settle: bool) -> Result<Built, String> {
     let file: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
     let string = |key: &str| file.get(key).and_then(|v| v.as_str());
     let kind = string("kind").ok_or("give `kind`")?;
@@ -258,8 +294,26 @@ pub fn build_text(text: &str, out: &Path) -> Result<Built, String> {
         "weapon" => weapon::build,
         _ => return Err(format!("no kind `{kind}`; one of {}", KINDS.join(", "))),
     };
-    let mut part = build(spec, &wearer)?;
-    output::check(&mut part);
+    let checked = |t: &toml::Table, w: &Wearer| -> Result<Part, String> {
+        let mut p = build(t, w)?;
+        output::check(&mut p);
+        Ok(p)
+    };
+    let mut settled = Value::Null;
+    let part = match (settle, knobs(kind)) {
+        (true, Some((list, now))) => {
+            let before = checked(spec, &wearer)?.issues;
+            let (table, part, moved) = settle::settle(spec, &wearer, &list, now, checked, SETTLE_ROUNDS)?;
+            settled = settle::account(&moved, &before, &part.issues);
+            settled["write"] = toml::to_string(&toml::Table::from_iter([(kind.to_string(), toml::Value::Table(table))])).unwrap_or_default().into();
+            part
+        }
+        (true, None) => {
+            settled = json!({ "unsupported": format!("only hair settles yet; {kind} is built as written") });
+            checked(spec, &wearer)?
+        }
+        _ => checked(spec, &wearer)?,
+    };
 
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let path = |suffix: &str| out.join(format!("{name}{suffix}"));
@@ -281,6 +335,10 @@ pub fn build_text(text: &str, out: &Path) -> Result<Built, String> {
         "model": path(".glb").display().to_string(),
         "sheet": path(".sheet.png").display().to_string(),
     });
+    let mut report = report;
+    if !settled.is_null() {
+        report["settled"] = settled;
+    }
     write(&path(".report.json"), report.to_string().as_bytes())?;
     Ok(Built { report, sheet: path(".sheet.png"), ok })
 }

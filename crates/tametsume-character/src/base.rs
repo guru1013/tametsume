@@ -1127,6 +1127,8 @@ pub fn model(c: &Character, glb: &Glb) -> Result<Model, String> {
             None => {
                 let lit = load(&mut textures, texture("_MainTex").or_else(|| main_texture(glb, prim.material)))?;
                 let shade = load(&mut textures, texture("_ShadeTexture").or_else(|| main_texture(glb, prim.material)))?;
+                // Eyes and brows drawn over a fringe: the material's `extras.over_hair`, metres.
+                let mat_extras_over_hair = glb.json["materials"][prim.material]["extras"]["over_hair"].as_f64().unwrap_or(0.0) as f32;
                 let color = |key: &str, other: Vec4| {
                     let v = vector(key).unwrap_or(other);
                     vec3(linear(v.x), linear(v.y), linear(v.z))
@@ -1176,6 +1178,7 @@ pub fn model(c: &Character, glb: &Glb) -> Result<Model, String> {
                         queue: props["renderQueue"].as_i64().unwrap_or(2000) as i32,
                         toon: Some(toon),
                         glow,
+                        over_hair: mat_extras_over_hair,
                     },
                 });
                 material_slot.insert(prim.material, materials.len() - 1);

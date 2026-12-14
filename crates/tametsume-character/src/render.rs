@@ -205,7 +205,9 @@ impl<'a> Renderer<'a> {
                 let front = area < 0.0;
                 if front || material.double_sided {
                     raster(&corners, width, height, |i, b, w| {
-                        if w <= depth[i] {
+                        // Hair a little in front does not hide a surface drawn over it.
+                        let through = surface.over_hair > 0.0 && pixels[i].part == Some(Part::Hair) && (1.0 / w - 1.0 / depth[i]) * model.scale < surface.over_hair;
+                        if w <= depth[i] && !through {
                             return;
                         }
                         let uv = corners[0].uv * b[0] + corners[1].uv * b[1] + corners[2].uv * b[2];
@@ -296,5 +298,57 @@ impl<'a> Renderer<'a> {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod over_hair_tests {
+    use super::*;
+    use crate::mesh::{Material, Mesh, Surface};
+
+    fn square(z: f32, part: Part, material: usize) -> Primitive {
+        let mut mesh = Mesh::default();
+        for (x, y) in [(-0.2, -0.2), (0.2, -0.2), (0.2, 0.2), (-0.2, 0.2)] {
+            let v = mesh.push(vec3(x, y, z), vec2(0.5, 0.5), 0.0);
+            mesh.normals[v as usize] = Vec3::Z;
+        }
+        mesh.indices.extend([0, 2, 1, 0, 3, 2]);
+        Primitive { part, group: "test", mesh, material }
+    }
+
+    fn colour(rgb: [u8; 3], over_hair: f32) -> (Image, Material) {
+        let material = Material { name: "test", lit: 0, shade: 0, outline_color: [0; 3], outline_width: 0.0, double_sided: true, outline_mask: None, surface: Surface { over_hair, toon: Some((1.0, 1.0)), ..Surface::default() } };
+        (Image::new(2, 2, rgb), material)
+    }
+
+    /// The centre pixel, with the face square at z 0 and the hair square `gap` metres in front.
+    fn seen(over_hair: f32, gap: f32) -> [u8; 3] {
+        let (face_tex, mut face) = colour([255, 0, 0], over_hair);
+        let (hair_tex, mut hair) = colour([0, 0, 255], 0.0);
+        face.lit = 0;
+        face.shade = 0;
+        hair.lit = 1;
+        hair.shade = 1;
+        let model = Model {
+            primitives: vec![square(gap, Part::Hair, 1), square(0.0, Part::Face, 0)],
+            expressions: Vec::new(),
+            materials: vec![face, hair],
+            textures: vec![("face", face_tex), ("hair", hair_tex)],
+            toony: 1.0,
+            shift: 0.0,
+            scale: 1.0,
+        };
+        let view = View { yaw: 0.0, pitch: 0.0, target: Vec3::ZERO, half: 1.0, width: 32, height: 32, light: (0.0, 0.0) };
+        Renderer::new(&model).draw(&view, |_| true, false).image.get(16, 16)
+    }
+
+    #[test]
+    fn eyes_marked_over_hair_show_through_a_fringe_close_in_front_and_not_through_hair_further_off() {
+        let red = |c: [u8; 3]| c[0] > 200 && c[2] < 50;
+        // Not marked: the hair in front hides it.
+        assert!(!red(seen(0.0, 0.03)));
+        // Marked: a fringe 3 cm in front does not hide it, hair 20 cm in front still does.
+        assert!(red(seen(0.05, 0.03)));
+        assert!(!red(seen(0.05, 0.2)));
     }
 }

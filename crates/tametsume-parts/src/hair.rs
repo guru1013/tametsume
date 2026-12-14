@@ -9,7 +9,7 @@ mod mass;
 mod ring;
 pub mod sim;
 mod spring;
-mod spec;
+pub(crate) mod spec;
 mod styles;
 #[cfg(test)]
 mod tests;
@@ -49,7 +49,8 @@ Lengths are head heights below the crown: 0.5 the top of the eyes, 1 the chin.
                   (how much softer the tip joint is than the root joint: the root holds, the end curls)
 [hair.tails]      count 0..2 (2 needs angle >= 40); braid true|false; height 0..1 (nape to
                   top); angle 0..120 (from the back to the sides); length 0.3..3.5 (tie to
-                  tip); volume 0..1; clumps 3..9; curl -1..1; tip; stiffness; drag; swing; inertia; falloff
+                  tip); volume 0..1; taper 0..1 (1 to a point, 0 a brush wide to the end; 0.65);
+                  clumps 3..9; curl -1..1; tip; stiffness; drag; swing; inertia; falloff
 [hair.spikes]     count 0..48; length 0.1..0.8; droop 0..1
 [hair.ahoge]      length 0..0.6 (0 none); curl -1..1
 
@@ -342,6 +343,9 @@ pub fn build(spec: &toml::Table, wearer: &Wearer) -> Result<Part, String> {
         meta["bangs_cover"] = json!(spec.num("bangs.cover"));
     }
     let mut part = Part { pieces, meta, ..Part::default() };
+    if spec.switch("bangs.over_eyes") {
+        part.meta["over_eyes"] = true.into();
+    }
     check::run(&mut part, wearer, spec.whole("triangle_budget"));
     sim::sway_checks(&mut part, wearer);
     if let Some(c) = look::inner_contrast(&part, wearer) {

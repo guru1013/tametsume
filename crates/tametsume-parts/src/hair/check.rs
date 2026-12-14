@@ -16,6 +16,8 @@ pub const EYE_HALF: (f32, f32) = (0.085, 0.065);
 pub const MOUTH: (f32, f32, f32) = (0.17, -0.40, -0.17);
 
 const EYE_LIMIT: f32 = 0.25;
+/// With the eyes drawn over the fringe, the share of an eye that may lie behind it.
+const EYE_OVER_LIMIT: f32 = 0.6;
 const FACE_LIMIT: f32 = 0.08;
 const SCALP_LIMIT: f32 = 0.004;
 const SKIN_METRES: f32 = 0.003;
@@ -666,6 +668,7 @@ pub fn forehead_cover(hem: &[(f32, f32)], target: f32) -> (f32, usize) {
 }
 
 pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
+    let over_eyes = part.meta["over_eyes"].as_bool().unwrap_or(false);
     let head = Head::new(wearer);
     let mesh = Mesh::new(&head, &part.pieces);
     let mut issues = Vec::new();
@@ -685,8 +688,13 @@ pub fn run(part: &mut Part, wearer: &Wearer, budget: usize) {
     }
     let cover = face_cover(&head, &mesh);
     for (side, share) in [("left", cover[0]), ("right", cover[1])] {
-        if share > EYE_LIMIT {
-            fail("error", "eyes_covered", format!("{:.0}% of the {side} eye is hidden from the front: shorten bangs.length (the eyes start 0.5 below the crown), part them, or move bangs.part away", share * 100.0));
+        if over_eyes {
+            // The eyes are drawn over the fringe: only a curtain of hair keeps them from reading.
+            if share > EYE_OVER_LIMIT {
+                fail("warning", "eyes_covered", format!("{:.0}% of the {side} eye lies behind the fringe; drawn over it, the eye still reads only through a curtain of locks: shorten bangs.length or part them", share * 100.0));
+            }
+        } else if share > EYE_LIMIT {
+            fail("error", "eyes_covered", format!("{:.0}% of the {side} eye is hidden from the front: shorten bangs.length (the eyes start 0.5 below the crown), part them, or move bangs.part away, or set bangs.over_eyes with `[eyes] over_hair` in the head so the eyes are drawn over the fringe", share * 100.0));
         }
     }
     if cover[2] > FACE_LIMIT {

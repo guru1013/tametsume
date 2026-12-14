@@ -78,7 +78,7 @@ pub struct Form {
     under: f32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Preset {
     /// Metres, and how many head heights that is.
@@ -185,8 +185,22 @@ pub fn preset_from(text: &str) -> Result<Preset, String> {
     toml::from_str(text).map_err(|e| e.to_string())
 }
 
+/// Presets made while the program runs (`cage::derive`), found by name as the written ones are.
+static MADE: std::sync::Mutex<Vec<(String, &'static Preset)>> = std::sync::Mutex::new(Vec::new());
+
 pub fn preset(name: &str) -> Option<&'static Preset> {
-    presets().iter().find(|p| p.0 == name).map(|p| &p.1)
+    presets().iter().find(|p| p.0 == name).map(|p| &p.1).or_else(|| MADE.lock().ok()?.iter().find(|p| p.0 == name).map(|p| p.1))
+}
+
+/// Keeps `preset` under `name` for the rest of the run; a name already kept is left as it is.
+pub fn register(name: &str, preset: Preset) -> &'static Preset {
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = made.iter().find(|p| p.0 == name) {
+        return p.1;
+    }
+    let kept: &'static Preset = Box::leak(Box::new(preset));
+    made.push((name.to_string(), kept));
+    kept
 }
 
 impl Preset {
