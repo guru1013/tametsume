@@ -13,6 +13,7 @@ pub mod face;
 pub mod face_probe;
 pub mod hand;
 pub mod hold;
+pub mod keys;
 pub mod limits;
 pub mod mcp;
 pub mod measure;

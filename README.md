@@ -101,6 +101,13 @@ skeleton (joints matched by name, each bone's turn found from where the joints a
 60 fps), writes `out/<name>.clip.json` and judges that. Pass `--kind` to judge it as a cut, a
 punch or a kick.
 
+Any finished clip or capture can be written back as a motion file to edit: `tametsume keys
+capture.bvh` (or a `clip.json`) puts a key wherever the body strays more than 2 cm from a
+straight path between keys (`--within cm`, or `--every frames`), so the keys land on the
+extremes an animator would key, each pose spelled out in the fields an author writes. Mark the
+hit, push a pose further, add `tsume`, and compile: the draft keeps the capture's timing and
+weight shifts. Compiled back unedited, hands and feet stay within a few centimetres.
+
 ## The motion file
 
 Positions are `[right, up, forward]` in metres from the character's point of view. A pose lists
