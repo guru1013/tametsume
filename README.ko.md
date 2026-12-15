@@ -60,6 +60,8 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 `out/`에 게임용 `<name>.clip.json`과 검수용 `<name>.sheet.png`를 쓰고, 측정값과 문제를 JSON 한 줄로 출력한다.
 종료 코드 0 정상, 1 무기가 몸을 관통, 2 입력 오류. `--video`는 ffmpeg가 필요하다.
 
+BVH 모션캡처도 같은 방식으로 판정한다: `tametsume capture.bvh`는 관절을 이름으로 맞춰 이 골격에 옮기고(각 뼈의 회전은 관절 위치에서 구하고 60fps로 리샘플), `out/<name>.clip.json`을 쓴 뒤 판정한다. 베기·펀치·킥으로 보려면 `--kind`를 준다.
+
 ## 요점
 
 - 좌표는 캐릭터 기준 `[오른쪽, 위, 앞]`(m). 포즈는 `from`에서 바뀐 것만 적는다.

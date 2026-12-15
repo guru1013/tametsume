@@ -1073,6 +1073,9 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         "name": clip.name,
         "fps": FPS,
         "hits": clip.hits,
+        // What lands each hit (`weapon`, `left_foot`, ...), so a judge of the file times the
+        // blow by the same part the motion did.
+        "strikes": clip.strikes,
         "after": clip.after,
         "cancel": clip.cancel,
         "stops": clip.stops,

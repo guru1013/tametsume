@@ -2,6 +2,7 @@
 
 pub mod advise;
 pub mod anime;
+pub mod bvh;
 pub mod camera;
 pub mod check;
 pub mod compile;
@@ -237,6 +238,9 @@ pub struct Harness {
     pub kind: Option<String>,
     /// A profile file laid over last.
     pub layer: Option<toml::Table>,
+    /// `--set tsume=`: a finished clip judged as if keyed with this tsume (a motion file
+    /// compiles with it already).
+    pub tsume: Option<f32>,
 }
 
 impl Harness {
@@ -251,11 +255,14 @@ impl Harness {
             }
             None => (None, None),
         };
-        Ok(Self { kind: kind.or(base), layer })
+        Ok(Self { kind: kind.or(base), layer, tsume: None })
     }
 
     /// Judge `clip` by this harness: its own `[checks]`, then the layer, over the kind.
     pub fn apply(&self, clip: &mut Clip) -> Result<(), String> {
+        if let Some(t) = self.tsume {
+            clip.tsume = t;
+        }
         if self.kind.is_none() && self.layer.is_none() {
             return Ok(());
         }
@@ -299,10 +306,7 @@ pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: 
         report.issues.extend(advise::advise(&table, skeleton, previous.as_ref(), &clip));
     }
     report.issues.extend(next.as_ref().and_then(|n| check::handover(&clip, n)));
-    report.issues.retain(|i| clip.profile.judges(i.code));
-    for i in &mut report.issues {
-        i.level = clip.profile.level(i.level, i.code);
-    }
+    settle(&clip, &mut report.issues);
     // A fix that works for the warnings one pose change can cure, tried on copies.
     let mut fixes: Vec<repair::Edit> = Vec::new();
     if media {
@@ -412,36 +416,109 @@ pub fn save_report(report: &serde_json::Value, out: &Path) -> Result<std::path::
     Ok(file)
 }
 
-/// Joint-limit report for a `*.clip.json`, whether this tool made it or an exporter did.
-/// A clip holds no body, so `body` says whose arms and trunk its rotations are tried on.
-/// A finished clip.json judged in full, as `tametsume <file>` prints it: joint limits, the
-/// report, for a game's record its own facts, and what the file left the judge to assume.
-/// A record is judged on the skeleton it was taken on unless `body` names another.
-pub fn judge_file(text: &str, body: Option<&skeleton::Skeleton>) -> Result<serde_json::Value, String> {
-    let assumed = measure::assumed(text);
-    let Some(record) = record::of(text)? else {
-        let skeleton = body.cloned().unwrap_or_default();
-        let found = judge(text, &skeleton)?;
-        let clip = measure::import(text, &skeleton, None)?;
-        let report = check::check(&clip, None);
-        return Ok(serde_json::json!({ "joint_limits": found, "report": report, "assumed": assumed }));
-    };
-    let skeleton = match (body, record::skeleton(text)?) {
-        (Some(b), _) => b.clone(),
-        (None, Some(s)) => s,
-        (None, None) => skeleton::Skeleton::default(),
-    };
-    let world = record::in_world(text, &skeleton)?;
-    let named = serde_json::from_str::<serde_json::Value>(&world).map_err(|e| e.to_string())?.get("weapon").is_some();
-    let held = (!named).then(|| spec::Weapon { kind: spec::Kind::Empty, ..Default::default() });
-    let clip = measure::import(&world, &skeleton, held)?;
-    let found = judge(&world, &skeleton)?;
-    let mut report = check::check(&clip, None);
-    let played = record::judge(&record, &clip, &mut report.issues);
-    Ok(serde_json::json!({ "joint_limits": found, "report": report, "record": played, "assumed": assumed }))
+/// The issues as the clip's profile judges them: the checks its kind turns off dropped, the
+/// levels it changes changed. Every path that reports on a clip ends here, so a motion and its
+/// clip.json are judged alike.
+pub fn settle(clip: &Clip, issues: &mut Vec<check::Issue>) {
+    issues.retain(|i| clip.profile.judges(i.code));
+    for i in issues {
+        i.level = clip.profile.level(i.level, i.code);
+    }
 }
 
+/// A finished clip read from disk, as every command reads one.
+pub struct Opened {
+    pub clip: Clip,
+    /// The body its rotations are tried on.
+    pub skeleton: skeleton::Skeleton,
+    /// The file as written, for what it left the judge to assume.
+    pub text: String,
+    /// The clip in this tool's format: a record laid into the world, a BVH file read.
+    pub world: String,
+    pub record: Option<record::Record>,
+}
+
+/// Read a finished clip: a `*.clip.json` (this tool's or an exporter's), a game's record, a
+/// built-in reference (`ual:sword_b`) or motion capture in BVH, which is read onto this
+/// skeleton and written to `out/<name>.clip.json`. A record is put on the skeleton it was taken
+/// on unless `body` names another, and holds nothing unless it says what or `weapon` does.
+/// Judged by `harness` over the clip's own kind.
+pub fn open(path: &str, body: Option<&skeleton::Skeleton>, weapon: Option<spec::Weapon>, harness: &Harness, out: &Path) -> Result<Opened, String> {
+    let fail = |e: String| format!("{path}: {e}");
+    let text = if path.to_ascii_lowercase().ends_with(".bvh") {
+        let raw = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+        let name = Path::new(path).file_stem().map_or("bvh".into(), |s| s.to_string_lossy().to_string());
+        safe_name(&name)?;
+        let clip = bvh::to_clip(&raw, &name, &format!("{name}.bvh, read from BVH")).map_err(fail)?;
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        std::fs::write(out.join(format!("{name}.clip.json")), &clip).map_err(|e| e.to_string())?;
+        clip
+    } else {
+        measure::read(path)?
+    };
+    let record = record::of(&text).map_err(fail)?;
+    let (skeleton, world, weapon) = match &record {
+        Some(_) => {
+            let skeleton = match (body, record::skeleton(&text).map_err(fail)?) {
+                (Some(b), _) => b.clone(),
+                (None, Some(s)) => s,
+                (None, None) => skeleton::Skeleton::default(),
+            };
+            let world = record::in_world(&text, &skeleton).map_err(fail)?;
+            let named = serde_json::from_str::<serde_json::Value>(&world).map_err(|e| e.to_string())?.get("weapon").is_some();
+            let held = weapon.or_else(|| (!named).then(|| spec::Weapon { kind: spec::Kind::Empty, ..Default::default() }));
+            (skeleton, world, held)
+        }
+        None => (body.cloned().unwrap_or_default(), text.clone(), weapon),
+    };
+    let mut clip = measure::import(&world, &skeleton, weapon).map_err(fail)?;
+    harness.apply(&mut clip)?;
+    Ok(Opened { clip, skeleton, text, world, record })
+}
+
+/// A finished clip judged in full, as `tametsume <file>` prints it and the MCP server returns it:
+/// joint limits, the report, for a game's record its own facts and sheets (written to `out`),
+/// and what the file left the judge to assume.
+pub fn judge_path(path: &str, body: Option<&skeleton::Skeleton>, weapon: Option<spec::Weapon>, harness: &Harness, out: &Path) -> Result<(serde_json::Value, Clip), String> {
+    let Opened { clip, skeleton, text, world, record } = open(path, body, weapon, harness, out)?;
+    let found = judge_with(&world, &skeleton, &clip.profile.joints).map_err(|e| format!("{path}: {e}"))?;
+    let mut report = check::check(&clip, None);
+    let mut judged = serde_json::json!({ "clip": path, "joint_limits": found });
+    if let Some(record) = record {
+        let mut played = record::judge(&record, &clip, &mut report.issues);
+        // The strands round their worst moment, tick by tick, from behind and the side.
+        let mut scratch = Vec::new();
+        if let (_, Some(worst)) = strands::judge(&record.strands, record.strand_rest, &mut scratch) {
+            if let Some(picture) = strands::sheet(&record.strands, worst.tick, &worst.why) {
+                std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+                let file = out.join(format!("{}.strands.png", clip.name));
+                picture.save(&file)?;
+                played["strands_sheet"] = serde_json::json!({ "file": file.display().to_string(), "tick": worst.tick, "why": worst.why });
+            }
+        }
+        // The record on one clock: inputs, clips, events, still stretches and speeds.
+        let (picture, mut lanes) = record::timeline(&record, &clip, &clip.name);
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        let file = out.join(format!("{}.timeline.png", clip.name));
+        picture.save(&file)?;
+        lanes["sheet"] = serde_json::json!(file.display().to_string());
+        played["timeline"] = lanes;
+        judged["record"] = played;
+    }
+    settle(&clip, &mut report.issues);
+    judged["report"] = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+    judged["assumed"] = serde_json::json!(measure::assumed(&text));
+    Ok((judged, clip))
+}
+
+/// Joint-limit report for a `*.clip.json`, whether this tool made it or an exporter did.
+/// A clip holds no body, so `body` says whose arms and trunk its rotations are tried on.
 pub fn judge(text: &str, body: &skeleton::Skeleton) -> Result<Vec<limits::Violation>, String> {
+    judge_with(text, body, &Default::default())
+}
+
+/// `judge` with the ranges a kind replaces (its profile's `joints`).
+pub fn judge_with(text: &str, body: &skeleton::Skeleton, ranges: &std::collections::BTreeMap<String, [f32; 2]>) -> Result<Vec<limits::Violation>, String> {
     #[derive(serde::Deserialize)]
     struct External {
         bones: Vec<String>,
@@ -460,7 +537,7 @@ pub fn judge(text: &str, body: &skeleton::Skeleton) -> Result<Vec<limits::Violat
         .iter()
         .map(|f| slot.iter().map(|s| glam::Quat::from_array(f[s.unwrap()]).normalize()).collect())
         .collect();
-    let mut found = limits::scan(frames.iter().map(Vec::as_slice));
+    let mut found = limits::scan_with(frames.iter().map(Vec::as_slice), ranges);
     found.extend(limits::snaps(frames.iter().map(Vec::as_slice)));
     let popped = limits::pops(frames.iter().map(Vec::as_slice));
     found.extend(popped.into_iter().map(|mut v| {

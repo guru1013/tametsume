@@ -2045,7 +2045,7 @@ fn a_clip_file_keeps_the_harness_it_was_judged_by() {
     assert_eq!(back.profile, clip.profile);
     // Judged again as a plain cut, the parry's flat beat is a flat cut, or a trailing edge.
     let mut again = crate::measure::import(&text, &Skeleton::default(), None).unwrap();
-    crate::Harness { kind: Some("katana_cut".into()), layer: None }.apply(&mut again).unwrap();
+    crate::Harness { kind: Some("katana_cut".into()), ..Default::default() }.apply(&mut again).unwrap();
     assert_eq!(again.profile.kind, "katana_cut");
     let flat = |c: &[&str]| c.contains(&"flat_cut") || c.contains(&"edge_trails");
     assert!(flat(&codes(&again)) && !flat(&codes(&back)));
@@ -2988,3 +2988,62 @@ fn fix_writes_the_tested_fix_into_the_file_and_the_warning_goes() {
     assert!(brief.to_string().len() * 2 < last.report.to_string().len());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Every issue code the tool can raise is in the guide, with what to change: the guide is the one
+/// place an agent learns what a code means.
+#[test]
+fn every_issue_code_is_in_the_guide() {
+    let guide = include_str!("../../../AGENTS.md");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut missing = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "rs") || path.file_name().is_some_and(|n| n.to_string_lossy().contains("tests")) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        // `issue("warning", "code"` and `code: "code"`.
+        let mut codes = Vec::new();
+        for level in ["error", "warning", "hint"] {
+            let lead = format!("issue(\"{level}\", \"");
+            codes.extend(text.match_indices(&lead).filter_map(|(at, _)| text[at + lead.len()..].split('"').next().map(String::from)));
+        }
+        codes.extend(text.match_indices("code: \"").filter_map(|(at, _)| text[at + 7..].split('"').next().map(String::from)));
+        for code in codes {
+            let real = !code.is_empty() && code.chars().all(|c| c.is_ascii_lowercase() || c == '_') && code != "test";
+            if real && !guide.contains(&format!("`{code}`")) {
+                missing.push(format!("{code} ({})", path.file_name().unwrap().to_string_lossy()));
+            }
+        }
+    }
+    missing.sort();
+    missing.dedup();
+    assert!(missing.is_empty(), "issue codes the guide does not explain: {missing:?}");
+}
+
+/// A motion and the clip.json it writes are judged alike: the file keeps what the judge needs
+/// (the kind and its profile, which part lands each blow, the frames in the air), and both reach
+/// the verdict through `settle`. Checks the compiler alone can make (an aim, a blade it had to
+/// turn) are left out.
+#[test]
+fn a_clip_json_is_judged_as_its_motion() {
+    let skeleton = Skeleton::default();
+    let compile_only = ["blade_adjusted", "left_hand_adjusted", "missed_target", "aim_strain"];
+    for name in ["anime/attack/back_kick", "anime/study/kick", "anime/study/parry", "anime/air/cartwheel", "anime/study/punch"] {
+        let path = PathBuf::from(format!("{}/../../motions/{name}.toml", env!("CARGO_MANIFEST_DIR")));
+        let loaded = load(&path, &skeleton, &[]).unwrap();
+        let verdict = |clip: &crate::compile::Clip| {
+            let mut issues = check(clip, None).issues;
+            crate::settle(clip, &mut issues);
+            let mut codes: Vec<_> = issues.iter().filter(|i| i.level != "hint" && !compile_only.contains(&i.code)).map(|i| (i.level, i.code)).collect();
+            codes.sort();
+            codes.dedup();
+            codes
+        };
+        let text = crate::compile::export(&loaded.clip, &skeleton).to_string();
+        let read = crate::measure::import(&text, &skeleton, None).unwrap();
+        assert_eq!(read.strikes, loaded.clip.strikes, "{name}: strikes");
+        assert_eq!(verdict(&read), verdict(&loaded.clip), "{name}");
+    }
+}
+

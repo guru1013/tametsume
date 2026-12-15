@@ -186,29 +186,11 @@ fn run() -> Result<bool, String> {
         let d = tametsume::spec::Weapon::default();
         tametsume::spec::Weapon { length: length.unwrap_or(d.length), handle: handle.unwrap_or(d.handle), ..d }
     });
-    let harness = Harness::new(kind, profile.as_deref())?;
+    let mut harness = Harness::new(kind, profile.as_deref())?;
+    harness.tsume = set.iter().find(|(name, _)| name == "tsume").map(|(_, t)| *t);
+    let body = skeleton_given.then_some(&skeleton);
     let read = |path: &str| -> Result<Clip, String> {
-        let text = tametsume::measure::read(path)?;
-        // A game's record: on the skeleton it was taken on, where the game moved it, holding
-        // nothing unless it says what.
-        if tametsume::record::of(&text).map_err(|e| format!("{path}: {e}"))?.is_some() {
-            let body = match tametsume::record::skeleton(&text).map_err(|e| format!("{path}: {e}"))? {
-                Some(s) if !skeleton_given => s,
-                _ => skeleton.clone(),
-            };
-            let text = tametsume::record::in_world(&text, &body).map_err(|e| format!("{path}: {e}"))?;
-            let named = serde_json::from_str::<serde_json::Value>(&text).map_err(|e| e.to_string())?.get("weapon").is_some();
-            let held = weapon.or_else(|| (!named).then(|| tametsume::spec::Weapon { kind: tametsume::spec::Kind::Empty, ..Default::default() }));
-            let mut clip = tametsume::measure::import(&text, &body, held).map_err(|e| format!("{path}: {e}"))?;
-            harness.apply(&mut clip)?;
-            return Ok(clip);
-        }
-        let mut clip = tametsume::measure::import(&text, &skeleton, weapon).map_err(|e| format!("{path}: {e}"))?;
-        harness.apply(&mut clip)?;
-        if let Some((_, t)) = set.iter().find(|(name, _)| name == "tsume") {
-            clip.tsume = *t;
-        }
-        Ok(clip)
+        Ok(tametsume::open(path, body, weapon, &harness, &out)?.clip)
     };
     if dryrun {
         return dry_run(&files, &defects, &skeleton, &harness, &out);
@@ -300,44 +282,10 @@ fn run() -> Result<bool, String> {
     let mut ok = true;
     let mut clips = Vec::new();
     for path in &files {
-        // A finished clip, ours or anyone's: only judge it.
-        if path.ends_with(".json") || path.starts_with("ual:") {
-            let text = tametsume::measure::read(path)?;
-            let record = tametsume::record::of(&text).map_err(|e| format!("{path}: {e}"))?;
-            let Some(record) = record else {
-                let found = tametsume::judge(&text, &skeleton).map_err(|e| format!("{path}: {e}"))?;
-                let report = tametsume::check::check(&read(path)?, None);
-                println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report, "assumed": tametsume::measure::assumed(&text) }));
-                continue;
-            };
-            // A game's record: judged as the game showed it, its own facts beside the report.
-            let clip = read(path)?;
-            let body = match tametsume::record::skeleton(&text).map_err(|e| format!("{path}: {e}"))? {
-                Some(s) if !skeleton_given => s,
-                _ => skeleton.clone(),
-            };
-            let world = tametsume::record::in_world(&text, &body).map_err(|e| format!("{path}: {e}"))?;
-            let found = tametsume::judge(&world, &body).map_err(|e| format!("{path}: {e}"))?;
-            let mut report = tametsume::check::check(&clip, None);
-            let mut played = tametsume::record::judge(&record, &clip, &mut report.issues);
-            // The strands round their worst moment, tick by tick, from behind and the side.
-            let mut scratch = Vec::new();
-            if let (_, Some(worst)) = tametsume::strands::judge(&record.strands, record.strand_rest, &mut scratch) {
-                if let Some(picture) = tametsume::strands::sheet(&record.strands, worst.tick, &worst.why) {
-                    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-                    let file = out.join(format!("{}.strands.png", clip.name));
-                    picture.save(&file)?;
-                    played["strands_sheet"] = serde_json::json!({ "file": file.display().to_string(), "tick": worst.tick, "why": worst.why });
-                }
-            }
-            // The record on one clock: inputs, clips, events, still stretches and speeds.
-            let (picture, mut lanes) = tametsume::record::timeline(&record, &clip, &clip.name);
-            std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-            let file = out.join(format!("{}.timeline.png", clip.name));
-            picture.save(&file)?;
-            lanes["sheet"] = serde_json::json!(file.display().to_string());
-            played["timeline"] = lanes;
-            println!("{}", serde_json::json!({ "clip": path, "joint_limits": found, "report": report, "record": played, "assumed": tametsume::measure::assumed(&text) }));
+        // A finished clip, ours or anyone's, a game's record or motion capture: only judge it.
+        if !path.ends_with(".toml") {
+            let (judged, _) = tametsume::judge_path(path, body, weapon, &harness, &out)?;
+            println!("{judged}");
             continue;
         }
         let (good, clip) = build(path, &out, &skeleton, video, check, brief, fix, &set, &harness)?;

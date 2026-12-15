@@ -340,6 +340,7 @@ The sheet cannot show a face; check it on the character.
 | `xray_gap` | (xray) behind the wall the pass leaves a part undrawn: put its material in the pass, or list it `excluded` if that is meant |
 | `xray_excess` | (xray) behind the wall the pass draws past the silhouette by more than 2% of it: an outline or an effect's own mask spreads it |
 | `xray_probe_failed` | (xray, error) behind the wall the pass draws nothing: it is off or the wall is missing, and the shot judged nothing |
+| `xray_clock` | (xray, hint) the shot's bones and skin are of different ticks, so it is held and not judged: take the shot after both are updated |
 | `effect_stale` | (record) an effect's age stands still for 3 ticks while the game runs: it is drawn frozen. Advance its clock each tick, or send `stop` where the freeze is meant |
 | `eye_open_when_closed` | (face) an expression meant to shut the eyes leaves a patch of white or iris between the lids: move the closing shape with the eye, or close it further |
 | `teeth_leak` | (face) teeth drawn more than 2 px from the mouth: through the lip or on the cheek at that angle |

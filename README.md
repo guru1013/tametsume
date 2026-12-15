@@ -96,6 +96,11 @@ claude mcp add tametsume -- /path/to/target/release/tametsume mcp
 
 Relative paths are read from the directory the client starts the server in.
 
+Motion capture in BVH is judged the same way: `tametsume capture.bvh` reads it onto this
+skeleton (joints matched by name, each bone's turn found from where the joints are, resampled to
+60 fps), writes `out/<name>.clip.json` and judges that. Pass `--kind` to judge it as a cut, a
+punch or a kick.
+
 ## The motion file
 
 Positions are `[right, up, forward]` in metres from the character's point of view. A pose lists
