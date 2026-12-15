@@ -258,7 +258,8 @@ frames. If it reads floaty or mushy, lower it or stiffen a part in `[track]`.
 For keys copied from capture or another clip every frame, where the feel above has little to
 work with, `[feel] cartoon = 1` pushes every change of pose further from the frames alone (the
 cartoon animation filter): a small wind-back before each move and a pass beyond its end that
-settles. The planted feet, each hit and the clip's ends stay as written, and the push backs off
+settles. A pose held still for a few frames and then thrown somewhere creeps back against the throw as
+it is held (溜め), most just before it goes. The planted feet, each hit and the clip's ends stay as written, and the push backs off
 frame by frame where an arm would overreach, the blade be turned, a joint pass its range or the
 handle sink into the trunk. Film it on the character (`tametsume film`) beside `cartoon = 0`.
 

@@ -436,7 +436,15 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
             let mut pushed = plain.clone();
             crate::anime::cartoon(&mut pushed, spec.feel.cartoon, &scale, &hit_frames, cancel, cycle.is_some());
             let tried = solve(skeleton, &pushed, &spec.weapon, arms, &hit_frames, pinned);
-            let bad: Vec<usize> = (0..tried.len()).filter(|&i| worse(&tried[i], &frames[i])).collect();
+            let mut bad: Vec<usize> = (0..tried.len()).filter(|&i| worse(&tried[i], &frames[i])).collect();
+            // A limb that flips for a frame or jumps where the plain frames did not.
+            let jumps = |f: &[Solved]| {
+                let mut v = crate::limits::pops(f.iter().map(|f| &f.rotation[..]));
+                v.extend(crate::limits::snaps(f.iter().map(|f| &f.rotation[..])));
+                v
+            };
+            let had = jumps(&frames);
+            bad.extend(jumps(&tried).into_iter().filter(|v| !had.iter().any(|h| h.joint == v.joint && h.frame.abs_diff(v.frame) <= 2)).map(|v| v.frame));
             let done = bad.is_empty() || scale.iter().all(|&x| x < 0.05);
             if bad.is_empty() {
                 poses = pushed;

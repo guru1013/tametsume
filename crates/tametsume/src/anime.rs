@@ -716,6 +716,7 @@ pub fn cartoon(poses: &mut [crate::pose::Pose], k: f32, scale: &[f32], fixed: &[
             w * scale.get(i).copied().unwrap_or(1.0)
         })
         .collect();
+    hold_creep(poses, k, &weight);
     let original: Vec<crate::pose::Pose> = poses.to_vec();
     let push = |get: &dyn Fn(&crate::pose::Pose) -> glam::Vec3| -> Vec<glam::Vec3> {
         let x: Vec<glam::Vec3> = poses.iter().map(get).collect();
@@ -770,5 +771,68 @@ pub fn cartoon(poses: &mut [crate::pose::Pose], k: f32, scale: &[f32], fixed: &[
         p.left_elbow = left_elbow[i].try_normalize().unwrap_or(p.left_elbow);
         p.blade = blade[i].try_normalize().unwrap_or(p.blade);
         p.left_blade = left_blade[i].try_normalize().unwrap_or(p.left_blade);
+    }
+}
+
+
+/// Under this much travel a frame (metres, the hands and pelvis together, a degree of turn
+/// counted as 5 mm) the body is held still.
+const HOLD_STILL: f32 = 0.004;
+/// The fewest still frames that make a hold, and how far after it a burst must start.
+const HOLD_FRAMES: usize = 6;
+/// The share of the burst's travel a hold creeps back by, per unit of `cartoon`.
+const HOLD_CREEP: f32 = 0.15;
+
+/// Each hold that a burst ends (a pose kept still for frames, then thrown somewhere in a few)
+/// creeps back against the burst as it is held, slow at first and most just before it goes:
+/// the gathering (溜め) that keys copied frame by frame lose. `weight` fades it as the cartoon
+/// filter fades.
+fn hold_creep(poses: &mut [crate::pose::Pose], k: f32, weight: &[f32]) {
+    use crate::pose::Pose;
+    let n = poses.len();
+    let travel = |a: &Pose, b: &Pose| {
+        a.hips.distance(b.hips) + a.right_hand.distance(b.right_hand) + a.left_hand.distance(b.left_hand)
+            + 0.005 * ((a.chest_turn - b.chest_turn).abs().max_element() + (a.hips_turn - b.hips_turn).abs().max_element())
+    };
+    let speed: Vec<f32> = (0..n).map(|i| if i == 0 { 0.0 } else { travel(&poses[i], &poses[i - 1]) }).collect();
+    let mut i = 1;
+    while i < n {
+        if speed[i] >= HOLD_STILL {
+            i += 1;
+            continue;
+        }
+        let start = i - 1;
+        while i < n && speed[i] < HOLD_STILL {
+            i += 1;
+        }
+        let end = i - 1;
+        if end - start + 1 < HOLD_FRAMES || i >= n {
+            continue;
+        }
+        // The burst: from the hold's last frame until the body is still again or 12 frames on.
+        let mut stop = i;
+        while stop + 1 < n && stop < i + 12 && speed[stop + 1] >= HOLD_STILL {
+            stop += 1;
+        }
+        let (held, thrown) = (poses[end], poses[stop]);
+        if travel(&held, &thrown) < HOLD_STILL * 8.0 {
+            continue;
+        }
+        for j in start..=end {
+            let u = (j - start) as f32 / (end - start) as f32;
+            let a = -HOLD_CREEP * k * u * u * (3.0 - 2.0 * u) * weight[j];
+            let p = &mut poses[j];
+            let back = |now: glam::Vec3, from: glam::Vec3, to: glam::Vec3| now + (to - from) * a;
+            if p.air < 0.5 {
+                p.hips = back(p.hips, held.hips, thrown.hips);
+            }
+            p.hips_turn = back(p.hips_turn, held.hips_turn, thrown.hips_turn);
+            p.chest_turn = back(p.chest_turn, held.chest_turn, thrown.chest_turn);
+            p.waist_turn = back(p.waist_turn, held.waist_turn, thrown.waist_turn);
+            p.head_turn = back(p.head_turn, held.head_turn, thrown.head_turn);
+            p.right_hand = back(p.right_hand, held.right_hand, thrown.right_hand);
+            p.left_hand = back(p.left_hand, held.left_hand, thrown.left_hand);
+            p.blade = back(p.blade, held.blade, thrown.blade).try_normalize().unwrap_or(p.blade);
+        }
     }
 }
