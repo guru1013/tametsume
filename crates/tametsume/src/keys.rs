@@ -80,6 +80,34 @@ fn waist(f: &Solved, skeleton: &crate::skeleton::Skeleton, hips: Vec3, chest: Ve
     best
 }
 
+/// The weapon a frame holds, as `[weapon]` writes it: kind, grip to tip, grip to butt.
+fn weapon(f: &Solved) -> Option<(&'static str, f32, f32)> {
+    use crate::spec::Kind;
+    let kind = match f.kind {
+        Kind::Empty => return None,
+        Kind::Sword => "sword",
+        Kind::Dual => "dual",
+        Kind::Hammer => "hammer",
+        Kind::Staff => "staff",
+        Kind::Pistol => "pistol",
+    };
+    Some((kind, f.grip.distance(f.tip), f.grip.distance(f.pommel)))
+}
+
+/// How a frame holds its weapon: where the blade points, its angle off the forearm (`grip`),
+/// and whether the left hand is on the haft.
+fn held_pose(f: &Solved) -> String {
+    let blade = (f.tip - f.grip).normalize_or(Vec3::NEG_Z);
+    let forearm = (f.position[Bone::RHand as usize] - f.position[Bone::RLowerArm as usize]).normalize_or(blade);
+    let grip = forearm.angle_between(blade).to_degrees().clamp(30.0, 150.0);
+    // The left hand holds when its wrist sits on the haft, between the butt and the tip.
+    let (a, b) = (f.pommel, f.tip);
+    let wrist = f.position[Bone::LHand as usize];
+    let along = (wrist - a).dot(b - a) / (b - a).length_squared().max(1e-6);
+    let on = a.lerp(b, along.clamp(0.0, 1.0)).distance(wrist) < 0.1;
+    format!("two_handed = {on}\nblade = {}\ngrip = {grip:.0}\n", round(file(blade), 3))
+}
+
 /// One pose's fields, from a solved frame.
 fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4]>) -> (String, [Vec3; 4]) {
     use Bone::*;
@@ -115,6 +143,13 @@ fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4
         let (z, y, _) = (rot(UpperChest).inverse() * rot(girdle)).to_euler(EulerRot::ZYX);
         let _ = writeln!(s, "{side}_shrug = [{:.1}, {:.1}]", z.to_degrees() * outward, y.to_degrees() * outward);
         let _ = writeln!(s, "{side}_hand = {}", round(file(wrist - ground), 3));
+        // The wrist of a hand that holds nothing, as `solve` builds it back: the forearm as the
+        // hand sees it. Ignored while the hand holds a weapon.
+        let along = if side == "right" { Vec3::X } else { Vec3::NEG_X };
+        let from = rot(hand).inverse() * (rot(low) * along);
+        let bend = from.y.atan2(from.x * along.x).to_degrees();
+        let sideways = (-from.z).clamp(-1.0, 1.0).asin().to_degrees();
+        let _ = writeln!(s, "{side}_wrist = [{bend:.0}, {sideways:.0}]");
         let _ = writeln!(s, "{side}_elbow = {}", round(file(elbow), 2));
     }
     for (s_i, (side, [up, low, foot])) in [("left", [LUpperLeg, LLowerLeg, LFoot]), ("right", [RUpperLeg, RLowerLeg, RFoot])].into_iter().enumerate() {
@@ -307,14 +342,28 @@ pub fn write(clip: &Clip, spacing: Spacing, kind: &str, draft: &Draft) -> Result
     }
     let _ = writeln!(s, "name = \"{}\"", clip.name);
     let _ = writeln!(s, "kind = \"{kind}\"\n");
-    let _ = writeln!(s, "[weapon]\nkind = \"empty\"\n");
+    // Pose positions are in the clip's own body: say how tall its pelvis stands, so a body of
+    // another size is fitted as the tool fits any motion written for one.
+    let _ = writeln!(s, "authored_hips = {:.4}", clip.skeleton.rest[Bone::Hips as usize].y);
+    let held = weapon(&frames[0]);
+    match held {
+        Some((kind, length, handle)) => {
+            let [tilt, lean, gap] = clip.mount;
+            let reversed = if frames[0].reversed { "\nreversed = true" } else { "" };
+            let _ = writeln!(s, "\n[weapon]\nkind = \"{kind}\"\nlength = {length:.3}\nhandle = {handle:.3}\ntilt = {tilt}\nlean = {lean}\ngap = {gap}{reversed}\n");
+        }
+        None => {
+            let _ = writeln!(s, "\n[weapon]\nkind = \"empty\"\n");
+        }
+    }
     let tsume = if found.is_empty() { "" } else { "tsume = 1\n" };
     let _ = writeln!(s, "[feel]\nleads = false\ndrift = 0\nbreath = 0\nfollow_decay = 0\nstep_lift = 0\n{tsume}");
     let mut prev = None;
     for (k, &i) in at.iter().enumerate() {
         let (text, turns) = pose(&frames[i], &clip.skeleton, prev.as_ref());
         prev = Some(turns);
-        let _ = writeln!(s, "[poses.k{k:03}]\ntwo_handed = false\n{text}");
+        let grip = if held.is_some() { held_pose(&frames[i]) } else { "two_handed = false\n".to_string() };
+        let _ = writeln!(s, "[poses.k{k:03}]\n{grip}{text}");
     }
     let mut shift = 0.0;
     for (k, &i) in at.iter().enumerate() {

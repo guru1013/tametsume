@@ -256,8 +256,10 @@ mod tests {
         let wrong = crate::measure::import(&file.to_string(), &Skeleton::default(), None).unwrap();
         let found = crate::check::check(&wrong, None).issues.into_iter().find(|i| i.code == "grip_inverted").expect("not caught");
         assert!(found.message.contains("little-finger side"), "{}", found.message);
-        // A clip whose butt continues the forearm out past the knuckles.
+        // A clip whose butt continues the forearm out past the knuckles. Said by `check` alone:
+        // a file that gives `grip` has its blade carried by the hand.
         let mut file = crate::compile::export(&carry, &carry.skeleton);
+        file.as_object_mut().unwrap().remove("grip");
         let check = file["check"].as_array_mut().unwrap();
         for (row, f) in check.iter_mut().zip(&carry.frames) {
             let forearm = (f.position[Bone::RHand as usize] - f.position[Bone::RLowerArm as usize]).normalize();

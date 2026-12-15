@@ -20,6 +20,15 @@ pub struct Held {
     /// Held reversed: the blade leaves the fist on the little-finger side.
     #[serde(default)]
     pub reversed: bool,
+    /// How it was mounted in the hand; older files leave these out.
+    pub tilt: Option<f32>,
+    pub lean: Option<f32>,
+    pub gap: Option<f32>,
+}
+
+#[derive(Deserialize)]
+struct Mount {
+    point: [f32; 3],
 }
 
 #[derive(Deserialize)]
@@ -55,10 +64,14 @@ struct External {
     #[serde(default)]
     braces: Vec<(usize, [Option<f32>; 3])>,
     weapon: Option<Held>,
+    /// The way the point leaves the right hand, in the hand's own frame: an older file says the
+    /// mount only by this.
+    grip: Option<Mount>,
     kind: Option<String>,
     #[serde(default)]
     checks: toml::Table,
-    profile: Option<crate::profile::Profile>,
+    /// Kept as written: a profile from an older build lacks fields added since.
+    profile: Option<serde_json::Value>,
 }
 
 /// What a clip.json leaves out that the judge then assumes: a wind-up before the hits, a body
@@ -70,6 +83,11 @@ pub fn assumed(text: &str) -> Vec<&'static str> {
         .filter(|(k, _)| v.get(*k).is_none())
         .map(|(_, what)| what)
         .chain((v.get("strikes").is_none() && v["hits"].as_array().is_some_and(|h| !h.is_empty())).then_some("the weapon lands every hit"))
+        .chain(
+            v.get("profile")
+                .is_some_and(|p| serde_json::from_value::<crate::profile::Profile>(p.clone()).is_err())
+                .then_some("the limits of its kind as this build sets them (its own profile is from an older build)"),
+        )
         .collect()
 }
 
@@ -112,7 +130,26 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         return Err("the clip does not drive all the body bones".into());
     }
     let weapon = weapon.unwrap_or_else(|| match ext.weapon {
-        Some(h) => Weapon { kind: h.kind, length: h.length, handle: h.handle, reversed: h.reversed, ..Weapon::default() },
+        Some(h) => {
+            let d = Weapon::default();
+            // A file that does not give the mount says it by where the point leaves the hand,
+            // which this tool's grip puts at (sin lean, -sin tilt cos lean, -cos tilt cos lean).
+            let pointed = ext.grip.as_ref().filter(|_| !h.reversed && h.kind != Kind::Pistol).map(|g| {
+                let p = Vec3::from(g.point).normalize_or(Vec3::NEG_Z);
+                let lean = p.x.clamp(-1.0, 1.0).asin();
+                [(-p.y / lean.cos().max(1e-3)).clamp(-1.0, 1.0).asin().to_degrees(), lean.to_degrees()]
+            });
+            Weapon {
+                kind: h.kind,
+                length: h.length,
+                handle: h.handle,
+                reversed: h.reversed,
+                tilt: h.tilt.or(pointed.map(|p| p[0])).unwrap_or(d.tilt),
+                lean: h.lean.or(pointed.map(|p| p[1])).unwrap_or(d.lean),
+                gap: h.gap.unwrap_or(d.gap),
+                ..d
+            }
+        }
         None => Weapon::default(),
     });
     let empty = weapon.kind == Kind::Empty;
@@ -137,8 +174,12 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         }
         let hand = rotation[Bone::RHand as usize];
         let wrist = position[Bone::RHand as usize];
-        let blade = match ext.check.get(i) {
-            Some(c) if !empty => Vec3::new(c[3], c[4], c[5]).normalize_or(hand * Vec3::X),
+        // Where the file says how the weapon sits in the hand, the hand carries it: the blade is
+        // what the game draws on that hand, whatever `check` says. This tool writes the two
+        // alike; an exporter that writes `check` once and leaves it does not.
+        let blade = match (ext.grip.as_ref(), ext.check.get(i)) {
+            (Some(g), _) if !empty => (hand * Vec3::from(g.point)).normalize_or(hand * Vec3::X),
+            (None, Some(c)) if !empty => Vec3::new(c[3], c[4], c[5]).normalize_or(hand * Vec3::X),
             _ => hand * Vec3::X,
         };
         let grip = wrist + hand * palm(skeleton, 1);
@@ -239,6 +280,7 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         fires: None,
         floats: None,
         weapon_mass: crate::physics::weapon_mass(&weapon),
+        mount: [weapon.tilt, weapon.lean, weapon.gap],
         tsume: ext.tsume,
         floating: ext.floating,
         tuck_ok: Vec::new(),
@@ -247,7 +289,9 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         planes: Vec::new(),
         braces: ext.braces,
         // A clip this tool wrote says what it was judged by; any other is a sword cut.
-        profile: match ext.profile {
+        // A profile written by an older build, missing what was added since, is resolved again
+        // from the clip's kind and checks, as one with none is.
+        profile: match ext.profile.and_then(|v| serde_json::from_value::<crate::profile::Profile>(v).ok()) {
             Some(profile) => profile,
             None => crate::profile::resolve(ext.kind.as_deref().unwrap_or("katana_cut"), std::slice::from_ref(&ext.checks))?,
         },
