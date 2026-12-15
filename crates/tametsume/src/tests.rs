@@ -3180,3 +3180,43 @@ fn cartoon_pushes_the_motion_further_and_backs_off_where_the_body_cannot_follow(
     let (before, after) = (warned(&plain), warned(&pushed));
     assert!(after.is_subset(&before), "new warnings {:?}", after.difference(&before).collect::<Vec<_>>());
 }
+
+/// A pose held still and then thrown somewhere creeps back against the throw as it is held
+/// under `cartoon`, most just before it goes (溜め), while the plain hold stands still.
+#[test]
+fn cartoon_gathers_a_held_pose_back_against_the_burst_that_ends_it() {
+    let motion = r#"
+name = "held"
+kind = "katana_cut"
+[poses.guard]
+right_hand = [0.25, 1.1, 0.25]
+blade = "up"
+[poses.thrust]
+right_hand = [0.2, 0.95, 0.6]
+blade = "forward"
+[[keys]]
+t = 0.0
+pose = "guard"
+[[keys]]
+t = 0.4
+pose = "guard"
+[[keys]]
+t = 0.45
+pose = "thrust"
+hit = true
+[[keys]]
+t = 0.75
+pose = "thrust"
+"#;
+    let dir = std::env::temp_dir().join(format!("tametsume-held-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("held.toml");
+    std::fs::write(&file, motion).unwrap();
+    let hand = crate::skeleton::Bone::RHand as usize;
+    let forward = |c: f32, f: usize| -load(&file, &Skeleton::default(), &set("cartoon", c)).unwrap().clip.frames[f].position[hand].z;
+    let (plain, gathered) = ((forward(0.0, 8), forward(0.0, 22)), (forward(1.0, 8), forward(1.0, 22)));
+    let _ = std::fs::remove_dir_all(&dir);
+    // Early in the hold the two barely differ; just before the thrust the hand is drawn back.
+    assert!((gathered.0 - plain.0).abs() < 0.02, "early in the hold {gathered:?} against {plain:?}");
+    assert!(gathered.1 < plain.1 - 0.02, "the hold does not draw the hand back before the thrust: {gathered:?} against {plain:?}");
+}
