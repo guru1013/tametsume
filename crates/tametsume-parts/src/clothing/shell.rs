@@ -283,15 +283,32 @@ fn net_once(f: &Field, axes: &[Vec<f32>; 3]) -> Mesh {
 /// corners on the kept side, but a middle that is not. Neighbours are split to match, so no
 /// crack opens.
 fn refine(mesh: &Mesh, f: &dyn Fn(Vec3) -> f32) -> Mesh {
+    split(mesh, 3, &|p| (p[0] + p[1]) / 2.0, &|t, out| {
+        let p = [t[0], t[1], t[2]].map(|i| out.positions[i as usize]);
+        let size = (p[1] - p[0]).length().max((p[2] - p[1]).length()).max((p[0] - p[2]).length());
+        let inside = [(p[0] + p[1] + p[2]) / 3.0, (p[0] + p[1]) / 2.0, (p[1] + p[2]) / 2.0, (p[2] + p[0]) / 2.0];
+        let hit = size > 0.004 && p.iter().all(|&q| f(q) >= 0.0) && inside.iter().any(|&q| f(q) < 0.0);
+        [hit; 3]
+    })
+}
+
+/// Split every edge longer than `longest`, the new corner put on the surface of `f`: a walked-out
+/// corner can stretch an edge across a curve, and anything cut along it then falls off the surface.
+pub fn split_long(mesh: &Mesh, longest: f32, f: &dyn Fn(Vec3) -> f32) -> Mesh {
+    split(mesh, 4, &|p| project(f, (p[0] + p[1]) / 2.0, 0.0), &|t, out| {
+        std::array::from_fn(|k| out.positions[t[k] as usize].distance(out.positions[t[(k + 1) % 3] as usize]) > longest)
+    })
+}
+
+/// Split the marked edges of each triangle at the point `mid` gives, matched across neighbours.
+fn split(mesh: &Mesh, rounds: usize, middle: &dyn Fn([Vec3; 2]) -> Vec3, mark: &dyn Fn(&[u32], &Mesh) -> [bool; 3]) -> Mesh {
     let mut out = mesh.clone();
-    for _ in 0..3 {
+    for _ in 0..rounds {
         let mut marked: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
         for t in out.indices.chunks(3) {
-            let p = [t[0], t[1], t[2]].map(|i| out.positions[i as usize]);
-            let size = (p[1] - p[0]).length().max((p[2] - p[1]).length()).max((p[0] - p[2]).length());
-            let inside = [(p[0] + p[1] + p[2]) / 3.0, (p[0] + p[1]) / 2.0, (p[1] + p[2]) / 2.0, (p[2] + p[0]) / 2.0];
-            if size > 0.004 && p.iter().all(|&q| f(q) >= 0.0) && inside.iter().any(|&q| f(q) < 0.0) {
-                for k in 0..3 {
+            let m = mark(t, &out);
+            for k in 0..3 {
+                if m[k] {
                     let (a, b) = (t[k], t[(k + 1) % 3]);
                     marked.insert((a.min(b), a.max(b)));
                 }
@@ -310,7 +327,7 @@ fn refine(mesh: &Mesh, f: &dyn Fn(Vec3) -> f32) -> Mesh {
                 *mids.entry((a.min(b), a.max(b))).or_insert_with(|| {
                     let (pa, pb) = (next.positions[a as usize], next.positions[b as usize]);
                     let n = (next.normals[a as usize] + next.normals[b as usize]).normalize_or(Vec3::Y);
-                    next.vertex((pa + pb) / 2.0, n)
+                    next.vertex(middle([pa, pb]), n)
                 })
             };
             match flags {

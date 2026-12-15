@@ -653,6 +653,11 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
                         let r = probe(&over, q, nq, 0.03, 0.15);
                         if r.above.is_none() {
                             if let Some((d, _)) = r.below {
+                                // At rest, the outer cloth past the body (the trousers beside a gloved
+                                // hand, reached through the hand) is not what this cloth comes out of.
+                                if m.is_none() && (1..4).any(|k| { let v = q - nq * d * k as f32 / 4.0; outfit.form.body(v).min(outfit.form.arm(v)) < 0.0 }) {
+                                    continue;
+                                }
                                 count += 1;
                                 deep = deep.max(d);
                             }
@@ -1280,7 +1285,7 @@ fn band_sector(outfit: &Outfit, g: usize, y: f32, drape: bool, sector: Option<us
 /// Open and unusual edges of a garment's cloth, welded by position.
 pub fn open_edges(outfit: &Outfit, g: usize) -> (usize, usize, usize, Option<Vec3>) {
     let sheets: Vec<&Sheet> = outfit.sheets.iter().filter(|s| s.garment == g && s.role == Role::Cloth).collect();
-    let mut edges: HashMap<(u32, u32), Vec<(usize, Vec3, Vec3, Vec3)>> = HashMap::new();
+    let mut edges: HashMap<(u32, u32), Vec<(usize, Vec3, Vec3, [Vec3; 2])>> = HashMap::new();
     let mut stray = 0;
     let every: Vec<Vec3> = sheets.iter().flat_map(|s| s.mesh.positions.iter().copied()).collect();
     let joined = super::shell::weld_map(&every, super::garments::WELD);
@@ -1295,7 +1300,7 @@ pub fn open_edges(outfit: &Outfit, g: usize) -> (usize, usize, usize, Option<Vec
             for k in 0..3 {
                 let (a, b) = (w[k], w[(k + 1) % 3]);
                 let (pa, pb) = (s.mesh.positions[t[k] as usize], s.mesh.positions[t[(k + 1) % 3] as usize]);
-                edges.entry((a.min(b), a.max(b))).or_default().push((si, (pa + pb) / 2.0, s.mesh.normals[t[k] as usize], (s.pattern[t[k] as usize] + s.pattern[t[(k + 1) % 3] as usize]) / 2.0));
+                edges.entry((a.min(b), a.max(b))).or_default().push((si, (pa + pb) / 2.0, s.mesh.normals[t[k] as usize], [s.pattern[t[k] as usize], s.pattern[t[(k + 1) % 3] as usize]]));
             }
         }
         offset += s.mesh.positions.len();
@@ -1311,8 +1316,10 @@ pub fn open_edges(outfit: &Outfit, g: usize) -> (usize, usize, usize, Option<Vec
         if list.len() != 1 {
             continue;
         }
-        let (si, mid, n, cut) = list[0];
-        if sheets[si].openings.iter().any(|f| f(cut).abs() < 0.005) {
+        let (si, mid, n, ends) = list[0];
+        // An edge whose two ends lie on an opening is its edge, however the opening curves
+        // between them (over the top of a shoulder a straight edge cuts the corner).
+        if sheets[si].openings.iter().any(|f| f((ends[0] + ends[1]) / 2.0).abs() < 0.005 || ends.iter().all(|&e| f(e).abs() < 0.001)) {
             continue;
         }
         // Buried in the same garment: a join that is meant to be hidden.

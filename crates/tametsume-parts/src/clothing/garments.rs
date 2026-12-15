@@ -853,7 +853,10 @@ impl Tailor<'_> {
                 Arc::new(move |p| form.arm(p) - off)
             }, &self.layers, true);
             let armpit = form.arm_line[0].y - 0.085;
-            cuts.push(Arc::new(move |p| (room(p) - 0.003).max((armpit - p.y) * 0.5)));
+            // Wider than the cloth's own offset: on a cage the trunk ends in a thin ridge over
+            // the top of the shoulder, and cloth on that ridge sags into the trunk between corners.
+            let wide = 0.006;
+            cuts.push(Arc::new(move |p| (room(p) - wide).max((armpit - p.y) * 0.5)));
         }
         let top = waist.unwrap_or(form.neck.y + 0.03);
         let (low, high) = self.bounds_body(hem - 0.03, top + 0.03);
@@ -863,7 +866,9 @@ impl Tailor<'_> {
             // grid cell over the step leaves corners in the body. Each is walked out onto the cloth.
             let form = self.form.clone();
             for p in mesh.positions.iter_mut().filter(|p| form.body(**p) < -0.001) {
-                *p = project(&*field, *p, 0.0);
+                for _ in 0..5 {
+                    *p = project(&*field, *p, 0.0);
+                }
             }
         }
         for f in &cuts {
@@ -879,6 +884,12 @@ impl Tailor<'_> {
                 let d = form.body(*p);
                 if d < -0.001 && d > -0.009 {
                     *p += gradient(&|v| form.body(v), *p).normalize_or(Vec3::ZERO) * (0.0015 - d);
+                    // Lifted past a cut (over the top of the shoulder), it is put back on that cut.
+                    for c in &cuts {
+                        if c(*p) < 0.0 {
+                            *p = project(&**c, *p, 0.0);
+                        }
+                    }
                 }
             }
         }
