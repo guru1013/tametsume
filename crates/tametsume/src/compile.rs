@@ -325,6 +325,9 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
     if !(0.0..=1.0).contains(&spec.feel.arc) {
         return Err(format!("`arc` = {} is outside 0..1", spec.feel.arc));
     }
+    if !(0.0..=1.5).contains(&spec.feel.cartoon) {
+        return Err(format!("`cartoon` = {} is outside 0..1.5", spec.feel.cartoon));
+    }
     if !(0.0..=0.3).contains(&spec.feel.squash) {
         return Err(format!("`squash` = {} is outside 0..0.3", spec.feel.squash));
     }
@@ -403,10 +406,57 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
     let hits: Vec<f32> = keys.iter().filter(|k| k.hit && within(k.t)).map(|k| k.t - start).collect();
     let hit_frames: Vec<usize> =
         keys.iter().filter(|k| k.hit && k.t >= from).map(|k| ((k.t - from) * FPS as f32).round() as usize).collect();
-    let mut frames: Vec<Solved> = {
-        let pinned = spec.cancel.map(|c| (c * FPS as f32).round() as usize);
-        solve(skeleton, &poses, &spec.weapon, arms, &hit_frames, pinned)
-    };
+    let pinned = spec.cancel.map(|c| (c * FPS as f32).round() as usize);
+    let mut frames: Vec<Solved> = solve(skeleton, &poses, &spec.weapon, arms, &hit_frames, pinned);
+    if spec.feel.cartoon > 0.0 && spec.feel.step_fps <= 0.0 {
+        // Pushed as far as the body follows: where a pushed frame reaches further than an arm or
+        // leg goes, holds the blade off, or turns a joint past its range where the plain frame
+        // did not, the push is halved around it and the frames solved again.
+        let ranges = crate::profile::resolve(spec.kind.as_deref().unwrap_or("default"), std::slice::from_ref(&spec.checks))?.joints;
+        let cancel = spec.cancel.map(|c| ((c - from) * FPS as f32).round() as usize);
+        let plain = poses.clone();
+        let mut scale = vec![1.0f32; poses.len()];
+        // How deep the handle's end lies in the trunk, as `handle_in_body` measures it.
+        let trunk = skeleton.volumes.map_or(0.115, |v| v.trunk);
+        let butt = |f: &Solved| -> f32 {
+            if f.grip.distance(f.pommel) <= 0.08 {
+                return 0.0;
+            }
+            let (hips, chest) = (f.position[Bone::Hips as usize], f.position[Bone::UpperChest as usize]);
+            trunk + 0.012 - crate::check::segment_distance(f.pommel, f.grip.lerp(f.pommel, 0.6), hips, chest)
+        };
+        let worse = |a: &Solved, b: &Solved| -> bool {
+            let before = crate::limits::out_of_range(&b.rotation, &ranges);
+            (butt(a) > 0.02 && butt(a) > butt(b) + 0.01)
+                || (0..4).any(|l| a.overreach[l] > b.overreach[l] + 0.02)
+                || a.blade_off > b.blade_off + 8.0
+                || crate::limits::out_of_range(&a.rotation, &ranges).into_iter().any(|(j, over)| !before.iter().any(|(k, was)| *k == j && over <= was + 2.0))
+        };
+        for _ in 0..5 {
+            let mut pushed = plain.clone();
+            crate::anime::cartoon(&mut pushed, spec.feel.cartoon, &scale, &hit_frames, cancel, cycle.is_some());
+            let tried = solve(skeleton, &pushed, &spec.weapon, arms, &hit_frames, pinned);
+            let bad: Vec<usize> = (0..tried.len()).filter(|&i| worse(&tried[i], &frames[i])).collect();
+            let done = bad.is_empty() || scale.iter().all(|&x| x < 0.05);
+            if bad.is_empty() {
+                poses = pushed;
+                frames = tried;
+                break;
+            }
+            let mut lowered = vec![false; scale.len()];
+            for &i in &bad {
+                for j in i.saturating_sub(3)..(i + 4).min(scale.len()) {
+                    if !lowered[j] {
+                        scale[j] *= 0.5;
+                        lowered[j] = true;
+                    }
+                }
+            }
+            if done {
+                break;
+            }
+        }
+    }
     crate::solve::hands_on_floor(&mut frames, &poses, &spec.weapon);
     crate::solve::feet_on_floor(&mut frames, &poses);
     let profile = crate::profile::resolve(spec.kind.as_deref().unwrap_or("default"), std::slice::from_ref(&spec.checks))?;

@@ -669,3 +669,106 @@ fn arc_frame(original: &crate::solve::Solved, extra: f32, ranges: &std::collecti
     f.pommel = original.pommel;
     Some(f)
 }
+
+
+/// Frames of the Gaussian the cartoon filter smooths the pose's acceleration over: about the
+/// time a key-to-key move takes in anime action, so the wind-back and overshoot span a move.
+const CARTOON_SIGMA: f32 = 4.0;
+/// Frames over which the filter fades in from the cancel and each end of the clip, and out
+/// after a hit; before a hit, where the blade is aimed and races in, the longer fade.
+const CARTOON_FADE: f32 = 4.0;
+const CARTOON_FADE_INTO_HIT: f32 = 7.0;
+/// How far past the clip's own extremes a pushed turn may go, degrees; a hand may not go
+/// further from the pelvis than it ever is in the clip.
+const CARTOON_MARGIN: f32 = 10.0;
+
+/// The cartoon animation filter (Wang, Drucker, Agrawala, Cohen, SIGGRAPH 2006): each value is
+/// pushed against its own smoothed acceleration, `x - k·σ²·(G * x'')`. A move that starts winds
+/// back a little first and one that stops runs past and settles: anticipation and
+/// follow-through from the frames alone. The trunk, head, hands, elbows and blade are pushed;
+/// spins, flips, the feet and the knees are not, so planted feet stay planted. At each frame in
+/// `fixed` (the hits), the cancel and the ends of a clip that is not a loop it fades to nothing;
+/// `scale` lowers it frame by frame where the body cannot follow.
+pub fn cartoon(poses: &mut [crate::pose::Pose], k: f32, scale: &[f32], fixed: &[usize], cancel: Option<usize>, looped: bool) {
+    let n = poses.len();
+    if n < 5 || k <= 0.0 {
+        return;
+    }
+    let radius = (CARTOON_SIGMA * 3.0).ceil() as i32;
+    let kernel: Vec<f32> = (-radius..=radius).map(|i| (-(i * i) as f32 / (2.0 * CARTOON_SIGMA * CARTOON_SIGMA)).exp()).collect();
+    let total: f32 = kernel.iter().sum();
+    let at = |i: i32| -> usize { if looped { i.rem_euclid(n as i32) as usize } else { i.clamp(0, n as i32 - 1) as usize } };
+    let mut anchors: Vec<usize> = cancel.into_iter().filter(|&c| c < n).collect();
+    if !looped {
+        anchors.extend([0, n - 1]);
+    }
+    let smooth = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    let weight: Vec<f32> = (0..n)
+        .map(|i| {
+            let mut w = anchors.iter().map(|&a| smooth((i as f32 - a as f32).abs() / CARTOON_FADE)).fold(1.0, f32::min);
+            for &h in fixed.iter().filter(|&&f| f < n) {
+                let d = i as f32 - h as f32;
+                w = w.min(smooth(if d < 0.0 { -d / CARTOON_FADE_INTO_HIT } else { d / CARTOON_FADE }));
+            }
+            w * scale.get(i).copied().unwrap_or(1.0)
+        })
+        .collect();
+    let original: Vec<crate::pose::Pose> = poses.to_vec();
+    let push = |get: &dyn Fn(&crate::pose::Pose) -> glam::Vec3| -> Vec<glam::Vec3> {
+        let x: Vec<glam::Vec3> = poses.iter().map(get).collect();
+        let accel: Vec<glam::Vec3> = (0..n as i32).map(|i| x[at(i + 1)] - 2.0 * x[at(i)] + x[at(i - 1)]).collect();
+        (0..n as i32)
+            .map(|i| {
+                let smooth: glam::Vec3 = (-radius..=radius).map(|j| accel[at(i + j)] * kernel[(j + radius) as usize]).sum::<glam::Vec3>() / total;
+                x[i as usize] - smooth * (k * CARTOON_SIGMA * CARTOON_SIGMA * weight[i as usize])
+            })
+            .collect()
+    };
+    let hips = push(&|p| p.hips);
+    let hips_turn = push(&|p| p.hips_turn);
+    let chest_turn = push(&|p| p.chest_turn);
+    let waist_turn = push(&|p| p.waist_turn);
+    let head_turn = push(&|p| p.head_turn);
+    let right_hand = push(&|p| p.right_hand);
+    let left_hand = push(&|p| p.left_hand);
+    let right_elbow = push(&|p| p.right_elbow);
+    let left_elbow = push(&|p| p.left_elbow);
+    let blade = push(&|p| p.blade);
+    let left_blade = push(&|p| p.left_blade);
+    // Each pushed value kept inside the clip's own range plus the margin: a turn, and a turn
+    // against the part it sits on (the neck, the waist), so a pose already at the edge of what
+    // the body does is not pushed past it.
+    let envelope = |get: &dyn Fn(&crate::pose::Pose) -> glam::Vec3| -> (glam::Vec3, glam::Vec3) {
+        let lo = original.iter().map(get).fold(glam::Vec3::splat(f32::MAX), glam::Vec3::min) - glam::Vec3::splat(CARTOON_MARGIN);
+        let hi = original.iter().map(get).fold(glam::Vec3::splat(f32::MIN), glam::Vec3::max) + glam::Vec3::splat(CARTOON_MARGIN);
+        (lo, hi)
+    };
+    let within = |v: glam::Vec3, (lo, hi): (glam::Vec3, glam::Vec3)| v.clamp(lo, hi);
+    let (e_hips, e_chest, e_waist, e_head) = (envelope(&|p| p.hips_turn), envelope(&|p| p.chest_turn), envelope(&|p| p.waist_turn), envelope(&|p| p.head_turn));
+    let (e_spine, e_neck) = (envelope(&|p| p.chest_turn - p.hips_turn), envelope(&|p| p.head_turn - p.chest_turn));
+    let reach = |get: &dyn Fn(&crate::pose::Pose) -> glam::Vec3| original.iter().map(|p| (get(p) - p.hips).length()).fold(0.0, f32::max);
+    let (r_right, r_left) = (reach(&|p| p.right_hand), reach(&|p| p.left_hand));
+    let held = |hand: glam::Vec3, pelvis: glam::Vec3, most: f32| {
+        let d = hand - pelvis;
+        if d.length() > most { pelvis + d * (most / d.length()) } else { hand }
+    };
+    for (i, p) in poses.iter_mut().enumerate() {
+        // Off the ground the game carries the body: its pelvis stays where it was written.
+        if p.air < 0.5 {
+            p.hips = hips[i];
+        }
+        p.hips_turn = within(hips_turn[i], e_hips);
+        p.chest_turn = within(p.hips_turn + within(within(chest_turn[i], e_chest) - p.hips_turn, e_spine), e_chest);
+        p.waist_turn = within(waist_turn[i], e_waist);
+        p.head_turn = within(p.chest_turn + within(within(head_turn[i], e_head) - p.chest_turn, e_neck), e_head);
+        p.right_hand = held(right_hand[i], p.hips, r_right);
+        p.left_hand = held(left_hand[i], p.hips, r_left);
+        p.right_elbow = right_elbow[i].try_normalize().unwrap_or(p.right_elbow);
+        p.left_elbow = left_elbow[i].try_normalize().unwrap_or(p.left_elbow);
+        p.blade = blade[i].try_normalize().unwrap_or(p.blade);
+        p.left_blade = left_blade[i].try_normalize().unwrap_or(p.left_blade);
+    }
+}

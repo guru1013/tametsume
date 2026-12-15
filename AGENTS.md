@@ -23,6 +23,14 @@ red `OFF` there means the second hand has left the haft; in a two-handed hold th
 both hands on the handle, wrist to wrist along it in cm (`GAP`; about 10 is a fist apart). That cell is seen from the side its `FROM` caption names, which
 can change between columns.
 
+The sheet shows a mannequin. A pose that fills the mannequin's frame can still read small on the
+character, so before calling a motion done, play it on the game's own model:
+`tametsume film my_move.toml --model character.glb` (or a clip.json) renders it with the model's
+materials in Blender (set `TAMETSUME_BLENDER` or pass `--blender`), from three quarters and from the
+game camera, every 3rd frame and each hit, as `out/<name>.film.png`. The model is a `.glb` whose
+bones carry the VRM names (`J_Bip_*`) and are unturned at rest, as a VRoid export is; the sword is
+drawn from the clip's own record of where it points.
+
 ## Before writing anything
 
 Collect these from the target game. Guessing them is the main source of rework.
@@ -246,6 +254,13 @@ For a body that reads as having mass without giving up anime timing, add `[feel]
 on springs, the knees give under each blow and come back up, while the feet, the hands on the
 weapon, every hit and every held pose stay exactly as compiled. Write the poses as before; compare the clip with `track = 0` at the same
 frames. If it reads floaty or mushy, lower it or stiffen a part in `[track]`.
+
+For keys copied from capture or another clip every frame, where the feel above has little to
+work with, `[feel] cartoon = 1` pushes every change of pose further from the frames alone (the
+cartoon animation filter): a small wind-back before each move and a pass beyond its end that
+settles. The planted feet, each hit and the clip's ends stay as written, and the push backs off
+frame by frame where an arm would overreach, the blade be turned, a joint pass its range or the
+handle sink into the trunk. Film it on the character (`tametsume film`) beside `cartoon = 0`.
 
 ## The face
 
