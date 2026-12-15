@@ -3069,3 +3069,16 @@ fn a_clip_written_as_keys_compiles_back_to_itself() {
     }
     assert!(worst < 0.04, "a part strays {:.1} cm from the clip", worst * 100.0);
 }
+
+/// A blow thrown with the free hand is timed and shared on that arm, not on the weapon the
+/// body carries along: the straight punch's left fist runs off the chest, and the hips lead it.
+#[test]
+fn a_free_hand_blow_is_measured_on_its_own_arm() {
+    let skeleton = Skeleton::default();
+    let path = PathBuf::from(format!("{}/../../motions/anime/study/punch.toml", env!("CARGO_MANIFEST_DIR")));
+    let clip = load(&path, &skeleton, &[]).unwrap().clip;
+    let chain = crate::check::chain(&clip);
+    let c = &chain[0];
+    assert!(c.trunk_share > 0.1 && c.trunk_share < 1.0, "trunk share {}", c.trunk_share);
+    assert!(c.peak_ms[0] < c.peak_ms[2], "hips {} before the arm {}", c.peak_ms[0], c.peak_ms[2]);
+}

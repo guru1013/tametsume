@@ -655,18 +655,18 @@ pub fn chain(clip: &Clip) -> Vec<Chain> {
 
 /// The share of the striking hand's travel from frame `a` to `b` that the chest carries, as
 /// `Chain::trunk_share` measures it, frame by frame.
-fn carried_share(frames: &[Solved], a: usize, b: usize) -> f32 {
+fn carried_share(frames: &[Solved], a: usize, b: usize, hand: impl Fn(&Solved) -> Vec3) -> f32 {
     use Bone::*;
     let shares: Vec<f32> = (a.max(1)..=b)
         .filter_map(|i| {
             let (a, b) = (&frames[i - 1], &frames[i]);
-            let v = b.grip - a.grip;
+            let v = hand(b) - hand(a);
             if v.length() < 1e-4 {
                 return None;
             }
             let chest = |f: &Solved| (f.position[UpperChest as usize], f.rotation[UpperChest as usize]);
             let ((pa, qa), (pb, qb)) = (chest(a), chest(b));
-            let carried = pb + qb * qa.inverse() * (a.grip - pa) - a.grip;
+            let carried = pb + qb * qa.inverse() * (hand(a) - pa) - hand(a);
             Some(carried.dot(v) / v.length_squared())
         })
         .collect();
@@ -731,7 +731,7 @@ pub fn braces(clip: &Clip) -> Vec<BraceReport> {
                         hips_cm: cm(moved(Hips)),
                         chest_cm: cm(moved(UpperChest)),
                         hand_cm: cm(frames[b].grip - frames[a].grip),
-                        trunk_share: (carried_share(frames, a + 1, b) * 100.0).round() / 100.0,
+                        trunk_share: (carried_share(frames, a + 1, b, |f| f.grip) * 100.0).round() / 100.0,
                     }
                 })
                 .collect();
@@ -749,24 +749,39 @@ fn chain_at(clip: &Clip, hits: &[(usize, f32)]) -> Vec<Chain> {
         return Vec::new();
     }
     let weapon = |f: &Solved| Quat::from_rotation_arc(Vec3::NEG_Z, (f.tip - f.grip).normalize_or(Vec3::NEG_Z));
-    let speeds = [
-        spin_speed(frames, |f| f.rotation[Hips as usize]),
-        spin_speed(frames, |f| f.rotation[UpperChest as usize]),
-        spin_speed(frames, |f| f.rotation[RUpperArm as usize]),
-        spin_speed(frames, |f| f.rotation[RLowerArm as usize]),
-        if frames[0].kind == Kind::Empty { spin_speed(frames, |f| f.rotation[RHand as usize]) } else { spin_speed(frames, weapon) },
-    ];
+    // The arm that throws the blow: the weapon's, or the free hand `strike` names.
+    let arm_speeds = |left: bool, held: bool| {
+        let [upper, lower, hand] = if left { [LUpperArm, LLowerArm, LHand] } else { [RUpperArm, RLowerArm, RHand] };
+        [
+            spin_speed(frames, |f| f.rotation[Hips as usize]),
+            spin_speed(frames, |f| f.rotation[UpperChest as usize]),
+            spin_speed(frames, |f| f.rotation[upper as usize]),
+            spin_speed(frames, |f| f.rotation[lower as usize]),
+            if held { spin_speed(frames, weapon) } else { spin_speed(frames, |f| f.rotation[hand as usize]) },
+        ]
+    };
+    let weapon_arm = arm_speeds(false, frames[0].kind != Kind::Empty);
+    let mut free_arms: [Option<[Vec<f32>; 5]>; 2] = [None, None];
     let last = frames.len() - 1;
     // A kick's chain runs through the leg, which these speeds do not follow: not judged.
     hits.iter()
         .filter(|(n, _)| !clip.strike(*n).is_foot())
-        .map(|&(_, hit)| {
+        .map(|&(n, hit)| {
+            let strike = clip.strike(n);
+            let left = strike == crate::spec::Strike::LeftHand;
+            let speeds: &[Vec<f32>; 5] = if strike == crate::spec::Strike::Weapon {
+                &weapon_arm
+            } else {
+                free_arms[left as usize].get_or_insert_with(|| arm_speeds(left, false))
+            };
+            let [upper, lower, hand_bone] = if left { [LUpperArm, LLowerArm, LHand] } else { [RUpperArm, RLowerArm, RHand] };
+            let point = |f: &Solved| if strike == crate::spec::Strike::Weapon { f.grip } else { f.position[hand_bone as usize] };
             let at = ((hit * FPS as f32).round() as usize).min(last);
             let before = (at.saturating_sub(FPS as usize * 3 / 10)).max(1);
             let after = (at + FPS as usize / 10).min(last);
             // As in the captured references: timed from the hand's fastest moment, over the
             // downswing only, from where the weapon turns round at the top.
-            let hand = |i: usize| frames[i].grip.distance(frames[i - 1].grip);
+            let hand = |i: usize| point(&frames[i]).distance(point(&frames[i - 1]));
             let fastest = (before..=after).max_by(|&a, &b| hand(a).total_cmp(&hand(b))).unwrap_or(at);
             // The downswing starts at the last key before the hit (the end of the wind-up or its
             // hold), less the hips' head start; a clip without keys starts where the weapon
@@ -787,10 +802,10 @@ fn chain_at(clip: &Clip, hits: &[(usize, f32)]) -> Vec<Chain> {
             let frame = (1000.0 / FPS as f32).ceil() as i32;
             let in_order = peak_ms.windows(2).filter(|w| w[0] <= w[1] + frame).count() as u8;
             // The trunk's share: move the hand rigidly with the chest from one frame to the next.
-            let trunk_share = carried_share(frames, at.saturating_sub(2), at);
+            let trunk_share = carried_share(frames, at.saturating_sub(2), at, point);
             let f = &frames[at];
             let p = |b: Bone| f.position[b as usize];
-            let elbow = (p(RUpperArm) - p(RLowerArm)).angle_between(p(RHand) - p(RLowerArm)).to_degrees();
+            let elbow = (p(upper) - p(lower)).angle_between(p(hand_bone) - p(lower)).to_degrees();
             let before = &frames[at.saturating_sub(FPS as usize / 5)];
             let edge_deg = matches!(f.kind, Kind::Sword | Kind::Dual)
                 .then(|| Some([edge_off(frames, hit)?.0.round(), edge_off_with(frames, hit, neutral_edge)?.0.round()]))
