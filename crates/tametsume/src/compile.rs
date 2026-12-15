@@ -51,6 +51,8 @@ pub struct Clip {
     pub floats: Option<crate::spec::Floats>,
     /// What the weapon weighs, kg (the fist and forearm for a bare hand).
     pub weapon_mass: f32,
+    /// How the weapon is mounted in the hand: `[tilt, lean, gap]` as `[weapon]` writes them.
+    pub mount: [f32; 3],
     /// Anime spacing (`[feel] tsume`): fast crossings are smears to draw, not snaps.
     pub tsume: f32,
     /// `[float]`: weightless the whole motion, so ground-driven measures do not apply.
@@ -465,6 +467,7 @@ fn compile_nudged(spec: &MotionSpec, skeleton: &Skeleton, previous: Option<&Clip
         }
     }
     Ok(Clip {
+        mount: [spec.weapon.tilt, spec.weapon.lean, spec.weapon.gap],
         name: spec.name.clone(),
         after: previous.map(|p| p.name.clone()),
         cancel: spec.cancel,
@@ -724,6 +727,7 @@ fn fit(keys: &mut [Key], skeleton: &Skeleton, authored_hips: Option<f32>) {
 /// The combo as it plays when every attack cancels into the next. For previews.
 pub fn join(clips: &[Clip]) -> Clip {
     let mut out = Clip {
+        mount: clips.first().map_or([0.0; 3], |c| c.mount),
         name: "combo".into(),
         after: None,
         cancel: None,
@@ -1100,6 +1104,9 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
             "length": round(f.tip.distance(f.grip)),
             "handle": round(f.pommel.distance(f.grip)),
             "reversed": f.reversed,
+            "tilt": clip.mount[0],
+            "lean": clip.mount[1],
+            "gap": clip.mount[2],
         })),
         // What the motion is meant to be and the harness it was judged by, so `tametsume
         // clip.json` judges it the same way: the kind, the motion's own `[checks]`, and the

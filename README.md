@@ -108,7 +108,7 @@ extremes an animator would key, each pose spelled out in the fields an author wr
 hit, push a pose further, add `tsume`, and compile: the draft keeps the capture's timing and
 weight shifts. `--strike right_hand --range a:b` does the first part for you: it finds the
 fastest blow, keys it as the hit and holds the gathered pose before it, so the capture's blow
-bursts out of a held pose. Compiled back unedited, hands and feet stay within a few centimetres.
+bursts out of a held pose. Compiled back unedited, hands and feet stay within a few centimetres. A clip that holds a weapon keeps it: `[weapon]` and each key's `blade`, `grip` and two-handed hold are written, with the height of the body it came from (`authored_hips`) so another `--skeleton` is fitted to it.
 
 ## The motion file
 

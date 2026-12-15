@@ -466,6 +466,12 @@ stillness. Push the gathered and hit poses further and compile as usual. `foot_t
 roll: a foot the capture rolls onto its edge or pivots on its ball is written flat, and a
 kick's ankle can then pass its range (`joint_limit`). The file sets `[feel] step_lift = 0`: a foot
 that moves between keys is not lifted on the way, since the keys already say where it is.
+A clip that holds a weapon is written with its `[weapon]` (kind, length, handle and the mount:
+`tilt`, `lean`, `gap`) and, on each key, `blade`, `grip` and whether the left hand is on the haft;
+the hands that hold nothing get their `wrist`. Positions are in the body the clip was made for,
+so the file says how tall its pelvis stood (`authored_hips`) and another `--skeleton` is fitted to
+it. clip.json now records the mount too; an older file without it, or with a profile an older
+build wrote, is read with this build's defaults and its `assumed` says so.
 
 `tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a
 tuck by eye: the game camera, then the weapon hand up close from the front and from her right,

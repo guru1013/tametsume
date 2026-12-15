@@ -3070,6 +3070,34 @@ fn a_clip_written_as_keys_compiles_back_to_itself() {
     assert!(worst < 0.04, "a part strays {:.1} cm from the clip", worst * 100.0);
 }
 
+/// A sword clip written as keys holds the sword again and fits another body: the draft says
+/// what the weapon is, how each key holds it and how tall the body it was taken from stands, so
+/// the hand on the haft turns as it did and the limbs land where they were on a smaller body.
+#[test]
+fn keys_carry_the_weapon_and_the_body_they_were_taken_from() {
+    let small = Skeleton::default();
+    let large = Skeleton::load(&std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/bodies/male.skel.json")).unwrap()).unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/katana/slash_a.toml");
+    for skeleton in [&small, &large] {
+        let clip = crate::load(&root, skeleton, &[]).unwrap().clip;
+        let text = crate::keys::write(&clip, crate::keys::Spacing::Within(0.02), "katana_cut", &Default::default()).unwrap();
+        assert!(text.contains("authored_hips") && text.contains("kind = \"sword\"") && text.contains("blade = "), "{text}");
+        let table: toml::Table = toml::from_str(&text).unwrap();
+        let again = crate::load_table(&root, table, skeleton, &[]).unwrap().clip;
+        let n = clip.frames.len().min(again.frames.len());
+        let (mut turn, mut off) = (0.0f32, 0.0f32);
+        for (a, b) in clip.frames[..n].iter().zip(&again.frames[..n]) {
+            let r = Bone::RHand as usize;
+            turn += a.rotation[r].angle_between(b.rotation[r]).to_degrees() / n as f32;
+            for part in [Bone::LHand, Bone::RHand, Bone::LFoot, Bone::RFoot] {
+                off = off.max(a.position[part as usize].distance(b.position[part as usize]));
+            }
+        }
+        assert!(turn < 10.0, "the sword hand turns {turn:.0} degrees off the clip on average");
+        assert!(off < 0.06, "a hand or foot strays {:.1} cm", off * 100.0);
+    }
+}
+
 /// A blow thrown with the free hand is timed and shared on that arm, not on the weapon the
 /// body carries along: the straight punch's left fist runs off the chest, and the hips lead it.
 #[test]
