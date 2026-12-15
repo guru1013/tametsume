@@ -873,10 +873,11 @@ impl Tailor<'_> {
         if self.form.on_cage() {
             // The cut's own new corners lie between two kept ones and can fall a few millimetres
             // into the trunk where the armhole meets it: each is lifted just clear of the skin.
+            // Deeper corners are not the cut's, and lifting them tears the armhole open.
             let form = self.form.clone();
             for p in mesh.positions.iter_mut() {
                 let d = form.body(*p);
-                if d < -0.001 && d > -0.015 {
+                if d < -0.001 && d > -0.009 {
                     *p += gradient(&|v| form.body(v), *p).normalize_or(Vec3::ZERO) * (0.0015 - d);
                 }
             }
