@@ -471,7 +471,7 @@ short step, or a stretch of keys copied every frame that holds still and then ju
 a few joints twitching. Push the key poses, not the feel: sink the gather and the hit (`crouch`,
 `hips` lower), lean the trunk into the blow, step longer, and move the hands with the hips so
 the arms keep their shape; let `--fix` turn the blade where the new reach needs it. On shipped
-cuts that read well the hit leans 16 to 30 degrees, drops the pelvis 0.26 to 0.42 of the leg and
+cuts that read well the hit leans 16 to 50 degrees, drops the pelvis 0.26 to 0.42 of the leg and
 stands the feet 0.8 to 1.1 of the hips' height apart. A pose arched back on purpose (a rising
 cut's reverse C) leans little and reads big: judge it on the film, not the number. For keys
 copied every frame, `[feel] cartoon = 1` puts back the wind-back, the overshoot and the gather
