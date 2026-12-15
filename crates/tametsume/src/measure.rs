@@ -27,6 +27,11 @@ pub struct Held {
 }
 
 #[derive(Deserialize)]
+struct Mount {
+    point: [f32; 3],
+}
+
+#[derive(Deserialize)]
 struct External {
     #[serde(default)]
     name: String,
@@ -59,6 +64,9 @@ struct External {
     #[serde(default)]
     braces: Vec<(usize, [Option<f32>; 3])>,
     weapon: Option<Held>,
+    /// The way the point leaves the right hand, in the hand's own frame: an older file says the
+    /// mount only by this.
+    grip: Option<Mount>,
     kind: Option<String>,
     #[serde(default)]
     checks: toml::Table,
@@ -124,7 +132,23 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
     let weapon = weapon.unwrap_or_else(|| match ext.weapon {
         Some(h) => {
             let d = Weapon::default();
-            Weapon { kind: h.kind, length: h.length, handle: h.handle, reversed: h.reversed, tilt: h.tilt.unwrap_or(d.tilt), lean: h.lean.unwrap_or(d.lean), gap: h.gap.unwrap_or(d.gap), ..d }
+            // A file that does not give the mount says it by where the point leaves the hand,
+            // which this tool's grip puts at (sin lean, -sin tilt cos lean, -cos tilt cos lean).
+            let pointed = ext.grip.as_ref().filter(|_| !h.reversed && h.kind != Kind::Pistol).map(|g| {
+                let p = Vec3::from(g.point).normalize_or(Vec3::NEG_Z);
+                let lean = p.x.clamp(-1.0, 1.0).asin();
+                [(-p.y / lean.cos().max(1e-3)).clamp(-1.0, 1.0).asin().to_degrees(), lean.to_degrees()]
+            });
+            Weapon {
+                kind: h.kind,
+                length: h.length,
+                handle: h.handle,
+                reversed: h.reversed,
+                tilt: h.tilt.or(pointed.map(|p| p[0])).unwrap_or(d.tilt),
+                lean: h.lean.or(pointed.map(|p| p[1])).unwrap_or(d.lean),
+                gap: h.gap.unwrap_or(d.gap),
+                ..d
+            }
         }
         None => Weapon::default(),
     });
@@ -150,8 +174,12 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         }
         let hand = rotation[Bone::RHand as usize];
         let wrist = position[Bone::RHand as usize];
-        let blade = match ext.check.get(i) {
-            Some(c) if !empty => Vec3::new(c[3], c[4], c[5]).normalize_or(hand * Vec3::X),
+        // Where the file says how the weapon sits in the hand, the hand carries it: the blade is
+        // what the game draws on that hand, whatever `check` says. This tool writes the two
+        // alike; an exporter that writes `check` once and leaves it does not.
+        let blade = match (ext.grip.as_ref(), ext.check.get(i)) {
+            (Some(g), _) if !empty => (hand * Vec3::from(g.point)).normalize_or(hand * Vec3::X),
+            (None, Some(c)) if !empty => Vec3::new(c[3], c[4], c[5]).normalize_or(hand * Vec3::X),
             _ => hand * Vec3::X,
         };
         let grip = wrist + hand * palm(skeleton, 1);

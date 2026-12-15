@@ -471,7 +471,12 @@ A clip that holds a weapon is written with its `[weapon]` (kind, length, handle 
 the hands that hold nothing get their `wrist`. Positions are in the body the clip was made for,
 so the file says how tall its pelvis stood (`authored_hips`) and another `--skeleton` is fitted to
 it. clip.json now records the mount too; an older file without it, or with a profile an older
-build wrote, is read with this build's defaults and its `assumed` says so.
+build wrote, is read with this build's defaults and its `assumed` says so. A file that gives
+`grip` (the point in the hand's own frame) is read by it: the mount's `tilt` and `lean` come from
+it when `weapon` does not say them, and the blade is the one the hand carries, whatever `check`
+says (a game's exporter may write `check` once and leave it). How the held hand rolls about the
+blade is not written: the solver lays the fingers along the forearm, so a game whose wrist bends
+another way comes back with the hand turned about the haft.
 
 `tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a
 tuck by eye: the game camera, then the weapon hand up close from the front and from her right,

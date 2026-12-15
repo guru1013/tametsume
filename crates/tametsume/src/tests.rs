@@ -3098,6 +3098,33 @@ fn keys_carry_the_weapon_and_the_body_they_were_taken_from() {
     }
 }
 
+/// A clip.json from a game's own exporter may write `check` once and leave it, and say nothing
+/// of the mount but `grip`: the blade is then the one the hand carries, so a draft written from
+/// it holds the sword as the game showed it.
+#[test]
+fn an_imported_blade_follows_the_hand_where_the_file_gives_the_grip() {
+    let skeleton = Skeleton::default();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/katana/slash_a.toml");
+    let clip = crate::load(&root, &skeleton, &[]).unwrap().clip;
+    let mut json = crate::compile::export(&clip, &skeleton);
+    let first = json["check"][0].clone();
+    for c in json["check"].as_array_mut().unwrap() {
+        *c = first.clone();
+    }
+    let weapon = json["weapon"].as_object_mut().unwrap();
+    for field in ["tilt", "lean", "gap"] {
+        weapon.remove(field);
+    }
+    let back = crate::measure::import(&json.to_string(), &skeleton, None).unwrap();
+    let worst = clip.frames.iter().zip(&back.frames)
+        .map(|(a, b)| (a.tip - a.grip).normalize().angle_between((b.tip - b.grip).normalize()).to_degrees())
+        .fold(0.0f32, f32::max);
+    assert!(worst < 3.0, "the blade read back is {worst:.0} degrees off the one the hand holds");
+    for (what, i) in [("tilt", 0), ("lean", 1)] {
+        assert!((back.mount[i] - clip.mount[i]).abs() < 1.0, "{what} {} read back as {}", clip.mount[i], back.mount[i]);
+    }
+}
+
 /// A blow thrown with the free hand is timed and shared on that arm, not on the weapon the
 /// body carries along: the straight punch's left fist runs off the chest, and the hips lead it.
 #[test]
