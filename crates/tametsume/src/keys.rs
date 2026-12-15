@@ -44,6 +44,42 @@ fn unwrap(a: f32, prev: f32) -> f32 {
     prev + (a - prev + 540.0).rem_euclid(360.0) - 180.0
 }
 
+/// The `waist_turn` that puts the neck where the clip has it: the solver bends the spine from
+/// `waist_turn` low and `chest_turn` high (`solve::torso`), and a capture's spine splits its bend
+/// its own way, which moves the shoulders and head by centimetres in a bow.
+fn waist(f: &Solved, skeleton: &crate::skeleton::Skeleton, hips: Vec3, chest: Vec3) -> Vec3 {
+    use crate::pose::turn;
+    use Bone::*;
+    let h = turn(hips);
+    let neck = |w: Vec3| {
+        let spine = (h * Quat::IDENTITY.slerp(turn(w), 0.34)).normalize();
+        let mid = (h * Quat::IDENTITY.slerp(turn(w.lerp(chest, 0.5)), 0.67)).normalize();
+        let top = (h * turn(chest)).normalize();
+        let at_chest = f.position[Spine as usize] + spine * skeleton.offset(Chest as usize);
+        let at_upper = at_chest + mid * skeleton.offset(UpperChest as usize);
+        at_upper + top * skeleton.offset(Neck as usize)
+    };
+    let want = f.position[Neck as usize];
+    let miss = |w: Vec3| neck(w).distance(want);
+    let mut best = chest;
+    for step in [8.0f32, 4.0, 2.0, 1.0, 0.5] {
+        loop {
+            let mut moved = false;
+            for d in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+                let w = best + d * step;
+                if miss(w) < miss(best) - 1e-5 {
+                    best = w;
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+    }
+    best
+}
+
 /// One pose's fields, from a solved frame.
 fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4]>) -> (String, [Vec3; 4]) {
     use Bone::*;
@@ -61,6 +97,7 @@ fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4
     let _ = writeln!(s, "hips = {}", round(file(hips), 3));
     let _ = writeln!(s, "hips_turn = {}", round(turns[0].to_array(), 1));
     let _ = writeln!(s, "chest_turn = {}", round(turns[1].to_array(), 1));
+    let _ = writeln!(s, "waist_turn = {}", round(waist(f, skeleton, turns[0], turns[1]).to_array(), 1));
     let _ = writeln!(s, "head_turn = {}", round(turns[2].to_array(), 1));
     for (side, [up, low, hand]) in [("right", [RUpperArm, RLowerArm, RHand]), ("left", [LUpperArm, LLowerArm, LHand])] {
         let wrist = at(hand);
