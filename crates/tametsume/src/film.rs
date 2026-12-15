@@ -195,7 +195,7 @@ pub fn film(clips: &[PathBuf], model: &Path, out: &Path, options: &Options) -> R
         let length = clip["weapon"]["length"].as_f64().unwrap_or(0.0);
         let held = clip["weapon"]["kind"].as_str().is_some_and(|k| k != "empty");
         jobs.push(json!({
-            "action": action, "frames": chosen, "check": clip["check"],
+            "action": action, "frames": chosen, "check": clip["check"], "point": clip["grip"]["point"],
             "length": if held { length } else { 0.0 }, "handle": clip["weapon"]["handle"].as_f64().unwrap_or(0.0),
         }));
         read.push((name, action, chosen, hits));

@@ -48,11 +48,17 @@ def blender(v):
 
 def place_blade(clip, frame):
     rows = clip.get('check') or []
-    if not rows or not hand or clip.get('length', 0) <= 0:
+    if not hand or clip.get('length', 0) <= 0 or not (rows or clip.get('point')):
         blade.hide_render = True
         return
-    r = rows[min(frame, len(rows) - 1)]
-    way = blender(r[3:6]).normalized()
+    if clip.get('point'):
+        # Where the file says how the sword sits in the hand, the hand carries it (a game's
+        # exporter may write `check` once and leave it): the hand's turn from rest, applied to it.
+        rest = (armature.matrix_world @ hand.bone.matrix_local).to_3x3()
+        now = (armature.matrix_world @ hand.matrix).to_3x3()
+        way = ((now @ rest.inverted()) @ blender(clip['point'])).normalized()
+    else:
+        way = blender(rows[min(frame, len(rows) - 1)][3:6]).normalized()
     grip = armature.matrix_world @ (hand.head + (hand.tail - hand.head) * 0.6)
     a, b = grip - way * clip['handle'], grip + way * clip['length']
     blade.location = (a + b) / 2
