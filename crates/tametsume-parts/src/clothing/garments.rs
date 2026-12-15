@@ -994,7 +994,10 @@ impl Tailor<'_> {
         let (low, high) = self.bounds_arm();
         // Fingers are thin: not coarser than this, whatever the outfit's detail.
         let d = self.detail.max(1.0);
-        let mesh = clip(&net(&field, [nodes(low.x, high.x, 0.0055 / d, None), nodes(low.y, high.y, 0.0085 / d, None), nodes(low.z, high.z, 0.0085 / d, None)]), &*cut);
+        // Up the forearm of a long glove the cloth is a plain tube: a coarser grid there.
+        let hand_top = form.arm_line[2].y + 0.03;
+        let rows = nodes(low.y, high.y, 0.013 / d, Some((hand_top, 0.0085 / d)));
+        let mesh = clip(&net(&field, [nodes(low.x, high.x, 0.0055 / d, None), rows, nodes(low.z, high.z, 0.0085 / d, None)]), &*cut);
         let trim = band(&mesh, &field, &*cut, 0.024, 0.0022);
         let mut lines = Mesh::default();
         if spec.folds > 0.0 {
