@@ -23,6 +23,14 @@ red `OFF` there means the second hand has left the haft; in a two-handed hold th
 both hands on the handle, wrist to wrist along it in cm (`GAP`; about 10 is a fist apart). That cell is seen from the side its `FROM` caption names, which
 can change between columns.
 
+The sheet shows a mannequin. A pose that fills the mannequin's frame can still read small on the
+character, so before calling a motion done, play it on the game's own model:
+`tametsume film my_move.toml --model character.glb` (or a clip.json) renders it with the model's
+materials in Blender (set `TAMETSUME_BLENDER` or pass `--blender`), from three quarters and from the
+game camera, every 3rd frame and each hit, as `out/<name>.film.png`. The model is a `.glb` whose
+bones carry the VRM names (`J_Bip_*`) and are unturned at rest, as a VRoid export is; the sword is
+drawn from the clip's own record of where it points.
+
 ## Before writing anything
 
 Collect these from the target game. Guessing them is the main source of rework.

@@ -12,6 +12,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--weapon weapon.toml] [--kind name] [--profile file.toml] [--check] [--brief] [--fix]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--offset s] [--skeleton ...] [--length m] [--handle m]
        tametsume keys <clip.json | capture.bvh> [--within cm (2) | --every frames] [--range a:b] [--strike right_hand|left_hand|right_foot|left_foot [--blows n] [--hold s]] [--kind name] [--out dir] [--skeleton ...]
+       tametsume film <motion.toml | clip.json>... --model character.glb [--every frames (3)] [--columns n] [--blender path] [--out dir]
        tametsume look <motion.toml | clip.json> <frame>... [--edge] [--out dir] [--skeleton ...]
        tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
        tametsume play <motion.toml | clip.json> [--range a:b] [--loop a:b] [--for seconds] [--rate r] [--in-place] [--out dir] [--skeleton ...]
@@ -85,12 +86,61 @@ fn dry_run(files: &[String], defects: &[String], skeleton: &Skeleton, harness: &
     Ok(true)
 }
 
+/// `tametsume film <motion.toml | clip.json>... --model character.glb [--out dir] [--every n]
+/// [--blender path]`: the clips played on the character, rendered by Blender.
+fn film(args: Vec<String>) -> Result<(), String> {
+    let (mut files, mut model, mut out) = (Vec::new(), None, PathBuf::from("out"));
+    let mut options = tametsume::film::Options {
+        every: 3,
+        columns: 12,
+        blender: std::env::var_os("TAMETSUME_BLENDER").map_or_else(|| PathBuf::from("blender"), PathBuf::from),
+    };
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value\n{USAGE}"));
+        match arg.as_str() {
+            "--model" => model = Some(PathBuf::from(value()?)),
+            "--out" => out = PathBuf::from(value()?),
+            "--every" => options.every = value()?.parse().map_err(|e| format!("--every: {e}"))?,
+            "--columns" => options.columns = value()?.parse().map_err(|e| format!("--columns: {e}"))?,
+            "--blender" => options.blender = PathBuf::from(value()?),
+            _ if arg.starts_with("--") => return Err(format!("unknown option `{arg}`\n{USAGE}")),
+            _ => files.push(PathBuf::from(arg)),
+        }
+    }
+    let model = model.ok_or("film needs --model character.glb (a .glb whose bones carry VRM names)")?;
+    if files.is_empty() {
+        return Err(USAGE.into());
+    }
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    // A motion file is compiled on the model's own body first.
+    let skeleton = Skeleton::open(&model)?;
+    let mut clips = Vec::new();
+    for file in files {
+        if file.extension().is_some_and(|e| e == "toml") {
+            let clip = tametsume::load(&file, &skeleton, &[])?.clip;
+            let path = out.join(format!("{}.clip.json", clip.name));
+            std::fs::write(&path, tametsume::compile::export(&clip, &skeleton).to_string()).map_err(|e| format!("{}: {e}", path.display()))?;
+            clips.push(path);
+        } else {
+            clips.push(file);
+        }
+    }
+    let result = tametsume::film::film(&clips, &model, &out, &options)?;
+    println!("{result}");
+    Ok(())
+}
+
 fn run() -> Result<bool, String> {
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "mcp") {
         let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
         tametsume::mcp::serve(input, output).map_err(|e| e.to_string())?;
         return Ok(true);
+    }
+    if args.peek().is_some_and(|a| a == "film") {
+        args.next();
+        return film(args.collect()).map(|()| true);
     }
     let compare = args.peek().is_some_and(|a| a == "compare");
     let look = args.peek().is_some_and(|a| a == "look");

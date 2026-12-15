@@ -849,6 +849,25 @@ impl Image {
         Image { w, h, rgb }
     }
 
+    pub fn fill(&mut self, c: [u8; 3]) {
+        self.rgb = c.repeat(self.w * self.h);
+    }
+
+    /// Copies a `w` by `h` piece of `src` from (`sx`, `sy`) to (`x`, `y`), clipped to both.
+    pub fn blit_part(&mut self, src: &Image, sx: usize, sy: usize, w: usize, h: usize, x: usize, y: usize) {
+        for dy in 0..h.min(src.h.saturating_sub(sy)).min(self.h.saturating_sub(y)) {
+            let n = w.min(src.w.saturating_sub(sx)).min(self.w.saturating_sub(x));
+            let from = ((sy + dy) * src.w + sx) * 3;
+            let to = ((y + dy) * self.w + x) * 3;
+            self.rgb[to..to + n * 3].copy_from_slice(&src.rgb[from..from + n * 3]);
+        }
+    }
+
+    /// A caption in the sheets' small capitals.
+    pub fn label(&mut self, x: usize, y: usize, text: &str, c: [u8; 3]) {
+        self.text(x, y, text, 2, c);
+    }
+
     /// Scaled to `w` wide, nearest pixel.
     fn fit(&self, w: usize) -> Image {
         let h = (self.h * w / self.w.max(1)).max(1);

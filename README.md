@@ -78,6 +78,10 @@ Exit code 0: fine. 1: the weapon passes through the body. 2: bad input. `--video
 
 ![contact sheet](docs/sheet.png)
 
+The sheet draws a mannequin; `tametsume film my_move.toml --model character.glb` plays the motion on
+the game's own character instead, rendered by Blender with its materials and the sword, from three
+quarters and from the game camera (`out/<name>.film.png`). Judge how a pose reads there.
+
 ### As an MCP server
 
 `tametsume mcp` speaks the Model Context Protocol on stdin and stdout, for agents without a

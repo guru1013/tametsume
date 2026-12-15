@@ -57,7 +57,7 @@ cargo run --release -- motions/katana/slash_a.toml
 cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml motions/katana/finisher.toml --video --combo
 ```
 
-`out/`에 게임용 `<name>.clip.json`과 검수용 `<name>.sheet.png`를 쓰고, 측정값과 문제를 JSON 한 줄로 출력한다.
+`out/`에 게임용 `<name>.clip.json`과 검수용 `<name>.sheet.png`를 쓰고, 측정값과 문제를 JSON 한 줄로 출력한다. 검수 시트는 마네킹이라, 포즈가 실제 캐릭터에서 어떻게 읽히는지는 `tametsume film my_move.toml --model 캐릭터.glb`로 본다. Blender가 모델의 재질과 칼까지 그려 3/4 시점과 게임 카메라에서 렌더한다(`out/<name>.film.png`).
 종료 코드 0 정상, 1 무기가 몸을 관통, 2 입력 오류. `--video`는 ffmpeg가 필요하다.
 
 BVH 모션캡처도 같은 방식으로 판정한다: `tametsume capture.bvh`는 관절을 이름으로 맞춰 이 골격에 옮기고(각 뼈의 회전은 관절 위치에서 구하고 60fps로 리샘플), `out/<name>.clip.json`을 쓴 뒤 판정한다. 베기·펀치·킥으로 보려면 `--kind`를 준다.
