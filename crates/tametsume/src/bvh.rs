@@ -236,8 +236,6 @@ pub fn to_clip(text: &str, name: &str, source: &str) -> Result<String, String> {
     let left0 = to_up * (at0[lleg] - at0[rleg]);
     let left0 = Vec3::new(left0.x, 0.0, left0.z).normalize_or(Vec3::NEG_X);
     let g = Quat::from_rotation_arc(left0, Vec3::NEG_X) * to_up;
-    let height = (to_up * (at0[hips] - feet)).y.max(1e-3);
-    let unit = 1.0 / height;
 
     // T-pose lines of this tool's bones: the direction to the next bone and a second line.
     let rest = |i: usize| skeleton.rest[i];
@@ -396,7 +394,7 @@ pub fn to_clip(text: &str, name: &str, source: &str) -> Result<String, String> {
         return Err(format!("`{}` never shows a line to fix its turn on", NAMES[i]));
     }
     // The upper chest is the file's chest again.
-    let turns: Vec<[Quat; BODY]> = (0..n)
+    let mut turns: Vec<[Quat; BODY]> = (0..n)
         .map(|f| {
             let mut t = [Quat::IDENTITY; BODY];
             for i in 0..BODY {
@@ -405,9 +403,62 @@ pub fn to_clip(text: &str, name: &str, source: &str) -> Result<String, String> {
             t
         })
         .collect();
+    // The root on this body: the file's distances scaled by the legs (hip to ankle, both
+    // bones), heights from the floor the feet reach lowest, so bent knees stand lower and not
+    // with the feet in the air. In units of this body's rest hips height.
+    let leg = |at: &[Vec3], side: usize| {
+        let (u, l, a) = (bind[side].0, bind[side + 1].0, bind[side + 2].0);
+        at[u].distance(at[l]) + at[l].distance(at[a])
+    };
+    let theirs = (leg(at0, 14) + leg(at0, 18)) / 2.0;
+    let ours = |side: usize| rest(side).distance(rest(side + 1)) + rest(side + 1).distance(rest(side + 2));
+    let scale = (ours(14) + ours(18)) / 2.0 / theirs.max(1e-6);
+    let low = |f: usize| {
+        let p = |j: usize| (g * poses[f].0[j]).y;
+        [bind[16].0, bind[17].0, bind[20].0, bind[21].0].into_iter().map(p).fold(f32::INFINITY, f32::min)
+    };
+    let floor = (0..n).map(low).fold(f32::INFINITY, f32::min);
+    let floor_ours = [16, 17, 20, 21].into_iter().map(|i| rest(i).y).fold(f32::INFINITY, f32::min);
+    let height = rest(0).y;
     let start = g * poses[0].0[hips];
-    let hip_at: Vec<Vec3> = (0..n).map(|f| (g * poses[f].0[hips] - Vec3::new(start.x, 0.0, start.z)) * unit - Vec3::Y).collect();
+    let hip_at: Vec<Vec3> = (0..n)
+        .map(|f| {
+            let p = g * poses[f].0[hips];
+            let at = Vec3::new((p.x - start.x) * scale, (p.y - floor) * scale + floor_ours, (p.z - start.z) * scale);
+            Vec3::new(at.x, at.y - rest(0).y, at.z) / height
+        })
+        .collect();
 
+    // The legs reach where the capture's ankles are, scaled as the root is: joint angles
+    // copied onto legs of other proportions put the feet elsewhere, and a planted foot slides.
+    // Each leg is turned in its own bend plane (two bones), the foot keeps its turn.
+    let ankle_at = |f: usize, j: usize| {
+        let p = g * poses[f].0[j];
+        Vec3::new((p.x - start.x) * scale, (p.y - floor) * scale + floor_ours, (p.z - start.z) * scale)
+    };
+    for f in 0..n {
+        let hips_at = Vec3::new(hip_at[f].x, hip_at[f].y + 1.0, hip_at[f].z) * height;
+        let t = &mut turns[f];
+        for (u, l, a) in [(14, 15, 16), (18, 19, 20)] {
+            let (thigh, shin) = (rest(l) - rest(u), rest(a) - rest(l));
+            let top = hips_at + t[0] * (rest(u) - rest(0));
+            let knee = top + t[u] * thigh;
+            let ankle = knee + t[l] * shin;
+            let target = ankle_at(f, bind[a].0);
+            let (la, lb) = (thigh.length(), shin.length());
+            let to = target - top;
+            let d = to.length().clamp((la - lb).abs() + 1e-3, la + lb - 1e-3);
+            let Some(dir) = to.try_normalize() else { continue };
+            // The knee bends forward of the thigh as it is turned, never back: a nearly
+            // straight leg has no bend of its own to follow.
+            let Some(side) = (t[u] * Vec3::NEG_Z).reject_from(dir).try_normalize() else { continue };
+            let along = (la * la - lb * lb + d * d) / (2.0 * d);
+            let new_knee = top + dir * along + side * (la * la - along * along).max(0.0).sqrt();
+            let new_ankle = top + dir * d;
+            t[u] = (Quat::from_rotation_arc((knee - top).normalize(), (new_knee - top).normalize()) * t[u]).normalize();
+            t[l] = (Quat::from_rotation_arc((ankle - knee).normalize(), (new_ankle - new_knee).normalize()) * t[l]).normalize();
+        }
+    }
     // Resampled to 60 per second.
     let length = (n - 1) as f32 * b.frame_time;
     let out = (length * 60.0).floor() as usize + 1;
