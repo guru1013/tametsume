@@ -464,6 +464,19 @@ Passing the checks means nothing is broken, not that it looks good. `silhouette_
 particular is easy to raise by splaying limbs; never tune a pose to a number. Have someone who
 does not know which clip is yours compare it with the motion it replaces.
 
+Then film it on the game's own character (`tametsume film my_move.toml --model character.glb`)
+and look at the hit and the frames before it. The mannequin hides how little a pose moves: on
+a real body a wind-up that only raises the arms, a hit where the trunk stays upright over a
+short step, or a stretch of keys copied every frame that holds still and then jumps, all read as
+a few joints twitching. Push the key poses, not the feel: sink the gather and the hit (`crouch`,
+`hips` lower), lean the trunk into the blow, step longer, and move the hands with the hips so
+the arms keep their shape; let `--fix` turn the blade where the new reach needs it. On shipped
+cuts that read well the hit leans 16 to 50 degrees, drops the pelvis 0.26 to 0.42 of the leg and
+stands the feet 0.8 to 1.1 of the hips' height apart. A pose arched back on purpose (a rising
+cut's reverse C) leans little and reads big: judge it on the film, not the number. For keys
+copied every frame, `[feel] cartoon = 1` puts back the wind-back, the overshoot and the gather
+in the holds; it does not make a small pose large.
+
 `tametsume other.clip.json` runs the joint-limit check and the whole report on any clip in this
 format (`--length` and `--handle` say what it holds if the file does not), which is how to test a
 new check against motion made by professionals before believing it. A clip.json this tool wrote keeps
