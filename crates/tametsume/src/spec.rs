@@ -555,6 +555,9 @@ pub struct Feel {
     /// is still drawn over the solved body. The tool lowers it where the posed arc brings a
     /// warning the motion without it does not have.
     pub arc_keys: f32,
+    /// How far a foot that moves between two keys is lifted on the way, as a share of the
+    /// tool's own step (default 1). 0 for keys copied from capture, which say where the foot is.
+    pub step_lift: f32,
 }
 
 impl Default for Feel {
@@ -580,6 +583,7 @@ impl Default for Feel {
             squash: 0.0,
             arc: 0.0,
             arc_keys: 1.0,
+            step_lift: 1.0,
         }
     }
 }

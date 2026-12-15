@@ -458,8 +458,14 @@ and `ual:sword_c` name three built-in CC0 mocap sword cuts.
 
 To start from capture rather than a blank file, `tametsume keys capture.bvh --kind punch` (or a
 `clip.json`) writes `out/<name>.keys.toml`: a key on each extreme, where the body strays more
-than 2 cm (`--within`) from a straight path, every pose in plain fields. Cut it to the stretch
-you want, mark the hit, push the key poses, and compile as usual.
+than 2 cm (`--within`) from a straight path, every pose in plain fields. `--range a:b` keeps one
+stretch; `--strike right_hand` (or `left_hand`, `right_foot`, `left_foot`) finds that part's
+fastest blow (`--blows n` for more), keys it as the hit where it lands, eased `in`, and holds the
+gathered pose before it `--hold` seconds (0.1) under `tsume`, so the capture's blow bursts out of
+stillness. Push the gathered and hit poses further and compile as usual. `foot_turn` has no
+roll: a foot the capture rolls onto its edge or pivots on its ball is written flat, and a
+kick's ankle can then pass its range (`joint_limit`). The file sets `[feel] step_lift = 0`: a foot
+that moves between keys is not lifted on the way, since the keys already say where it is.
 
 `tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a
 tuck by eye: the game camera, then the weapon hand up close from the front and from her right,

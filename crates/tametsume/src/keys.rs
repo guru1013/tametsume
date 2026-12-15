@@ -12,7 +12,16 @@ use std::fmt::Write;
 /// `[yaw, pitch, roll]` in degrees as `pose::turn` reads them.
 fn angles(q: Quat) -> Vec3 {
     let (y, x, z) = q.to_euler(EulerRot::YXZ);
-    Vec3::new(-y.to_degrees(), -x.to_degrees(), -z.to_degrees())
+    let (a, b, c) = (-y.to_degrees(), -x.to_degrees(), -z.to_degrees());
+    // The same turn reads as (yaw + 180, 180 - pitch, roll + 180): past 90 degrees of pitch (a
+    // foot swung back with its sole up) that one has the small roll. A field that writes no
+    // roll (`foot_turn`) needs it, or it turns the foot over.
+    if c.abs() > 90.0 {
+        let wrap = |d: f32| (d + 540.0).rem_euclid(360.0) - 180.0;
+        Vec3::new(wrap(a - 180.0), wrap(-180.0 - b), wrap(c - 180.0))
+    } else {
+        Vec3::new(a, b, c)
+    }
 }
 
 /// From this tool's model space to `[right, up, forward]` as a file writes it.
@@ -35,6 +44,42 @@ fn unwrap(a: f32, prev: f32) -> f32 {
     prev + (a - prev + 540.0).rem_euclid(360.0) - 180.0
 }
 
+/// The `waist_turn` that puts the neck where the clip has it: the solver bends the spine from
+/// `waist_turn` low and `chest_turn` high (`solve::torso`), and a capture's spine splits its bend
+/// its own way, which moves the shoulders and head by centimetres in a bow.
+fn waist(f: &Solved, skeleton: &crate::skeleton::Skeleton, hips: Vec3, chest: Vec3) -> Vec3 {
+    use crate::pose::turn;
+    use Bone::*;
+    let h = turn(hips);
+    let neck = |w: Vec3| {
+        let spine = (h * Quat::IDENTITY.slerp(turn(w), 0.34)).normalize();
+        let mid = (h * Quat::IDENTITY.slerp(turn(w.lerp(chest, 0.5)), 0.67)).normalize();
+        let top = (h * turn(chest)).normalize();
+        let at_chest = f.position[Spine as usize] + spine * skeleton.offset(Chest as usize);
+        let at_upper = at_chest + mid * skeleton.offset(UpperChest as usize);
+        at_upper + top * skeleton.offset(Neck as usize)
+    };
+    let want = f.position[Neck as usize];
+    let miss = |w: Vec3| neck(w).distance(want);
+    let mut best = chest;
+    for step in [8.0f32, 4.0, 2.0, 1.0, 0.5] {
+        loop {
+            let mut moved = false;
+            for d in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+                let w = best + d * step;
+                if miss(w) < miss(best) - 1e-5 {
+                    best = w;
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+    }
+    best
+}
+
 /// One pose's fields, from a solved frame.
 fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4]>) -> (String, [Vec3; 4]) {
     use Bone::*;
@@ -52,6 +97,7 @@ fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4
     let _ = writeln!(s, "hips = {}", round(file(hips), 3));
     let _ = writeln!(s, "hips_turn = {}", round(turns[0].to_array(), 1));
     let _ = writeln!(s, "chest_turn = {}", round(turns[1].to_array(), 1));
+    let _ = writeln!(s, "waist_turn = {}", round(waist(f, skeleton, turns[0], turns[1]).to_array(), 1));
     let _ = writeln!(s, "head_turn = {}", round(turns[2].to_array(), 1));
     for (side, [up, low, hand]) in [("right", [RUpperArm, RLowerArm, RHand]), ("left", [LUpperArm, LLowerArm, LHand])] {
         let wrist = at(hand);
@@ -66,8 +112,24 @@ fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4
         let _ = writeln!(s, "{side}_elbow = {}", round(file(elbow), 2));
     }
     for (s_i, (side, [up, low, foot])) in [("left", [LUpperLeg, LLowerLeg, LFoot]), ("right", [RUpperLeg, RLowerLeg, RFoot])].into_iter().enumerate() {
-        let turn = angles(rot(foot));
-        let written = crate::solve::foot_for(skeleton, s_i, at(foot), turn.x, turn.y);
+        // Yaw and pitch only: `foot_turn` has no roll, so a foot rolled onto its edge or
+        // pivoting on its ball in the clip is written flat across.
+        let mut turn = angles(rot(foot));
+        // Off the floor the solver takes the pitch from the shin, as an ankle bends: a lifted
+        // foot is written with its bend against the shin, not against the floor.
+        let tiptoe = 0.12 * turn.y.max(0.0).to_radians().sin();
+        let height = at(foot).y - skeleton.rest[foot as usize].y - tiptoe;
+        // The solver blends the two as the foot rises from 4 to 14 cm, and so does this.
+        let lifted = ((height - 0.04) / 0.1).clamp(0.0, 1.0);
+        if lifted > 0.0 {
+            turn.y += (angles(rot(low).inverse() * rot(foot)).y - turn.y) * lifted;
+        }
+        // A leg straight to the last millimetre reads to the solver as too short, and it rolls
+        // the foot further onto its ball: the ankle is written just inside the leg's reach.
+        let reach = skeleton.offset(low as usize).length() + skeleton.offset(foot as usize).length();
+        let hip = at(up);
+        let ankle = hip + (at(foot) - hip).clamp_length_max(reach * 0.997);
+        let written = crate::solve::foot_for(skeleton, s_i, ankle, turn.x, turn.y);
         let knee = (at(low) - (at(up) + at(foot)) * 0.5).normalize_or(Vec3::NEG_Z);
         let _ = writeln!(s, "{side}_foot = {}", round(file(written), 3));
         let _ = writeln!(s, "{side}_foot_turn = [{:.0}, {:.0}]", turn.x, turn.y);
@@ -92,7 +154,7 @@ const TRACED: [Bone; 9] = [Bone::Hips, Bone::Head, Bone::LLowerArm, Bone::RLower
 
 /// Frames to key: the first, the last, and between them each frame that strays furthest from
 /// the straight line between its neighbours' keys until none strays past `tolerance`.
-fn extremes(frames: &[Solved], tolerance: f32) -> Vec<usize> {
+fn extremes(frames: &[Solved], tolerance: f32, forced: &[usize]) -> Vec<usize> {
     let n = frames.len();
     if n < 3 {
         return (0..n).collect();
@@ -114,7 +176,10 @@ fn extremes(frames: &[Solved], tolerance: f32) -> Vec<usize> {
         worst.1
     };
     let mut keys = vec![0, n - 1];
-    let mut open = vec![(0, n - 1)];
+    keys.extend(forced.iter().copied().filter(|&i| i > 0 && i < n - 1));
+    keys.sort_unstable();
+    keys.dedup();
+    let mut open: Vec<(usize, usize)> = keys.windows(2).map(|w| (w[0], w[1])).collect();
     while let Some((a, b)) = open.pop() {
         if let Some(i) = stray(a, b) {
             keys.push(i);
@@ -126,21 +191,101 @@ fn extremes(frames: &[Solved], tolerance: f32) -> Vec<usize> {
     keys
 }
 
-/// The motion file for `clip`, keyed as `spacing` says, always on the first and last frame.
-/// Nothing is added on compiling it (no leads, drift, breath or overshoot): the keys carry the
-/// motion as it was.
-pub fn write(clip: &Clip, spacing: Spacing, kind: &str) -> String {
-    let n = clip.frames.len();
+/// What a capture is turned into besides its keys: the blows found in it, each keyed where it
+/// lands, the gathered pose before it held still, and the stretch of the clip kept.
+#[derive(Clone, Debug, Default)]
+pub struct Draft {
+    /// The part that strikes (`right_hand`, `left_hand`, `right_foot`, `left_foot`): its fastest
+    /// moments become hits. None writes the clip as it is.
+    pub strike: Option<String>,
+    /// How many blows to find, fastest first.
+    pub blows: usize,
+    /// Seconds the gathered pose before each blow is held, so the blow bursts out of stillness.
+    pub hold: f32,
+    /// Seconds of the clip to keep.
+    pub range: Option<[f32; 2]>,
+}
+
+/// The bone whose path a strike is timed on.
+fn striking(part: &str) -> Result<Bone, String> {
+    Ok(match part {
+        "right_hand" => Bone::RHand,
+        "left_hand" => Bone::LHand,
+        "right_foot" => Bone::RToe,
+        "left_foot" => Bone::LToe,
+        _ => return Err(format!("`{part}`: a strike is right_hand, left_hand, right_foot or left_foot")),
+    })
+}
+
+/// A blow found in a clip: the frame it gathers on (the last still one before the burst) and
+/// the frame it lands on (as far from the pelvis as the part gets just after its fastest).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blow {
+    pub gather: usize,
+    pub land: usize,
+    pub speed: f32,
+}
+
+/// The `count` fastest blows of `part`, at least 0.35 s apart, each over 2 m/s, in time order.
+pub fn blows(frames: &[Solved], part: Bone, count: usize) -> Vec<Blow> {
     let fps = crate::compile::FPS as f32;
+    let n = frames.len();
+    if n < 5 {
+        return Vec::new();
+    }
+    let at = |i: usize| frames[i].position[part as usize];
+    let speed: Vec<f32> = (0..n).map(|i| at((i + 1).min(n - 1)).distance(at(i.saturating_sub(1))) * fps / 2.0).collect();
+    let mut peaks: Vec<usize> = (1..n - 1).filter(|&i| speed[i] >= speed[i - 1] && speed[i] > speed[i + 1] && speed[i] > 2.0).collect();
+    peaks.sort_by(|&a, &b| speed[b].total_cmp(&speed[a]));
+    let apart = (0.35 * fps) as usize;
+    let mut chosen: Vec<usize> = Vec::new();
+    for p in peaks {
+        if chosen.len() < count && chosen.iter().all(|&c| c.abs_diff(p) >= apart) {
+            chosen.push(p);
+        }
+    }
+    chosen.sort_unstable();
+    chosen
+        .into_iter()
+        .map(|p| {
+            let reach = |i: usize| at(i).distance(frames[i].position[Bone::Hips as usize]);
+            // At the full reach, but no later than where the part has lost half its speed: a
+            // blow lands while it still drives (a kick's foot slows well before the leg is long).
+            let last = (p..=(p + (0.12 * fps) as usize).min(n - 1)).find(|&i| speed[i] < 0.5 * speed[p]).unwrap_or((p + (0.12 * fps) as usize).min(n - 1));
+            let land = (p..=last).max_by(|&a, &b| reach(a).total_cmp(&reach(b))).unwrap_or(p);
+            let earliest = p.saturating_sub((0.4 * fps) as usize);
+            let gather = (earliest..p).rev().find(|&i| speed[i] < 0.3 * speed[p]).unwrap_or(p.saturating_sub((0.15 * fps) as usize));
+            Blow { gather: gather.max(1).min(land.saturating_sub(2)), land, speed: speed[p] }
+        })
+        .collect()
+}
+
+/// The motion file for `clip`, keyed as `spacing` says, always on the first and last frame,
+/// shaped by `draft`. Nothing is added on compiling it (no leads, drift, breath or overshoot):
+/// the keys carry the motion as it was; with blows found, `tsume` packs each burst.
+pub fn write(clip: &Clip, spacing: Spacing, kind: &str, draft: &Draft) -> Result<String, String> {
+    let fps = crate::compile::FPS as f32;
+    let all = &clip.frames;
+    let [from, to] = match draft.range {
+        Some([a, b]) => [((a * fps).round() as usize).min(all.len().saturating_sub(1)), ((b * fps).round() as usize).min(all.len().saturating_sub(1))],
+        None => [0, all.len().saturating_sub(1)],
+    };
+    let frames = &all[from..=to];
+    let n = frames.len();
+    let found = match &draft.strike {
+        Some(part) => blows(frames, striking(part)?, draft.blows.max(1)),
+        None => Vec::new(),
+    };
+    let forced: Vec<usize> = found.iter().flat_map(|b| [b.gather, b.land]).collect();
     let at: Vec<usize> = match spacing {
         Spacing::Every(every) => {
-            let mut at: Vec<usize> = (0..n).step_by(every.max(1)).collect();
-            if at.last() != Some(&(n - 1)) && n > 0 {
-                at.push(n - 1);
-            }
+            let mut at: Vec<usize> = (0..n).step_by(every.max(1)).chain(forced.iter().copied()).collect();
+            at.push(n - 1);
+            at.sort_unstable();
+            at.dedup();
             at
         }
-        Spacing::Within(tolerance) => extremes(&clip.frames, tolerance),
+        Spacing::Within(tolerance) => extremes(frames, tolerance, &forced),
     };
     let how = match spacing {
         Spacing::Every(e) => format!("a key every {e} frames"),
@@ -148,19 +293,39 @@ pub fn write(clip: &Clip, spacing: Spacing, kind: &str) -> String {
     };
     let mut s = String::new();
     let _ = writeln!(s, "# Written by `tametsume keys` from {}: {how}, every pose spelled out.", clip.name);
-    let _ = writeln!(s, "# Mark the hit (`hit = true`) and edit the poses; the timing is the clip's own.");
+    if found.is_empty() {
+        let _ = writeln!(s, "# Mark the hit (`hit = true`) and edit the poses; the timing is the clip's own.");
+    } else {
+        let _ = writeln!(s, "# {} blow(s) found with the {}: each lands on its fastest reach (`hit`), after its", found.len(), draft.strike.as_deref().unwrap_or(""));
+        let _ = writeln!(s, "# gathered pose held {:.2} s (`hold`). Push the gathered and hit poses further, then compile.", draft.hold);
+    }
     let _ = writeln!(s, "name = \"{}\"", clip.name);
     let _ = writeln!(s, "kind = \"{kind}\"\n");
     let _ = writeln!(s, "[weapon]\nkind = \"empty\"\n");
-    let _ = writeln!(s, "[feel]\nleads = false\ndrift = 0\nbreath = 0\nfollow_decay = 0\n");
+    let tsume = if found.is_empty() { "" } else { "tsume = 1\n" };
+    let _ = writeln!(s, "[feel]\nleads = false\ndrift = 0\nbreath = 0\nfollow_decay = 0\nstep_lift = 0\n{tsume}");
     let mut prev = None;
     for (k, &i) in at.iter().enumerate() {
-        let (text, turns) = pose(&clip.frames[i], &clip.skeleton, prev.as_ref());
+        let (text, turns) = pose(&frames[i], &clip.skeleton, prev.as_ref());
         prev = Some(turns);
         let _ = writeln!(s, "[poses.k{k:03}]\ntwo_handed = false\n{text}");
     }
+    let mut shift = 0.0;
     for (k, &i) in at.iter().enumerate() {
-        let _ = writeln!(s, "[[keys]]\nt = {:.4}\npose = \"k{k:03}\"\nease = \"linear\"\n", i as f32 / fps);
+        // The blow arrives at full speed: eased in, as an impact is.
+        let ease = if found.iter().any(|b| b.land == i) { "in" } else { "linear" };
+        let _ = writeln!(s, "[[keys]]\nt = {:.4}\npose = \"k{k:03}\"\nease = \"{ease}\"", i as f32 / fps + shift);
+        if let Some(b) = found.iter().find(|b| b.gather == i) {
+            if draft.hold > 0.0 {
+                let _ = writeln!(s, "hold = {:.3}  # gathered: the blow bursts from here ({:.1} m/s)", draft.hold, b.speed);
+                shift += draft.hold;
+            }
+        }
+        if found.iter().any(|b| b.land == i) {
+            let _ = writeln!(s, "hit = true\nstrike = \"{}\"\nstop = 0.13", draft.strike.as_deref().unwrap_or("right_hand"));
+        }
+        let _ = writeln!(s);
     }
-    s
+    Ok(s)
 }
+

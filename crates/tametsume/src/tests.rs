@@ -3055,7 +3055,7 @@ fn a_clip_written_as_keys_compiles_back_to_itself() {
     let skeleton = Skeleton::default();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/attack/idle.toml");
     let clip = crate::load(&root, &skeleton, &[]).unwrap().clip;
-    let text = crate::keys::write(&clip, crate::keys::Spacing::Within(0.02), "idle");
+    let text = crate::keys::write(&clip, crate::keys::Spacing::Within(0.02), "idle", &Default::default()).unwrap();
     let keys = text.matches("[[keys]]").count();
     assert!(keys * 3 < clip.frames.len(), "{keys} keys for {} frames", clip.frames.len());
     let table: toml::Table = toml::from_str(&text).unwrap();
@@ -3081,4 +3081,25 @@ fn a_free_hand_blow_is_measured_on_its_own_arm() {
     let c = &chain[0];
     assert!(c.trunk_share > 0.1 && c.trunk_share < 1.0, "trunk share {}", c.trunk_share);
     assert!(c.peak_ms[0] < c.peak_ms[2], "hips {} before the arm {}", c.peak_ms[0], c.peak_ms[2]);
+}
+
+/// The blow `tametsume keys --strike` finds in a punch lands where the punch was written to
+/// land, and the gathered pose it holds comes before it.
+#[test]
+fn keys_find_the_blow_where_it_lands() {
+    let skeleton = Skeleton::default();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/study/punch.toml");
+    let clip = crate::load(&path, &skeleton, &[]).unwrap().clip;
+    let hit = clip.hits[0];
+    let found = crate::keys::blows(&clip.frames, Bone::LHand, 1);
+    let fps = crate::compile::FPS as f32;
+    let [b] = found[..] else { panic!("{found:?}") };
+    assert!((b.land as f32 / fps - hit).abs() < 0.07, "lands at {} s, written at {hit} s", b.land as f32 / fps);
+    assert!(b.gather < b.land, "{b:?}");
+    let draft = crate::keys::Draft { strike: Some("left_hand".into()), blows: 1, hold: 0.1, range: None };
+    let text = crate::keys::write(&clip, crate::keys::Spacing::Within(0.03), "punch", &draft).unwrap();
+    assert_eq!(text.matches("hit = true").count(), 1);
+    assert_eq!(text.matches("hold = 0.100").count(), 1);
+    let table: toml::Table = toml::from_str(&text).unwrap();
+    crate::load_table(&path, table, &skeleton, &[]).unwrap();
 }

@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--weapon weapon.toml] [--kind name] [--profile file.toml] [--check] [--brief] [--fix]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--offset s] [--skeleton ...] [--length m] [--handle m]
-       tametsume keys <clip.json | capture.bvh> [--within cm (2) | --every frames] [--kind name] [--out dir] [--skeleton ...]
+       tametsume keys <clip.json | capture.bvh> [--within cm (2) | --every frames] [--range a:b] [--strike right_hand|left_hand|right_foot|left_foot [--blows n] [--hold s]] [--kind name] [--out dir] [--skeleton ...]
        tametsume look <motion.toml | clip.json> <frame>... [--edge] [--out dir] [--skeleton ...]
        tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
        tametsume play <motion.toml | clip.json> [--range a:b] [--loop a:b] [--for seconds] [--rate r] [--in-place] [--out dir] [--skeleton ...]
@@ -119,6 +119,7 @@ fn run() -> Result<bool, String> {
     let mut play = tametsume::play::Play::new();
     let mut offset = 0.0f32;
     let mut spacing = tametsume::keys::Spacing::Within(0.02);
+    let mut draft = tametsume::keys::Draft { blows: 1, hold: 0.1, ..Default::default() };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             // `play`: how the game plays the clip.
@@ -132,6 +133,9 @@ fn run() -> Result<bool, String> {
             "--out" => out = args.next().ok_or(USAGE)?.into(),
             // `keys`: frames between the keys written.
             "--every" => spacing = tametsume::keys::Spacing::Every(args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--every: {e}"))?),
+            "--strike" => draft.strike = Some(args.next().ok_or(USAGE)?),
+            "--blows" => draft.blows = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--blows: {e}"))?,
+            "--hold" => draft.hold = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--hold: {e}"))?,
             "--within" => {
                 let cm: f32 = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--within: {e}"))?;
                 spacing = tametsume::keys::Spacing::Within(cm / 100.0);
@@ -256,7 +260,10 @@ fn run() -> Result<bool, String> {
         // A finished clip or capture written back as a motion file to edit.
         let [path] = &files[..] else { return Err(USAGE.into()) };
         let clip = read(path)?;
-        let text = tametsume::keys::write(&clip, spacing, named.as_deref().unwrap_or("playback"));
+        let text = {
+            draft.range = play.range;
+            tametsume::keys::write(&clip, spacing, named.as_deref().unwrap_or("playback"), &draft)?
+        };
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let file = out.join(format!("{}.keys.toml", clip.name));
         std::fs::write(&file, &text).map_err(|e| e.to_string())?;
