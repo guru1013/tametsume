@@ -45,7 +45,7 @@ pub const KNOWN_DEFECTS: &[(&str, &[&str], &str)] = &[
     ("anime/study/cut_side.toml", &["edge_trails", "flat_cut", "limb_pop"], "the left shoulder flips 68 degrees for one frame at the burst; the edge is 31 off at the hit and the blade rebounds back-first (115, 111)"),
     ("anime/study/jump_attack.toml", &["blade_adjusted", "edge_trails", "flat_cut"], "the first pose asks for a blade no arm can hold (33 degrees off); the edge is 34 off at the hit and the back leads once in the follow-through (179)"),
     ("anime/study/spin_cut.toml", &["edge_trails"], "the flat leads for two frames just after the hit (82, 60) as the follow pose swings the blade back"),
-    ("katana/slash_b.toml", &["arms_cross", "blade_adjusted"], "the forearms cross 5 cm for 13 frames and the hit's blade cannot be held"),
+    ("katana/slash_b.toml", &["arms_cross"], "the forearms cross 5 cm between the coil and the hit"),
     ("hammer/smash.toml", &["handle_in_body", "limb_snap"], "the haft's end sinks 7 cm into the left thigh; the right elbow snaps 69 degrees in one frame"),
 ];
 

@@ -630,6 +630,16 @@ fn a_pop_just_after_a_cancel_is_blamed_on_the_motion_cancelled_out_of() {
         // Without this hint the finisher takes the left arm over in a place it leaves at once.
         let text = text.replace("left_elbow = [-0.5, -0.8, -0.3]", "");
         // It also needs the arm thrown up fast and past vertical, as slash_b's follow-through once was.
+        // slash_b's hit and follow-through as they stood when this was found: higher and nearer the body.
+        let text = text
+            .replace("hips = [0.0, -0.27, 0.27]\nhips_turn = [6, 13, 0]\nchest_turn = [2, 12, 0]", "hips = [0.0, -0.20, 0.20]\nhips_turn = [6, 8, 0]\nchest_turn = [2, 8, 0]")
+            .replace("left_foot = [-0.18, 0.101, 0.62]", "left_foot = [-0.17, 0.101, 0.5]")
+            .replace("right_hand = [0.03, 1.02, 0.47]", "right_hand = [0.03, 1.10, 0.38]")
+            .replace("blade = [-0.74, 0.5, 0.46]", "blade = [-0.2, 0.5, 0.85]")
+            .replace("hips = [0.05, -0.22, 0.29]", "hips = [0.05, -0.16, 0.22]")
+            .replace("right_hand = [0.26, 1.28, 0.25]", "right_hand = [0.26, 1.34, 0.18]")
+            .replace("hips = [0.05, -0.23, 0.27]\nright_hand = [0.25, 1.25, 0.24]", "hips = [0.05, -0.19, 0.22]")
+            .replace("blade = [0.19, 0.85, 0.46]", "blade = [0.3, 0.85, 0.4]");
         let text = text.replace("blade = [0.3, 0.85, 0.4]", "blade = [0.4, 0.8, 0.2]").replace("pose = \"follow\"\nease = \"linear\"", "pose = \"follow\"\nease = \"snap\"\nfollow = 0.12");
         std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
     }
@@ -2973,6 +2983,10 @@ fn fix_writes_the_tested_fix_into_the_file_and_the_warning_goes() {
         std::fs::copy(motions.join(f), dir.join(f)).unwrap();
     }
     let path = dir.join("slash_b.toml");
+    // The hit's and the follow's blades as they were before the tool's fix was written into the shipped file.
+    let shipped = std::fs::read_to_string(&path).unwrap();
+    assert!(shipped.contains("blade = [-0.74, 0.5, 0.46]") && shipped.contains("blade = [0.19, 0.85, 0.46]"));
+    std::fs::write(&path, shipped.replace("blade = [-0.74, 0.5, 0.46]", "blade = [-0.2, 0.5, 0.85]").replace("blade = [0.19, 0.85, 0.46]", "blade = [0.3, 0.85, 0.4]")).unwrap();
     let before = std::fs::read_to_string(&path).unwrap();
     let skeleton = Skeleton::default();
     let warnings = |r: &serde_json::Value| r["issues"].as_array().unwrap().iter().filter(|i| i["level"] == "warning").count();
