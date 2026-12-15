@@ -337,6 +337,7 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     out.grip = a.grip + (b.grip - a.grip) * x;
     out.grip_firm = a.grip_firm + (b.grip_firm - a.grip_firm) * x;
     out.knees = [a.knees[0].lerp(b.knees[0], x), a.knees[1].lerp(b.knees[1], x)];
+    out.shrug = [a.shrug[0].lerp(b.shrug[0], x), a.shrug[1].lerp(b.shrug[1], x)];
     out.air = a.air + (b.air - a.air) * x;
     for s in 0..2 {
         // A moving foot lifts off the floor; a foot that stays put stays exactly put.

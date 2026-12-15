@@ -108,6 +108,12 @@ fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4
         let back = (rot(up) * Vec3::Z).reject_from(line).normalize_or(Vec3::NEG_Y);
         let w = (bent.length() / 0.04).min(1.0);
         let elbow = (bent.normalize_or(back) * w + back * (1.0 - w)).normalize_or(back);
+        // The girdle as `solve::shrug` builds it: chest, then raise about the forward axis, then
+        // forward about the vertical, both signed outward.
+        let girdle = if side == "right" { RShoulder } else { LShoulder };
+        let outward = if side == "right" { 1.0 } else { -1.0 };
+        let (z, y, _) = (rot(UpperChest).inverse() * rot(girdle)).to_euler(EulerRot::ZYX);
+        let _ = writeln!(s, "{side}_shrug = [{:.1}, {:.1}]", z.to_degrees() * outward, y.to_degrees() * outward);
         let _ = writeln!(s, "{side}_hand = {}", round(file(wrist - ground), 3));
         let _ = writeln!(s, "{side}_elbow = {}", round(file(elbow), 2));
     }

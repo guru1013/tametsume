@@ -82,6 +82,11 @@ pub struct PoseSpec {
     /// little toward its foot. A deep lunge's back knee usually wants to point down and in.
     pub left_knee: Option<Toward>,
     pub right_knee: Option<Toward>,
+    /// The shoulder girdle, `[raise, forward]` degrees from the chest: up toward the ear, and
+    /// rounded forward. Left out, the solver shrugs it after where the hand goes. Written by
+    /// `tametsume keys` from capture, whose shoulders move their own way.
+    pub left_shrug: Option<[f32; 2]>,
+    pub right_shrug: Option<[f32; 2]>,
     /// `"chest"` writes `right_hand`, `left_hand`, the elbow hints and `blade` as seen from the
     /// chest of a body standing straight: dropping the hips and turning the trunk then carry the
     /// arms along instead of leaving the hands where they were over the floor. `"floor"`, the
