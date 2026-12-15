@@ -290,8 +290,9 @@ pub fn squash(frames: &mut [crate::solve::Solved], most: f32, events: &[(usize, 
             (most * k).clamp(-most * 0.5, most)
         })
         .collect();
-    // Each frame as far as keeps its joints in range (an ankle the sinking hips bend too far
-    // takes less), then the amounts are smoothed so the give never jumps.
+    // Each frame's hips sink as far as keeps its joints in range (an ankle the sinking hips bend
+    // too far takes less), then the amounts are smoothed so the give never jumps. The trunk is
+    // drawn shorter in full either way: that turns no joint.
     let took: Vec<f32> = ks
         .iter()
         .zip(frames.iter())
@@ -299,7 +300,7 @@ pub fn squash(frames: &mut [crate::solve::Solved], most: f32, events: &[(usize, 
             let mut k = k;
             for _ in 0..4 {
                 let mut g = f.clone();
-                squash_frame(&mut g, k);
+                squash_frame(&mut g, k, k);
                 let fine = [ranges, &defaults].into_iter().all(|r| {
                     let before = crate::limits::out_of_range(&f.rotation, r);
                     crate::limits::out_of_range(&g.rotation, r).into_iter().all(|(j, over)| before.iter().any(|(b, was)| *b == j && over <= was + 1.0))
@@ -319,12 +320,13 @@ pub fn squash(frames: &mut [crate::solve::Solved], most: f32, events: &[(usize, 
     let took: Vec<f32> = (0..n)
         .map(|i| ks[i] * (i.saturating_sub(1)..(i + 2).min(n)).map(|j| share[j]).fold(1.0f32, f32::min))
         .collect();
-    for (f, k) in frames.iter_mut().zip(took) {
-        squash_frame(f, k);
+    for ((f, sink), k) in frames.iter_mut().zip(took).zip(ks) {
+        squash_frame(f, k, sink);
     }
 }
 
-fn squash_frame(f: &mut crate::solve::Solved, k: f32) {
+/// `k` shortens the trunk, `sink` drops the hips over bending knees (squash only, not rebound).
+fn squash_frame(f: &mut crate::solve::Solved, k: f32, sink: f32) {
     use crate::skeleton::{Bone, COUNT, PARENTS};
     let spine = [Bone::Spine, Bone::Chest, Bone::UpperChest, Bone::Neck, Bone::Head].map(|b| b as usize);
     {
@@ -333,7 +335,7 @@ fn squash_frame(f: &mut crate::solve::Solved, k: f32) {
         }
         // The hips sink as the knees give (squash only, not the rebound), feet where they are.
         let hips = Bone::Hips as usize;
-        let mut drop = glam::Vec3::NEG_Y * k.max(0.0) * SQUASH_DROP * f.position[hips].y.max(0.0);
+        let mut drop = glam::Vec3::NEG_Y * sink.max(0.0) * SQUASH_DROP * f.position[hips].y.max(0.0);
         if f.air > 0.5 {
             drop = glam::Vec3::ZERO;
         }
