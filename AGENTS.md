@@ -464,7 +464,8 @@ fastest blow (`--blows n` for more), keys it as the hit where it lands, eased `i
 gathered pose before it `--hold` seconds (0.1) under `tsume`, so the capture's blow bursts out of
 stillness. Push the gathered and hit poses further and compile as usual. `foot_turn` has no
 roll: a foot the capture rolls onto its edge or pivots on its ball is written flat, and a
-kick's ankle can then pass its range (`joint_limit`).
+kick's ankle can then pass its range (`joint_limit`). The file sets `[feel] step_lift = 0`: a foot
+that moves between keys is not lifted on the way, since the keys already say where it is.
 
 `tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a
 tuck by eye: the game camera, then the weapon hand up close from the front and from her right,

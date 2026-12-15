@@ -341,7 +341,7 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     for s in 0..2 {
         // A moving foot lifts off the floor; a foot that stays put stays exactly put.
         let travel = Vec3::new(b.feet[s].x - a.feet[s].x, 0.0, b.feet[s].z - a.feet[s].z);
-        let lift = (travel.length() * 0.18).min(0.12) * (x * PI).sin();
+        let lift = (travel.length() * 0.18).min(0.12) * (x * PI).sin() * f.step_lift;
         out.feet[s] = v(a.feet[s], b.feet[s], x) + Vec3::Y * lift;
         out.foot_turn[s] = a.foot_turn[s].lerp(b.foot_turn[s], x);
         // A foot planted through a spin stays put on the floor while the body turns over it.

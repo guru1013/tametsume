@@ -12,7 +12,16 @@ use std::fmt::Write;
 /// `[yaw, pitch, roll]` in degrees as `pose::turn` reads them.
 fn angles(q: Quat) -> Vec3 {
     let (y, x, z) = q.to_euler(EulerRot::YXZ);
-    Vec3::new(-y.to_degrees(), -x.to_degrees(), -z.to_degrees())
+    let (a, b, c) = (-y.to_degrees(), -x.to_degrees(), -z.to_degrees());
+    // The same turn reads as (yaw + 180, 180 - pitch, roll + 180): past 90 degrees of pitch (a
+    // foot swung back with its sole up) that one has the small roll. A field that writes no
+    // roll (`foot_turn`) needs it, or it turns the foot over.
+    if c.abs() > 90.0 {
+        let wrap = |d: f32| (d + 540.0).rem_euclid(360.0) - 180.0;
+        Vec3::new(wrap(a - 180.0), wrap(-180.0 - b), wrap(c - 180.0))
+    } else {
+        Vec3::new(a, b, c)
+    }
 }
 
 /// From this tool's model space to `[right, up, forward]` as a file writes it.
@@ -68,8 +77,20 @@ fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4
     for (s_i, (side, [up, low, foot])) in [("left", [LUpperLeg, LLowerLeg, LFoot]), ("right", [RUpperLeg, RLowerLeg, RFoot])].into_iter().enumerate() {
         // Yaw and pitch only: `foot_turn` has no roll, so a foot rolled onto its edge or
         // pivoting on its ball in the clip is written flat across.
-        let turn = angles(rot(foot));
-        let written = crate::solve::foot_for(skeleton, s_i, at(foot), turn.x, turn.y);
+        let mut turn = angles(rot(foot));
+        // Off the floor the solver takes the pitch from the shin, as an ankle bends: a lifted
+        // foot is written with its bend against the shin, not against the floor.
+        let tiptoe = 0.12 * turn.y.max(0.0).to_radians().sin();
+        let height = at(foot).y - skeleton.rest[foot as usize].y - tiptoe;
+        if height > 0.09 {
+            turn.y = angles(rot(low).inverse() * rot(foot)).y;
+        }
+        // A leg straight to the last millimetre reads to the solver as too short, and it rolls
+        // the foot further onto its ball: the ankle is written just inside the leg's reach.
+        let reach = skeleton.offset(low as usize).length() + skeleton.offset(foot as usize).length();
+        let hip = at(up);
+        let ankle = hip + (at(foot) - hip).clamp_length_max(reach * 0.997);
+        let written = crate::solve::foot_for(skeleton, s_i, ankle, turn.x, turn.y);
         let knee = (at(low) - (at(up) + at(foot)) * 0.5).normalize_or(Vec3::NEG_Z);
         let _ = writeln!(s, "{side}_foot = {}", round(file(written), 3));
         let _ = writeln!(s, "{side}_foot_turn = [{:.0}, {:.0}]", turn.x, turn.y);
@@ -243,7 +264,7 @@ pub fn write(clip: &Clip, spacing: Spacing, kind: &str, draft: &Draft) -> Result
     let _ = writeln!(s, "kind = \"{kind}\"\n");
     let _ = writeln!(s, "[weapon]\nkind = \"empty\"\n");
     let tsume = if found.is_empty() { "" } else { "tsume = 1\n" };
-    let _ = writeln!(s, "[feel]\nleads = false\ndrift = 0\nbreath = 0\nfollow_decay = 0\n{tsume}");
+    let _ = writeln!(s, "[feel]\nleads = false\ndrift = 0\nbreath = 0\nfollow_decay = 0\nstep_lift = 0\n{tsume}");
     let mut prev = None;
     for (k, &i) in at.iter().enumerate() {
         let (text, turns) = pose(&frames[i], &clip.skeleton, prev.as_ref());
