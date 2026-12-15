@@ -270,14 +270,44 @@ fn spacing(keys: &[Key], t: f32) -> f32 {
     if near <= 0.0 { f32::INFINITY } else { WIDTH / near }
 }
 
+/// A move this long or shorter keeps the leads and drags as written; a longer one stretches
+/// them with its length (up to four times), so slow moves overlap by the same share as quick ones.
+const OVERLAP_PACE: f32 = 0.45;
+
+/// How long the move around `t` lasts, in seconds, blended across each key over 0.15 s either
+/// side so the leads it sets never jump.
+fn pace(keys: &[Key], t: f32) -> f32 {
+    const W: f32 = 0.15;
+    let n = keys.len();
+    if n < 2 {
+        return 0.0;
+    }
+    let len = |i: usize| keys[i + 1].t - keys[i].t;
+    let i = (0..n - 1).find(|&i| t < keys[i + 1].t).unwrap_or(n - 2);
+    let (from, to) = (t - keys[i].t, keys[i + 1].t - t);
+    if from < W && i > 0 {
+        let u = 0.5 + 0.5 * from.max(0.0) / W;
+        len(i - 1) * (1.0 - u) + len(i) * u
+    } else if to < W && i + 2 < n {
+        let u = 0.5 + 0.5 * to.max(0.0) / W;
+        len(i + 1) * (1.0 - u) + len(i) * u
+    } else {
+        len(i)
+    }
+}
+
 /// `cycle` is the length of a loop in seconds, with `keys` repeated around it.
 pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Pose {
     let f = &spec.feel;
     // Leads and drags fade out where the keys sit two frames apart or closer.
     let fps = crate::compile::FPS as f32;
     let fade = if f.leads { ((spacing(keys, t) * fps - 1.5) / 1.5).clamp(0.0, 1.0) } else { 0.0 };
-    let (hips_lead, chest_lead) = (f.hips_lead * fade, f.chest_lead * fade);
-    let (blade_drag, head_drag) = (f.blade_drag * fade, f.head_drag * fade);
+    // A slow move spreads its parts further apart in time than a quick one: captured motion
+    // overlaps by a share of the move, not by a fixed few frames, and parts that all set off
+    // and settle on the same frame read as a mannequin (`overlap`).
+    let slow = (pace(keys, t) / OVERLAP_PACE).clamp(1.0, 4.0);
+    let (hips_lead, chest_lead) = (f.hips_lead * fade * slow, f.chest_lead * fade * slow);
+    let (blade_drag, head_drag) = (f.blade_drag * fade * slow, f.head_drag * fade * slow);
     let at = |t: f32| {
         let (i, x) = locate(keys, t, f.tsume);
         (&keys[i].pose, &keys[i + 1].pose, x)
@@ -305,9 +335,18 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     out.waist_turn = v(a.waist_turn, b.waist_turn, x);
     let (a, b, x) = part(chest_lead * 0.6);
     out.chest_turn = v(a.chest_turn, b.chest_turn, x);
+    // The arms settle after the trunk, but are on their pose at a hit.
+    let near = keys.iter().filter(|k| k.hit).map(|k| ((t - k.t).abs() / 0.1).min(1.0)).fold(1.0, f32::min);
+    // Only an arm that holds nothing, and not under anime spacing, whose crossings are packed
+    // into a few frames on purpose: an arm holding the weapon was posed with the trunk, and
+    // pulled behind it the blade leaves the line it was written on.
+    // A share of the move, as long as `arm_drag` on a move of OVERLAP_PACE: a quick one drags less.
+    let arm_drag = f.arm_drag * (pace(keys, t) / OVERLAP_PACE).clamp(0.0, 4.0) * fade * near * ramp * (1.0 - f.tsume.clamp(0.0, 1.0));
     let (i, _) = locate(keys, t, f.tsume);
     let into = &keys[(i + 1).min(keys.len() - 1)];
     let (a, b, x) = at(t);
+    let (fa, fb, fx) = at(t - arm_drag);
+    let empty = spec.weapon.kind == crate::spec::Kind::Empty;
     out.spin = turning(keys, t, |p| p.spin);
     out.flip = turning(keys, t, |p| p.flip);
     out.tumble = turning(keys, t, |p| p.tumble);
@@ -333,6 +372,39 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     out.left_elbow = dir(a.left_elbow, b.left_elbow, x);
     out.left_wrist = a.left_wrist.lerp(b.left_wrist, x);
     out.right_wrist = a.right_wrist.lerp(b.right_wrist, x);
+    // The free arms settle after the trunk: the left unless it holds the haft, the right only
+    // when nothing is in it.
+    // Not while the whole body wheels or flies: the arms are tucked to the turn, and a lag
+    // there swings them across it.
+    let wheeling = |p: &Pose, q: &Pose| p.spin != q.spin || p.flip != q.flip || p.tumble != q.tumble || p.air > 0.0 || q.air > 0.0;
+    // Faded out over 0.15 s toward such a stretch, so the arms never jump onto the key.
+    let calm = keys
+        .windows(2)
+        .filter(|w| wheeling(&w[0].pose, &w[1].pose))
+        .map(|w| ((w[0].t - t).max(t - w[1].t).max(0.0) / 0.15).min(1.0))
+        .fold(1.0, f32::min);
+    let calm = calm * calm * (3.0 - 2.0 * calm);
+    let (fa, fb, fx) = if calm < 1.0 { at(t - arm_drag * calm) } else { (fa, fb, fx) };
+    // Nor anywhere in a motion that leaves the ground or wheels: its arms are timed to the turn.
+    let grounded = keys.windows(2).all(|w| !wheeling(&w[0].pose, &w[1].pose));
+    if grounded && arm_drag * calm > 0.0 {
+        let free_left = fa.two_handed < 0.5 && fb.two_handed < 0.5;
+        // About the same pivots as the undragged arc, from the key the dragged arm is heading to.
+        let (fi, _) = locate(keys, t - arm_drag * calm, f.tsume);
+        let finto = &keys[(fi + 1).min(keys.len() - 1)];
+        let fold = finto.via.is_none() && finto.arc == Arc::Short;
+        let fpivots = if fold { [Vec3::new(0.0, 1.22, 0.0); 2] } else { [pivot(fa), pivot(fb)] };
+        if free_left {
+            out.left_hand = arc(fa.left_hand, fb.left_hand, fpivots, fx, Arc::Short);
+            out.left_elbow = dir(fa.left_elbow, fb.left_elbow, fx);
+            out.left_wrist = fa.left_wrist.lerp(fb.left_wrist, fx);
+        }
+        if empty && into.via.is_none() && finto.via.is_none() {
+            out.right_hand = arc(fa.right_hand, fb.right_hand, fpivots, fx, finto.arc);
+            out.right_elbow = dir(fa.right_elbow, fb.right_elbow, fx);
+            out.right_wrist = fa.right_wrist.lerp(fb.right_wrist, fx);
+        }
+    }
     out.two_handed = a.two_handed + (b.two_handed - a.two_handed) * x;
     out.grip = a.grip + (b.grip - a.grip) * x;
     out.grip_firm = a.grip_firm + (b.grip_firm - a.grip_firm) * x;
@@ -390,7 +462,6 @@ pub fn sample(keys: &[Key], spec: &MotionSpec, t: f32, cycle: Option<f32>) -> Po
     // The blade trails the hand, but not at a hit: there it has to be where it was authored.
     // (Making it whip faster through the hit was tried: swords already turn about as fast in
     // a frame as reference attacks ever do, and it broke `blink_swing` and the edge.)
-    let near = keys.iter().filter(|k| k.hit).map(|k| ((t - k.t).abs() / 0.1).min(1.0)).fold(1.0, f32::min);
     let (a, b, x) = at(t - blade_drag * near);
     let (i, _) = locate(keys, t - blade_drag * near, f.tsume);
     let (axis, angle) = turn_way(a.blade, b.blade, keys[(i + 1).min(keys.len() - 1)].arc);
