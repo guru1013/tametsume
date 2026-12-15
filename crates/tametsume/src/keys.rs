@@ -119,8 +119,10 @@ fn pose(f: &Solved, skeleton: &crate::skeleton::Skeleton, prev: Option<&[Vec3; 4
         // foot is written with its bend against the shin, not against the floor.
         let tiptoe = 0.12 * turn.y.max(0.0).to_radians().sin();
         let height = at(foot).y - skeleton.rest[foot as usize].y - tiptoe;
-        if height > 0.09 {
-            turn.y = angles(rot(low).inverse() * rot(foot)).y;
+        // The solver blends the two as the foot rises from 4 to 14 cm, and so does this.
+        let lifted = ((height - 0.04) / 0.1).clamp(0.0, 1.0);
+        if lifted > 0.0 {
+            turn.y += (angles(rot(low).inverse() * rot(foot)).y - turn.y) * lifted;
         }
         // A leg straight to the last millimetre reads to the solver as too short, and it rolls
         // the foot further onto its ball: the ankle is written just inside the leg's reach.
