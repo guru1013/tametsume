@@ -106,7 +106,9 @@ capture.bvh` (or a `clip.json`) puts a key wherever the body strays more than 2 
 straight path between keys (`--within cm`, or `--every frames`), so the keys land on the
 extremes an animator would key, each pose spelled out in the fields an author writes. Mark the
 hit, push a pose further, add `tsume`, and compile: the draft keeps the capture's timing and
-weight shifts. Compiled back unedited, hands and feet stay within a few centimetres.
+weight shifts. `--strike right_hand --range a:b` does the first part for you: it finds the
+fastest blow, keys it as the hit and holds the gathered pose before it, so the capture's blow
+bursts out of a held pose. Compiled back unedited, hands and feet stay within a few centimetres.
 
 ## The motion file
 
