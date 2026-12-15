@@ -833,9 +833,9 @@ fn strength_carries_the_weapon_as_written_and_a_load_too_heavy_falls_short() {
     assert!(weak_mps < drawn_mps * 0.95, "weak {weak_mps} drawn {drawn_mps}");
     // A strong body misses by too little to see: the simulation stands, uncorrected.
     assert!(!strong.load.as_ref().unwrap().corrected);
-    // Where it misses visibly, the anime correction puts the hit on the drawn pose, and the
-    // weight still shows on the way there.
-    let strong = build(Some((0.55, 1.1)));
+    // Where it misses visibly but not far (5 to 10 cm at the hit), the anime correction puts the
+    // hit on the drawn pose, and the weight still shows on the way there.
+    let strong = build(Some((0.75, 1.1)));
     assert!(strong.load.as_ref().unwrap().corrected);
     let hit = (drawn.hits[0] * crate::compile::FPS as f32).round() as usize;
     let off = |clip: &crate::compile::Clip, i: usize| clip.poses[i].right_hand.distance(drawn.poses[i].right_hand);
