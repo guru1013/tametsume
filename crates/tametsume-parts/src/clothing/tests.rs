@@ -326,6 +326,29 @@ fn bare_skin_fires_on_a_hole_in_the_cloth() {
 }
 
 #[test]
+fn bare_skin_fires_on_a_hole_in_a_glove() {
+    // The glove's bridges over finger creases count as cover; a hole in its back does not.
+    let (mut outfit, w) = outfit_from("[[garment]]\ntype = \"gloves\"\nlength = 0.1\n", "athletic");
+    assert!(!fired(&verdict(&outfit, &w, &[]), "bare_skin"));
+    let knuckles = outfit.form.arm_line[3];
+    for s in outfit.sheets.iter_mut().filter(|s| s.role == Role::Cloth) {
+        let keep: Vec<u32> = s
+            .mesh
+            .indices
+            .chunks(3)
+            .filter(|t| {
+                let c = (s.mesh.positions[t[0] as usize] + s.mesh.positions[t[1] as usize] + s.mesh.positions[t[2] as usize]) / 3.0;
+                vec3(-c.x.abs(), c.y, c.z).distance(knuckles) > 0.035
+            })
+            .flatten()
+            .copied()
+            .collect();
+        s.mesh.indices = keep;
+    }
+    assert!(fired(&verdict(&outfit, &w, &[]), "bare_skin"));
+}
+
+#[test]
 fn open_seam_fires_on_a_hole_in_the_cloth() {
     let (outfit, w) = shirt_with_a_hole();
     assert!(fired(&verdict(&outfit, &w, &[]), "open_seam"));

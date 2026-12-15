@@ -539,6 +539,15 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
         if limb && (1..=10).any(|k| outfit.form.arm(s.p + s.n * 0.003 * k as f32) < -0.001) {
             continue;
         }
+        // In the crease between two fingers a glove bridges over the skin at a slant: cloth
+        // the ray leaves through at any outward angle covers it.
+        if limb {
+            let mut bridged = false;
+            all.along(s.p, s.n, 0.0, 0.03, |t, _, facing| bridged |= t >= -0.0012 && facing > 0.0);
+            if bridged {
+                continue;
+            }
+        }
         if let Some(l) = outfit.layers.iter().find(|l| !l.hangs && l.arm == limb && (l.field)(s.p) < -0.0008 && (l.cover)(s.p) > 0.004) {
             bare.entry(l.garment).or_insert((0, area, s.p)).0 += 1;
         }
