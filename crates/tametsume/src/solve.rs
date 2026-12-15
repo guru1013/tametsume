@@ -452,7 +452,7 @@ fn limb(skeleton: &Skeleton, position: &[Vec3; COUNT], [root, mid, end]: [Bone; 
 }
 
 /// The collarbone helps the arm: it shrugs for a raised hand and rolls into a reach.
-fn shrug(skeleton: &Skeleton, frame: &mut Frame, side: usize, target: Vec3, free: bool) {
+fn shrug(skeleton: &Skeleton, frame: &mut Frame, side: usize, target: Vec3, free: bool, written: Vec3) {
     use Bone::*;
     let [shoulder, upper, lower, hand] = [[LShoulder, LUpperArm, LLowerArm, LHand],
         [RShoulder, RUpperArm, RLowerArm, RHand]][side].map(|b| b as usize);
@@ -472,6 +472,9 @@ fn shrug(skeleton: &Skeleton, frame: &mut Frame, side: usize, target: Vec3, free
     // forward.
     let forward = ((-to.z).max(0.0) * 12.0 + (-to.x * outward).max(0.0) * 14.0 - to.z.max(0.0) * 10.0 + above.max(0.0) * 0.06)
         .clamp(-10.0, 18.0 + above * 0.03);
+    // A girdle the pose wrote, as far as its weight says.
+    let raise = raise + (written.x - raise) * written.z;
+    let forward = forward + (written.y - forward) * written.z;
     frame.rotation[shoulder] = chest
         * Quat::from_rotation_z((outward * raise).to_radians())
         * Quat::from_rotation_y((outward * forward).to_radians());
@@ -610,7 +613,7 @@ fn right_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &W
     use Bone::*;
     let target = pose.right_hand + carry(pose);
     // Right arm. The elbow's rest "point" direction is backward (+Z).
-    shrug(skeleton, frame, 1, target, weapon.kind == Kind::Empty);
+    shrug(skeleton, frame, 1, target, weapon.kind == Kind::Empty, pose.shrug[1]);
     let arm = limb(skeleton, &frame.position, [RUpperArm, RLowerArm, RHand], Vec3::Z);
     let grip = Grip::new(weapon);
     // Grip: a weapon leaves the fist at a right angle to the fingers, and the fingers
@@ -654,7 +657,7 @@ fn left_options(skeleton: &Skeleton, frame: &mut Frame, pose: &Pose, weapon: &We
     let along_hand = (across - blade * across.dot(blade)).normalize_or(blade.any_orthonormal_vector());
     let held = palm(skeleton, 0);
     let target = (pose.left_hand + carry).lerp(on_grip - along_hand * held.x.abs(), pose.two_handed);
-    shrug(skeleton, frame, 0, target, weapon.kind != Kind::Dual && pose.two_handed < 0.01);
+    shrug(skeleton, frame, 0, target, weapon.kind != Kind::Dual && pose.two_handed < 0.01, pose.shrug[0]);
     let arm = limb(skeleton, &frame.position, [LUpperArm, LLowerArm, LHand], Vec3::Z);
     let around = |forearm: Vec3| holder.fingers(blade, forearm, along_hand);
     // On the haft the wrist goes wherever it leaves the palm around the grip.

@@ -46,6 +46,9 @@ pub struct Pose {
     /// Where each knee is aimed, left then right; zero leaves it to the solver, and between a
     /// key that aims it and one that does not, the aim fades with the vector's length.
     pub knees: [Vec3; 2],
+    /// Each shoulder girdle as written, left then right: `[raise, forward, weight]` in degrees,
+    /// the weight 0 where the solver shrugs it after the hand, 1 where the pose wrote it.
+    pub shrug: [Vec3; 2],
 }
 
 /// Where a sword hand holds its blade against the forearm when nothing else says: the middle
@@ -79,6 +82,7 @@ impl Default for Pose {
             grip: GRIP,
             grip_firm: 0.0,
             knees: [Vec3::ZERO; 2],
+            shrug: [Vec3::ZERO; 2],
         }
     }
 }
@@ -132,6 +136,8 @@ fn apply(pose: &mut Pose, s: &PoseSpec, least_grip: f32) -> Result<(), String> {
     }
     pose.knees[0] = named(&s.left_knee, Left, pose.knees[0])?;
     pose.knees[1] = named(&s.right_knee, Right, pose.knees[1])?;
+    if let Some([r, f]) = s.left_shrug { pose.shrug[0] = Vec3::new(r, f, 1.0) }
+    if let Some([r, f]) = s.right_shrug { pose.shrug[1] = Vec3::new(r, f, 1.0) }
     if let Some(v) = &s.left_fingers { pose.fingers[0] = Hand::parse(v)? }
     if let Some(v) = &s.right_fingers { pose.fingers[1] = Hand::parse(v)? }
     described(pose, s)
