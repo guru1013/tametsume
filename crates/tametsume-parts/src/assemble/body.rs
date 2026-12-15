@@ -144,6 +144,13 @@ pub use tametsume_character::hand::{Soup, decimate, key, weld};
 /// Keep what lies below the plane `y`; the cut is closed by nothing and returned as the loop
 /// of vertices that now stands open, in the order the surface runs along it.
 pub fn cut_above(s: &Soup, y: f32) -> (Soup, Vec<u32>) {
+    cut_beyond(s, Vec3::Y, y)
+}
+
+/// Keep what lies on the near side of the plane `p . n = d`; as `cut_above`.
+pub fn cut_beyond(s: &Soup, n: Vec3, d: f32) -> (Soup, Vec<u32>) {
+    let y = d;
+    let height = |p: Vec3| p.dot(n);
     let mut out = Soup::default();
     let mut kept: HashMap<u32, u32> = HashMap::new();
     let mut crossing: HashMap<(u32, u32), u32> = HashMap::new();
@@ -154,7 +161,7 @@ pub fn cut_above(s: &Soup, y: f32) -> (Soup, Vec<u32>) {
         })
     };
     for t in &s.t {
-        let below = t.map(|v| s.p[v as usize].y <= y);
+        let below = t.map(|v| height(s.p[v as usize]) <= y);
         if below.iter().all(|b| !b) {
             continue;
         }
@@ -169,9 +176,9 @@ pub fn cut_above(s: &Soup, y: f32) -> (Soup, Vec<u32>) {
                 let ordered = if a < b { (a, b) } else { (b, a) };
                 let id = *crossing.entry(ordered).or_insert_with(|| {
                     let (pa, pb) = (s.p[ordered.0 as usize], s.p[ordered.1 as usize]);
-                    let f = (y - pa.y) / (pb.y - pa.y);
-                    let mut p = pa.lerp(pb, f);
-                    p.y = y;
+                    let f = (y - height(pa)) / (height(pb) - height(pa));
+                    let p = pa.lerp(pb, f);
+                    let p = p + n * (y - height(p));
                     out.p.push(p);
                     out.p.len() as u32 - 1
                 });

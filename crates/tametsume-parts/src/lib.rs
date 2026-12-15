@@ -31,6 +31,8 @@ pub struct Wearer {
     /// far-field distance.
     pub body: Mannequin,
     pub cage: Option<std::sync::Arc<tametsume_character::cage::Skin>>,
+    /// The cage as built, with its bones' weights: the body the assembler writes.
+    pub made: Option<std::sync::Arc<tametsume_character::cage::Made>>,
 }
 
 /// Whether the old body (the volume-point mannequin) is asked for instead of the cage.
@@ -39,10 +41,10 @@ pub fn legacy_body() -> bool {
 }
 
 /// The cage of a preset, made once: making one takes a second or two.
-fn cage_body(name: &str) -> Option<(&'static figure::Preset, std::sync::Arc<tametsume_character::cage::Skin>)> {
+fn cage_body(name: &str) -> Option<(&'static figure::Preset, std::sync::Arc<tametsume_character::cage::Skin>, std::sync::Arc<tametsume_character::cage::Made>)> {
     use std::sync::{Arc, Mutex, OnceLock};
     use tametsume_character::cage;
-    type Made = (&'static figure::Preset, Arc<cage::Skin>);
+    type Made = (&'static figure::Preset, Arc<cage::Skin>, Arc<cage::Made>);
     static MADE: OnceLock<Mutex<BTreeMap<String, Made>>> = OnceLock::new();
     if legacy_body() {
         return None;
@@ -56,8 +58,9 @@ fn cage_body(name: &str) -> Option<(&'static figure::Preset, std::sync::Arc<tame
     let made = cage::make(spec, 3);
     let skin = Arc::new(cage::Skin::new(&made));
     let preset: &'static figure::Preset = Box::leak(Box::new(spec.figure_preset()));
-    all.insert(name.to_string(), (preset, skin.clone()));
-    Some((preset, skin))
+    let made = Arc::new(made);
+    all.insert(name.to_string(), (preset, skin.clone(), made.clone()));
+    Some((preset, skin, made))
 }
 
 /// How far out the cage's own distance is searched; past that the mannequin's gives the size.
@@ -70,12 +73,12 @@ impl Wearer {
             let known: Vec<&str> = figure::presets().iter().map(|p| p.0.as_str()).collect();
             format!("no body preset `{preset}`; one of {}", known.join(", "))
         })?;
-        if let Some((cage_preset, skin)) = cage_body(name) {
+        if let Some((cage_preset, skin, made)) = cage_body(name) {
             let points = figure::resolve(cage_preset, &BTreeMap::new())?;
-            return Ok(Wearer { preset: cage_preset, body: Mannequin::new(cage_preset, &points), points, cage: Some(skin) });
+            return Ok(Wearer { preset: cage_preset, body: Mannequin::new(cage_preset, &points), points, cage: Some(skin), made: Some(made) });
         }
         let points = figure::resolve(preset, &BTreeMap::new())?;
-        Ok(Wearer { preset, body: Mannequin::new(preset, &points), points, cage: None })
+        Ok(Wearer { preset, body: Mannequin::new(preset, &points), points, cage: None, made: None })
     }
 
     /// Distance to the skin, negative inside.
