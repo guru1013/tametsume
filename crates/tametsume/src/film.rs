@@ -136,6 +136,25 @@ impl Glb {
             samplers.push(json!({ "input": time, "output": out, "interpolation": "LINEAR" }));
             channels.push(json!({ "sampler": samplers.len() - 1, "target": { "node": node, "path": "rotation" } }));
         }
+        // Bones drawn longer or shorter than at rest (anime stretch and squash): the offset
+        // from the parent scaled by the clip's length for that frame, as a player does.
+        if let Some(lengths) = clip["lengths"].as_object() {
+            for (name, per) in lengths {
+                let Some(node) = index(name) else { continue };
+                if name == "J_Bip_C_Hips" {
+                    continue;
+                }
+                let rest: glam::Vec3 = serde_json::from_value::<[f32; 3]>(nodes[node]["translation"].clone()).map(glam::Vec3::from).unwrap_or_default();
+                let per: Vec<f32> = serde_json::from_value(per.clone()).unwrap_or_default();
+                let mut flat = Vec::with_capacity(frames * 3);
+                for f in 0..frames {
+                    flat.extend((rest * per.get(f).copied().unwrap_or(1.0)).to_array());
+                }
+                let out = self.push(&flat, frames, "VEC3", None);
+                samplers.push(json!({ "input": time, "output": out, "interpolation": "LINEAR" }));
+                channels.push(json!({ "sampler": samplers.len() - 1, "target": { "node": node, "path": "translation" } }));
+            }
+        }
         // The pelvis moves in shares of its own standing height.
         let hips = index("J_Bip_C_Hips").ok_or("the model has no J_Bip_C_Hips")?;
         let rest = |i: usize| -> glam::Vec3 { serde_json::from_value::<[f32; 3]>(nodes[i]["translation"].clone()).map(glam::Vec3::from).unwrap_or_default() };

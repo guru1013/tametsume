@@ -3158,3 +3158,25 @@ fn keys_find_the_blow_where_it_lands() {
     let table: toml::Table = toml::from_str(&text).unwrap();
     crate::load_table(&path, table, &skeleton, &[]).unwrap();
 }
+
+/// The cartoon filter pushes every change of pose visibly further (the head swings at least
+/// 5 cm off its plain path somewhere), leaves each hit where it was, and backs off where the
+/// body cannot follow: no warning that the plain motion did not have is added at full strength.
+#[test]
+fn cartoon_pushes_the_motion_further_and_backs_off_where_the_body_cannot_follow() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/attack/combo_1.toml");
+    let plain = load(&file, &Skeleton::default(), &set("cartoon", 0.0)).unwrap();
+    let pushed = load(&file, &Skeleton::default(), &set("cartoon", 1.0)).unwrap();
+    let head = crate::skeleton::Bone::Head as usize;
+    let most = plain.clip.frames.iter().zip(&pushed.clip.frames).map(|(a, b)| a.position[head].distance(b.position[head])).fold(0.0, f32::max);
+    assert!(most > 0.05, "the head moves {most} m off its plain path at most");
+    for h in plain.clip.hits.iter().map(|t| (t * crate::compile::FPS as f32).round() as usize) {
+        let (a, b) = (&plain.clip.frames[h], &pushed.clip.frames[h]);
+        assert!(a.tip.distance(b.tip) < 0.02, "the tip at the hit moved {} m", a.tip.distance(b.tip));
+    }
+    let warned = |l: &crate::Loaded| -> std::collections::BTreeSet<String> {
+        check(&l.clip, l.previous.as_ref()).issues.iter().filter(|i| i.level != "hint").map(|i| i.code.to_string()).collect()
+    };
+    let (before, after) = (warned(&plain), warned(&pushed));
+    assert!(after.is_subset(&before), "new warnings {:?}", after.difference(&before).collect::<Vec<_>>());
+}

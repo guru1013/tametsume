@@ -534,6 +534,12 @@ pub struct Feel {
     /// key's `ease` says; 1 is hand-drawn action. The fast crossings it makes are exported as
     /// `smears` for the game to draw, and are not reported as snaps.
     pub tsume: f32,
+    /// Cartoon exaggeration, 0..1 (the cartoon animation filter, Wang et al. 2006): every change
+    /// of pose is pushed further, with a small move the other way before it (anticipation) and a
+    /// pass beyond its end that settles back (follow-through), worked out from the frames alone,
+    /// so keys copied every frame get it too. The planted feet, each hit and the clip's ends stay
+    /// as written. 0 is off.
+    pub cartoon: f32,
     /// `false` turns off the leads and drags (`hips_lead`, `chest_lead`, `blade_drag`,
     /// `head_drag`) and the chain built from them: for keys copied from capture, which carry
     /// their own. They also fade out by themselves where keys sit two frames apart or closer.
@@ -581,6 +587,7 @@ impl Default for Feel {
             follow_decay: 0.11,
             breath: 0.006,
             tsume: 0.0,
+            cartoon: 0.0,
             leads: true,
             track: 0.0,
             slack: 0.0,

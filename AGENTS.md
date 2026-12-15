@@ -255,6 +255,13 @@ on springs, the knees give under each blow and come back up, while the feet, the
 weapon, every hit and every held pose stay exactly as compiled. Write the poses as before; compare the clip with `track = 0` at the same
 frames. If it reads floaty or mushy, lower it or stiffen a part in `[track]`.
 
+For keys copied from capture or another clip every frame, where the feel above has little to
+work with, `[feel] cartoon = 1` pushes every change of pose further from the frames alone (the
+cartoon animation filter): a small wind-back before each move and a pass beyond its end that
+settles. The planted feet, each hit and the clip's ends stay as written, and the push backs off
+frame by frame where an arm would overreach, the blade be turned, a joint pass its range or the
+handle sink into the trunk. Film it on the character (`tametsume film`) beside `cartoon = 0`.
+
 ## The face
 
 `[[face]]` keys sit beside `[[keys]]`, on the same clock, and write an expression onto the

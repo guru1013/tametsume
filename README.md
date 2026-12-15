@@ -272,7 +272,7 @@ A sword's edge is judged on every cutting frame, not only at the hit: `edge_trai
 the flat or the back leads through the swing or the follow-through, and says why (a follow pose
 that sends the blade back the way it came, or a burst that starts before the blade has turned).
 `grip_inverted` catches a weapon held end for end; `[weapon] reversed = true` is a real reverse
-grip, and the `carry` kind judges a sword carried at a run. `[feel] track = 1` passes the
+grip, and the `carry` kind judges a sword carried at a run. `[feel] cartoon = 1` pushes every change of pose further from the frames alone (the cartoon animation filter: a wind-back before each move, an overshoot after), so keys copied every frame get it too; it backs off where the body cannot follow. `[feel] track = 1` passes the
 compiled motion through a light physical body: the trunk lags and settles after a blow and the
 knees give under it, while the hands, the blade and every hit frame stay exactly as written.
 
