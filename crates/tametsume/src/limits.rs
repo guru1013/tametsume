@@ -120,11 +120,16 @@ fn read(r: &[Quat]) -> Vec<Reading> {
 
     let [turn, nod, tilt] = upright(local(Head, UpperChest));
     add("neck turn", turn, -85.0, 85.0);
-    add("neck nod", nod, -65.0, 65.0);
+    // Back to 80: captured shouts throw the head back 68 to 79 degrees from the chest
+    // (Bandai Namco Research Motion Dataset 1, `call`, `guide`; CC BY-NC 4.0).
+    add("neck nod", nod, -65.0, 80.0);
     add("neck tilt", tilt, -45.0, 45.0);
     let [turn, bend, side] = upright(local(UpperChest, Hips));
     add("spine twist", turn, -55.0, 55.0);
-    add("spine bend", bend, -75.0, 40.0); // negative leans forward
+    // Negative leans forward. Thoracic and lumbar flexion together reach 80 to 100 degrees, and
+    // captured hunched walks hold 81 to 91 for hundreds of frames (the same dataset's `sad`,
+    // `tired` and `not-confident` walks).
+    add("spine bend", bend, -95.0, 40.0);
     add("spine side bend", side, -40.0, 40.0);
     out
 }

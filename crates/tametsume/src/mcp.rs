@@ -90,10 +90,13 @@ fn tools() -> Value {
         },
         {
             "name": "judge",
-            "description": "Judge a finished *.clip.json, ours or anyone's, or a game's record of what it showed (godot/tametsume_record.gd): joint limits and the full report; for a record also what was on screen at each issue, the soles and the hands on the prop. `assumed` lists what the file did not say.",
+            "description": "Judge a finished *.clip.json, ours or anyone's, a game's record of what it showed (godot/tametsume_record.gd), a built-in reference (`ual:sword_b`) or motion capture in BVH (read onto this skeleton and written to <out>/<name>.clip.json): joint limits and the full report, judged as `tametsume <file>` judges it; for a record also what was on screen at each issue, the soles and the hands on the prop, and its sheets in `out`. `assumed` lists what the file did not say.",
             "inputSchema": { "type": "object", "properties": {
                 "path": { "type": "string" },
-                "skeleton": { "type": "string", "description": "Whose body to try the arms on: its .vrm or .glb file, or joint positions as JSON. Default: the built-in one." }
+                "skeleton": { "type": "string", "description": "Whose body to try the arms on: its .vrm or .glb file, or joint positions as JSON. Default: the built-in one." },
+                "kind": { "type": "string", "description": "Judge as this kind of motion instead of the clip's own (`katana_cut`, `kick`, ...)." },
+                "profile": { "type": "string", "description": "A profile file laid over the kind." },
+                "out": { "type": "string", "description": "Output directory, default `out`." }
             }, "required": ["path"] }
         }
     ])
@@ -164,13 +167,13 @@ fn compile(args: &Value) -> Result<Vec<Value>, String> {
 
 fn judge(args: &Value) -> Result<Vec<Value>, String> {
     let path = args["path"].as_str().ok_or("give `path`")?;
-    let body = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let out = std::path::absolute(args["out"].as_str().unwrap_or("out")).map_err(|e| e.to_string())?;
     let skeleton = match args["skeleton"].as_str() {
         Some(path) => Some(Skeleton::open(path.as_ref())?),
         None => None,
     };
-    let mut judged = crate::judge_file(&body, skeleton.as_ref())?;
-    judged["clip"] = json!(path);
+    let harness = crate::Harness::new(args["kind"].as_str().map(String::from), args["profile"].as_str().map(Path::new))?;
+    let (judged, _) = crate::judge_path(path, skeleton.as_ref(), None, &harness, &out)?;
     Ok(vec![text(judged.to_string())])
 }
 

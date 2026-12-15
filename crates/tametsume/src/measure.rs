@@ -35,6 +35,8 @@ struct External {
     check: Vec<[f32; 6]>,
     #[serde(default)]
     hits: Vec<f32>,
+    #[serde(default)]
+    strikes: Vec<crate::spec::Strike>,
     cancel: Option<f32>,
     #[serde(default)]
     stops: Vec<f32>,
@@ -67,6 +69,7 @@ pub fn assumed(text: &str) -> Vec<&'static str> {
         .into_iter()
         .filter(|(k, _)| v.get(*k).is_none())
         .map(|(_, what)| what)
+        .chain((v.get("strikes").is_none() && v["hits"].as_array().is_some_and(|h| !h.is_empty())).then_some("the weapon lands every hit"))
         .collect()
 }
 
@@ -213,7 +216,11 @@ pub fn import(text: &str, skeleton: &Skeleton, weapon: Option<Weapon>) -> Result
         after: None,
         cancel: ext.cancel,
         stops,
-        strikes: vec![crate::spec::Strike::default(); ext.hits.len()],
+        strikes: {
+            let mut s = ext.strikes.clone();
+            s.resize(ext.hits.len(), crate::spec::Strike::default());
+            s
+        },
         stepped: ext.stepped,
         ankle: skeleton.rest[Bone::LFoot as usize].y,
         skeleton: skeleton.clone(),

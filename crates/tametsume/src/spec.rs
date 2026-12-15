@@ -244,7 +244,7 @@ pub enum Arc {
     Back,
 }
 
-#[derive(Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Deserialize, Serialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum Strike {
     /// The weapon's tip, or the right fist when empty-handed.
