@@ -534,14 +534,16 @@ pub fn judge_poses(outfit: &Outfit, wearer: &Wearer, only: Option<&[&str]>) -> R
             continue;
         }
         let limb = area.contains("Arm") || area.contains("Hand");
-        // Skin that faces back into its own limb (a finger's side toward the next, the end of
-        // the forearm inside the wrist) is never seen, whatever covers the hand.
-        if limb && (1..=10).any(|k| outfit.form.arm(s.p + s.n * 0.003 * k as f32) < -0.001) {
+        // Skin that faces back into the body (a finger's side toward the next, the end of the
+        // forearm inside the wrist, a thigh toward the other in the crotch) is never seen,
+        // whatever covers it. The first few millimetres are its own skin's curve.
+        let into = |q: Vec3| if limb { outfit.form.arm(q) } else { outfit.form.body(q) };
+        if (2..=10).any(|k| into(s.p + s.n * 0.003 * k as f32) < -0.001) {
             continue;
         }
-        // In the crease between two fingers a glove bridges over the skin at a slant: cloth
-        // the ray leaves through at any outward angle covers it.
-        if limb {
+        // In a crease (between two fingers, the crotch, the armpit) cloth bridges over the skin
+        // at a slant: cloth the ray leaves through at any outward angle covers it.
+        {
             let mut bridged = false;
             all.along(s.p, s.n, 0.0, 0.03, |t, _, facing| bridged |= t >= -0.0012 && facing > 0.0);
             if bridged {
