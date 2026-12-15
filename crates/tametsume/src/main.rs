@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: tametsume <motion.toml | clip.json>... [--out dir] [--skeleton model.vrm|skel.json] [--weight 0..1] [--set feel=value]... [--video] [--combo] [--length m] [--handle m] [--weapon weapon.toml] [--kind name] [--profile file.toml] [--check] [--brief] [--fix]
        tametsume compare <clip.json> <reference.clip.json | ual:sword_a | ual:sword_b | ual:sword_c> [--offset s] [--skeleton ...] [--length m] [--handle m]
+       tametsume keys <clip.json | capture.bvh> [--within cm (2) | --every frames] [--kind name] [--out dir] [--skeleton ...]
        tametsume look <motion.toml | clip.json> <frame>... [--edge] [--out dir] [--skeleton ...]
        tametsume dryrun <motion.toml | dir>... [--defect id]... [--out dir] [--skeleton ...] [--kind name] [--profile file.toml]
        tametsume play <motion.toml | clip.json> [--range a:b] [--loop a:b] [--for seconds] [--rate r] [--in-place] [--out dir] [--skeleton ...]
@@ -97,7 +98,8 @@ fn run() -> Result<bool, String> {
     let playing = args.peek().is_some_and(|a| a == "play");
     let xray = args.peek().is_some_and(|a| a == "xray");
     let faces = args.peek().is_some_and(|a| a == "face");
-    if compare || look || dryrun || playing || xray || faces {
+    let keying = args.peek().is_some_and(|a| a == "keys");
+    if compare || look || dryrun || playing || xray || faces || keying {
         args.next();
     }
     let mut files = Vec::new();
@@ -116,6 +118,7 @@ fn run() -> Result<bool, String> {
     let mut defects = Vec::new();
     let mut play = tametsume::play::Play::new();
     let mut offset = 0.0f32;
+    let mut spacing = tametsume::keys::Spacing::Within(0.02);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             // `play`: how the game plays the clip.
@@ -127,6 +130,12 @@ fn run() -> Result<bool, String> {
             "--offset" => offset = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--offset: {e}"))?,
             "--rate" => play.rate = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--rate: {e}"))?,
             "--out" => out = args.next().ok_or(USAGE)?.into(),
+            // `keys`: frames between the keys written.
+            "--every" => spacing = tametsume::keys::Spacing::Every(args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--every: {e}"))?),
+            "--within" => {
+                let cm: f32 = args.next().ok_or(USAGE)?.parse().map_err(|e| format!("--within: {e}"))?;
+                spacing = tametsume::keys::Spacing::Within(cm / 100.0);
+            }
             "--skeleton" => {
                 let path = args.next().ok_or(USAGE)?;
                 skeleton = Skeleton::open(path.as_ref())?;
@@ -186,6 +195,7 @@ fn run() -> Result<bool, String> {
         let d = tametsume::spec::Weapon::default();
         tametsume::spec::Weapon { length: length.unwrap_or(d.length), handle: handle.unwrap_or(d.handle), ..d }
     });
+    let named = kind.clone();
     let mut harness = Harness::new(kind, profile.as_deref())?;
     harness.tsume = set.iter().find(|(name, _)| name == "tsume").map(|(_, t)| *t);
     let body = skeleton_given.then_some(&skeleton);
@@ -241,6 +251,17 @@ fn run() -> Result<bool, String> {
         let ok = judged.issues.iter().all(|i| i.level == "hint");
         println!("{}", serde_json::json!({ "probe": path, what: judged.summary, "issues": judged.issues, "look": picture }));
         return Ok(ok);
+    }
+    if keying {
+        // A finished clip or capture written back as a motion file to edit.
+        let [path] = &files[..] else { return Err(USAGE.into()) };
+        let clip = read(path)?;
+        let text = tametsume::keys::write(&clip, spacing, named.as_deref().unwrap_or("playback"));
+        std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        let file = out.join(format!("{}.keys.toml", clip.name));
+        std::fs::write(&file, &text).map_err(|e| e.to_string())?;
+        println!("{}", serde_json::json!({ "clip": path, "motion": file.display().to_string(), "keys": text.matches("[[keys]]").count() }));
+        return Ok(true);
     }
     if playing {
         // A motion or a finished clip, played as the game plays it.

@@ -3047,3 +3047,25 @@ fn a_clip_json_is_judged_as_its_motion() {
     }
 }
 
+
+/// A clip written back as keys (`tametsume keys`) and compiled again follows the clip: the
+/// hands and feet stay within a few centimetres all through, with far fewer keys than frames.
+#[test]
+fn a_clip_written_as_keys_compiles_back_to_itself() {
+    let skeleton = Skeleton::default();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../motions/anime/attack/idle.toml");
+    let clip = crate::load(&root, &skeleton, &[]).unwrap().clip;
+    let text = crate::keys::write(&clip, crate::keys::Spacing::Within(0.02), "idle");
+    let keys = text.matches("[[keys]]").count();
+    assert!(keys * 3 < clip.frames.len(), "{keys} keys for {} frames", clip.frames.len());
+    let table: toml::Table = toml::from_str(&text).unwrap();
+    let again = crate::load_table(&root, table, &skeleton, &[]).unwrap().clip;
+    assert_eq!(again.frames.len(), clip.frames.len());
+    let mut worst = 0.0f32;
+    for (a, b) in clip.frames.iter().zip(&again.frames) {
+        for part in [Bone::LHand, Bone::RHand, Bone::LFoot, Bone::RFoot, Bone::Hips] {
+            worst = worst.max(a.position[part as usize].distance(b.position[part as usize]));
+        }
+    }
+    assert!(worst < 0.04, "a part strays {:.1} cm from the clip", worst * 100.0);
+}

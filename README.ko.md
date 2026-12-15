@@ -62,6 +62,8 @@ cargo run --release -- motions/katana/slash_a.toml motions/katana/slash_b.toml m
 
 BVH 모션캡처도 같은 방식으로 판정한다: `tametsume capture.bvh`는 관절을 이름으로 맞춰 이 골격에 옮기고(각 뼈의 회전은 관절 위치에서 구하고 60fps로 리샘플), `out/<name>.clip.json`을 쓴 뒤 판정한다. 베기·펀치·킥으로 보려면 `--kind`를 준다.
 
+끝난 클립이나 캡처는 편집할 모션 파일로 되돌릴 수 있다: `tametsume keys capture.bvh`(또는 `clip.json`)는 키 사이를 직선으로 그렸을 때 몸이 2cm 넘게 벗어나는 곳마다 키를 둔다(`--within cm`, 또는 `--every 프레임`). 그래서 키가 애니메이터가 잡을 극점에 놓이고, 포즈마다 저자가 쓰는 필드로 풀어 쓴다. 히트를 표시하고, 포즈를 더 밀고, `tsume`을 더해 컴파일하면 캡처의 타이밍과 체중 이동이 남은 초안이 된다. 손대지 않고 다시 컴파일하면 손발이 몇 cm 안에 머문다.
+
 ## 요점
 
 - 좌표는 캐릭터 기준 `[오른쪽, 위, 앞]`(m). 포즈는 `from`에서 바뀐 것만 적는다.

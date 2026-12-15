@@ -489,6 +489,28 @@ struct Step {
     airborne: f32,
 }
 
+/// Where a pose writes a foot (`left_foot`, `right_foot`) to put its ankle at `ankle`, turned
+/// `yaw` and pitched `pitch` as `foot_turn` writes them: the inverse of the roll over ball or
+/// heel the solver applies, found by stepping the written point until the ankle lands.
+pub fn foot_for(skeleton: &Skeleton, side: usize, ankle: Vec3, yaw: f32, pitch: f32) -> Vec3 {
+    let (foot, toe) = if side == 0 { (Bone::LFoot, Bone::LToe) } else { (Bone::RFoot, Bone::RToe) };
+    let rest = skeleton.rest[foot as usize].y;
+    let step = |at: Vec3| {
+        let tiptoe = 0.12 * pitch.max(0.0).to_radians().sin();
+        let airborne = ((at.y - rest - tiptoe - 0.04) / 0.1).clamp(0.0, 1.0);
+        Step { at, yaw, ankle: rest, toe: skeleton.offset(toe as usize), airborne }.ankle_at(pitch)
+    };
+    let mut at = ankle;
+    for _ in 0..30 {
+        let miss = ankle - step(at);
+        if miss.length() < 1e-4 {
+            break;
+        }
+        at += miss * 0.7;
+    }
+    at
+}
+
 impl Step {
     /// A foot on the floor rolls over what touches it: the ball when the heel lifts, the
     /// heel when the toes do. That point stays put and the ankle travels round it.

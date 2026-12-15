@@ -456,6 +456,11 @@ judged as it was compiled; for a file that does not say (older ones, other tools
 `assumed` lists what was taken instead (a wind-up, the floor, no float, no tsume). `ual:sword_a`, `ual:sword_b`
 and `ual:sword_c` name three built-in CC0 mocap sword cuts.
 
+To start from capture rather than a blank file, `tametsume keys capture.bvh --kind punch` (or a
+`clip.json`) writes `out/<name>.keys.toml`: a key on each extreme, where the body strays more
+than 2 cm (`--within`) from a straight path, every pose in plain fields. Cut it to the stretch
+you want, mark the hit, push the key poses, and compile as usual.
+
 `tametsume look <motion.toml | clip.json> <frame>...` draws those frames for judging a grip or a
 tuck by eye: the game camera, then the weapon hand up close from the front and from her right,
 each frame captioned `HIT`, `TUCK` or `GRIP` where those apply.
