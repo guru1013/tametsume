@@ -271,10 +271,10 @@ impl Tailor<'_> {
             Skin::Body => {
                 // A loose hem hangs from the waist: it does not ride the thigh as the skin does.
                 let fit = self.form.fit_weights(p, false);
-                // At a sleeveless armhole the skin beneath is the arm's as much as the trunk's: the body's
+                // At a sleeveless or skin-tight armhole the skin beneath is the arm's as much as the trunk's: the body's
                 // cloth there follows the arm's skin too, or a raised arm lifts the skin through it.
                 let reach = self.form.arm(p);
-                let fit = if self.spec.sleeve <= 0.0 && reach < ARMHOLE_REACH { self.form.blend(&fit, &self.form.fit_weights(p, true), 0.5 * smooth(ARMHOLE_REACH, 0.0, reach)) } else { fit };
+                let fit = if (self.spec.sleeve <= 0.0 || self.spec.kind == Kind::Bodysuit) && reach < ARMHOLE_REACH { self.form.blend(&fit, &self.form.fit_weights(p, true), 0.5 * smooth(ARMHOLE_REACH, 0.0, reach)) } else { fit };
                 let hip = self.form.leg_line[0].y;
                 let k = smooth(0.012, 0.04, self.form.body(p)) * smooth(hip + 0.06, hip - 0.02, p.y);
                 if k > 0.0 && matches!(self.spec.kind, Kind::Shirt | Kind::Jacket | Kind::Coat) { self.form.blend(&fit, &self.form.drape_weights(p, 0.8), k) } else { fit }
