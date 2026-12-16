@@ -18,6 +18,7 @@ foot_slide_cm = 4.0
 tame_frames = 3
 spine_bend_deg = 30.0
 trunk_lean_deg = 20.0
+small_hit = [16.0, 0.26]
 loop_s = [0.0, 1000.0]
 track_root = 2.0
 
@@ -67,6 +68,7 @@ foot_slide_step_cm = "OMNICONTROL: a contact moving over 2.5 cm a 20 fps frame (
 foot_slide_cm = "research note: warn when the slid distance summed over the motion exceeds 4 cm [D]"
 tame_frames = "under tsume, a hint: an anime-look fighting game holds its key poses 1 to 4 frames; Western minimum holds are 10-12 f60 (Williams, Avery) [S] but lights start in 4 f (SF6) [S]. Kinds raise it only where every accepted clip of the kind passes"
 spine_bend_deg = "a blind comparison of study clips called every spine under 30 degrees of curve straight [ref]"
+small_hit = "shipped hits filmed on a game character: those that read well lean 16 to 50 degrees and drop the pelvis 0.26 to 0.42 of the leg; two that read as a few joints moving (slash_a, slash_b before 464e67e) leaned 14 and 9 and dropped 0.22 and 0.26 [ref]; the three CC0 mocap cuts lean 17 to 51 and drop 0.27 to 0.38 [ref]"
 trunk_lean_deg = "a measured fencing lunge leans 17.5 degrees on average: 20 asks no more than just past a real strike [S]"
 loop_s = "not judged except for loops of a kind that says so"
 track_root = "not a check: the knees' give under [feel] track. 2 is the strongest value that added no warning on any of the 31 shipped motions and won 3 of 4 blind pairs against track 0 (reports, track round 2)"

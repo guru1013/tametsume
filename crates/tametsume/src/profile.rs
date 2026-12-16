@@ -81,6 +81,9 @@ pub struct Profile {
     pub spine_bend_deg: f32,
     /// Degrees the trunk must lean gathered or at the hit under `tsume` (`upright_trunk`).
     pub trunk_lean_deg: f32,
+    /// Degrees of lean and share of the leg the pelvis drops at a grounded hit, one of which
+    /// it must reach (`small_hit`).
+    pub small_hit: [f32; 2],
     /// Seconds by which the first hit must land (`late_hit`), for a parry; none for most kinds.
     #[serde(default)]
     pub hit_by_s: Option<f32>,

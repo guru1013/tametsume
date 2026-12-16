@@ -319,6 +319,7 @@ The sheet cannot show a face; check it on the character.
 | `blade_hidden` | change `blade`: from above, "out to the side and up" points straight at the viewer |
 | `small_silhouette` | extend arm and blade sideways at the follow-through, open the free arm |
 | `stiff_hit` | drop the hips, widen the stance or step |
+| `small_hit` | (hint) the hit leans under 16 degrees and drops the pelvis under 0.26 of the leg: on the game's character it reads as a few joints moving. Sink the hips, lean the trunk into the blow and step longer, the hands moving with the hips; film it (`tametsume film`) before and after |
 | `seam_gap` | the first pose does not match the previous attack's cancel pose |
 | `trunk_against` | the chest and hips turn the opposite way to the blade at the hit, taking force out of the blow. Twist them against the blow in the wind-up and with it into the hit |
 | `arms_only` | the trunk adds under 10% of the hand's speed (`chain.trunk_share`; the mocap cuts 0.37 to 0.67, every accepted blow 0.18 or more). Not judged under `[float]`, where the body turns back against the blow. Put more `chest_turn` and `hips_turn` between the wind-up and the hit, and step in |
@@ -472,7 +473,7 @@ a few joints twitching. Push the key poses, not the feel: sink the gather and th
 `hips` lower), lean the trunk into the blow, step longer, and move the hands with the hips so
 the arms keep their shape; let `--fix` turn the blade where the new reach needs it. On shipped
 cuts that read well the hit leans 16 to 50 degrees, drops the pelvis 0.26 to 0.42 of the leg and
-stands the feet 0.8 to 1.1 of the hips' height apart. A pose arched back on purpose (a rising
+stands the feet 0.8 to 1.1 of the hips' height apart; a grounded hit that does neither of the first two is the `small_hit` hint. A pose arched back on purpose (a rising
 cut's reverse C) leans little and reads big: judge it on the film, not the number. For keys
 copied every frame, `[feel] cartoon = 1` puts back the wind-back, the overshoot and the gather
 in the holds; it does not make a small pose large.

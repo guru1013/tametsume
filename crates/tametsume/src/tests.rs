@@ -3237,3 +3237,29 @@ pose = "thrust"
     assert!((gathered.0 - plain.0).abs() < 0.02, "early in the hold {gathered:?} against {plain:?}");
     assert!(gathered.1 < plain.1 - 0.02, "the hold does not draw the hand back before the thrust: {gathered:?} against {plain:?}");
 }
+
+#[test]
+fn a_hit_that_neither_leans_nor_sinks_reads_small_and_says_so() {
+    // slash_a as it was before its hit was pushed: on the game's character it moved a few joints.
+    let dir = std::env::temp_dir().join(format!("tametsume_small_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let motions = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../motions/katana");
+    let shipped = std::fs::read_to_string(motions.join("slash_a.toml")).unwrap();
+    let old = shipped
+        .replace("hips = [-0.02, -0.24, 0.19]", "hips = [-0.02, -0.17, 0.14]")
+        .replace("hips_turn = [-4, 14, 0]", "hips_turn = [-4, 10, 0]")
+        .replace("chest_turn = [-14, 16, 0]", "chest_turn = [-14, 14, 0]")
+        .replace("left_foot = [-0.17, 0.101, 0.50]", "left_foot = [-0.16, 0.101, 0.40]")
+        .replace("right_hand = [0.02, 0.86, 0.57]", "right_hand = [0.02, 0.92, 0.52]");
+    assert_ne!(old, shipped);
+    let skeleton = Skeleton::default();
+    let small = |text: &str, name: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        let built = crate::build(&path, &dir, &skeleton, &[]).unwrap();
+        built.report["issues"].as_array().unwrap().iter().any(|i| i["code"] == "small_hit")
+    };
+    assert!(small(&old, "old.toml"));
+    assert!(!small(&shipped, "slash_a.toml"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
