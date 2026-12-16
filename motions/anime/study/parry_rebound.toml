@@ -15,7 +15,7 @@ lean = 15
 [feel]
 tsume = 1
 track = 1
-squash = 0.15
+squash = 0.3
 
 [poses.stance]
 hips = [0.0, -0.09, 0.0]
