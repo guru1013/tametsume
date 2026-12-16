@@ -330,7 +330,7 @@ pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: 
             r.issues.extend(next.as_ref().and_then(|n| check::handover(&c, n)));
             let mut found = repair::Judged::new();
             for i in r.issues {
-                if c.profile.judges(i.code) && c.profile.level(i.level, i.code) != "hint" {
+                if c.profile.judges(i.code) && (c.profile.level(i.level, i.code) != "hint" || i.code == "small_hit") {
                     *found.entry(i.code).or_insert(0) += 1;
                 }
             }

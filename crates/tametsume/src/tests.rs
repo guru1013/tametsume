@@ -3261,5 +3261,11 @@ fn a_hit_that_neither_leans_nor_sinks_reads_small_and_says_so() {
     };
     assert!(small(&old, "old.toml"));
     assert!(!small(&shipped, "slash_a.toml"));
+    // A sink tested on a copy is offered beside it.
+    let path = dir.join("old.toml");
+    std::fs::write(&path, &old).unwrap();
+    let built = crate::build(&path, &dir, &skeleton, &[]).unwrap();
+    let tried = built.report["issues"].as_array().unwrap().iter().any(|i| i["code"] == "try" && i["message"].as_str().unwrap().contains("clears `small_hit`") && i["message"].as_str().unwrap().contains("hips = "));
+    assert!(tried, "{}", built.report["issues"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
