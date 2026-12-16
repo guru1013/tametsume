@@ -304,7 +304,7 @@ to = 0.84
 
 [feel]
 track = 1       # the trunk, head and a free arm lag, overshoot and settle
-squash = 0.15   # the landing compresses the trunk and knees, then springs back
+squash = 0.3   # the landing compresses the trunk and knees, then springs back
 leads = false   # the keys are placed for the contacts; hips leading would shift them
 
 [track]
