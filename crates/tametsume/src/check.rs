@@ -1373,6 +1373,20 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         }
     }
 
+    // A grounded blow that neither leans into the hit nor sinks under it moves a few joints a
+    // little: on the game's own character it reads small, whatever the mannequin shows.
+    if clip.windup {
+        let [lean_floor, drop_floor] = clip.profile.small_hit;
+        for st in staging(clip) {
+            let at = &frames[((st.t * FPS as f32).round() as usize).min(frames.len() - 1)];
+            if at.air < 0.5 && st.lean_deg[1] < lean_floor && st.hip_drop[1] < drop_floor {
+                issue("hint", "small_hit", st.t, format!(
+                    "the hit leans {:.0} degrees and drops the pelvis {:.2} of the leg, which on a real character reads as a few joints moving; shipped hits that read well lean {lean_floor:.0} to 50 or drop {drop_floor:.2} to 0.42: sink the hips (`crouch`, `hips`), lean the trunk into the blow and step longer, moving the hands with the hips",
+                    st.lean_deg[1], st.hip_drop[1]));
+            }
+        }
+    }
+
     let chained = chain(clip);
     // Anime staging, asked for with `tsume`: a blow reads by the contrast between a held,
     // gathered pose (溜め) and a long release, with the body leaning into it.
