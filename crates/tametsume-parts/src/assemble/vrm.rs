@@ -182,13 +182,27 @@ fn encode(rig: &Rig, native: Option<&[super::pose::Clip]>) -> Result<Vec<u8>, St
     }
     // Bones of the model's own (a scabbard's), each with an end node for its spring's direction.
     let mut skin_joints: Vec<usize> = (1..=COUNT).collect();
-    for e in &rig.extra {
+    // A joint down a chain is the child of the one before it; only a chain's last joint gets an
+    // end node, so a spring bone's descendants are the chain itself.
+    let mut extra_node = Vec::new();
+    for (k, e) in rig.extra.iter().enumerate() {
         let node = nodes.len();
-        nodes.push(json!({ "name": e.name, "translation": (e.at - rig.joints[e.parent]).to_array() }));
-        nodes.push(json!({ "name": format!("{}_end", e.name), "translation": (e.end - e.at).to_array() }));
-        children.push(vec![node + 1]);
+        let (above, from) = match e.after {
+            Some(j) => (extra_node[j], rig.extra[j].at),
+            None => (1 + e.parent, rig.joints[e.parent]),
+        };
+        nodes.push(json!({ "name": e.name, "translation": (e.at - from).to_array() }));
+        if !e.hang.is_null() {
+            nodes[node]["extras"] = json!({ "hang": e.hang });
+        }
         children.push(Vec::new());
-        children[1 + e.parent].push(node);
+        children[above].push(node);
+        if !rig.extra.iter().any(|o| o.after == Some(k)) {
+            nodes.push(json!({ "name": format!("{}_end", e.name), "translation": (e.end - e.at).to_array() }));
+            children.push(Vec::new());
+            children[node].push(node + 1);
+        }
+        extra_node.push(node);
         skin_joints.push(node);
     }
     // The native file's helper bones, after the model's own.
@@ -393,22 +407,29 @@ fn encode(rig: &Rig, native: Option<&[super::pose::Clip]>) -> Result<Vec<u8>, St
     }
     let head_node = 1 + super::body::HEAD;
     // Spring bones: the swinging bones, kept off the legs by spheres on them.
+    // The legs' spheres keep a scabbard off them, the head's, trunk's and arms' the hair out.
     let mut collider_groups: Vec<Value> = Vec::new();
-    for c in &rig.colliders {
+    let mut group_of_body: Vec<bool> = Vec::new();
+    for (c, off_body) in rig.colliders.iter().map(|c| (c, false)).chain(rig.body_colliders.iter().map(|c| (c, true))) {
         let sphere = json!({ "offset": { "x": c.offset.x, "y": c.offset.y, "z": c.offset.z }, "radius": c.radius });
-        match collider_groups.iter_mut().find(|g| g["node"] == json!(1 + c.bone)) {
-            Some(g) => g["colliders"].as_array_mut().expect("colliders").push(sphere),
-            None => collider_groups.push(json!({ "node": 1 + c.bone, "colliders": [sphere] })),
+        match collider_groups.iter_mut().zip(&group_of_body).find(|(g, b)| g["node"] == json!(1 + c.bone) && **b == off_body) {
+            Some((g, _)) => g["colliders"].as_array_mut().expect("colliders").push(sphere),
+            None => {
+                collider_groups.push(json!({ "node": 1 + c.bone, "colliders": [sphere] }));
+                group_of_body.push(off_body);
+            }
         }
     }
     let bone_groups: Vec<Value> = rig
         .extra
         .iter()
         .enumerate()
+        .filter(|(_, e)| e.after.is_none())
         .map(|(k, e)| json!({
             "comment": e.name, "stiffiness": e.spring.stiffness, "gravityPower": e.spring.gravity,
             "gravityDir": { "x": 0.0, "y": -1.0, "z": 0.0 }, "dragForce": e.spring.drag, "center": -1,
-            "hitRadius": e.spring.radius, "bones": [skin_joints[COUNT + k]], "colliderGroups": (0..collider_groups.len()).collect::<Vec<_>>(),
+            "hitRadius": e.spring.radius, "bones": [skin_joints[COUNT + k]],
+            "colliderGroups": (0..collider_groups.len()).filter(|&g| group_of_body[g] == e.off_body).collect::<Vec<_>>(),
         }))
         .collect();
     let document = json!({
@@ -498,6 +519,9 @@ pub struct LoadedMesh {
     /// The swinging bone (index of `Loaded::swinging`) that carries the whole mesh, if one does.
     /// Its `joints` name that bone's parent, so a pose without the swing holds it rigidly there.
     pub swing: Option<usize>,
+    /// Per vertex, the swinging bones it follows and how much (a hair lock down its chain); empty
+    /// when none does or one carries the whole mesh (`swing`).
+    pub follows: Vec<Vec<(usize, f32)>>,
 }
 
 #[derive(Clone)]
@@ -592,18 +616,27 @@ pub fn read(path: &Path) -> Result<Loaded, String> {
     let mut swinging = Vec::new();
     let mut swing_node: Vec<usize> = Vec::new();
     for g in vrm["secondaryAnimation"]["boneGroups"].as_array().into_iter().flatten() {
-        for n in g["bones"].as_array().into_iter().flatten().filter_map(|b| b.as_u64().map(|b| b as usize)) {
-            let Some(parent) = nodes.get(n).and_then(|node| node.parent).and_then(bone_of) else { continue };
-            let Some(end) = raw[n]["children"].as_array().and_then(|c| c.first()).and_then(|c| c.as_u64()).and_then(|c| nodes.get(c as usize)) else { continue };
-            swinging.push(super::swing::Swinging {
-                name: nodes[n].name.clone(),
-                parent,
-                at: nodes[n].world,
-                end: end.world,
-                spring: super::swing::Spring { stiffness: number(&g["stiffiness"]), gravity: number(&g["gravityPower"]), drag: number(&g["dragForce"]), radius: number(&g["hitRadius"]) },
-                colliders: g["colliderGroups"].as_array().into_iter().flatten().filter_map(|i| colliders.get(i.as_u64()? as usize)).flatten().copied().collect(),
-            });
-            swing_node.push(n);
+        for root in g["bones"].as_array().into_iter().flatten().filter_map(|b| b.as_u64().map(|b| b as usize)) {
+            let Some(parent) = nodes.get(root).and_then(|node| node.parent).and_then(bone_of) else { continue };
+            // Down the chain: each joint with a child swings toward it, the one before carrying it.
+            let (mut n, mut after) = (root, None);
+            loop {
+                let Some(child) = raw[n]["children"].as_array().and_then(|c| c.first()).and_then(|c| c.as_u64()).map(|c| c as usize) else { break };
+                let Some(end) = nodes.get(child) else { break };
+                swinging.push(super::swing::Swinging {
+                    name: nodes[n].name.clone(),
+                    parent,
+                    at: nodes[n].world,
+                    end: end.world,
+                    spring: super::swing::Spring { stiffness: number(&g["stiffiness"]), gravity: number(&g["gravityPower"]), drag: number(&g["dragForce"]), radius: number(&g["hitRadius"]) },
+                    colliders: g["colliderGroups"].as_array().into_iter().flatten().filter_map(|i| colliders.get(i.as_u64()? as usize)).flatten().copied().collect(),
+                    after,
+                    hang: raw[n]["extras"]["hang"].clone(),
+                });
+                swing_node.push(n);
+                after = Some(swinging.len() - 1);
+                n = child;
+            }
         }
     }
     // A swinging bone's vertices ride its parent when a pose does not swing them; a joint that is
@@ -649,12 +682,16 @@ pub fn read(path: &Path) -> Result<Loaded, String> {
                 .map(|v| v.chunks(4).map(|c| std::array::from_fn(|k| to_bone.get(c[k] as usize).copied().unwrap_or(usize::MAX))).collect())
                 .unwrap_or_default();
             let weights: Vec<[f32; 4]> = attribute("WEIGHTS_0").map(|v| v.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()).unwrap_or_default();
+            // Each vertex's share in the swinging bones, when the mesh is not carried by one alone.
+            let follows: Vec<Vec<(usize, f32)>> = attribute("JOINTS_0")
+                .map(|v| v.chunks(4).zip(&weights).map(|(c, w)| (0..4).filter(|&k| w[k] > 0.0).filter_map(|k| Some((to_swing.get(c[k] as usize).copied().flatten()?, w[k]))).collect()).collect())
+                .unwrap_or_default();
             let firsts: Vec<Option<usize>> = attribute("JOINTS_0")
                 .map(|v| v.chunks(4).zip(&weights).map(|(c, w)| if w[0] > 0.999 { to_swing.get(c[0] as usize).copied().flatten() } else { None }).collect())
                 .unwrap_or_default();
             let indices: Vec<u32> = primitive["indices"].as_u64().map(|a| glb.numbers(a as usize).into_iter().map(|v| v as u32).collect()).unwrap_or_else(|| (0..positions.len() as u32).collect());
             let material = primitive["material"].as_u64().unwrap_or(0) as usize;
-            let mut loaded = LoadedMesh { name: node_name.clone(), positions, normals, uvs, indices, joints, weights, material, skinned, swing: None };
+            let mut loaded = LoadedMesh { name: node_name.clone(), positions, normals, uvs, indices, joints, weights, material, skinned, swing: None, follows };
             let mut firsts = firsts;
             if primitives.len() > 1 {
                 // Primitives of one mesh share its vertex list (VRoid's merged body: skin, tops,
@@ -665,6 +702,9 @@ pub fn read(path: &Path) -> Result<Loaded, String> {
                 firsts = compact(&mut loaded, &firsts);
             }
             loaded.swing = firsts.first().copied().flatten().filter(|k| skinned && firsts.iter().all(|f| *f == Some(*k)));
+            if loaded.swing.is_some() || loaded.follows.iter().all(Vec::is_empty) {
+                loaded.follows.clear();
+            }
             meshes.push(loaded);
         }
     }
@@ -695,6 +735,9 @@ fn compact(mesh: &mut LoadedMesh, firsts: &[Option<usize>]) -> Vec<Option<usize>
     if !mesh.joints.is_empty() {
         mesh.joints = pick(&mesh.joints, &order);
         mesh.weights = pick(&mesh.weights, &order);
+    }
+    if !mesh.follows.is_empty() {
+        mesh.follows = order.iter().map(|&k| mesh.follows.get(k).cloned().unwrap_or_default()).collect();
     }
     if firsts.is_empty() { Vec::new() } else { order.iter().map(|&k| firsts.get(k).copied().flatten()).collect() }
 }

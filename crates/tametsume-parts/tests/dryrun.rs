@@ -300,6 +300,7 @@ fn copy_rig(rig: &Rig) -> Rig {
         joints: rig.joints,
         extra: rig.extra.clone(),
         colliders: rig.colliders.clone(),
+        body_colliders: rig.body_colliders.clone(),
         surfaces: rig.surfaces.clone(),
         materials: rig.materials.clone(),
         textures: rig.textures.clone(),

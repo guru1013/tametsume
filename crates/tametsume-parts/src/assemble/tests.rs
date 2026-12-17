@@ -2167,3 +2167,35 @@ fn clip_lengths_carry_the_joints_below() {
     let short = (rest[chest] - rest[body::PARENTS[chest] as usize]) * 0.5;
     assert!((still.position[hand] - squashed.position[hand] - short).length() < 1e-5, "{:?}", still.position[hand] - squashed.position[hand]);
 }
+
+/// The hair part's spring chains come with it onto the dressed model: bones of its own under the
+/// head, each joint the child of the one before, the locks weighted onto them, and in the checks
+/// and the film they swing as the hair part's own simulation swings them. Without them the hair
+/// rode the head rigidly, a ponytail sinking into the back whenever the head tipped.
+#[test]
+fn the_hair_swings_on_its_own_chains_and_settles_as_styled() {
+    let mut with_hair = spec("standard");
+    with_hair.parts = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/hair/ponytail.toml")];
+    let rig = build_rig(&with_hair).unwrap();
+    assert!(rig.extra.iter().filter(|e| e.after.is_some()).count() > 10, "{} extra bones", rig.extra.len());
+    let loaded = through_file(&rig, "hair_chains");
+    let chained = loaded.swinging.iter().filter(|s| s.in_chain()).count();
+    assert!(chained > 10 && loaded.swinging.iter().any(|s| s.after.is_some()), "{chained}");
+    let tails = loaded.meshes.iter().position(|m| m.name.ends_with("ponytail_tails")).expect("the ponytail's mesh");
+    assert!(loaded.meshes[tails].follows.iter().filter(|f| !f.is_empty()).count() > 100);
+    // The whole body turned a quarter round in 6 frames, then held still for a second.
+    let turn = |f: usize| Quat::from_rotation_y(std::f32::consts::FRAC_PI_2 * (f.min(6) as f32 / 6.0));
+    let rows: Vec<Vec<(usize, Quat)>> = (0..66).map(|f| (0..COUNT).map(|b| (b, turn(f))).collect()).collect();
+    let refs: Vec<&[(usize, Quat)]> = rows.iter().map(Vec::as_slice).collect();
+    let clip = clip_of(&loaded, &refs);
+    let rest = loaded.rest().unwrap();
+    let track = swing::track(&loaded, &clip);
+    let swung = |f: usize| pose::posed_meshes(&loaded, &rest, &forward(&rest, &clip, f), &track, f).swap_remove(tails).0;
+    let apart = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(a, b)| a.distance(*b)).fold(0.0f32, f32::max);
+    let (just_turned, held, end) = (swung(7), swung(64), swung(65));
+    // From frame 6 on the body stands still in one pose: the ponytail first lags it, then comes to rest.
+    assert!(apart(&just_turned, &end) > 0.03, "the ponytail lags the turn: {}", apart(&just_turned, &end));
+    assert!(apart(&held, &end) < 0.003, "and comes to rest: {}", apart(&held, &end));
+    let rigid = skin_mesh(&rest, &forward(&rest, &clip, 65), &loaded.meshes[tails]).0;
+    assert!(apart(&end, &rigid) < 0.15, "where it was styled, give or take the body pushing it out: {}", apart(&end, &rigid));
+}
