@@ -19,6 +19,9 @@ pub struct Clip {
     /// `accents[].secondary`): the hit's time and, by part ("hair", "cloth"), m/s in the clip's
     /// space (right, up, forward).
     pub pushes: Vec<(f32, Vec<(String, Vec3)>)>,
+    /// The camera shake each hit or landing asks for (clip.json `accents[].shake`): its time, its
+    /// stop, the way it shakes (right, up, forward), metres, decay seconds and rate.
+    pub shakes: Vec<(f32, f32, Vec3, f32, f32, f32)>,
     /// Per frame, the turn of each bone away from the T-pose (`NAMES` order).
     pub rotations: Vec<[Quat; COUNT]>,
     /// Hips offset from rest, in units of the rest hips height.
@@ -81,6 +84,18 @@ impl Clip {
             fps: v["fps"].as_f64().unwrap_or(60.0) as f32,
             hits: numbers(&v["hits"]),
             stops: numbers(&v["stops"]),
+            shakes: v["accents"].as_array().into_iter().flatten().filter_map(|a| {
+                let s = &a["shake"];
+                let d = &s["direction"];
+                Some((
+                    a["t"].as_f64()? as f32,
+                    a["stop"].as_f64().unwrap_or(0.0) as f32,
+                    Vec3::new(d[0].as_f64()? as f32, d[1].as_f64()? as f32, d[2].as_f64()? as f32),
+                    s["amplitude_m"].as_f64()? as f32,
+                    s["decay_s"].as_f64()? as f32,
+                    s["hz"].as_f64()? as f32,
+                ))
+            }).collect(),
             pushes: v["accents"].as_array().into_iter().flatten().filter_map(|a| {
                 let s = &a["secondary"];
                 let t = a["t"].as_f64()? as f32;
@@ -477,10 +492,21 @@ pub fn sheet(rig: &Rig, loaded: &Loaded, clips: &[Clip]) -> Result<Image, String
 /// three quarters in front, followed at the hips, beside the game's high camera. Returns how
 /// many were written.
 pub fn film(rig: &Rig, loaded: &Loaded, clip: &Clip, dir: &std::path::Path, first: usize) -> Result<usize, String> {
+    let all: Vec<usize> = (0..clip.rotations.len()).collect();
+    film_frames(rig, loaded, clip, dir, first, &all, false)
+}
+
+/// The clip as a game plays it, written `dir/NNNNN.png` from 0: each hit held for its stop
+/// (`shown_frames`) and the game camera shaken as the hits ask (`shake_at`). Returns how many
+/// were written.
+pub fn film_played(rig: &Rig, loaded: &Loaded, clip: &Clip, dir: &std::path::Path) -> Result<usize, String> {
+    film_frames(rig, loaded, clip, dir, 0, &shown_frames(clip), true)
+}
+
+fn film_frames(rig: &Rig, loaded: &Loaded, clip: &Clip, dir: &std::path::Path, first: usize, shown: &[usize], shaken: bool) -> Result<usize, String> {
     let rest = loaded.rest().ok_or("the written model lacks bones; no film")?;
-    let frames = clip.rotations.len();
     let track = super::swing::track(loaded, clip);
-    for frame in 0..frames {
+    for (k, &frame) in shown.iter().enumerate() {
         let pose = forward(&rest, clip, frame);
         let meshes = posed_meshes(loaded, &rest, &pose, &track, frame);
         let model = render_model(rig, loaded, &meshes, blade_of(loaded, &rest, clip, frame, &pose));
@@ -491,6 +517,9 @@ pub fn film(rig: &Rig, loaded: &Loaded, clip: &Clip, dir: &std::path::Path, firs
         still.blit(&renderer.picture(&look(box_.0, box_.1, 30.0, 720, 720)), 0, 0);
         let mut game = look(box_.0 - vec3(0.6, 0.0, 0.6), box_.1 + vec3(0.6, 0.0, 0.6), -35.0, 560, 720);
         game.pitch = 35.0;
+        if shaken {
+            game.target += turned(shake_at(clip, k as f32 / clip.fps));
+        }
         still.blit(&renderer.picture(&game), 720, 0);
         if std::env::var("TAMETSUME_FILM_MARKS").is_ok() {
             // The blade's cutting edge (green, from the skinned edge band) and the way its middle
@@ -516,9 +545,9 @@ pub fn film(rig: &Rig, loaded: &Loaded, clip: &Clip, dir: &std::path::Path, firs
                 }
             }
         }
-        std::fs::write(dir.join(format!("{:05}.png", first + frame)), still.png()?).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(format!("{:05}.png", first + k)), still.png()?).map_err(|e| e.to_string())?;
     }
-    Ok(frames)
+    Ok(shown.len())
 }
 
 /// The frames a game shows of a clip, hit-stops included: each hit frame is held for its stop
@@ -557,6 +586,21 @@ pub fn push_on(clip: &Clip, part: &str, t: f32) -> Vec3 {
                 out += Vec3::new(v.x, v.y, -v.z) * (-since / 0.1).exp();
             }
         }
+    }
+    out
+}
+
+/// The camera offset the hits ask for at `played` seconds (hit-stops included), in the model's
+/// space: each starts on its hit and shakes through the stop, as `TametsumeClip.shake` gives a game.
+pub fn shake_at(clip: &Clip, played: f32) -> Vec3 {
+    let mut out = Vec3::ZERO;
+    for &(t, _, d, amplitude, decay, hz) in &clip.shakes {
+        let held: f32 = clip.shakes.iter().filter(|o| o.0 < t).map(|o| o.1).sum();
+        let since = played - (t + held);
+        if since < 0.0 || decay <= 0.0 {
+            continue;
+        }
+        out += Vec3::new(d.x, d.y, -d.z) * (amplitude * (-since / decay).exp() * (std::f32::consts::TAU * hz * since).cos());
     }
     out
 }
