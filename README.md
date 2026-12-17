@@ -307,7 +307,8 @@ report of what is wrong, and an MCP server (`mcp`) for agents.
   blades slide with the arm, and roll bones spread a twisted arm's skin along it) and each `--clip` baked into it as a
   glTF animation of every bone; the `.vrm` beside it is the same model for VRM tools, without
   the helpers. The hair keeps its spring chains as the model's own spring bones, and the
-  checks and the film swing them as the hair part's simulation does. `assemble ... --clip move.clip.json --video` also plays the
+  checks and the film swing them as the hair part's simulation does; a coat's tails or a skirt hang the same way
+  from the hips on the clothing part's hem chains. `assemble ... --clip move.clip.json --video` also plays the
   clip on the dressed character as an mp4 (compile the clip with `--skeleton` set to the
   character's VRM first).
   Bangs may come down over the eyes as anime games draw them: `[eyes] over_hair = 0.05` in the
