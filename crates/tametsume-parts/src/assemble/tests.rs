@@ -61,7 +61,7 @@ fn clip_of(l: &vrm::Loaded, frames: &[&[(usize, Quat)]]) -> Clip {
             row
         })
         .collect();
-    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], stops: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
+    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], stops: vec![], pushes: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
     clip.check = (0..clip.rotations.len())
         .map(|f| {
             let p = forward(&rest, &clip, f).position[body::R_HAND];
@@ -763,7 +763,7 @@ fn cut_clip() -> Clip {
             row
         })
         .collect();
-    Clip { name: "cut".into(), fps: 60.0, hits: vec![], stops: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] }
+    Clip { name: "cut".into(), fps: 60.0, hits: vec![], stops: vec![], pushes: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] }
 }
 
 fn body_mesh(l: &mut vrm::Loaded) -> &mut vrm::LoadedMesh {
@@ -945,7 +945,7 @@ const LUNGE: [(usize, [f32; 3], [[f32; 4]; 22]); 2] = [
 ];
 
 fn lunge_clip() -> Clip {
-    let mut clip = Clip { name: "lunge".into(), fps: 60.0, hits: vec![], stops: vec![], hips: vec![Vec3::ZERO], rotations: vec![[Quat::IDENTITY; COUNT]], check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
+    let mut clip = Clip { name: "lunge".into(), fps: 60.0, hits: vec![], stops: vec![], pushes: vec![], hips: vec![Vec3::ZERO], rotations: vec![[Quat::IDENTITY; COUNT]], check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
     for (_, hips, q) in LUNGE {
         let mut row = [Quat::IDENTITY; COUNT];
         for (k, r) in q.iter().enumerate() {
@@ -2234,4 +2234,28 @@ fn the_film_holds_each_hit_for_its_stop() {
     clip.hits = vec![4.0 / 60.0];
     clip.stops = vec![3.0 / 60.0];
     assert_eq!(pose::shown_frames(&clip), vec![0, 1, 2, 3, 4, 4, 4, 4, 5, 6, 7, 8, 9]);
+}
+
+/// A hit's throw on the hair (clip.json `accents[].secondary`) moves the hanging hair of a body
+/// that stands still, as the game's push does when the stop ends, and fades.
+#[test]
+fn a_hits_throw_moves_the_hair_of_a_still_body() {
+    let mut with_hair = spec("standard");
+    with_hair.parts = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/hair/ponytail.toml")];
+    let loaded = through_file(&build_rig(&with_hair).unwrap(), "hair_push");
+    let tails = loaded.meshes.iter().position(|m| m.name.ends_with("ponytail_tails")).expect("the ponytail's mesh");
+    let rows: Vec<Vec<(usize, Quat)>> = (0..60).map(|_| Vec::new()).collect();
+    let refs: Vec<&[(usize, Quat)]> = rows.iter().map(Vec::as_slice).collect();
+    let still = clip_of(&loaded, &refs);
+    let mut thrown = still.clone();
+    thrown.pushes = vec![(10.0 / 60.0, vec![("hair".to_string(), Vec3::new(6.0, 1.0, 0.0))])];
+    assert!(pose::push_on(&thrown, "hair", 10.0 / 60.0).x > 5.9 && pose::push_on(&thrown, "cloth", 0.2) == Vec3::ZERO);
+    let rest = loaded.rest().unwrap();
+    let at = |clip: &Clip, f: usize| pose::posed_meshes(&loaded, &rest, &forward(&rest, clip, f), &swing::track(&loaded, clip), f).swap_remove(tails).0;
+    let apart = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(a, b)| a.distance(*b)).fold(0.0f32, f32::max);
+    assert!(apart(&at(&still, 8), &at(&thrown, 8)) < 1e-5, "nothing before the hit");
+    let moved = apart(&at(&still, 16), &at(&thrown, 16));
+    assert!(moved > 0.02, "the throw moves the ponytail: {moved}");
+    let late = apart(&at(&still, 59), &at(&thrown, 59));
+    assert!(late < moved * 0.5, "and fades: {late} after {moved}");
 }

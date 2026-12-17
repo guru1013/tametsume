@@ -80,7 +80,7 @@ give the resulting clip with --clip to pose the model by it, check it and draw i
 for another skeleton is off by centimetres (`fk_mismatch`): compile it with --skeleton first.
 `--video` also plays each clip on the character, <name>.<clip>.mp4 (needs ffmpeg): three quarters
 in front beside the game camera, every frame, each hit held for the clip's hit-stop as a game
-shows it.
+shows it, the hair and hems thrown on as it ends (`accents[].secondary`).
 
 Issues (error unless noted):
   missing_bone    a bone of the motion tool's skeleton is absent or has the wrong parent
