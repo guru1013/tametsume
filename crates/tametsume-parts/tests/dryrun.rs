@@ -64,7 +64,7 @@ fn arms_down() -> Clip {
         }
         rotations.push(row);
     }
-    Clip { name: "arms_down".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; frames], rotations, check: vec![], grip: None, edge: vec![], held: None }
+    Clip { name: "arms_down".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; frames], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] }
 }
 
 /// Each issue as `level:code` and the mesh it names, if any, so a second clash on another
@@ -300,6 +300,7 @@ fn copy_rig(rig: &Rig) -> Rig {
         joints: rig.joints,
         extra: rig.extra.clone(),
         colliders: rig.colliders.clone(),
+        body_colliders: rig.body_colliders.clone(),
         surfaces: rig.surfaces.clone(),
         materials: rig.materials.clone(),
         textures: rig.textures.clone(),

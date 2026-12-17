@@ -61,7 +61,7 @@ fn clip_of(l: &vrm::Loaded, frames: &[&[(usize, Quat)]]) -> Clip {
             row
         })
         .collect();
-    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None };
+    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
     clip.check = (0..clip.rotations.len())
         .map(|f| {
             let p = forward(&rest, &clip, f).position[body::R_HAND];
@@ -763,7 +763,7 @@ fn cut_clip() -> Clip {
             row
         })
         .collect();
-    Clip { name: "cut".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None }
+    Clip { name: "cut".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] }
 }
 
 fn body_mesh(l: &mut vrm::Loaded) -> &mut vrm::LoadedMesh {
@@ -945,7 +945,7 @@ const LUNGE: [(usize, [f32; 3], [[f32; 4]; 22]); 2] = [
 ];
 
 fn lunge_clip() -> Clip {
-    let mut clip = Clip { name: "lunge".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO], rotations: vec![[Quat::IDENTITY; COUNT]], check: vec![], grip: None, edge: vec![], held: None };
+    let mut clip = Clip { name: "lunge".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO], rotations: vec![[Quat::IDENTITY; COUNT]], check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
     for (_, hips, q) in LUNGE {
         let mut row = [Quat::IDENTITY; COUNT];
         for (k, r) in q.iter().enumerate() {
@@ -2144,4 +2144,58 @@ fn garments_are_ranked_by_name_and_by_a_fit_file() {
     // A fit file says otherwise: the shirt tucked into the trousers.
     let tucked = fit::FitSpec::parse("layers = [\"SKIN\", \"Tops\", \"Bottoms\"]\n").unwrap();
     assert!(rank("Body/N00_001_02_Bottoms_01_CLOTH (Instance)", &tucked) > rank("Body/N00_007_01_Tops_01_CLOTH (Instance)", &tucked));
+}
+
+/// A clip's `lengths` (anime squash and stretch) move the joints below the bone, as the game's
+/// player moves them: read without them, a squashed trunk left the wrist 4 to 8 cm off the clip.
+#[test]
+fn clip_lengths_carry_the_joints_below() {
+    let rest: [Vec3; COUNT] = std::array::from_fn(|i| Vec3::new(i as f32 * 0.01, 1.0 + i as f32 * 0.02, 0.0));
+    let ident: Vec<[f32; 4]> = vec![[0.0, 0.0, 0.0, 1.0]; COUNT];
+    let text = serde_json::json!({
+        "format": "tametsume-clip-1", "name": "squash", "fps": 60.0,
+        "bones": NAMES.to_vec(), "rotations": [ident, ident], "hips": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        "lengths": { "J_Bip_C_Chest": [1.0, 0.5], "J_Bip_C_Hips": [2.0, 2.0] },
+    })
+    .to_string();
+    let clip = Clip::parse(&text).unwrap();
+    let chest = NAMES.iter().position(|n| *n == "J_Bip_C_Chest").unwrap();
+    let hand = body::R_HAND;
+    let (still, squashed) = (forward(&rest, &clip, 0), forward(&rest, &clip, 1));
+    assert!(still.position[0].distance(rest[0]) < 1e-6, "the hips' length is not read");
+    assert!(still.position[hand].distance(rest[hand]) < 1e-6);
+    let short = (rest[chest] - rest[body::PARENTS[chest] as usize]) * 0.5;
+    assert!((still.position[hand] - squashed.position[hand] - short).length() < 1e-5, "{:?}", still.position[hand] - squashed.position[hand]);
+}
+
+/// The hair part's spring chains come with it onto the dressed model: bones of its own under the
+/// head, each joint the child of the one before, the locks weighted onto them, and in the checks
+/// and the film they swing as the hair part's own simulation swings them. Without them the hair
+/// rode the head rigidly, a ponytail sinking into the back whenever the head tipped.
+#[test]
+fn the_hair_swings_on_its_own_chains_and_settles_as_styled() {
+    let mut with_hair = spec("standard");
+    with_hair.parts = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/hair/ponytail.toml")];
+    let rig = build_rig(&with_hair).unwrap();
+    assert!(rig.extra.iter().filter(|e| e.after.is_some()).count() > 10, "{} extra bones", rig.extra.len());
+    let loaded = through_file(&rig, "hair_chains");
+    let chained = loaded.swinging.iter().filter(|s| s.in_chain()).count();
+    assert!(chained > 10 && loaded.swinging.iter().any(|s| s.after.is_some()), "{chained}");
+    let tails = loaded.meshes.iter().position(|m| m.name.ends_with("ponytail_tails")).expect("the ponytail's mesh");
+    assert!(loaded.meshes[tails].follows.iter().filter(|f| !f.is_empty()).count() > 100);
+    // The whole body turned a quarter round in 6 frames, then held still for a second.
+    let turn = |f: usize| Quat::from_rotation_y(std::f32::consts::FRAC_PI_2 * (f.min(6) as f32 / 6.0));
+    let rows: Vec<Vec<(usize, Quat)>> = (0..66).map(|f| (0..COUNT).map(|b| (b, turn(f))).collect()).collect();
+    let refs: Vec<&[(usize, Quat)]> = rows.iter().map(Vec::as_slice).collect();
+    let clip = clip_of(&loaded, &refs);
+    let rest = loaded.rest().unwrap();
+    let track = swing::track(&loaded, &clip);
+    let swung = |f: usize| pose::posed_meshes(&loaded, &rest, &forward(&rest, &clip, f), &track, f).swap_remove(tails).0;
+    let apart = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(a, b)| a.distance(*b)).fold(0.0f32, f32::max);
+    let (just_turned, held, end) = (swung(7), swung(64), swung(65));
+    // From frame 6 on the body stands still in one pose: the ponytail first lags it, then comes to rest.
+    assert!(apart(&just_turned, &end) > 0.03, "the ponytail lags the turn: {}", apart(&just_turned, &end));
+    assert!(apart(&held, &end) < 0.003, "and comes to rest: {}", apart(&held, &end));
+    let rigid = skin_mesh(&rest, &forward(&rest, &clip, 65), &loaded.meshes[tails]).0;
+    assert!(apart(&end, &rigid) < 0.15, "where it was styled, give or take the body pushing it out: {}", apart(&end, &rigid));
 }

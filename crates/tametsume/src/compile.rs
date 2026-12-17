@@ -1182,8 +1182,9 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
         // Weights per frame of each expression the motion uses.
         "face": clip.face.iter().map(|(name, w)| (name.clone(), serde_json::json!(w.iter().map(|v| round(*v)).collect::<Vec<_>>())))
             .collect::<serde_json::Map<_, _>>(),
-        // Right wrist and blade direction, so an importer can verify it reproduces the pose.
-        "check": clip.frames.iter().map(|f| {
+        // Right wrist and blade direction, so an importer can verify it reproduces the pose: the
+        // pose as drawn, the one `rotations`, `hips` and `lengths` give (squash moves the wrist).
+        "check": clip.shown().iter().map(|f| {
             let w = f.position[Bone::RHand as usize];
             let d = (f.tip - f.grip).normalize();
             [round(w.x), round(w.y), round(w.z), round(d.x), round(d.y), round(d.z)]
@@ -1197,7 +1198,7 @@ pub fn export(clip: &Clip, skeleton: &Skeleton) -> serde_json::Value {
             serde_json::json!({ "point": [round(point.x), round(point.y), round(point.z)], "edge": [round(edge.x), round(edge.y), round(edge.z)] })
         }),
         // The way the edge faces in each frame, in the space of `check`.
-        "edge": clip.frames.iter().map(|f| [round(f.edge.x), round(f.edge.y), round(f.edge.z)]).collect::<Vec<_>>(),
+        "edge": clip.shown().iter().map(|f| [round(f.edge.x), round(f.edge.y), round(f.edge.z)]).collect::<Vec<_>>(),
         "rotations": clip.shown().iter().map(|f| f.rotation.iter()
             .map(|q| [round(q.x), round(q.y), round(q.z), round(q.w)])
             .collect::<Vec<_>>()).collect::<Vec<_>>(),

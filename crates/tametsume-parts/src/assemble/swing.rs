@@ -85,6 +85,17 @@ pub struct Swinging {
     pub end: Vec3,
     pub spring: Spring,
     pub colliders: Vec<Collider>,
+    /// The swinging bone it hangs from, down a chain (hair); `parent` is then the chain root's.
+    pub after: Option<usize>,
+    /// On a chain's root written by assemble: the hair part's own settings for its simulation.
+    pub hang: Value,
+}
+
+impl Swinging {
+    /// A joint of a hanging chain (hair, a hem) rather than a scabbard on a belt or cords.
+    pub fn in_chain(&self) -> bool {
+        !self.name.contains("Scabbard")
+    }
 }
 
 /// Where a swinging bone's mouth is in a frame, and the way it would point held rigidly.
@@ -115,7 +126,110 @@ fn above_floor(at: Vec3, next: Vec3, length: f32, low: f32) -> Vec3 {
 pub fn track(l: &Loaded, clip: &Clip) -> Vec<Vec<Quat>> {
     let Some(rest) = l.rest() else { return Vec::new() };
     let poses: Vec<Pose> = (0..clip.rotations.len()).map(|f| forward(&rest, clip, f)).collect();
-    l.swinging.iter().map(|s| swing_one(s, &rest, &poses, clip.fps)).collect()
+    let mut out: Vec<Vec<Quat>> = l.swinging.iter().map(|s| if s.in_chain() { Vec::new() } else { swing_one(s, &rest, &poses, clip.fps) }).collect();
+    let chained: Vec<usize> = (0..l.swinging.len()).filter(|&k| l.swinging[k].in_chain()).collect();
+    if !chained.is_empty() {
+        for (k, track) in chained.iter().zip(swing_chains(&l.swinging, &chained, &rest, &poses, clip.fps)) {
+            out[*k] = track;
+        }
+    }
+    out
+}
+
+/// Where each chain joint starts in a frame, held rigidly on its body bone, and the way it points.
+fn rigid_all(all: &[Swinging], rest: &[Vec3; COUNT], pose: &Pose) -> Vec<(Vec3, Vec3)> {
+    all.iter().map(|s| rigid(s, rest, pose)).collect()
+}
+
+/// Where each swinging bone's joint is once the chains above it have swung (`turns`, this frame).
+fn swung_starts(all: &[Swinging], rigid: &[(Vec3, Vec3)], turns: &[Quat]) -> Vec<Vec3> {
+    let mut at: Vec<Vec3> = rigid.iter().map(|r| r.0).collect();
+    for k in 0..all.len() {
+        if let Some(j) = all[k].after.filter(|&j| j < k) {
+            at[k] = at[j] + turns.get(j).copied().unwrap_or(Quat::IDENTITY) * (rigid[k].0 - rigid[j].0);
+        }
+    }
+    at
+}
+
+/// Hanging chains (hair) swung by the hair part's own simulation (`hair::sim`: the VRM spring
+/// rule in substeps, the pull carrying the weight the hair was styled under, a cone round its rest
+/// direction, capsules with friction, neighbouring locks tied), so the dressed model's hair moves
+/// as the hair part's checks saw it. Per bone of `members`, its turn per frame away from riding its
+/// body bone rigidly.
+fn swing_chains(all: &[Swinging], members: &[usize], rest: &[Vec3; COUNT], poses: &[Pose], fps: f32) -> Vec<Vec<Quat>> {
+    use crate::hair::sim;
+    // Each chain: its bones root first.
+    let mut chains: Vec<Vec<usize>> = Vec::new();
+    for &k in members {
+        match all[k].after.and_then(|j| chains.iter_mut().find(|c| c.last() == Some(&j))) {
+            Some(c) => c.push(k),
+            None => chains.push(vec![k]),
+        }
+    }
+    let number = |v: &Value, or: f32| v.as_f64().map_or(or, |x| x as f32);
+    let bone_name = |b: usize| sim::BONES.iter().map(|n| n.0).find(|n| crate::assemble::bone_index(n) == b);
+    let mut colliders: Vec<sim::Collider> = Vec::new();
+    let mut scale = 1.0f32;
+    let springs: Vec<sim::SpringChain> = chains
+        .iter()
+        .map(|c| {
+            let root = &all[c[0]];
+            let hang = &root.hang;
+            if !hang.is_null() {
+                scale = number(&hang["scale"], 1.0);
+            }
+            for col in &root.colliders {
+                let Some(bone) = bone_name(col.bone) else { continue };
+                let centre = rest[col.bone] + col.offset;
+                if !colliders.iter().any(|o| o.bone == bone && o.centre.distance(centre) < 1e-5) {
+                    colliders.push(sim::Collider { bone: bone.to_string(), centre, tail: centre, radius: col.radius });
+                }
+            }
+            let mut joints: Vec<Vec3> = c.iter().map(|&k| all[k].at).collect();
+            joints.push(all[*c.last().unwrap()].end);
+            // A chain read from a file without the part's settings: VRM 0.x's own values, unscaled.
+            let unscaled = if hang.is_null() { 1.0 } else { scale.max(0.1) };
+            sim::SpringChain {
+                name: hang["name"].as_str().unwrap_or(&root.name).to_string(),
+                group: hang["group"].as_str().unwrap_or("hair").to_string(),
+                joints,
+                stiffness: number(&hang["stiffness"], root.spring.stiffness / unscaled),
+                drag: number(&hang["drag"], root.spring.drag),
+                gravity: number(&hang["gravity"], root.spring.gravity / unscaled),
+                hit: number(&hang["hit_radius"], root.spring.radius),
+                angle: number(&hang["angle_limit_deg"], 55.0).to_radians(),
+                inertia: number(&hang["inertia"], 1.0),
+                falloff: number(&hang["falloff"], 0.0),
+            }
+        })
+        .collect();
+    let mut rig = sim::Rig { chains: springs, colliders, scale, links: Vec::new() };
+    rig.tie_neighbours();
+    let frames: Vec<sim::Poses> = poses
+        .iter()
+        .map(|p| {
+            sim::BONES
+                .iter()
+                .map(|&(name, _)| {
+                    let b = crate::assemble::bone_index(name);
+                    (name, sim::Pose { rot: p.rotation[b], origin: p.position[b], rest: rest[b] })
+                })
+                .collect()
+        })
+        .collect();
+    let run = sim::simulate(&rig, &frames, fps);
+    let mut out = vec![Vec::with_capacity(poses.len()); all.len()];
+    for (f, pose) in poses.iter().enumerate() {
+        for (c, bones) in chains.iter().enumerate() {
+            for (i, &k) in bones.iter().enumerate() {
+                let (_, rigid_dir) = rigid(&all[k], rest, pose);
+                let swung = run.frames.get(f).and_then(|fr| fr.get(c)).map(|j| (j[i + 1] - j[i]).normalize_or(rigid_dir)).unwrap_or(rigid_dir);
+                out[k].push(Quat::from_rotation_arc(rigid_dir, swung));
+            }
+        }
+    }
+    members.iter().map(|&k| std::mem::take(&mut out[k])).collect()
 }
 
 fn swing_one(s: &Swinging, rest: &[Vec3; COUNT], poses: &[Pose], fps: f32) -> Vec<Quat> {
@@ -170,6 +284,22 @@ fn swing_one(s: &Swinging, rest: &[Vec3; COUNT], poses: &[Pose], fps: f32) -> Ve
 
 /// Turn the meshes that ride a swinging bone by that bone's swing in this frame (`turns[bone]`).
 pub fn apply(l: &Loaded, rest: &[Vec3; COUNT], pose: &Pose, turns: &[Quat], meshes: &mut [(Vec<Vec3>, Vec<Vec3>)]) {
+    // Vertices that follow chains, each by its share in the joints it follows.
+    if l.meshes.iter().any(|m| !m.follows.is_empty()) && turns.len() == l.swinging.len() {
+        let rigid = rigid_all(&l.swinging, rest, pose);
+        let starts = swung_starts(&l.swinging, &rigid, turns);
+        for (mesh, (positions, normals)) in l.meshes.iter().zip(meshes.iter_mut()) {
+            for ((follows, p), n) in mesh.follows.iter().zip(positions.iter_mut()).zip(normals.iter_mut()) {
+                let (mut moved, mut turned) = (Vec3::ZERO, Vec3::ZERO);
+                for &(k, w) in follows {
+                    moved += (starts[k] + turns[k] * (*p - rigid[k].0) - *p) * w;
+                    turned += (turns[k] * *n - *n) * w;
+                }
+                *p += moved;
+                *n = (*n + turned).normalize_or(*n);
+            }
+        }
+    }
     for (mesh, (positions, normals)) in l.meshes.iter().zip(meshes.iter_mut()) {
         let Some(k) = mesh.swing else { continue };
         let (Some(s), Some(&q)) = (l.swinging.get(k), turns.get(k)) else { continue };
@@ -191,6 +321,7 @@ pub fn measures(l: &Loaded, clip: &Clip, turns: &[Vec<Quat>]) -> Value {
         .swinging
         .iter()
         .zip(turns)
+        .filter(|(s, _)| !s.in_chain())
         .map(|(s, track)| {
             let length = s.at.distance(s.end);
             let (mut swung, mut legs, mut floor) = ((0.0f32, 0usize), (f32::MAX, 0usize), (f32::MAX, 0usize));
