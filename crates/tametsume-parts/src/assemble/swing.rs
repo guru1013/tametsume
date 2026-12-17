@@ -152,7 +152,7 @@ fn swung_starts(all: &[Swinging], rigid: &[(Vec3, Vec3)], turns: &[Quat]) -> Vec
     at
 }
 
-/// Hanging chains (hair) swung by the hair part's own simulation (`hair::sim`: the VRM spring
+/// Hanging chains (hair from the head, a hem from the hips) swung by the hair part's own simulation (`hair::sim`: the VRM spring
 /// rule in substeps, the pull carrying the weight the hair was styled under, a cone round its rest
 /// direction, capsules with friction, neighbouring locks tied), so the dressed model's hair moves
 /// as the hair part's checks saw it. Per bone of `members`, its turn per frame away from riding its
@@ -167,65 +167,73 @@ fn swing_chains(all: &[Swinging], members: &[usize], rest: &[Vec3; COUNT], poses
             None => chains.push(vec![k]),
         }
     }
+    // The bones the chains hang from and meet: the hair's, and the legs a hem swings off.
+    const LEGS: [&str; 6] = ["leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot"];
+    let names: Vec<&'static str> = sim::BONES.iter().map(|b| b.0).chain(LEGS).collect();
+    let bone_name = |b: usize| names.iter().copied().find(|n| crate::assemble::bone_index(n) == b);
     let number = |v: &Value, or: f32| v.as_f64().map_or(or, |x| x as f32);
-    let bone_name = |b: usize| sim::BONES.iter().map(|n| n.0).find(|n| crate::assemble::bone_index(n) == b);
-    let mut colliders: Vec<sim::Collider> = Vec::new();
-    let mut scale = 1.0f32;
-    let springs: Vec<sim::SpringChain> = chains
-        .iter()
-        .map(|c| {
-            let root = &all[c[0]];
-            let hang = &root.hang;
-            if !hang.is_null() {
-                scale = number(&hang["scale"], 1.0);
-            }
-            for col in &root.colliders {
-                let Some(bone) = bone_name(col.bone) else { continue };
-                let centre = rest[col.bone] + col.offset;
-                if !colliders.iter().any(|o| o.bone == bone && o.centre.distance(centre) < 1e-5) {
-                    colliders.push(sim::Collider { bone: bone.to_string(), centre, tail: centre, radius: col.radius });
+    let mut out = vec![Vec::new(); all.len()];
+    // The simulation hangs every chain from `head`: a hem's chains run on their own, with the
+    // hips standing in for it.
+    let mut parents: Vec<usize> = chains.iter().map(|c| all[c[0]].parent).collect();
+    parents.sort_unstable();
+    parents.dedup();
+    for parent in parents {
+        let mine: Vec<&Vec<usize>> = chains.iter().filter(|c| all[c[0]].parent == parent).collect();
+        let mut colliders: Vec<sim::Collider> = Vec::new();
+        let mut scale = 1.0f32;
+        let springs: Vec<sim::SpringChain> = mine
+            .iter()
+            .map(|c| {
+                let root = &all[c[0]];
+                let hang = &root.hang;
+                if !hang.is_null() {
+                    scale = number(&hang["scale"], 1.0);
                 }
-            }
-            let mut joints: Vec<Vec3> = c.iter().map(|&k| all[k].at).collect();
-            joints.push(all[*c.last().unwrap()].end);
-            // A chain read from a file without the part's settings: VRM 0.x's own values, unscaled.
-            let unscaled = if hang.is_null() { 1.0 } else { scale.max(0.1) };
-            sim::SpringChain {
-                name: hang["name"].as_str().unwrap_or(&root.name).to_string(),
-                group: hang["group"].as_str().unwrap_or("hair").to_string(),
-                joints,
-                stiffness: number(&hang["stiffness"], root.spring.stiffness / unscaled),
-                drag: number(&hang["drag"], root.spring.drag),
-                gravity: number(&hang["gravity"], root.spring.gravity / unscaled),
-                hit: number(&hang["hit_radius"], root.spring.radius),
-                angle: number(&hang["angle_limit_deg"], 55.0).to_radians(),
-                inertia: number(&hang["inertia"], 1.0),
-                falloff: number(&hang["falloff"], 0.0),
-            }
-        })
-        .collect();
-    let mut rig = sim::Rig { chains: springs, colliders, scale, links: Vec::new() };
-    rig.tie_neighbours();
-    let frames: Vec<sim::Poses> = poses
-        .iter()
-        .map(|p| {
-            sim::BONES
-                .iter()
-                .map(|&(name, _)| {
-                    let b = crate::assemble::bone_index(name);
-                    (name, sim::Pose { rot: p.rotation[b], origin: p.position[b], rest: rest[b] })
-                })
-                .collect()
-        })
-        .collect();
-    let run = sim::simulate(&rig, &frames, fps);
-    let mut out = vec![Vec::with_capacity(poses.len()); all.len()];
-    for (f, pose) in poses.iter().enumerate() {
-        for (c, bones) in chains.iter().enumerate() {
-            for (i, &k) in bones.iter().enumerate() {
-                let (_, rigid_dir) = rigid(&all[k], rest, pose);
-                let swung = run.frames.get(f).and_then(|fr| fr.get(c)).map(|j| (j[i + 1] - j[i]).normalize_or(rigid_dir)).unwrap_or(rigid_dir);
-                out[k].push(Quat::from_rotation_arc(rigid_dir, swung));
+                for col in &root.colliders {
+                    let Some(bone) = bone_name(col.bone) else { continue };
+                    let centre = rest[col.bone] + col.offset;
+                    if !colliders.iter().any(|o| o.bone == bone && o.centre.distance(centre) < 1e-5) {
+                        colliders.push(sim::Collider { bone: bone.to_string(), centre, tail: centre, radius: col.radius });
+                    }
+                }
+                let mut joints: Vec<Vec3> = c.iter().map(|&k| all[k].at).collect();
+                joints.push(all[*c.last().unwrap()].end);
+                // A chain read from a file without the part's settings: VRM 0.x's own values, unscaled.
+                let unscaled = if hang.is_null() { 1.0 } else { scale.max(0.1) };
+                sim::SpringChain {
+                    name: hang["name"].as_str().unwrap_or(&root.name).to_string(),
+                    group: hang["group"].as_str().unwrap_or("hair").to_string(),
+                    joints,
+                    stiffness: number(&hang["stiffness"], root.spring.stiffness / unscaled),
+                    drag: number(&hang["drag"], root.spring.drag),
+                    gravity: number(&hang["gravity"], root.spring.gravity / unscaled),
+                    hit: number(&hang["hit_radius"], root.spring.radius),
+                    angle: number(&hang["angle_limit_deg"], 55.0).to_radians(),
+                    inertia: number(&hang["inertia"], 1.0),
+                    falloff: number(&hang["falloff"], 0.0),
+                }
+            })
+            .collect();
+        let mut rig = sim::Rig { chains: springs, colliders, scale, links: Vec::new() };
+        rig.tie_neighbours();
+        let frames: Vec<sim::Poses> = poses
+            .iter()
+            .map(|p| {
+                let at = |b: usize| sim::Pose { rot: p.rotation[b], origin: p.position[b], rest: rest[b] };
+                let mut map: sim::Poses = names.iter().map(|&name| (name, at(crate::assemble::bone_index(name)))).collect();
+                map.insert("head", at(parent));
+                map
+            })
+            .collect();
+        let run = sim::simulate(&rig, &frames, fps);
+        for (f, pose) in poses.iter().enumerate() {
+            for (c, bones) in mine.iter().enumerate() {
+                for (i, &k) in bones.iter().enumerate() {
+                    let (_, rigid_dir) = rigid(&all[k], rest, pose);
+                    let swung = run.frames.get(f).and_then(|fr| fr.get(c)).map(|j| (j[i + 1] - j[i]).normalize_or(rigid_dir)).unwrap_or(rigid_dir);
+                    out[k].push(Quat::from_rotation_arc(rigid_dir, swung));
+                }
             }
         }
     }

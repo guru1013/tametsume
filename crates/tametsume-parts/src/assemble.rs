@@ -127,6 +127,10 @@ neck, trunk and arms by spheres where the hair part put its capsules, and the lo
 them as the hair part bound them. The chain root's node `extras.hang` keeps the hair part's own
 settings (group, cone, inertia, falloff); the sheets, the film and the checks swing the chains by
 the hair part's own simulation, so the hair is judged where it hangs, not rigid with the head.
+A garment's hanging hem (coat tails, a skirt) hangs the same way from the hips on the chains the
+clothing part gives it (`J_Sec_Cloth_<chain>_<n>`, its fitted spring values, the leg spheres):
+each hem vertex below the chains' roots follows the two chains nearest in angle round the hips,
+fully from the second joint down, rather than riding the thighs.
 ";
 
 /// What an assembly file says.
@@ -1010,6 +1014,50 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
                 }
             }
         }
+        // A garment's hanging hem (coat tails, a skirt) on the chains the clothing part hangs it
+        // from: bones of the model's own under the hips, swung off the legs, with the fitted
+        // spring values of its garment. Without them the hem rode the thighs rigidly and ballooned
+        // round a raised knee.
+        // (garment number, angle round the hips, the joints' heights) per chain of `chain_bones`.
+        let mut hems: Vec<(usize, f32, Vec<f32>)> = Vec::new();
+        if kind == "clothing" {
+            let hips = rig.joints[body::HIPS];
+            let shift = hips - wearer.joint("hips").unwrap_or(hips);
+            let point = |v: &Value| -> Option<Vec3> { Some(Vec3::new(v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32) + shift) };
+            let fitted = |garment: usize| part.meta["spring_bones"]["groups"].as_array().into_iter().flatten().find(|g| g["garment"].as_u64() == Some(garment as u64)).cloned();
+            for g in part.meta["garments"].as_array().into_iter().flatten() {
+                let number = g["index"].as_u64().unwrap_or(0) as usize;
+                let fit = fitted(number);
+                for c in g["springs"].as_array().into_iter().flatten() {
+                    let joints: Vec<Vec3> = c["joints"].as_array().into_iter().flatten().filter_map(point).collect();
+                    if joints.len() < 2 {
+                        continue;
+                    }
+                    let value = |k: &str, or: f32| fit.as_ref().and_then(|f| f[k].as_f64()).or_else(|| c[k].as_f64()).map_or(or, |v| v as f32);
+                    let spring = swing::Spring { stiffness: value("stiffness", 0.6), gravity: value("gravity", 0.15), drag: value("drag", 0.4), radius: c["hit_radius"].as_f64().unwrap_or(0.022) as f32 };
+                    let name = c["name"].as_str().unwrap_or("hem");
+                    let mut bones = Vec::new();
+                    for (j, pair) in joints.windows(2).enumerate() {
+                        bones.push(rig.extra.len());
+                        let after = (j > 0).then(|| rig.extra.len() - 1);
+                        // Hung from the hips, as the hair hangs from the head: the part's own
+                        // simulation runs it, the hem's neighbours tied as a lock's are.
+                        let hang = if j == 0 {
+                            json!({ "name": name, "group": format!("hem_{number}"), "stiffness": spring.stiffness, "drag": spring.drag, "gravity": spring.gravity, "hit_radius": spring.radius, "angle_limit_deg": 70.0, "inertia": 1.0, "falloff": 0.0, "scale": 1.0 })
+                        } else {
+                            Value::Null
+                        };
+                        rig.extra.push(Extra { name: format!("J_Sec_Cloth_{name}_{j}"), parent: body::HIPS, at: pair[0], end: pair[1], spring, after, off_body: false, hang });
+                    }
+                    let d = joints[0] - hips;
+                    hems.push((number, d.x.atan2(-d.z), joints.iter().map(|p| p.y).collect()));
+                    chain_bones.push(bones);
+                }
+            }
+            if !hems.is_empty() && rig.colliders.is_empty() {
+                rig.colliders = swing::leg_colliders(&rig.joints, &rig.surfaces[0]);
+            }
+        }
         // Each hair piece's vertices that follow a chain, by piece name: [vertex, chain, at, weight].
         let bound = |piece: &str| -> Vec<(usize, usize, f32, f32)> {
             part.meta["springs"]["vertices"][piece].as_array().into_iter().flatten().filter_map(|r| {
@@ -1019,11 +1067,57 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
         // A weapon's frame arrows (`show_frame`) are for its own sheet and model, never a character's.
         for piece in part.pieces.iter().filter(|p| !p.indices.is_empty() && !p.name.starts_with("frame_")) {
             let (mut positions, mut normals, mut skin) = to_t_pose(piece, &wearer, &rig.joints);
-            if kind == "hair" && !chain_bones.is_empty() {
+            if kind == "clothing" && wearer.made.is_some() {
+                follow_skin(&rig.surfaces[0], &positions, &mut skin);
+                for (w, &p) in skin.iter_mut().zip(&positions) {
+                    *w = finger_weights(p, *w, &rig.joints);
+                }
+            }
+            // A hem vertex below its chains' roots follows the two chains nearest in angle round
+            // the hips, by height down them, fully from the second joint down.
+            let garment: usize = piece.name.split('_').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            let hem_rows = |positions: &[Vec3]| -> Vec<(usize, usize, f32, f32)> {
+                let mine: Vec<usize> = (0..hems.len()).filter(|&k| hems[k].0 == garment).collect();
+                if mine.len() < 2 {
+                    return Vec::new();
+                }
+                let hips = rig.joints[body::HIPS];
+                let mut rows = Vec::new();
+                for (v, p) in positions.iter().enumerate() {
+                    let (top, second) = (hems[mine[0]].2[0], hems[mine[0]].2[1]);
+                    if p.y >= top {
+                        continue;
+                    }
+                    let d = *p - hips;
+                    let angle = d.x.atan2(-d.z);
+                    let apart = |k: usize| {
+                        let a = (angle - hems[k].1).rem_euclid(std::f32::consts::TAU);
+                        a.min(std::f32::consts::TAU - a)
+                    };
+                    let mut near: Vec<(usize, f32)> = mine.iter().map(|&k| (k, apart(k))).collect();
+                    near.sort_by(|a, b| a.1.total_cmp(&b.1));
+                    let (a, b) = (near[0], near[1]);
+                    let share_a = if a.1 + b.1 > 1e-6 { b.1 / (a.1 + b.1) } else { 1.0 };
+                    let follow = smooth(top, second, p.y);
+                    for (k, share) in [(a.0, share_a), (b.0, 1.0 - share_a)] {
+                        let ys = &hems[k].2;
+                        let seg = (0..ys.len() - 1).find(|&i| p.y >= ys[i + 1]).unwrap_or(ys.len() - 2);
+                        let frac = ((ys[seg] - p.y) / (ys[seg] - ys[seg + 1]).max(1e-4)).clamp(0.0, 0.999);
+                        rows.push((v, k, seg as f32 + frac, follow * share));
+                    }
+                }
+                rows
+            };
+            let rows = match kind.as_str() {
+                "hair" => bound(&piece.name),
+                "clothing" => hem_rows(&positions),
+                _ => Vec::new(),
+            };
+            if !chain_bones.is_empty() && !rows.is_empty() {
                 // A vertex's shares in the joints it follows, the segment it lies along and, as
                 // it nears the next one's start, that one too.
                 let mut shares: BTreeMap<usize, Vec<(u8, f32)>> = BTreeMap::new();
-                for (vertex, chain, at, weight) in bound(&piece.name) {
+                for (vertex, chain, at, weight) in rows {
                     let Some(bones) = chain_bones.get(chain).filter(|b| !b.is_empty()) else { continue };
                     let along = at.clamp(0.0, bones.len() as f32 - 1e-3);
                     let (k, f) = (along.floor() as usize, along.fract());
@@ -1050,12 +1144,6 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
                     row.truncate(4);
                     let total: f32 = row.iter().map(|e| e.1).sum::<f32>().max(1e-6);
                     *w = std::array::from_fn(|i| row.get(i).map_or((0, 0.0), |&(b, x)| (b, x / total)));
-                }
-            }
-            if kind == "clothing" && wearer.made.is_some() {
-                follow_skin(&rig.surfaces[0], &positions, &mut skin);
-                for (w, &p) in skin.iter_mut().zip(&positions) {
-                    *w = finger_weights(p, *w, &rig.joints);
                 }
             }
             let worn = if piece.name.ends_with("_worn") { Some(0) } else if piece.name.ends_with("_worn2") { Some(1) } else { None };

@@ -2199,3 +2199,29 @@ fn the_hair_swings_on_its_own_chains_and_settles_as_styled() {
     let rigid = skin_mesh(&rest, &forward(&rest, &clip, 65), &loaded.meshes[tails]).0;
     assert!(apart(&end, &rigid) < 0.15, "where it was styled, give or take the body pushing it out: {}", apart(&end, &rigid));
 }
+
+/// A coat's tails hang from the hips on the chains the clothing part gives them, swung off the
+/// legs: they lag a turn and come to rest, where they rode the thighs rigidly before and
+/// ballooned round a raised knee.
+#[test]
+fn a_coats_tails_hang_from_the_hips_and_swing() {
+    let mut dressed = spec("standard");
+    dressed.parts = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/clothing/traveler.toml")];
+    let rig = build_rig(&dressed).unwrap();
+    let hems = rig.extra.iter().filter(|e| e.name.starts_with("J_Sec_Cloth_") && e.parent == body::HIPS).count();
+    assert!(hems >= 7 * 2, "{hems} hem bones");
+    let loaded = through_file(&rig, "hem_chains");
+    let tails = loaded.meshes.iter().position(|m| m.name.ends_with("coat_tails")).expect("the coat's tails");
+    assert!(loaded.meshes[tails].follows.iter().filter(|f| !f.is_empty()).count() > 300);
+    let turn = |f: usize| Quat::from_rotation_y(std::f32::consts::FRAC_PI_2 * (f.min(6) as f32 / 6.0));
+    let rows: Vec<Vec<(usize, Quat)>> = (0..66).map(|f| (0..COUNT).map(|b| (b, turn(f))).collect()).collect();
+    let refs: Vec<&[(usize, Quat)]> = rows.iter().map(Vec::as_slice).collect();
+    let clip = clip_of(&loaded, &refs);
+    let rest = loaded.rest().unwrap();
+    let track = swing::track(&loaded, &clip);
+    let swung = |f: usize| pose::posed_meshes(&loaded, &rest, &forward(&rest, &clip, f), &track, f).swap_remove(tails).0;
+    let apart = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(a, b)| a.distance(*b)).fold(0.0f32, f32::max);
+    let (just_turned, held, end) = (swung(7), swung(64), swung(65));
+    assert!(apart(&just_turned, &end) > 0.03, "the tails lag the turn: {}", apart(&just_turned, &end));
+    assert!(apart(&held, &end) < 0.003, "and come to rest: {}", apart(&held, &end));
+}
