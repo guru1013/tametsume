@@ -61,7 +61,7 @@ fn clip_of(l: &vrm::Loaded, frames: &[&[(usize, Quat)]]) -> Clip {
             row
         })
         .collect();
-    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], stops: vec![], pushes: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
+    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], stops: vec![], pushes: vec![], shakes: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
     clip.check = (0..clip.rotations.len())
         .map(|f| {
             let p = forward(&rest, &clip, f).position[body::R_HAND];
@@ -763,7 +763,7 @@ fn cut_clip() -> Clip {
             row
         })
         .collect();
-    Clip { name: "cut".into(), fps: 60.0, hits: vec![], stops: vec![], pushes: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] }
+    Clip { name: "cut".into(), fps: 60.0, hits: vec![], stops: vec![], pushes: vec![], shakes: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] }
 }
 
 fn body_mesh(l: &mut vrm::Loaded) -> &mut vrm::LoadedMesh {
@@ -945,7 +945,7 @@ const LUNGE: [(usize, [f32; 3], [[f32; 4]; 22]); 2] = [
 ];
 
 fn lunge_clip() -> Clip {
-    let mut clip = Clip { name: "lunge".into(), fps: 60.0, hits: vec![], stops: vec![], pushes: vec![], hips: vec![Vec3::ZERO], rotations: vec![[Quat::IDENTITY; COUNT]], check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
+    let mut clip = Clip { name: "lunge".into(), fps: 60.0, hits: vec![], stops: vec![], pushes: vec![], shakes: vec![], hips: vec![Vec3::ZERO], rotations: vec![[Quat::IDENTITY; COUNT]], check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
     for (_, hips, q) in LUNGE {
         let mut row = [Quat::IDENTITY; COUNT];
         for (k, r) in q.iter().enumerate() {
@@ -2274,4 +2274,16 @@ fn a_hits_throw_swings_the_scabbard_of_a_still_body() {
     assert!(off(8) < 0.1, "nothing before the hit: {}", off(8));
     assert!(off(16) > 3.0, "the throw swings it: {}", off(16));
     assert!(off(59) < off(16) * 0.5, "and it settles back: {} after {}", off(59), off(16));
+}
+
+/// The film's game camera shakes as a game's would: from the hit, through its stop, and fades;
+/// a later hit's shake starts after the earlier stop on the played clock.
+#[test]
+fn the_camera_shakes_from_each_hit_through_its_stop() {
+    let mut clip = cut_clip();
+    clip.shakes = vec![(0.5, 0.2, Vec3::X, 0.02, 0.1, 30.0), (1.0, 0.1, Vec3::Y, 0.01, 0.1, 30.0)];
+    assert_eq!(pose::shake_at(&clip, 0.49), Vec3::ZERO);
+    assert!((pose::shake_at(&clip, 0.5).x - 0.02).abs() < 1e-6);
+    assert!(pose::shake_at(&clip, 1.1).length() < 0.001, "faded");
+    assert!(pose::shake_at(&clip, 1.19).y.abs() < 0.001 && (pose::shake_at(&clip, 1.2).y - 0.01).abs() < 1e-4, "the second starts after the first stop");
 }

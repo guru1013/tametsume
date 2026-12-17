@@ -80,7 +80,8 @@ give the resulting clip with --clip to pose the model by it, check it and draw i
 for another skeleton is off by centimetres (`fk_mismatch`): compile it with --skeleton first.
 `--video` also plays each clip on the character, <name>.<clip>.mp4 (needs ffmpeg): three quarters
 in front beside the game camera, every frame, each hit held for the clip's hit-stop as a game
-shows it, the hair and hems thrown on as it ends (`accents[].secondary`).
+shows it, the hair and hems thrown on as it ends (`accents[].secondary`),
+the game camera shaken as the hits ask (`accents[].shake`).
 
 Issues (error unless noted):
   missing_bone    a bone of the motion tool's skeleton is absent or has the wrong parent
@@ -1379,15 +1380,11 @@ pub fn assemble_filmed(text: &str, base: &Path, out: &Path, clips: &[PathBuf], v
             let frames = file(&format!(".{}-frames", clip.name));
             let _ = std::fs::remove_dir_all(&frames);
             std::fs::create_dir_all(&frames).map_err(|e| format!("{}: {e}", frames.display()))?;
-            pose::film(&rig, &native, clip, &frames, 0)?;
-            // Played as the game shows it: each hit held for its stop.
-            for (k, &f) in pose::shown_frames(clip).iter().enumerate() {
-                let from = frames.join(format!("{f:05}.png"));
-                std::fs::copy(&from, frames.join(format!("s{k:05}.png"))).map_err(|e| format!("{}: {e}", from.display()))?;
-            }
+            // Played as the game shows it: each hit held for its stop, the game camera shaken.
+            pose::film_played(&rig, &native, clip, &frames)?;
             let made = std::process::Command::new("ffmpeg")
                 .args(["-loglevel", "error", "-y", "-framerate", &format!("{}", clip.fps), "-i"])
-                .arg(frames.join("s%05d.png"))
+                .arg(frames.join("%05d.png"))
                 .args(["-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p"])
                 .arg(&path)
                 .status()
