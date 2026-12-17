@@ -276,9 +276,21 @@ fn encode(rig: &Rig, native: Option<&[super::pose::Clip]>) -> Result<Vec<u8>, St
             track(&mut bin, 1 + i, "rotation", clip.rotations.iter().flat_map(|r| local(r).to_array()).collect(), "VEC4");
         }
         track(&mut bin, 1, "translation", clip.hips.iter().flat_map(|h| (rig.joints[0] + *h * rig.joints[0].y).to_array()).collect(), "VEC3");
+        // Bones the clip draws longer or shorter (squash and stretch): the offset from the parent
+        // scaled frame by frame, as the clip's players do.
+        let stretched = |i: usize| clip.lengths.iter().any(|l| (l[i] - 1.0).abs() > 1e-4);
+        for i in (0..COUNT).filter(|&i| PARENTS[i] >= 0 && stretched(i)) {
+            let offset = rig.joints[i] - rig.joints[PARENTS[i] as usize];
+            track(&mut bin, 1 + i, "translation", clip.lengths.iter().flat_map(|l| (offset * l[i]).to_array()).collect(), "VEC3");
+        }
         for (k, h) in helpers.iter().enumerate() {
             let values = clip.rotations.iter().flat_map(|r| (r[h.parent].inverse() * helper_turn(h, &rig.joints, r)).normalize().to_array()).collect();
             track(&mut bin, skin_joints[first_helper + k], "rotation", values, "VEC4");
+            // A helper at a stretched bone's joint moves with it.
+            if h.joint != h.parent && PARENTS[h.joint] == h.parent as i32 && stretched(h.joint) {
+                let offset = rig.joints[h.joint] - rig.joints[h.parent];
+                track(&mut bin, skin_joints[first_helper + k], "translation", clip.lengths.iter().flat_map(|l| (offset * l[h.joint]).to_array()).collect(), "VEC3");
+            }
         }
         animations.push(json!({ "name": clip.name, "samplers": samplers, "channels": channels }));
     }

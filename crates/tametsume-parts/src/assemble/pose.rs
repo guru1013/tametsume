@@ -25,6 +25,9 @@ pub struct Clip {
     pub edge: Vec<Vec3>,
     /// The weapon the clip was compiled for: grip to tip and grip to butt, metres.
     pub held: Option<(f32, f32)>,
+    /// Per frame, each bone's offset from its parent as a multiple of its rest length (clip.json
+    /// `lengths`: anime squash and stretch); 1 for a bone the clip does not name.
+    pub lengths: Vec<[f32; COUNT]>,
 }
 
 impl Clip {
@@ -57,6 +60,16 @@ impl Clip {
         if rotations.is_empty() || hips.len() != rotations.len() {
             return Err("the clip has no frames, or `hips` and `rotations` differ in length".into());
         }
+        // The hips are placed by `hips`, as a player places them: their length is not read.
+        let mut lengths = vec![[1.0f32; COUNT]; rotations.len()];
+        if let Some(named) = v["lengths"].as_object() {
+            for (name, per) in named {
+                let Some(at) = NAMES.iter().position(|m| m == name).filter(|&at| PARENTS[at] >= 0) else { continue };
+                for (row, k) in lengths.iter_mut().zip(numbers(per)) {
+                    row[at] = k;
+                }
+            }
+        }
         Ok(Clip {
             name: v["name"].as_str().unwrap_or("clip").to_string(),
             fps: v["fps"].as_f64().unwrap_or(60.0) as f32,
@@ -67,6 +80,7 @@ impl Clip {
             grip,
             edge,
             held,
+            lengths,
         })
     }
 }
@@ -83,7 +97,7 @@ pub fn forward(rest: &[Vec3; COUNT], clip: &Clip, frame: usize) -> Pose {
     for i in 0..COUNT {
         position[i] = match PARENTS[i] {
             -1 => rest[i] + clip.hips[frame] * rest[i].y,
-            p => position[p as usize] + rotation[p as usize] * (rest[i] - rest[p as usize]),
+            p => position[p as usize] + rotation[p as usize] * (rest[i] - rest[p as usize]) * clip.lengths.get(frame).map_or(1.0, |l| l[i]),
         };
     }
     Pose { position, rotation }
