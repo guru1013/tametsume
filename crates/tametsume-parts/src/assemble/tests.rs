@@ -2259,3 +2259,19 @@ fn a_hits_throw_moves_the_hair_of_a_still_body() {
     let late = apart(&at(&still, 59), &at(&thrown, 59));
     assert!(late < moved * 0.5, "and fades: {late} after {moved}");
 }
+
+/// The scabbard takes its hit's throw too (`accents[].secondary` "scabbard") as the stop ends.
+#[test]
+fn a_hits_throw_swings_the_scabbard_of_a_still_body() {
+    let loaded = through_file(&build_rig_with(&spec("standard"), vec![katana_part()], 0.012).unwrap(), "scabbard_push");
+    let rows: Vec<Vec<(usize, Quat)>> = (0..60).map(|_| Vec::new()).collect();
+    let refs: Vec<&[(usize, Quat)]> = rows.iter().map(Vec::as_slice).collect();
+    let still = clip_of(&loaded, &refs);
+    let mut thrown = still.clone();
+    thrown.pushes = vec![(10.0 / 60.0, vec![("scabbard".to_string(), Vec3::new(-3.0, 0.5, -2.0))])];
+    let (a, b) = (swing::track(&loaded, &still), swing::track(&loaded, &thrown));
+    let off = |f: usize| a[0][f].angle_between(b[0][f]).to_degrees();
+    assert!(off(8) < 0.1, "nothing before the hit: {}", off(8));
+    assert!(off(16) > 3.0, "the throw swings it: {}", off(16));
+    assert!(off(59) < off(16) * 0.5, "and it settles back: {} after {}", off(59), off(16));
+}

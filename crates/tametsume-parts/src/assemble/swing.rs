@@ -126,7 +126,7 @@ fn above_floor(at: Vec3, next: Vec3, length: f32, low: f32) -> Vec3 {
 pub fn track(l: &Loaded, clip: &Clip) -> Vec<Vec<Quat>> {
     let Some(rest) = l.rest() else { return Vec::new() };
     let poses: Vec<Pose> = (0..clip.rotations.len()).map(|f| forward(&rest, clip, f)).collect();
-    let mut out: Vec<Vec<Quat>> = l.swinging.iter().map(|s| if s.in_chain() { Vec::new() } else { swing_one(s, &rest, &poses, clip.fps) }).collect();
+    let mut out: Vec<Vec<Quat>> = l.swinging.iter().map(|s| if s.in_chain() { Vec::new() } else { swing_one(s, &rest, &poses, clip) }).collect();
     let chained: Vec<usize> = (0..l.swinging.len()).filter(|&k| l.swinging[k].in_chain()).collect();
     if !chained.is_empty() {
         for (k, track) in chained.iter().zip(swing_chains(&l.swinging, &chained, &rest, &poses, clip)) {
@@ -243,17 +243,19 @@ fn swing_chains(all: &[Swinging], members: &[usize], rest: &[Vec3; COUNT], poses
     members.iter().map(|&k| std::mem::take(&mut out[k])).collect()
 }
 
-fn swing_one(s: &Swinging, rest: &[Vec3; COUNT], poses: &[Pose], fps: f32) -> Vec<Quat> {
+fn swing_one(s: &Swinging, rest: &[Vec3; COUNT], poses: &[Pose], clip: &Clip) -> Vec<Quat> {
+    let fps = clip.fps;
     let length = s.at.distance(s.end);
     let dt = 1.0 / fps.max(1.0);
     let (at, axis) = rigid(s, rest, &poses[0]);
     let (mut tail, mut before) = (at + axis * length, at + axis * length);
-    let step = |pose: &Pose, tail: &mut Vec3, before: &mut Vec3| -> Quat {
+    // Each hit's throw as its stop ends, as the game adds it to the scabbard's spring.
+    let step = |pose: &Pose, push: Vec3, tail: &mut Vec3, before: &mut Vec3| -> Quat {
         let (at, axis) = rigid(s, rest, pose);
         // A leg that meets it shoulders it aside, to the outside, where it can fall back down,
         // rather than lifting it along the leg.
         let outward = pose.rotation[s.parent] * Vec3::X * s.at.x.signum();
-        let mut next = *tail + (*tail - *before) * (1.0 - s.spring.drag) + axis * (s.spring.stiffness * dt) + Vec3::NEG_Y * (s.spring.gravity * dt);
+        let mut next = *tail + (*tail - *before) * (1.0 - s.spring.drag) + axis * (s.spring.stiffness * dt) + Vec3::NEG_Y * (s.spring.gravity * dt) + push * dt;
         // No further than 75 degrees from its own way: belts and cords hold it to that.
         let now = (next - at).normalize_or(axis);
         let off = now.angle_between(axis);
@@ -288,9 +290,9 @@ fn swing_one(s: &Swinging, rest: &[Vec3; COUNT], poses: &[Pose], fps: f32) -> Ve
     };
     // Settle on the first pose, as a game's would by the time it is drawn.
     for _ in 0..90 {
-        step(&poses[0], &mut tail, &mut before);
+        step(&poses[0], Vec3::ZERO, &mut tail, &mut before);
     }
-    poses.iter().map(|p| step(p, &mut tail, &mut before)).collect()
+    poses.iter().enumerate().map(|(f, p)| step(p, super::pose::push_on(clip, "scabbard", f as f32 / fps), &mut tail, &mut before)).collect()
 }
 
 /// Turn the meshes that ride a swinging bone by that bone's swing in this frame (`turns[bone]`).
