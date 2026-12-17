@@ -61,7 +61,7 @@ fn clip_of(l: &vrm::Loaded, frames: &[&[(usize, Quat)]]) -> Clip {
             row
         })
         .collect();
-    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
+    let mut clip = Clip { name: "test".into(), fps: 60.0, hits: vec![], stops: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
     clip.check = (0..clip.rotations.len())
         .map(|f| {
             let p = forward(&rest, &clip, f).position[body::R_HAND];
@@ -763,7 +763,7 @@ fn cut_clip() -> Clip {
             row
         })
         .collect();
-    Clip { name: "cut".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] }
+    Clip { name: "cut".into(), fps: 60.0, hits: vec![], stops: vec![], hips: vec![Vec3::ZERO; rotations.len()], rotations, check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] }
 }
 
 fn body_mesh(l: &mut vrm::Loaded) -> &mut vrm::LoadedMesh {
@@ -945,7 +945,7 @@ const LUNGE: [(usize, [f32; 3], [[f32; 4]; 22]); 2] = [
 ];
 
 fn lunge_clip() -> Clip {
-    let mut clip = Clip { name: "lunge".into(), fps: 60.0, hits: vec![], hips: vec![Vec3::ZERO], rotations: vec![[Quat::IDENTITY; COUNT]], check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
+    let mut clip = Clip { name: "lunge".into(), fps: 60.0, hits: vec![], stops: vec![], hips: vec![Vec3::ZERO], rotations: vec![[Quat::IDENTITY; COUNT]], check: vec![], grip: None, edge: vec![], held: None, lengths: vec![] };
     for (_, hips, q) in LUNGE {
         let mut row = [Quat::IDENTITY; COUNT];
         for (k, r) in q.iter().enumerate() {
@@ -2224,4 +2224,14 @@ fn a_coats_tails_hang_from_the_hips_and_swing() {
     let (just_turned, held, end) = (swung(7), swung(64), swung(65));
     assert!(apart(&just_turned, &end) > 0.03, "the tails lag the turn: {}", apart(&just_turned, &end));
     assert!(apart(&held, &end) < 0.003, "and come to rest: {}", apart(&held, &end));
+}
+
+/// The film holds each hit for its stop, as the game does, and goes on from the hit frame.
+#[test]
+fn the_film_holds_each_hit_for_its_stop() {
+    let mut clip = cut_clip();
+    clip.rotations = vec![[Quat::IDENTITY; COUNT]; 10];
+    clip.hits = vec![4.0 / 60.0];
+    clip.stops = vec![3.0 / 60.0];
+    assert_eq!(pose::shown_frames(&clip), vec![0, 1, 2, 3, 4, 4, 4, 4, 5, 6, 7, 8, 9]);
 }
