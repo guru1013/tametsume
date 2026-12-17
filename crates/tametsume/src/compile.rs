@@ -263,6 +263,9 @@ impl Default for Nudge {
     }
 }
 
+/// The camera shake of a blow of strength 1 (`accents[].shake.amplitude_m`), metres.
+const SHAKE_M: f32 = 0.1;
+
 /// Where a hit key's `at` is, `[right, up, forward]`: written, or the motion's `target`.
 fn landing_spot(spec: &MotionSpec, k: &crate::spec::KeySpec) -> Option<crate::spec::V3> {
     match k.at.as_ref()? {
@@ -1003,7 +1006,10 @@ pub(crate) fn accents(clip: &Clip) -> Vec<serde_json::Value> {
                 // e^(-t/decay) * cos(2 pi hz t), from the hit, so it kicks hardest on the hit; at
                 // 60 fps a 30 Hz shake swings side to side each frame (a sine would sit on its
                 // zeros). The first `stop` seconds play while the game holds the hit-stop.
-                "shake": { "direction": out(dir), "amplitude_m": r(0.02 * strength), "hz": 30.0, "decay_s": r(0.06 + 0.4 * stop) },
+                // 0.1 m a strength: on the dressed film's game camera (720 pixels tall) a 0.75
+                // hit swings about 4 pixels each way, under 1% of the screen; 2 cm, the size
+                // before, moved it under one pixel and read as no shake at all.
+                "shake": { "direction": out(dir), "amplitude_m": r(SHAKE_M * strength), "hz": 30.0, "decay_s": r(0.06 + 0.4 * stop) },
                 // A white flash or impact frame on the hit: 2 frames for a light blow, 3 heavy, 4
                 // a finisher, a quarter of the hit-stop, so the rest of the stop shows the pose.
                 "flash": { "frame": i, "frames": ((stop * FPS as f32 / 4.0).round() as u32).clamp(2, 4) },
@@ -1029,7 +1035,7 @@ pub(crate) fn accents(clip: &Clip) -> Vec<serde_json::Value> {
             "frame": i,
             "stop": 0.0,
             "strength": r(strength),
-            "shake": { "direction": [0.0, -1.0, 0.0], "amplitude_m": r(0.02 * strength), "hz": 30.0, "decay_s": r(0.06 + 0.4 * 0.13) },
+            "shake": { "direction": [0.0, -1.0, 0.0], "amplitude_m": r(SHAKE_M * strength), "hz": 30.0, "decay_s": r(0.06 + 0.4 * 0.13) },
             "flash": { "frame": i, "frames": 0 },
             "secondary": { "hold_s": 0.0, "velocity": [0.0, 0.0, 0.0], "parts": parts },
         }));
