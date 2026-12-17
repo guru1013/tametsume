@@ -129,7 +129,7 @@ pub fn track(l: &Loaded, clip: &Clip) -> Vec<Vec<Quat>> {
     let mut out: Vec<Vec<Quat>> = l.swinging.iter().map(|s| if s.in_chain() { Vec::new() } else { swing_one(s, &rest, &poses, clip.fps) }).collect();
     let chained: Vec<usize> = (0..l.swinging.len()).filter(|&k| l.swinging[k].in_chain()).collect();
     if !chained.is_empty() {
-        for (k, track) in chained.iter().zip(swing_chains(&l.swinging, &chained, &rest, &poses, clip.fps)) {
+        for (k, track) in chained.iter().zip(swing_chains(&l.swinging, &chained, &rest, &poses, clip)) {
             out[*k] = track;
         }
     }
@@ -157,7 +157,8 @@ fn swung_starts(all: &[Swinging], rigid: &[(Vec3, Vec3)], turns: &[Quat]) -> Vec
 /// direction, capsules with friction, neighbouring locks tied), so the dressed model's hair moves
 /// as the hair part's checks saw it. Per bone of `members`, its turn per frame away from riding its
 /// body bone rigidly.
-fn swing_chains(all: &[Swinging], members: &[usize], rest: &[Vec3; COUNT], poses: &[Pose], fps: f32) -> Vec<Vec<Quat>> {
+fn swing_chains(all: &[Swinging], members: &[usize], rest: &[Vec3; COUNT], poses: &[Pose], clip: &Clip) -> Vec<Vec<Quat>> {
+    let fps = clip.fps;
     use crate::hair::sim;
     // Each chain: its bones root first.
     let mut chains: Vec<Vec<usize>> = Vec::new();
@@ -226,7 +227,9 @@ fn swing_chains(all: &[Swinging], members: &[usize], rest: &[Vec3; COUNT], poses
                 map
             })
             .collect();
-        let run = sim::simulate(&rig, &frames, fps);
+        // Each hit's throw as its stop ends: a hem's chains take the cloth's, the hair the hair's.
+        let push = |group: &str, t: f32| super::pose::push_on(clip, if group.starts_with("hem_") { "cloth" } else { "hair" }, t);
+        let run = sim::simulate_pushed(&rig, &frames, fps, &push);
         for (f, pose) in poses.iter().enumerate() {
             for (c, bones) in mine.iter().enumerate() {
                 for (i, &k) in bones.iter().enumerate() {

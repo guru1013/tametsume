@@ -15,6 +15,10 @@ pub struct Clip {
     pub hits: Vec<f32>,
     /// The hit-stop the game freezes on at each hit, seconds (clip.json `stops`): not in the frames.
     pub stops: Vec<f32>,
+    /// What each hit throws on what hangs from the body as its stop ends (clip.json
+    /// `accents[].secondary`): the hit's time and, by part ("hair", "cloth"), m/s in the clip's
+    /// space (right, up, forward).
+    pub pushes: Vec<(f32, Vec<(String, Vec3)>)>,
     /// Per frame, the turn of each bone away from the T-pose (`NAMES` order).
     pub rotations: Vec<[Quat; COUNT]>,
     /// Hips offset from rest, in units of the rest hips height.
@@ -77,6 +81,16 @@ impl Clip {
             fps: v["fps"].as_f64().unwrap_or(60.0) as f32,
             hits: numbers(&v["hits"]),
             stops: numbers(&v["stops"]),
+            pushes: v["accents"].as_array().into_iter().flatten().filter_map(|a| {
+                let s = &a["secondary"];
+                let t = a["t"].as_f64()? as f32;
+                let vec = |v: &serde_json::Value| Some(Vec3::new(v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32));
+                let parts: Vec<(String, Vec3)> = match s["parts"].as_object() {
+                    Some(m) => m.iter().filter_map(|(k, v)| Some((k.clone(), vec(v)?))).collect(),
+                    None => ["hair", "cloth", "scabbard"].iter().filter_map(|k| Some((k.to_string(), vec(&s["velocity"])?))).collect(),
+                };
+                Some((t, parts))
+            }).collect(),
             rotations,
             hips,
             check,
@@ -523,6 +537,26 @@ pub fn shown_frames(clip: &Clip) -> Vec<usize> {
     held.sort_unstable();
     for (frame, k) in held.into_iter().rev() {
         out.splice(frame..frame, std::iter::repeat(frame).take(k));
+    }
+    out
+}
+
+/// The push on a part (`hair`, `cloth`) at clip time `t`, in the model's space (forward is -z):
+/// each hit's thrown velocity from the end of its stop, fading over 0.1 s, as
+/// `TametsumeClip.secondary_push` gives a game. The film holds the hit for the stop, so the stop
+/// is not on the clip's clock and the push starts at the hit.
+pub fn push_on(clip: &Clip, part: &str, t: f32) -> Vec3 {
+    let mut out = Vec3::ZERO;
+    for (at, parts) in &clip.pushes {
+        let since = t - at;
+        if since < 0.0 {
+            continue;
+        }
+        for (name, v) in parts {
+            if name == part {
+                out += Vec3::new(v.x, v.y, -v.z) * (-since / 0.1).exp();
+            }
+        }
     }
     out
 }

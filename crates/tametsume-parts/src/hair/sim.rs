@@ -375,6 +375,13 @@ pub fn steps() -> usize {
 const SETTLE: usize = 3;
 
 pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
+    simulate_pushed(rig, poses, fps, &|_, _| Vec3::ZERO)
+}
+
+/// As `simulate`, with an outside force on each chain (by its group, at a clip time in seconds),
+/// added as gravity is: a game's push on what hangs from the body as a hit-stop ends
+/// (clip.json `accents[].secondary`, as `TametsumeClip.secondary_push` gives it).
+pub fn simulate_pushed(rig: &Rig, poses: &[Poses], fps: f32, push: &dyn Fn(&str, f32) -> Vec3) -> Run {
     let substeps = steps();
     let dt = 1.0 / fps / substeps as f32;
     // The run starts from the pose the hair was built in and moves into the first pose over the
@@ -397,6 +404,7 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
             let pose = if f == 0 { between(&built, &poses[0], into(sub)) } else { between(&poses[f - 1], &poses[f], sub as f32 / substeps as f32) };
             let h = pose["head"];
             let capsules = posed(rig, &pose);
+            let time = if f == 0 { 0.0 } else { (f - 1) as f32 / fps + sub as f32 * dt };
             for (k, chain) in rig.chains.iter().enumerate() {
                 let n = chain.joints.len();
                 // The simulation runs in a space that follows the head (UniVRM and three-vrm's
@@ -413,6 +421,7 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
                 before[k][0] = now[k][0];
                 now[k][0] = h.apply(chain.joints[0]);
                 let mut parent_rot = h.rot;
+                let outside = push(&chain.group, time) * (dt * rig.scale);
                 for i in 1..n {
                     let rest_dir = (chain.joints[i] - chain.joints[i - 1]).normalize_or(Vec3::NEG_Y);
                     let length = chain.joints[i].distance(chain.joints[i - 1]);
@@ -426,7 +435,8 @@ pub fn simulate(rig: &Rig, poses: &[Poses], fps: f32) -> Run {
                     // gravity turns against it and the hair falls.
                     let step = (tail - before[k][i]) * (1.0 - chain.drag).powf(1.0 / substeps as f32)
                         + parent_rot * (rest_dir * (chain.stiffness * soft) + Vec3::Y * chain.gravity) * (dt * rig.scale)
-                        + Vec3::NEG_Y * (chain.gravity * dt * rig.scale);
+                        + Vec3::NEG_Y * (chain.gravity * dt * rig.scale)
+                        + outside;
                     let mut next = limited(root, tail + step.clamp_length_max(fastest), length);
                     // Contact wins over length: hair stretches a little before it goes into the body.
                     let push = |next: Vec3| {
