@@ -13,6 +13,8 @@ pub struct Clip {
     pub name: String,
     pub fps: f32,
     pub hits: Vec<f32>,
+    /// The hit-stop the game freezes on at each hit, seconds (clip.json `stops`): not in the frames.
+    pub stops: Vec<f32>,
     /// Per frame, the turn of each bone away from the T-pose (`NAMES` order).
     pub rotations: Vec<[Quat; COUNT]>,
     /// Hips offset from rest, in units of the rest hips height.
@@ -74,6 +76,7 @@ impl Clip {
             name: v["name"].as_str().unwrap_or("clip").to_string(),
             fps: v["fps"].as_f64().unwrap_or(60.0) as f32,
             hits: numbers(&v["hits"]),
+            stops: numbers(&v["stops"]),
             rotations,
             hips,
             check,
@@ -502,4 +505,24 @@ pub fn film(rig: &Rig, loaded: &Loaded, clip: &Clip, dir: &std::path::Path, firs
         std::fs::write(dir.join(format!("{:05}.png", first + frame)), still.png()?).map_err(|e| e.to_string())?;
     }
     Ok(frames)
+}
+
+/// The frames a game shows of a clip, hit-stops included: each hit frame is held for its stop
+/// (the body and every spring caught where the stop found them, as `TametsumeSprings` holds
+/// them), and the clip goes on from there with the speed it had.
+pub fn shown_frames(clip: &Clip) -> Vec<usize> {
+    let n = clip.rotations.len();
+    let mut out: Vec<usize> = (0..n).collect();
+    let mut held: Vec<(usize, usize)> = clip
+        .hits
+        .iter()
+        .zip(&clip.stops)
+        .map(|(t, s)| (((t * clip.fps).round() as usize).min(n.saturating_sub(1)), (s * clip.fps).round() as usize))
+        .filter(|&(_, k)| k > 0)
+        .collect();
+    held.sort_unstable();
+    for (frame, k) in held.into_iter().rev() {
+        out.splice(frame..frame, std::iter::repeat(frame).take(k));
+    }
+    out
 }
