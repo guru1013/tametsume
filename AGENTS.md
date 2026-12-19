@@ -23,6 +23,14 @@ red `OFF` there means the second hand has left the haft; in a two-handed hold th
 both hands on the handle, wrist to wrist along it in cm (`GAP`; about 10 is a fist apart). That cell is seen from the side its `FROM` caption names, which
 can change between columns.
 
+`out/<name>.review.png` puts each blow's gathered pose above its hit, from the game camera and
+from three-quarter, and the report's `review` (in `--brief` too) asks four questions of each: is
+the hit a different, larger shape than the gather; does the trunk lean in and sink; does the
+weapon cross the screen clear of the body; do the legs read apart. Each comes with the number
+that measures the same thing. Look and answer them in a word before the next edit; where the
+answer is no, push that key pose. An answer that disagrees with its number is worth a second
+look at both.
+
 The sheet shows a mannequin. A pose that fills the mannequin's frame can still read small on the
 character, so before calling a motion done, play it on the game's own model:
 `tametsume film my_move.toml --model character.glb` (or a clip.json) renders it with the model's
