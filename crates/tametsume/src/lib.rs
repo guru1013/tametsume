@@ -395,6 +395,9 @@ pub fn brief(report: &serde_json::Value, full: &Path) -> serde_json::Value {
             numbers.insert(k.into(), pick(k));
         }
     }
+    if let Some(worst) = report.get("foot_slide_worst") {
+        numbers.insert("foot_slide_worst".into(), worst.clone());
+    }
     if let Some(share) = report.pointer("/chain/trunk_share") {
         numbers.insert("trunk_share".into(), share.clone());
     }

@@ -23,6 +23,15 @@ pub struct Stance {
     pub knees_cm: f32,
 }
 
+/// The one frame a planted foot moved furthest along the floor.
+#[derive(Serialize)]
+pub struct SlideWorst {
+    pub foot: &'static str,
+    /// How far it moved in that one frame, centimetres.
+    pub cm: f32,
+    pub t: f32,
+}
+
 #[derive(Serialize)]
 pub struct Report {
     /// The body file used for thickness and mass, if the character had one.
@@ -39,6 +48,10 @@ pub struct Report {
     /// stays clear); `handle_in_body` over 3.
     pub handle_depth_cm: f32,
     pub foot_slide_cm: f32,
+    /// The worst single frame of slide: a total under the limit can still hide one skid the
+    /// eye catches, and a total over it may be many small creeps or one jump.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foot_slide_worst: Option<SlideWorst>,
     pub max_overreach_cm: f32,
     pub max_wrist_bend_deg: f32,
     /// How big the biggest pose looks from a high game camera (m^2 on screen, averaged over
@@ -1103,8 +1116,8 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
         let (worse, other) = if slid[0].0 >= slid[1].0 { (0, 1) } else { (1, 0) };
         let [name, rest] = [["left", "right"][worse], ["left", "right"][other]];
         issue("warning", "foot_slide", slid[worse].2, format!(
-            "the {name} foot drags {:.0} cm while planted (the {rest} {:.0} cm); give `{name}_foot` the same value in both poses, or lift it (a larger up value) on the way",
-            slid[worse].0 * 100.0, slid[other].0 * 100.0));
+            "the {name} foot drags {:.0} cm while planted (the {rest} {:.0} cm), {:.1} cm of it in the one frame at {:.2} s; give `{name}_foot` the same value in both poses, or lift it (a larger up value) on the way",
+            slid[worse].0 * 100.0, slid[other].0 * 100.0, slid[worse].1 * 100.0, slid[worse].2));
     }
     for (n, &hit) in clip.hits.iter().enumerate() {
         let strike = clip.strike(n);
@@ -1746,6 +1759,14 @@ pub fn check(clip: &Clip, previous: Option<&Clip>) -> Report {
             frames[at].tip.distance(frames[0].tip) * 100.0
         }),
         foot_slide_cm: slide * 100.0,
+        foot_slide_worst: {
+            let side = if slid[0].1 >= slid[1].1 { 0 } else { 1 };
+            (slid[side].1 > 0.0).then(|| SlideWorst {
+                foot: ["left", "right"][side],
+                cm: (slid[side].1 * 1000.0).round() / 10.0,
+                t: (slid[side].2 * 1000.0).round() / 1000.0,
+            })
+        },
         max_overreach_cm: over.0 * 100.0,
         max_wrist_bend_deg: wrist.0,
         silhouette_m2: largest,
