@@ -185,6 +185,28 @@ fn arc_chooses_the_way_round_and_via_widens_the_swing() {
 }
 
 #[test]
+fn each_blow_comes_with_questions_to_answer_by_eye() {
+    let dir = std::env::temp_dir().join(format!("tametsume-review-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("swing.toml");
+    std::fs::write(&file, SWING.replace("t = 0.4\npose = \"b\"\n", "t = 0.4\npose = \"b\"\nhit = true\n")).unwrap();
+    let built = crate::build_with(&file, &dir, &Skeleton::default(), &[], true).unwrap();
+    let review = &built.report["review"];
+    assert!(std::path::Path::new(review["image"].as_str().unwrap()).exists());
+    let blow = &review["blows"][0];
+    assert_eq!(blow["hit"], 1);
+    assert_eq!(blow["ask"].as_array().map(|a| a.len()), Some(4));
+    // Each question that has a number to set beside it carries it.
+    assert!(blow["ask"][1]["measured"]["lean_deg"].as_array().is_some_and(|a| a.len() == 2));
+    // The brief an agent reads each round points at the picture and keeps the questions.
+    let brief = crate::brief(&built.report, &dir.join("swing.report.json"));
+    assert_eq!(brief["files"]["review"], review["image"]);
+    assert_eq!(brief["review"]["blows"][0]["ask"].as_array().map(|a| a.len()), Some(4));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_check_build_writes_only_the_clip() {
     let dir = std::env::temp_dir().join(format!("tametsume-check-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

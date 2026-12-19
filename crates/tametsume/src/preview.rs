@@ -882,6 +882,25 @@ impl Image {
     }
 }
 
+/// Each blow's gathered pose above its hit, from the game camera and from three-quarter: the
+/// picture the report's `review` questions are answered from. `moments` is (gather, hit) in
+/// seconds.
+pub fn review(clip: &Clip, moments: &[(f32, f32)]) -> Image {
+    let at = |t: f32| ((t * FPS as f32).round() as usize).min(clip.shown().len() - 1);
+    let (w, h) = (400, 500);
+    let mut columns = Vec::new();
+    for (n, &(gather, hit)) in moments.iter().enumerate() {
+        for (view, name) in [(GAME, "game"), (THREE_QUARTER, "3/4")] {
+            columns.push((
+                format!("hit {} {name}: gather / hit", n + 1),
+                render(clip, at(gather), view, w, h),
+                render(clip, at(hit), view, w, h),
+            ));
+        }
+    }
+    pairs_sheet(&columns)
+}
+
 /// Columns of two pictures each, the first above the second, captioned.
 pub fn pairs_sheet(columns: &[(String, Image, Image)]) -> Image {
     let cw = 260;

@@ -357,11 +357,55 @@ pub fn build_media(path: &Path, out: &Path, skeleton: &skeleton::Skeleton, set: 
         report["vrma"] = file(".vrma").display().to_string().into();
         report["sheet"] = file(".sheet.png").display().to_string().into();
     }
+    if media && !clip.hits.is_empty() {
+        let moments = review_moments(&report);
+        if !moments.is_empty() {
+            preview::review(&clip, &moments).save(&file(".review.png"))?;
+            report["review"] = review(&report, &file(".review.png"));
+        }
+    }
     report["fixes"] = serde_json::to_value(&fixes).map_err(|e| e.to_string())?;
     report["keys"] = compile::key_report(&clip);
     report["grip_deg"] = compile::grip_band(&clip).into();
     report["ms"] = (start.elapsed().as_millis() as u64).into();
     Ok(Built { clip, report, ok, fixes })
+}
+
+/// Each blow's gathered pose and hit, in seconds, as the report's `staging` gives them.
+pub fn review_moments(report: &serde_json::Value) -> Vec<(f32, f32)> {
+    report["staging"].as_array().into_iter().flatten()
+        .filter_map(|s| Some((s["gather_t"].as_f64()? as f32, s["t"].as_f64()? as f32)))
+        .collect()
+}
+
+/// What to ask of each blow by eye, from `review.png` (its gathered pose above its hit), with the
+/// numbers that measure the same thing beside each question. The numbers do not say whether a
+/// pose reads; these questions are for the looking the numbers cannot do, and an answer that
+/// disagrees with its number is worth a second look at both.
+fn review(report: &serde_json::Value, image: &Path) -> serde_json::Value {
+    use serde_json::json;
+    let round = |v: &serde_json::Value| v.as_array().map(|a| a.iter().map(|x| (x.as_f64().unwrap_or(0.0) * 100.0).round() / 100.0).collect::<Vec<_>>());
+    let stance = report["stance"].as_array().cloned().unwrap_or_default();
+    let blows: Vec<_> = report["staging"].as_array().into_iter().flatten().enumerate().map(|(n, s)| {
+        // The first stance entry is the first frame; the rest are the hits in order.
+        let feet = stance.get(n + 1).map(|s| s["feet_cm"].clone());
+        json!({
+            "hit": n + 1,
+            "t": s["t"],
+            "gather_t": s["gather_t"],
+            "ask": [
+                { "q": "In the game view, is the hit a different, larger shape than the gather, or the same body with only the arms moved?", "measured": { "extent_m": round(&s["extent_m"]), "hip_drop": round(&s["hip_drop"]) } },
+                { "q": "Does the trunk lean into the blow at the hit and sink, or stand upright over the legs?", "measured": { "lean_deg": round(&s["lean_deg"]), "bend_deg": round(&s["bend_deg"]) } },
+                { "q": "At the hit, does the weapon (or the striking limb) cross the screen in the game view, long and clear of the body, rather than pointing at the camera or hidden behind her?" },
+                { "q": "From the game camera, do the legs read apart, the body set on them?", "measured": { "feet_cm_at_hit": feet } },
+            ],
+        })
+    }).collect();
+    json!({
+        "image": image.display().to_string(),
+        "how": "each blow is two columns: the game camera and three-quarter, gathered pose above, hit below. Look and answer each question in a word or two before the next edit; where the answer is no, push that key pose",
+        "blows": blows,
+    })
 }
 
 /// The report as an agent reads it each round: every error and warning in full, each hint only
@@ -408,7 +452,8 @@ pub fn brief(report: &serde_json::Value, full: &Path) -> serde_json::Value {
         "hints": hints,
         "numbers": numbers,
         "applied": pick("applied"),
-        "files": { "report": full.display().to_string(), "sheet": pick("sheet"), "clip": pick("clip") },
+        "review": pick("review"),
+        "files": { "report": full.display().to_string(), "sheet": pick("sheet"), "review": report.pointer("/review/image").cloned().unwrap_or(Value::Null), "clip": pick("clip") },
         "more": "hints are listed by code only; the full report, with every message, the keys and the grip, is in files.report",
     })
 }

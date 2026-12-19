@@ -155,6 +155,12 @@ fn compile(args: &Value) -> Result<Vec<Value>, String> {
     let mut content = vec![text(report.to_string())];
     if args["sheet"].as_bool().unwrap_or(true) {
         content.push(picture(&preview::sheet(&built.clip).half())?);
+        // The picture the report's `review` questions are answered from.
+        let moments = crate::review_moments(&built.report);
+        if !built.clip.hits.is_empty() && !moments.is_empty() {
+            content.push(text("review: each blow from the game camera and three-quarter, gathered pose above, hit below"));
+            content.push(picture(&preview::review(&built.clip, &moments))?);
+        }
     }
     let last = built.clip.frames.len() - 1;
     for seconds in args["moments"].as_array().into_iter().flatten().filter_map(Value::as_f64).take(8) {
