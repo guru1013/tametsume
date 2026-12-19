@@ -369,6 +369,16 @@ The sheet cannot show a face; check it on the character.
 | `teleport_unmarked` | (record, hint) the character was put over a metre away in one tick and the game sent no `teleport`: the soles, the swing and every world path take the jump for motion. Send `event("teleport")` in that tick if it was on purpose |
 | `open_grip` | (record, hint) a hand on the prop with its fingers open: it touches the haft without holding it. Close the fingers there, or let go |
 
+## Measuring against footage
+
+To make a run, a dash or a blow look like a piece of reference footage, measure it instead of eyeballing it.
+`python crates/tametsume/tools/footage.py match <video | pngs> <clip.json> <skel.json>` reads both from the side
+frame by frame (trunk lean, head, front and rear thigh and knee, arms, hip height), aligns one step of each and gives
+an RMS and a score a feature, 100 the same; `--out dir` draws the curves. Fix the lowest feature first.
+`footage.py extract` turns footage into a tametsume-clip-1 for a skeleton (trunk and legs good, arms rough): use it as
+the target to measure your own motion against, or to read numbers off (lean, stride, timing). A clip taken from someone
+else's game is their animation: study it, don't ship it. Needs mediapipe and its pose model (the tool's docstring).
+
 ## Judging what the game showed
 
 A clip that passes alone can still fail in play: cut in by input, cross-faded, layered, carried
