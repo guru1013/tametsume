@@ -386,6 +386,10 @@ an RMS and a score a feature, 100 the same; `--out dir` draws the curves. Fix th
 `footage.py extract` turns footage into a tametsume-clip-1 for a skeleton (trunk and legs good, arms rough): use it as
 the target to measure your own motion against, or to read numbers off (lean, stride, timing). A clip taken from someone
 else's game is their animation: study it, don't ship it. Needs mediapipe and its pose model (the tool's docstring).
+`python crates/tametsume/tools/mocap.py <file.bvh | .amc | glb:file|action> <skel.json> <out.clip.json>` retargets motion
+capture (BVH, CMU ASF/AMC, a Mixamo / Rigify / UE-mannequin .glb action) onto a VRM skeleton as a tametsume-clip-1: picks
+the steadiest stretch at speed and loops it in place, or takes from=/to= frames (a jump). Captured arms often come out stiff
+or wide: check every frame. If a torso comes out yawed or pitched, try trunk=frame:<n> (options in its docstring).
 
 ## Judging what the game showed
 
