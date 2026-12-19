@@ -1596,7 +1596,14 @@ fn a_spin_turns_where_the_body_stands_and_a_dragged_foot_is_reported() {
     // few millimetres up on this leg.
     let spec: crate::spec::MotionSpec = toml::from_str(&spin("[0.0, 0.0, 0.0]")).unwrap();
     let clip = crate::compile::compile(&spec, &Skeleton::default(), None).unwrap();
-    assert!(crate::check::check(&clip, None).foot_slide_cm > 20.0);
+    let report = crate::check::check(&clip, None);
+    assert!(report.foot_slide_cm > 20.0);
+    // The worst single frame is said apart from the total: the left foot, a share of it, inside
+    // the turn.
+    let worst = report.foot_slide_worst.expect("the worst frame of the slide");
+    assert_eq!(worst.foot, "left");
+    assert!(worst.cm > 0.5 && worst.cm < report.foot_slide_cm / 3.0, "{} of {}", worst.cm, report.foot_slide_cm);
+    assert!(worst.t > 0.0 && worst.t <= 0.6, "{}", worst.t);
 }
 
 #[test]
