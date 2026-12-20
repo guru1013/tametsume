@@ -333,7 +333,8 @@ report of what is wrong, and an MCP server (`mcp`) for agents.
   before and after, and `dir/<model>.fit.png`, the frame from four sides with the place marked.
   The report's `fit` also gives the least room between each layer and the one over it, at rest
   and posed, and the garment's width and depth over the trunk. Garments are ranked from the
-  skin out by their names; `--fit fit.toml` gives the order (`layers = ["SKIN", "Tops",
+  skin out by their names, and where two lie the other way round at rest (a shirt tucked into
+  the trousers) by how they were made; `--fit fit.toml` gives the order (`layers = ["SKIN", "Tops",
   "Bottoms"]` for a tucked shirt) and contacts that are meant (`[[allow]] part = "Bottoms"
   with = "left_hand" frames = [100, 140] why = "hand in the pocket"`).
 

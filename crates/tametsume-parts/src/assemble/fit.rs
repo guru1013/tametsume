@@ -455,16 +455,27 @@ pub fn judge(l: &Loaded, clips: &[Clip], spec: &FitSpec) -> Fit {
         })
         .collect();
     let rest_grids: HashMap<usize, TriGrid> = cloths.iter().map(|&c| (c, TriGrid::new(&l.meshes[c].positions, &outward[&c], &l.meshes[c].indices, &open[c]))).collect();
+    let mut cover = |inner: usize, outer: usize| -> Vec<(usize, f32, u32)> {
+        let m = &l.meshes[inner];
+        (0..m.positions.len())
+            .filter(|&i| hand_part(main_bone(m, i)).is_none())
+            .filter_map(|i| {
+                let (behind, front) = rest_grids[&outer].ray_at(m.positions[i], m.normals[i].normalize_or_zero(), BEHIND, AHEAD, &mut buffer);
+                front.or(behind).map(|(t, n)| (i, t, n))
+            })
+            .collect()
+    };
     for &outer in &cloths {
         for inner in (0..l.meshes.len()).filter(|&k| k != outer && rank(k).is_some_and(|r| r < rank(outer).unwrap())) {
-            let m = &l.meshes[inner];
-            let covered: Vec<(usize, f32, u32)> = (0..m.positions.len())
-                .filter(|&i| hand_part(main_bone(m, i)).is_none())
-                .filter_map(|i| {
-                    let (behind, front) = rest_grids[&outer].ray_at(m.positions[i], m.normals[i].normalize_or_zero(), BEHIND, AHEAD, &mut buffer);
-                    front.or(behind).map(|(t, n)| (i, t, n))
-                })
-                .collect();
+            let covered = cover(inner, outer);
+            // Worn the other way round at rest (a shirt tucked into the trousers): the names
+            // rank them wrongly, and what is behind at rest is the order the model was made in.
+            let behind = covered.iter().filter(|c| c.1 < -TOUCH).count();
+            let (inner, outer, covered) = if roles[inner] != Role::Skin && covered.len() >= 8 && behind * 2 > covered.len() {
+                (outer, inner, cover(outer, inner))
+            } else {
+                (inner, outer, covered)
+            };
             if covered.len() >= 8 {
                 pairs.push((inner, outer, covered));
             }

@@ -2105,6 +2105,23 @@ fn a_shirt_that_leaves_room_fits_and_one_the_skin_shows_through_is_caught_where_
 }
 
 #[test]
+fn a_shirt_tucked_into_trousers_is_judged_inside_them_whatever_the_names_say() {
+    let base = &fixture().loaded;
+    let clip = clip_of(base, &[&[], &[]]);
+    // Named, a shirt goes over trousers; made, these trousers lie 6 mm over the shirt.
+    let mut tucked = base.clone();
+    tucked.meshes.push(shirt(base, |_| 0.004));
+    let mut trousers = shirt(base, |_| 0.010);
+    trousers.name = "clothing_test_trousers".into();
+    tucked.meshes.push(trousers);
+    let found = fit::judge(&tucked, std::slice::from_ref(&clip), &fit::FitSpec::default());
+    assert!(!found.issues.iter().any(|i| i.code == "cloth_through"), "{:?}", found.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    let layers = found.measures["clips"][0]["layers"].as_array().unwrap();
+    let pair = layers.iter().find(|l| l["outer"] != "clothing_test_shirt" || l["inner"] != "body").unwrap_or_else(|| panic!("{layers:?}"));
+    assert_eq!((&pair["inner"], &pair["outer"]), (&"clothing_test_shirt".into(), &"clothing_test_trousers".into()), "{pair}");
+}
+
+#[test]
 fn a_hand_that_goes_into_a_garment_is_caught_finger_by_finger_unless_it_is_allowed() {
     let base = &fixture().loaded;
     let rest = base.rest().unwrap();
