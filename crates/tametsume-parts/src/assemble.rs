@@ -101,7 +101,10 @@ Issues (error unless noted):
                   weapon's vertices within the closing hand are its grip, not a clash
   cloth_through   (warning) the skin, or a garment worn under another, shows through the garment over it:
                   an inner vertex the outer one covered at rest has it behind and nothing of it in front;
-                  a lining slipping under the skin or skin a hem rides up from is not this
+                  a lining slipping under the skin or skin a hem rides up from is not this. Garments are
+                  ranked by name, but two that lie the other way round at rest (a shirt tucked into the
+                  trousers) keep the order they were made in. A garment close over another takes that
+                  one's weights, so the two bend together
   hand_in_cloth   (warning) fingers under a garment's surface, finger edges through it, or most of the hand
                   under it, where the hand was not at rest; a wrist in its cuff is not this
   skin_showing    at rest or posed, skin comes out through the clothing or shoes fitted over it (cloth
@@ -544,15 +547,22 @@ fn cage_faces(made: &tametsume_character::cage::Made, wearer: &crate::Wearer, jo
     Ok(piece.indices.chunks(3).map(|t| ([0, 1, 2].map(|k| positions[t[k] as usize]), [0, 1, 2].map(|k| normals[t[k] as usize]))).collect())
 }
 
-/// Cloth close over the skin moves as the skin under it does: within 2.5 cm it takes the
-/// weights of the nearest body vertex, going over to its own (a hanging hem's) by 6 cm.
-fn follow_skin(body: &Surface, positions: &[Vec3], skin: &mut [[(u8, f32); 4]]) {
-    let samples: Vec<Sample> = body.positions.iter().zip(body.joints.iter().zip(&body.weights)).map(|(&p, (j, w))| (p, [0, 1, 2, 3].map(|k| (j[k], w[k])))).collect();
+/// Cloth close over what it is worn on moves as that does: within 2.5 cm it takes the weights of
+/// the nearest vertex under it, the skin's or a garment's worn beneath, going over to its own (a
+/// hanging hem's) by 6 cm. Taken from the layer under it rather than the skin alone, a coat moves
+/// with the shirt it lies on, and the two do not pass through each other where the skin under
+/// them bends.
+fn follow_skin(under: &[&Surface], positions: &[Vec3], skin: &mut [[(u8, f32); 4]]) {
+    let samples: Vec<Sample> = under
+        .iter()
+        .flat_map(|s| s.positions.iter().zip(s.joints.iter().zip(&s.weights)).map(|(&p, (j, w))| (p, [0, 1, 2, 3].map(|k| (j[k], w[k])))))
+        .collect();
     let near = nearest(positions, &samples);
     for ((w, &p), &i) in skin.iter_mut().zip(positions).zip(&near) {
         let (at, under) = samples[i];
         let own = smooth(0.025, 0.06, p.distance(at));
-        let mut row = [0.0f32; COUNT];
+        // A garment under it may hang from its own chain joints, numbered past the body's.
+        let mut row = [0.0f32; 256];
         for &(b, v) in &under {
             row[b as usize] += v * (1.0 - own);
         }
@@ -1067,10 +1077,28 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
             }).collect()
         };
         // A weapon's frame arrows (`show_frame`) are for its own sheet and model, never a character's.
-        for piece in part.pieces.iter().filter(|p| !p.indices.is_empty() && !p.name.starts_with("frame_")) {
+        // Garments from the skin outward, so each is weighted after what it is worn over, ranked
+        // as the fit check ranks them (trousers under a shirt worn loose, a coat over both).
+        let garment_of = |piece: &str| -> i32 {
+            match fit::role(&format!("{kind}_{name}_{piece}"), &fit::FitSpec::default()) {
+                fit::Role::Cloth(rank) => rank,
+                _ => i32::MAX,
+            }
+        };
+        let mut pieces: Vec<_> = part.pieces.iter().filter(|p| !p.indices.is_empty() && !p.name.starts_with("frame_")).collect();
+        if kind == "clothing" {
+            pieces.sort_by_key(|p| garment_of(&p.name));
+        }
+        // This part's surfaces so far, by garment.
+        let mut worn_under: Vec<(i32, usize)> = Vec::new();
+        for piece in pieces {
             let (mut positions, mut normals, mut skin) = to_t_pose(piece, &wearer, &rig.joints);
             if kind == "clothing" && wearer.made.is_some() {
-                follow_skin(&rig.surfaces[0], &positions, &mut skin);
+                let mine = garment_of(&piece.name);
+                let under: Vec<&Surface> = std::iter::once(&rig.surfaces[0])
+                    .chain(worn_under.iter().filter(|&&(g, _)| g < mine).map(|&(_, s)| &rig.surfaces[s]))
+                    .collect();
+                follow_skin(&under, &positions, &mut skin);
                 for (w, &p) in skin.iter_mut().zip(&positions) {
                     *w = finger_weights(p, *w, &rig.joints);
                 }
@@ -1205,6 +1233,7 @@ pub fn build_rig_mounted(spec: &Spec, extra: Vec<(String, String, Part)>, step: 
                 s.push(positions[i], normals[i], Vec2::ZERO, skin[i]);
             }
             s.indices = piece.indices.clone();
+            worn_under.push((garment_of(&piece.name), rig.surfaces.len()));
             rig.surfaces.push(s);
         }
         if let Some(stance) = part.meta.get("pose").filter(|_| kind == "shoes") {
